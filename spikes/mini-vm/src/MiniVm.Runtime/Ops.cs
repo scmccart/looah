@@ -272,6 +272,9 @@ public sealed partial class LuaEngine
 
     public Variant Variant { get; }
 
+    /// <summary>The compiled tier, if the host installed one (resumable variant only; tiered IL compiler spike).</summary>
+    public ITierCompiler? Tier { get; set; }
+
     /// <summary>The table layout every table of this state uses (table spike).</summary>
     public TableLayout Layout { get; }
 

@@ -19,6 +19,14 @@ if (args is ["calls"])
     return;
 }
 
+if (args is ["iltier"])
+{
+    // Tiered IL compiler spike (task 3.3): the tier is installed only under the dynamic-code guard and the feature
+    // switch, so a NativeAOT build drops it and runs interpreter-only, with the same results.
+    IlTierHarness.Run();
+    return;
+}
+
 if (args is ["tables"])
 {
     // Table spike (task 4.2): the table workloads on each layout, same Stopwatch method and checksum rule.

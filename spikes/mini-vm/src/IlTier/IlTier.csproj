@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The optional compiled tier (tiered IL compiler spike). Kept out of MiniVm.Runtime so trimming removes it whole. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>MiniVm.IlTier</AssemblyName>
+    <RootNamespace>MiniVm.IlTier</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\MiniVm.Runtime\MiniVm.Runtime.csproj" />
+  </ItemGroup>
+</Project>
