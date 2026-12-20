@@ -1,0 +1,40 @@
+# Builds and tests every spike solution (spikes/*/Spike.slnx). Benchmarks
+# are built but not run: their results are recorded by hand in each spike's
+# RESULTS file.
+
+name: Spikes
+
+on:
+  push:
+    branches: [main]
+    paths: ['spikes/**', 'global.json', 'Directory.Build.props', '.github/workflows/spikes.yml']
+  pull_request:
+    paths: ['spikes/**', 'global.json', 'Directory.Build.props', '.github/workflows/spikes.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spikes:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - name: Build and test each spike
+        run: |
+          shopt -s nullglob
+          slns=(spikes/*/Spike.slnx)
+          if [ ${#slns[@]} -eq 0 ]; then echo "no spikes yet"; exit 0; fi
+          for sln in "${slns[@]}"; do
+            echo "::group::$sln"
+            dotnet build "$sln" -c Release
+            dotnet test --solution "$sln" -c Release --no-build
+            echo "::endgroup::"
+          done
