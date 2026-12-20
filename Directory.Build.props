@@ -1,0 +1,12 @@
+<Project>
+  <!-- Shared by every project. TargetFramework is set per project: the
+       runtime targets net10.0, while source generators must target
+       netstandard2.0. -->
+  <PropertyGroup>
+    <!-- Bumped by release-please (release-please-config.json); don't edit by hand. -->
+    <Version>0.0.0</Version>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+</Project>
