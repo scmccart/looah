@@ -2,7 +2,29 @@ using MiniVm.Frontend;
 
 namespace MiniVm;
 
-public sealed class LuaException(string message) : Exception(message);
+/// <summary>
+/// A Lua error. <see cref="Value"/> is the error value (any Lua value); a .NET exception thrown by a callback travels
+/// as a userdata wrapping it and is kept as <see cref="Exception.InnerException"/> when the error reaches the host.
+/// </summary>
+public sealed class LuaException : Exception
+{
+    public LuaException(string message)
+        : base(message) => Value = message;
+
+    public LuaException(Value value, string? traceback = null, Exception? inner = null)
+        : base(MessageOf(value), inner ?? value.Ref as Exception)
+    {
+        Value = value;
+        LuaTraceback = traceback;
+    }
+
+    public Value Value { get; }
+
+    /// <summary>The Lua frames active when the error was raised, innermost first (set when it crosses to the host).</summary>
+    public string? LuaTraceback { get; internal set; }
+
+    private static string MessageOf(Value v) => v.Ref is Exception ex ? ex.Message : v.ToString();
+}
 
 public abstract class LuaFunction;
 
@@ -13,6 +35,57 @@ public sealed class NativeFunction(string name, NativeCallback callback) : LuaFu
     public string Name { get; } = name;
 
     public NativeCallback Callback { get; } = callback;
+}
+
+/// <summary>A .NET function that may yield: it gets a <see cref="LuaCallContext"/> and returns a result count or <see cref="LuaCallContext.Yield"/>'s marker.</summary>
+public delegate int ContextCallback(ref LuaCallContext ctx);
+
+/// <summary>Runs in place of the original .NET frame when a coroutine that yielded through it is resumed; <paramref name="ctx"/>'s arguments are the resume values.</summary>
+public delegate int Continuation(ref LuaCallContext ctx, object? state);
+
+/// <summary>A .NET function with the continuation calling convention (calls-and-coroutines spike, design D3). Only the resumable interpreter runs it.</summary>
+public sealed class ContextFunction(string name, ContextCallback callback) : LuaFunction
+{
+    public string Name { get; } = name;
+
+    public ContextCallback Callback { get; } = callback;
+}
+
+/// <summary>The built-in <c>pcall</c>: the resumable interpreter turns a call to it into a protected frame, so code under it can yield.</summary>
+public sealed class PCallFunction : LuaFunction;
+
+/// <summary>What a <see cref="ContextFunction"/> sees: its arguments, a result buffer, and the way to yield.</summary>
+public ref struct LuaCallContext
+{
+    public const int YieldMarker = -1;
+
+    internal LuaCallContext(LuaEngine engine, LuaThread thread, ReadOnlySpan<Value> args, Span<Value> results)
+    {
+        Engine = engine;
+        Thread = thread;
+        Args = args;
+        Results = results;
+    }
+
+    public LuaEngine Engine { get; }
+
+    public LuaThread Thread { get; }
+
+    public ReadOnlySpan<Value> Args { get; }
+
+    /// <summary>Write results here and return how many.</summary>
+    public Span<Value> Results { get; }
+
+    /// <summary>
+    /// Suspends the running coroutine, handing <paramref name="values"/> to its resumer. When it is resumed,
+    /// <paramref name="continuation"/> (if any) runs with the resume values as arguments and supplies this call's
+    /// results; with none, the resume values are the results. Return the value this returns.
+    /// </summary>
+    public readonly int Yield(ReadOnlySpan<Value> values, Continuation? continuation = null, object? state = null)
+    {
+        Thread.PrepareYield(values, continuation, state);
+        return YieldMarker;
+    }
 }
 
 /// <summary>Runtime view of a compiled function: constants as values and every instruction format, so the interpreters read fields, not dictionaries.</summary>
@@ -81,18 +154,80 @@ public struct CallInfo
     public int Pc;
     /// <summary>Absolute stack index the results are copied to (the called function's slot).</summary>
     public int ReturnTo;
-    /// <summary>Results the caller wants.</summary>
+    /// <summary>Results the caller wants; -1 means all (host entry frames).</summary>
     public int Results;
+    /// <summary><see cref="ProtectedFlag"/>: this frame was called through <c>pcall</c>; its status slot is <c>ReturnTo - 1</c>.</summary>
+    public byte Flags;
+
+    public const byte ProtectedFlag = 1;
+}
+
+public enum CoStatus
+{
+    Suspended,
+    Running,
+    /// <summary>Resumed another coroutine and waits for it.</summary>
+    Normal,
+    Dead,
 }
 
 /// <summary>A Lua thread: a value stack that grows, the open upvalues, and (for non-reentrant interpreters) the frames.</summary>
-public sealed class LuaThread(int maxDepth)
+public sealed class LuaThread(int maxDepth, int stackSize = 1024, int frames = 64)
 {
-    public Value[] Stack = new Value[1024];
-    public CallInfo[] Frames = new CallInfo[64];
+    public Value[] Stack = new Value[stackSize];
+    public CallInfo[] Frames = new CallInfo[frames];
     public int MaxDepth { get; } = maxDepth;
     internal Upvalue? OpenUpvals;
-    internal readonly Value[] NativeResults = new Value[8];
+    internal readonly Value[] NativeResults = new Value[16];
+
+    // ---- resumable interpreter state (calls-and-coroutines spike) ----
+
+    /// <summary>Index of the innermost live frame; -1 when no Lua code is running on this thread.</summary>
+    public int Depth = -1;
+
+    /// <summary>First stack slot free for a host call: set before a .NET function runs, so a nested call lands above the caller's registers.</summary>
+    public int Top;
+
+    public CoStatus Status = CoStatus.Running;
+
+    /// <summary>The coroutine's body, until the first resume.</summary>
+    public LuaFunction? Body;
+
+    public bool IsCoroutine => Body is not null || Started;
+
+    internal bool Started;
+
+    /// <summary>Owned by whatever drives this coroutine (a scheduler's job record); the VM never reads it.</summary>
+    public object? HostData;
+
+    /// <summary>The thread that resumed this one (null for the main thread or a suspended coroutine).</summary>
+    public LuaThread? Resumer;
+
+    /// <summary>Nested host→Lua loops running on this thread; yielding is only allowed when 0 (design D3).</summary>
+    internal int NestLevel;
+
+    /// <summary>Values passed by the last yield, or the results of the last completed host call.</summary>
+    internal readonly Value[] Transfer = new Value[16];
+    internal int TransferCount;
+
+    // A yield from a .NET function: where its results go, and what runs on resume.
+    internal int PendingFunc;
+    internal int PendingResults;
+    /// <summary>The yielding function was called directly by <c>pcall</c>: its status slot is <c>PendingFunc - 1</c>, and a continuation error lands there instead of unwinding.</summary>
+    internal bool PendingProtected;
+    internal Continuation? PendingContinuation;
+    internal object? PendingState;
+
+    internal void PrepareYield(ReadOnlySpan<Value> values, Continuation? k, object? state)
+    {
+        if (Resumer is null) throw new LuaException("attempt to yield from outside a coroutine");
+        if (NestLevel > 0) throw new LuaException("attempt to yield across a .NET call boundary");
+        if (values.Length > Transfer.Length) throw new LuaException("too many values to yield");
+        values.CopyTo(Transfer);
+        TransferCount = values.Length;
+        PendingContinuation = k;
+        PendingState = state;
+    }
 
     public void EnsureStack(int needed)
     {

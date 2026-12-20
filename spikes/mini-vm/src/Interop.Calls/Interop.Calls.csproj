@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Calls-and-coroutines spike: the .NET-facing call API, async bridge and scheduler over the mini VM. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>MiniVm.Interop</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\MiniVm.Runtime\MiniVm.Runtime.csproj" />
+  </ItemGroup>
+</Project>

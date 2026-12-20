@@ -11,6 +11,8 @@ public enum LuaType : byte
     String,
     Table,
     Function,
+    Thread,
+    UserData,
 }
 
 /// <summary>
@@ -111,7 +113,9 @@ public readonly struct Value : IEquatable<Value>
                 {
                     string => LuaType.String,
                     LuaTable => LuaType.Table,
-                    _ => LuaType.Function,
+                    LuaFunction => LuaType.Function,
+                    LuaThread => LuaType.Thread,
+                    _ => LuaType.UserData,
                 };
             }
 
@@ -128,7 +132,9 @@ public readonly struct Value : IEquatable<Value>
         LuaType.Number => "number",
         LuaType.String => "string",
         LuaType.Table => "table",
-        _ => "function",
+        LuaType.Function => "function",
+        LuaType.Thread => "thread",
+        _ => "userdata",
     };
 
     public bool Equals(Value other)
@@ -185,7 +191,10 @@ public readonly struct Value : IEquatable<Value>
         LuaType.Number => FormatNumber(Number),
         LuaType.String => (string)_ref!,
         LuaType.Table => $"table: 0x{RuntimeHelpers.GetHashCode(_ref!):x8}",
-        _ => $"function: 0x{RuntimeHelpers.GetHashCode(_ref!):x8}",
+        LuaType.Function => $"function: 0x{RuntimeHelpers.GetHashCode(_ref!):x8}",
+        LuaType.Thread => $"thread: 0x{RuntimeHelpers.GetHashCode(_ref!):x8}",
+        // A .NET exception carried as a Lua error value prints as its message.
+        _ => _ref is Exception ex ? ex.Message : $"userdata: 0x{RuntimeHelpers.GetHashCode(_ref!):x8}",
     };
 
     /// <summary>Lua 5.1's <c>%.14g</c>.</summary>

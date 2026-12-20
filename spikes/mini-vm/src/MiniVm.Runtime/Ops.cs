@@ -249,10 +249,12 @@ public enum Variant
     HandlerTable,
     /// <summary>Stack-based lowering, big switch, non-reentrant.</summary>
     Stack,
+    /// <summary>Packed, big switch, non-reentrant, entered from saved frame state: coroutines, pcall frames, continuations (calls spike).</summary>
+    Resumable,
 }
 
 /// <summary>A Lua state running one interpreter variant.</summary>
-public sealed class LuaEngine
+public sealed partial class LuaEngine
 {
     public LuaEngine(Variant variant, TextWriter? output = null, int maxDepth = 200_000,
         TableLayout layout = TableLayout.Node, bool specializeTables = true)
@@ -262,8 +264,10 @@ public sealed class LuaEngine
         SpecializeTables = specializeTables;
         Globals = NewTable(0, 0);
         Thread = new LuaThread(maxDepth);
+        Current = Thread;
         Output = output ?? TextWriter.Null;
         Stdlib.Open(this);
+        if (variant == Variant.Resumable) CoroutineLib.Open(this);
     }
 
     public Variant Variant { get; }
@@ -300,6 +304,13 @@ public sealed class LuaEngine
     /// <summary>Calls a Lua function from the host and returns its first result.</summary>
     public Value Call(LuaFunction fn, params Value[] args)
     {
+        if (Variant == Variant.Resumable)
+        {
+            Span<Value> one = [default];
+            Call(fn, args, one);
+            return one[0];
+        }
+
         var th = Thread;
         th.EnsureStack(args.Length + 2);
         th.Stack[0] = Value.FromObject(fn);
@@ -480,7 +491,7 @@ internal static class Stdlib
             return 1;
         });
         g["table"] = table;
-        g["error"] = new NativeFunction("error", (args, _) => throw new LuaException(args.Length > 0 ? args[0].ToString() : "nil"));
+        g["error"] = new NativeFunction("error", (args, _) => throw new LuaException(args.Length > 0 ? args[0] : Value.Nil));
 
         var math = e.NewTable();
         math["sqrt"] = Num1("sqrt", Math.Sqrt);

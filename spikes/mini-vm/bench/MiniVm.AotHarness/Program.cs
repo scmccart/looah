@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using MiniVm;
+using MiniVm.AotHarness;
 
 // Task 4.3: runs the benchmark scripts on every variant with a Stopwatch, under the JIT
 // (`dotnet run -c Release`) or as a NativeAOT binary, prints a markdown table, and a
@@ -9,6 +10,14 @@ using MiniVm;
 var aot = System.Runtime.JitInfo.GetCompiledMethodCount() == 0;
 Console.WriteLine($"Runtime: {(aot ? "NativeAOT" : "JIT")}, {Environment.Version}");
 Console.WriteLine();
+
+if (args is ["calls"])
+{
+    // Calls-and-coroutines spike (task 5.1): coroutines, generated adapters, the scheduler and the error model,
+    // each checked, plus the calls-bench scripts timed; the checksum must match between JIT and NativeAOT.
+    CallsHarness.Run();
+    return;
+}
 
 if (args is ["tables"])
 {
