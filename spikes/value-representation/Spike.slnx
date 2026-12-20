@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/bench/">
+    <Project Path="bench/Values.AotHarness/Values.AotHarness.csproj" />
+    <Project Path="bench/Values.Benchmarks/Values.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Values/Values.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Values.Tests/Values.Tests.csproj" />
+  </Folder>
+</Solution>
