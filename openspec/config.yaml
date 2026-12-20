@@ -5,7 +5,7 @@ schema: spec-driven
 context: |
   Product: looah, the fastest and most accurate Lua implementation for .NET, for game engines, modding and plugin hosts.
   Language: Lua 5.1 plus LuaJIT's extensions (bit, goto, its 5.2 compatibility features). Lua 5.2-5.4 semantics, LuaJIT's C FFI and binding native Lua are out of scope; the value layer must not rule out a later 5.4 mode.
-  Phase: M0 spikes - prototype and benchmark competing approaches (values, dispatch, tables, interop, tiering) before the architecture is written (M1), then interpreter core (M2), completeness (M3), source-generated interop (M4), dynamic IL and build-time tiers (M5). See CLAUDE.md "Direction".
+  Phase: M0 spikes - prototype and benchmark competing approaches (values, dispatch, tables, interop, tiering) before the architecture is written (M1), then interpreter core (M2), completeness (M3), source-generated interop (M4), dynamic IL and build-time tiers (M5).
   Shape: tiered - one front end, IR and runtime shared by thin back ends (interpreter always; optional DynamicMethod tier; possible build-time Lua->C#). Interop is designed up front and shapes the core. See CLAUDE.md "Architecture".
   Platforms: .NET 10 only (net10.0), JIT and NativeAOT, trimmed. Source generators target netstandard2.0. Current Unity is not supported.
   Stack: C# on .NET 10, Roslyn incremental source generators, xUnit v3, BenchmarkDotNet.

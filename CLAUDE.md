@@ -40,29 +40,14 @@ Intended shape (details not decided yet; decisions land in `docs/architecture` a
   3. **Build-time Lua→C#** (possible) - a source generator lowering the same IR for scripts known at build time; it would share lowering logic with the IL tier.
 - **Interpreted and compiled functions call each other freely**, so both use the same values and call convention.
 - **Every tier passes the whole Lua 5.1 test suite**, and the same scripts are run through each tier and compared (differential testing); any divergence is a bug. Debug info (lines, tracebacks, hooks) must match across tiers.
-- **Interop shapes the core**, so it is designed up front (M0), not bolted on in M4: the value representation, call convention and coroutine model must make generated .NET bindings allocation-free on the hot path.
+- **Interop shapes the core**, so it is designed up front, before the architecture is fixed, not bolted on later: the value representation, call convention and coroutine model must make generated .NET bindings allocation-free on the hot path.
 - Open: the value layout, dispatch, table layout, how compiled code handles coroutines (state-machine lowering vs leaving yielding functions to the interpreter), and when to tier up.
 
 ## Direction
 
-Milestones (a default, revisable):
-- **M0 Spikes:** prototype and benchmark the competing approaches; spike code is throwaway, the benchmark results and conclusions are the output. Planned spikes:
-  - **Values:** tagged struct vs NaN-boxing vs object references; cost of each in the interpreter, in IL, and across interop.
-  - **Dispatch and tables:** interpreter loop shapes; array/hash table layout.
-  - **Interop** (several spikes, before the architecture): how .NET objects and types appear in Lua (userdata, generated metatables); generated call stubs vs reflection, with no boxing or allocation per call; overload resolution at generation time; .NET calling Lua through typed delegates; structs, `Span<T>`, generics and collections; `Task`/`async` vs coroutines; object lifetime and GC handles; opt-in exposure (attributes) so hosts only expose what they mean to, which also serves the sandbox.
-  - **Generated marshalers** (the first interop spike): source generators that emit marshalers for user types, in three shapes:
-    - **Table shapes:** C# classes, structs and records that represent Lua tables, converted both ways field by field (names, nesting, arrays, optional fields, unknown keys) without reflection or intermediate dictionaries.
-    - **Precise value marshalers:** user-written marshaler classes the generator wires in, for exact conversions (numeric ranges and precision against Lua's doubles, strings, enums, nullability, failure behaviour).
-    - **Lua-facing views:** classes that customise how a .NET object looks to Lua - renamed or hidden members, computed properties, methods, metamethods (`__index`, `__call`, `__tostring`, operators) - compiled into a generated metatable.
-    Measure each against hand-written conversion code and reflection, in time and allocations.
-  - **Tiering:** compile one hot function to IL, call it from the interpreter and back, and settle coroutines in compiled code.
-  - **Build-time Lua→C#:** whether generated C# beats the interpreter enough to justify it.
-- **M1 Architecture:** write a normative `docs/architecture` from M0's findings, including the IR, the call convention and the interop contract.
-- **M2 Core:** lexer, parser, compiler and VM passing the core of the Lua 5.1 test suite.
-- **M3 Completeness:** full standard library, the whole 5.1 suite, LuaJIT extensions (`bit`, `goto`, its 5.2 compatibility features).
-- **M4 Interop:** the source-generated .NET bindings designed in M0/M1.
-- **M5 Tiers:** the dynamic IL tier, and the build-time compiler if M0 justifies it, both gated by the full test suite and differential testing.
-- Out of scope for now: Lua 5.2–5.4 semantics (integers, `_ENV`, `utf8`, `<close>`) — keep the value layer from ruling them out, but don't implement them; LuaJIT's C FFI; binding native Lua.
+- **Spikes come before the architecture.** Competing approaches are prototyped and benchmarked first; spike code is throwaway and lives under `spikes/`, and its results feed `docs/architecture` (not written yet).
+- **Out of scope for now:** Lua 5.2–5.4 semantics (integers, `_ENV`, `utf8`, `<close>`) - keep the value layer from ruling them out, but don't implement them; LuaJIT's C FFI; binding native Lua.
+- **Planned and in-flight work lives in OpenSpec** (`openspec list`, `openspec/changes/`), not in this file.
 
 ## Commit messages
 
