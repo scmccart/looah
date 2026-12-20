@@ -101,3 +101,27 @@ Decisions taken while running the M0 spikes (`openspec/changes/spike-*`) without
 - **Alternatives:** copies only (a one-field read costs 512 ns and 664 B against 15 ns and 0 B); `FrozenDictionary` or identity dispatch (no measurable gain at 4–64 members, plus startup cost or a dependency on interning).
 - **Evidence:** `spikes/generated-marshalers/RESULTS.md`, table shapes and `__index` dispatch; generated matches hand-written in every benchmark, AOT publish clean.
 - **Revisit if:** the M1 VM shortens the index path (cached `__index`, typed accessors) enough that key matching shows up; then rerun `DispatchBenchmarks` with a full job.
+
+### D-017 Interpreter: register bytecode, packed 32-bit words, one big `switch`
+- **Decided:** the M1 interpreter executes a Lua 5.1-style register bytecode packed into 32-bit words (op 6, A 8, C 9, B 9 / Bx 18 bits), dispatched by one `switch` loop that keeps `pc`, `base`, code and constants in locals and reaches registers through `ref Value` plus `Unsafe.Add`.
+- **Alternatives:** a stack bytecode (1.5–2.9× slower on every script); a handler table of `delegate* managed` (8–23% slower in the full run); 16-byte struct instructions (a tie on speed, 4× the size).
+- **Evidence:** `spikes/mini-vm/RESULTS.md`, `DispatchFull` (default job) and `Dispatch` (ShortRun) tables; JitDisasm shows a jump table at every tier; NativeAOT within ~10% of the JIT.
+- **Revisit if:** the debug-hook branch or full metatable checks change the per-instruction cost enough that a handler table's smaller methods start to win, or the IL tier makes interpreter speed matter less than its simplicity.
+
+### D-018 Non-reentrant frames: Lua→Lua calls don't recurse in .NET
+- **Decided:** each Lua thread owns a value stack and a `CallInfo` array; Lua→Lua calls push a frame and continue the same loop; only .NET→Lua entries start a loop. Recursion depth is a configurable frame limit (default 200,000), failing with a Lua "stack overflow" error.
+- **Alternatives:** reentrant (one .NET call per Lua call): 7.8% faster on `fib`, the same elsewhere, but its depth before the execution-stack guard trips is 369–615 at tier 0 on a 1 MB thread (1.4–2.4 KB `Execute` frame), varies with tier and host thread, and suspending a coroutine would need a .NET thread or an unwind.
+- **Evidence:** `RESULTS.md`, frame models; `RecursionTests` (150,000-deep recursion passes, unbounded recursion fails cleanly on both models); disassembly frame sizes.
+- **Revisit if:** the interop-calls-and-coroutines spike finds .NET→Lua→.NET nesting so common that re-entry dominates; that changes the cost of host callbacks, not this choice for Lua→Lua calls.
+
+### D-019 Conformance expectations come from an independent Lua, with hand-checked 5.1 exceptions
+- **Decided:** spike corpus `.expected` files must equal MoonSharp's output (`OracleTests`); scripts headed `-- oracle: skip` (with the reason) hold behaviour where MoonSharp departs from Lua 5.1 and are checked by hand against the manual.
+- **Alternatives:** record mini-vm's own output (would have hidden two compiler bugs the oracle found); require a native `lua5.1` binary (not on the dev machine or CI); NLua as oracle (it is Lua 5.4: integer formatting differs).
+- **Evidence:** `lua51.lua` documents five MoonSharp departures (`%.14g` formatting, floored `%`, byte-wise string comparison, hex `tonumber`, assignment evaluation order).
+- **Revisit if:** M1 vendors the official Lua 5.1 test suite, which supersedes this corpus.
+
+### D-020 Front end stays netstandard2.0-compatible without System.Memory
+- **Decided:** the lexer, parser and compiler build for `netstandard2.0` and `net10.0` from one source, with only an `IsExternalInit` polyfill; they use `string` and `List<T>`, not spans, because they run once per chunk.
+- **Alternatives:** polyfill `Span` via System.Memory as the design expected (unneeded); a net10.0-only front end (would block the build-time compiler's source generator).
+- **Evidence:** `spikes/mini-vm/src/MiniVm.Frontend` builds for both targets; `RESULTS.md`, front end portability.
+- **Revisit if:** front-end speed matters (large mods loaded at startup); then measure before adding spans.

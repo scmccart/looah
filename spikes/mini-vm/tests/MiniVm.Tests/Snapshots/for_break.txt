@@ -1,0 +1,39 @@
+function main params=0 stack=5 upvals=0
+  000 LoadK R0 K0
+  001 LoadK R1 K1
+  002 LoadK R2 K2
+  003 LoadK R3 K3
+  004 ForPrep R1 +5
+  005 Lt 0 K4 R4
+  006 Jmp +2
+  007 Close R4
+  008 Jmp +2
+  009 Add R0 R0 R4
+  010 ForLoop R1 -6
+  011 Return 0 2 0
+  012 Return 0 1 0
+  K: 0, 1, 10, 2, 5
+-- stack lowering (main) --
+  000 PushK 0 0
+  001 PopR 0 0
+  002 PushK 1 0
+  003 PopR 1 0
+  004 PushK 2 0
+  005 PopR 2 0
+  006 PushK 3 0
+  007 PopR 3 0
+  008 ForPrep 1 10
+  009 PushK 4 0
+  010 PushR 4 0
+  011 Lt 0 0
+  012 JmpIfNot 0 2
+  013 Close 4 0
+  014 Jmp 0 5
+  015 PushR 0 0
+  016 PushR 4 0
+  017 Add 0 0
+  018 PopR 0 0
+  019 ForLoop 1 -11
+  020 PushR 0 0
+  021 Return 1 0
+  022 Return 0 0

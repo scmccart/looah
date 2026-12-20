@@ -1,0 +1,72 @@
+function main params=0 stack=8 upvals=0
+  000 LoadK R0 K0
+  001 LoadNil 1 0 0
+  002 Move R2 R0
+  003 Test 2 0 0
+  004 Jmp +1
+  005 Move R2 R1
+  006 Test 2 0 1
+  007 Jmp +1
+  008 LoadK R2 K1
+  009 Lt 1 R0 K2
+  010 Jmp +1
+  011 LoadBool 3 0 1
+  012 LoadBool 3 1 0
+  013 Eq 1 R0 R1
+  014 Jmp +1
+  015 LoadBool 4 0 1
+  016 LoadBool 4 1 0
+  017 Not R4 R4
+  018 Move R5 R2
+  019 Move R6 R3
+  020 Move R7 R4
+  021 Return 5 4 0
+  022 Return 0 1 0
+  K: 1, "d", 2
+-- stack lowering (main) --
+  000 PushK 0 0
+  001 PopR 0 0
+  002 PushNil 0 0
+  003 PopR 1 0
+  004 PushR 0 0
+  005 PopR 2 0
+  006 PushR 2 0
+  007 JmpIfNot 0 2
+  008 PushR 1 0
+  009 PopR 2 0
+  010 PushR 2 0
+  011 JmpIf 0 2
+  012 PushK 1 0
+  013 PopR 2 0
+  014 PushR 0 0
+  015 PushK 2 0
+  016 Lt 0 0
+  017 JmpIf 0 3
+  018 PushFalse 0 0
+  019 PopR 3 0
+  020 Jmp 0 2
+  021 PushTrue 0 0
+  022 PopR 3 0
+  023 PushR 0 0
+  024 PushR 1 0
+  025 Eq 0 0
+  026 JmpIf 0 3
+  027 PushFalse 0 0
+  028 PopR 4 0
+  029 Jmp 0 2
+  030 PushTrue 0 0
+  031 PopR 4 0
+  032 PushR 4 0
+  033 Not 0 0
+  034 PopR 4 0
+  035 PushR 2 0
+  036 PopR 5 0
+  037 PushR 3 0
+  038 PopR 6 0
+  039 PushR 4 0
+  040 PopR 7 0
+  041 PushR 5 0
+  042 PushR 6 0
+  043 PushR 7 0
+  044 Return 3 0
+  045 Return 0 0

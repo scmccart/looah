@@ -1,0 +1,275 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using MiniVm.Frontend;
+
+namespace MiniVm;
+
+/// <summary>Slow paths shared by every interpreter variant, so the variants differ only in dispatch, encoding and frames.</summary>
+public static class Ops
+{
+    public static bool ToNumber(in Value v, out double d)
+    {
+        if (v.IsNumber)
+        {
+            d = v.Number;
+            return true;
+        }
+
+        if (v.Ref is string s)
+        {
+            var t = s.Trim();
+            if (t.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                && ulong.TryParse(t.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var hex))
+            {
+                d = hex;
+                return true;
+            }
+
+            if (double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out d)) return true;
+        }
+
+        d = 0;
+        return false;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value Arith(OpCode op, in Value a, in Value b)
+    {
+        if (!ToNumber(a, out var x) || !ToNumber(b, out var y))
+            throw new LuaException($"attempt to perform arithmetic on a {(ToNumber(a, out _) ? b : a).TypeName} value");
+        return ArithNumbers(op, x, y);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double ArithNumbers(OpCode op, double x, double y) => op switch
+    {
+        OpCode.Add => x + y,
+        OpCode.Sub => x - y,
+        OpCode.Mul => x * y,
+        OpCode.Div => x / y,
+        OpCode.Mod => x - Math.Floor(x / y) * y,
+        _ => Math.Pow(x, y),
+    };
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double Mod(double x, double y) => x - Math.Floor(x / y) * y;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value Unm(in Value a) =>
+        ToNumber(a, out var x) ? -x : throw new LuaException($"attempt to perform arithmetic on a {a.TypeName} value");
+
+    public static Value Index(in Value t, in Value key)
+    {
+        var cur = t;
+        for (var loop = 0; loop < 100; loop++)
+        {
+            if (cur.Ref is not LuaTable table) throw new LuaException($"attempt to index a {cur.TypeName} value");
+            var v = table.Get(key);
+            if (!v.IsNil || table.Metatable is null) return v;
+            var h = table.Metatable["__index"];
+            if (h.IsNil) return v;
+            if (h.Ref is LuaFunction) throw new LuaException("__index functions are not in the subset");
+            cur = h;
+        }
+
+        throw new LuaException("loop in gettable");
+    }
+
+    public static void NewIndex(in Value t, in Value key, in Value value)
+    {
+        if (t.Ref is not LuaTable table) throw new LuaException($"attempt to index a {t.TypeName} value");
+        table.Set(key, value);
+    }
+
+    public static Value Concat(in Value a, in Value b)
+    {
+        if ((a.Ref is string || a.IsNumber) && (b.Ref is string || b.IsNumber)) return string.Concat(a.ToString(), b.ToString());
+        throw new LuaException($"attempt to concatenate a {(a.Ref is string || a.IsNumber ? b : a).TypeName} value");
+    }
+
+    public static Value Len(in Value a) => a.Ref switch
+    {
+        string s => s.Length,
+        LuaTable t => t.Length,
+        _ => throw new LuaException($"attempt to get length of a {a.TypeName} value"),
+    };
+
+    public static bool Lt(in Value a, in Value b)
+    {
+        if (a.IsNumber && b.IsNumber) return a.Number < b.Number;
+        if (a.Ref is string x && b.Ref is string y) return string.CompareOrdinal(x, y) < 0;
+        throw CompareError(a, b);
+    }
+
+    public static bool Le(in Value a, in Value b)
+    {
+        if (a.IsNumber && b.IsNumber) return a.Number <= b.Number;
+        if (a.Ref is string x && b.Ref is string y) return string.CompareOrdinal(x, y) <= 0;
+        throw CompareError(a, b);
+    }
+
+    private static LuaException CompareError(in Value a, in Value b) =>
+        a.Type == b.Type ? new($"attempt to compare two {a.TypeName} values") : new($"attempt to compare {a.TypeName} with {b.TypeName}");
+
+    public static LuaClosure MakeClosure(LuaThread th, RtProto p, LuaClosure parent, int frameBase)
+    {
+        var ups = p.Upvals.Length == 0 ? [] : new Upvalue[p.Upvals.Length];
+        for (var i = 0; i < ups.Length; i++)
+        {
+            var d = p.Upvals[i];
+            ups[i] = d.InStack ? th.FindUpval(frameBase + d.Index) : parent.Upvals[d.Index];
+        }
+
+        return new LuaClosure(p, ups);
+    }
+
+    /// <summary>Calls a native function with arguments at <c>stack[func+1..]</c>; results go to <c>stack[func..]</c>.</summary>
+    public static void CallNative(LuaThread th, NativeFunction f, int func, int nargs, int nresults)
+    {
+        var results = th.NativeResults.AsSpan();
+        results.Clear();
+        var got = f.Callback(th.Stack.AsSpan(func + 1, nargs), results);
+        for (var i = 0; i < nresults; i++) th.Stack[func + i] = i < got ? results[i] : default;
+    }
+
+    public static LuaException NotCallable(in Value v) => new($"attempt to call a {v.TypeName} value");
+}
+
+public enum Variant
+{
+    /// <summary>Register IR, packed 32-bit instructions, big switch, non-reentrant frames.</summary>
+    SwitchPacked,
+    /// <summary>Register IR, struct instructions, big switch, non-reentrant.</summary>
+    SwitchStruct,
+    /// <summary>Packed, big switch, reentrant (one .NET call per Lua call).</summary>
+    SwitchPackedReentrant,
+    /// <summary>Struct, big switch, reentrant.</summary>
+    SwitchStructReentrant,
+    /// <summary>Packed, handler table of function pointers, non-reentrant.</summary>
+    HandlerTable,
+    /// <summary>Stack-based lowering, big switch, non-reentrant.</summary>
+    Stack,
+}
+
+/// <summary>A Lua state running one interpreter variant.</summary>
+public sealed class LuaEngine
+{
+    public LuaEngine(Variant variant, TextWriter? output = null, int maxDepth = 200_000)
+    {
+        Variant = variant;
+        Thread = new LuaThread(maxDepth);
+        Output = output ?? TextWriter.Null;
+        Stdlib.Open(this);
+    }
+
+    public Variant Variant { get; }
+    public LuaTable Globals { get; } = new();
+    public LuaThread Thread { get; }
+    public TextWriter Output { get; }
+
+    /// <summary>Reentrant variants: how deep the .NET-recursive interpreter got before the guard tripped (diagnostics).</summary>
+    public int ReentrantDepth;
+
+    public static Proto CompileProto(string source)
+    {
+        var p = Compiler.Compile(source);
+        Packed.EncodeAll(p);
+        StackLowering.LowerAll(p);
+        return p;
+    }
+
+    public LuaClosure Load(string source) => Load(CompileProto(source));
+
+    public LuaClosure Load(Proto p) => new(new RtProto(p), []);
+
+    public Value Run(string source) => Call(Load(source));
+
+    /// <summary>Calls a Lua function from the host and returns its first result.</summary>
+    public Value Call(LuaFunction fn, params Value[] args)
+    {
+        var th = Thread;
+        th.EnsureStack(args.Length + 2);
+        th.Stack[0] = Value.FromObject(fn);
+        for (var i = 0; i < args.Length; i++) th.Stack[1 + i] = args[i];
+        if (fn is NativeFunction nf)
+        {
+            Ops.CallNative(th, nf, 0, args.Length, 1);
+            return th.Stack[0];
+        }
+
+        var cl = (LuaClosure)fn;
+        th.EnsureStack(1 + cl.Proto.FrameSize);
+        for (var i = args.Length; i < cl.Proto.NumParams; i++) th.Stack[1 + i] = default;
+        switch (Variant)
+        {
+            case Variant.SwitchPacked: SwitchInterpreter<uint, PackedCode, NonReentrant>.Run(this, cl, 1, 0, 1); break;
+            case Variant.SwitchStruct: SwitchInterpreter<Instr, StructCode, NonReentrant>.Run(this, cl, 1, 0, 1); break;
+            case Variant.SwitchPackedReentrant: SwitchInterpreter<uint, PackedCode, Reentrant>.Run(this, cl, 1, 0, 1); break;
+            case Variant.SwitchStructReentrant: SwitchInterpreter<Instr, StructCode, Reentrant>.Run(this, cl, 1, 0, 1); break;
+            case Variant.HandlerTable: HandlerInterpreter.Run(this, cl, 1, 0, 1); break;
+            default: StackInterpreter.Run(this, cl, 1, 0, 1); break;
+        }
+
+        th.CloseUpvals(0);
+        return th.Stack[0];
+    }
+}
+
+internal static class Stdlib
+{
+    public static void Open(LuaEngine e)
+    {
+        var g = e.Globals;
+        g["print"] = new NativeFunction("print", (args, _) =>
+        {
+            for (var i = 0; i < args.Length; i++)
+            {
+                if (i > 0) e.Output.Write('\t');
+                e.Output.Write(args[i].ToString());
+            }
+
+            e.Output.Write('\n');
+            return 0;
+        });
+        g["tostring"] = new NativeFunction("tostring", (args, r) =>
+        {
+            r[0] = args.Length > 0 ? args[0].ToString() : "nil";
+            return 1;
+        });
+        g["tonumber"] = new NativeFunction("tonumber", (args, r) =>
+        {
+            r[0] = args.Length > 0 && Ops.ToNumber(args[0], out var d) ? d : Value.Nil;
+            return 1;
+        });
+        g["type"] = new NativeFunction("type", (args, r) =>
+        {
+            r[0] = args.Length > 0 ? args[0].TypeName : "nil";
+            return 1;
+        });
+        g["setmetatable"] = new NativeFunction("setmetatable", (args, r) =>
+        {
+            var t = args[0].Ref as LuaTable ?? throw new LuaException("bad argument #1 to 'setmetatable' (table expected)");
+            t.Metatable = args.Length > 1 ? args[1].Ref as LuaTable : null;
+            r[0] = args[0];
+            return 1;
+        });
+        g["error"] = new NativeFunction("error", (args, _) => throw new LuaException(args.Length > 0 ? args[0].ToString() : "nil"));
+
+        var math = new LuaTable();
+        math["sqrt"] = Num1("sqrt", Math.Sqrt);
+        math["floor"] = Num1("floor", Math.Floor);
+        math["abs"] = Num1("abs", Math.Abs);
+        math["sin"] = Num1("sin", Math.Sin);
+        math["cos"] = Num1("cos", Math.Cos);
+        math["huge"] = double.PositiveInfinity;
+        math["pi"] = Math.PI;
+        g["math"] = math;
+    }
+
+    private static NativeFunction Num1(string name, Func<double, double> f) => new(name, (args, r) =>
+    {
+        if (args.Length == 0 || !Ops.ToNumber(args[0], out var x)) throw new LuaException($"bad argument #1 to '{name}' (number expected)");
+        r[0] = f(x);
+        return 1;
+    });
+}
