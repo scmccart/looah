@@ -208,7 +208,7 @@ public sealed class LuaFunction(string name, LuaCallback callback)
 }
 
 /// <summary>A full userdata: a .NET object plus its metatable.</summary>
-public sealed class LuaUserData(object target, LuaTable? metatable)
+public class LuaUserData(object target, LuaTable? metatable)
 {
     public object Target { get; } = target;
 

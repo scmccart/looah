@@ -82,7 +82,7 @@ public class GeneratorTests
             [LuaTable] public class NotPartial { public int X { get; set; } }
             [LuaObject] public partial class Ambiguous
             {
-                [LuaMember("f")] public void F(int a) { }
+                [LuaMember("f")] public void F(float a) { }
                 [LuaMember("f")] public void F(double a) { }
             }
             """;
@@ -107,6 +107,61 @@ public class GeneratorTests
             o.Reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged, $"shape step was {o.Reason}"));
         Assert.All(result.TrackedOutputSteps.SelectMany(kv => kv.Value).SelectMany(s => s.Outputs), o => Assert.True(
             o.Reason is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged, $"output step was {o.Reason}"));
+    }
+
+    [Fact]
+    public void Coverage_diagnostics_LUA003_LUA102_LUA103()
+    {
+        var source = """
+            using System;
+            using Looah.Spikes.Interop;
+            namespace Probe;
+            [LuaTable] public partial class A { public int X { get; set; } }
+            [LuaTable] public partial class B { public int Y { get; set; } }
+            [LuaObject] public partial class Bad
+            {
+                [LuaMember("n")] public void N(int a) { }
+                [LuaMember("n")] public void N(short a) { }
+                [LuaMember("s")] public void S(A a) { }
+                [LuaMember("s")] public void S(B b) { }
+                [LuaMember("o")] public void O(int a = 1) { }
+                [LuaMember("o")] public void O(int a) { }
+                [LuaMember("g")] public T G<T>() where T : new() => new();
+                [LuaMember("p")] public void P(params Span<int> xs) { }
+            }
+            """;
+        Driver().RunGeneratorsAndUpdateCompilation(Compile(source), out _, out var diags);
+        var ids = diags.Select(d => d.Id + ": " + d.GetMessage()).ToList();
+        Assert.Contains(ids, d => d.StartsWith("LUA003") && d.Contains("'n'"));
+        Assert.Contains(ids, d => d.StartsWith("LUA003") && d.Contains("'s'"));
+        Assert.Contains(ids, d => d.StartsWith("LUA003") && d.Contains("'o'"));
+        Assert.Contains(ids, d => d.StartsWith("LUA102") && d.Contains("'G'"));
+        Assert.Contains(ids, d => d.StartsWith("LUA103"));
+    }
+
+    [Fact]
+    public void Distinguishable_overloads_compile_cleanly()
+    {
+        var source = """
+            using System;
+            using System.Collections.Generic;
+            using Looah.Spikes.Interop;
+            namespace Probe;
+            [LuaObject] public partial class Good
+            {
+                [LuaMember("f")] public void F(int a) { }
+                [LuaMember("f")] public void F(double a) { }
+                [LuaMember("f")] public void F(char a) { }
+                [LuaMember("f")] public void F(string a) { }
+                [LuaMember("f")] public void F(List<int> a) { }
+                [LuaMember("f")] public void F(LuaTable a) { }
+                [LuaMember("g"), LuaGeneric(typeof(int)), LuaGeneric(typeof(string))] public T G<T>(T x) => x;
+                [LuaMember("h")] public int H(ref int a, out string b, params ReadOnlySpan<double> c) { b = ""; return a; }
+            }
+            """;
+        var driver = Driver().RunGeneratorsAndUpdateCompilation(Compile(source), out var output, out var diags);
+        Assert.Empty(diags);
+        Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
     }
 
     private static string SnapshotDir([CallerFilePath] string file = "") => Path.Combine(Path.GetDirectoryName(file)!, "Snapshots");

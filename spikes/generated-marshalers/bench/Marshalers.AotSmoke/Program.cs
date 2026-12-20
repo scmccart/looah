@@ -73,8 +73,72 @@ foreach (var obj in new[] { Wide16Switch.ToLua(new()), Wide16Frozen.ToLua(new())
     sum.Add(one[0].AsNumber);
 }
 
+// Type coverage (spike-interop-type-coverage, task 5.2): every shape the generator now handles.
+Span<LuaValue> two = [default, default];
+var ov = Overloads.ToLua(new Overloads());
+foreach (var arg in new LuaValue[] { 1.0, 1099511627776.0, 0.5, "x", "xy", true, LuaValue.FromTable(new LuaTable()) })
+{
+    LuaOps.Invoke(ov, "f", [arg], one);
+    sum.Add(one[0].ToString());
+}
+
+LuaOps.Invoke(ov, "g", [1.0, 2.0, 3.0], one);
+sum.Add(one[0].ToString());
+var shapes = Shapes.ToLua(new Shapes());
+LuaOps.Invoke(shapes, "divmod", [7.0, 2.0], two);
+sum.Add(two[0].AsNumber).Add(two[1].AsNumber);
+LuaOps.Invoke(shapes, "swap", ["a", "b"], two);
+sum.Add(two[0].ToString() + two[1].ToString());
+LuaOps.Invoke(shapes, "join", [",", "a", "b"], one);
+sum.Add(one[0].ToString());
+LuaOps.Invoke(shapes, "greet", ["Ada", LuaValue.Nil, 2.0], one);
+sum.Add(one[0].ToString());
+var spans = Spans.ToLua(new Spans());
+var nums = new LuaTable();
+foreach (var n in new[] { 3.0, 1.0, 2.0 }) nums.Add(n);
+LuaOps.Invoke(spans, "sort", [LuaValue.FromTable(nums)], one);
+LuaOps.Invoke(spans, "total", [LuaValue.FromTable(nums)], one);
+sum.Add(nums[1].AsNumber).Add(one[0].AsNumber);
+var gen = Generics.ToLua(new Generics());
+LuaOps.Invoke(gen, "parse", ["int", "42"], one);
+sum.Add(one[0].AsNumber);
+LuaOps.Invoke(gen, "pair", ["int", "string", 1.0, "a"], one);
+sum.Add(one[0].ToString());
+LuaOps.Call(Generics.LuaClass["make"], [LuaValue.FromTable(Vec.LuaClass)], one);
+sum.Add(one[0].RawRef is LuaUserData { Target: Vec } ? 1 : 0);
+LuaOps.Call(Vec.LuaClass["new"], [3.0, 4.0], one);
+LuaOps.Invoke(one[0], "length", [], one);
+sum.Add(one[0].AsNumber).Add(ColorLua.LuaClass["Blue"].AsNumber);
+var inv = new Inventory();
+var items = LuaOps.Index(Inventory.ToLua(inv), "items");
+LuaOps.NewIndex(items, 3, "bow");
+sum.Add(LuaOps.Len(items).AsNumber).Add(inv.Items[2]);
+var em = new Looah.Spikes.Samples.Emitter();
+var emLua = Looah.Spikes.Samples.Emitter.ToLua(em);
+var heard = 0.0;
+var handler = new LuaFunction("h", (a, r) =>
+{
+    heard += a[1].AsNumber;
+    return 0;
+});
+LuaOps.Invoke(emLua, "add_damaged", [LuaValue.FromFunction(handler)], one);
+LuaOps.Invoke(emLua, "hit", ["orc", 3.0], one);
+LuaOps.Invoke(emLua, "remove_damaged", [LuaValue.FromFunction(handler)], one);
+LuaOps.Invoke(emLua, "hit", ["orc", 3.0], one);
+LuaOps.Call(LuaOps.Index(emLua, "doubler"), [21.0], one);
+sum.Add(heard).Add(em.HandlerCount).Add(one[0].AsNumber);
+var p1 = new Player();
+sum.Add(ReferenceEquals(Player.ToLua(p1).RawRef, Player.ToLua(p1).RawRef) ? 1 : 0);
+DropResource();
+GC.Collect();
+GC.WaitForPendingFinalizers();
+sum.Add(LuaFinalizers.Run() >= 0 ? 1 : 0);
+
 Console.WriteLine($"Runtime: {(System.Runtime.JitInfo.GetCompiledMethodCount() > 0 ? "JIT" : "NativeAOT")}");
 Console.WriteLine($"Checksum: {sum.Value:X16}");
+
+[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+static void DropResource() => Resource.ToLua(new Resource { Name = "file" });
 
 static T RoundTrip<T>(T value)
     where T : ILuaShape<T>
