@@ -63,3 +63,41 @@ Decisions taken while running the M0 spikes (`openspec/changes/spike-*`) without
 - **Alternatives:** UTF-16 `string` (inaccurate: `#"é" == 1`); Latin-1 in `string` (accurate and fastest at concat, but uncached hashes 16× slower than interned and allocating); intern everything (one-off long strings would grow the table).
 - **Evidence:** `LuaStringTests` accuracy gate; string micro and workload tables (interned: 23 KB allocated and zero gen0 collections against 1.75–3.4 MB for the others).
 - **Revisit if:** the table-layout or interop spikes find the intern lookup on concat or on .NET → Lua conversion on a hot path.
+
+## Generated marshalers (`spike-generated-marshalers`)
+
+### D-011 Generators compile against Roslyn 5.0.0
+- **Decided:** `Microsoft.CodeAnalysis.CSharp` is pinned to 5.0.0 (the .NET 10 GA compiler) for generator projects, and `Microsoft.CodeAnalysis.Analyzers` to 5.3.0; generators target `netstandard2.0` with an `IsExternalInit` polyfill for records.
+- **Alternatives:** 5.13.0 (latest), which would refuse to load in any SDK or IDE older than its compiler.
+- **Evidence:** a generator only loads in hosts whose Roslyn is at least the version it references; SDK 10.0.405 ships Roslyn 5.9. Nothing in the spike needs an API newer than 5.0.
+- **Revisit if:** a needed API (for example, newer incremental-pipeline helpers) only exists in a later version.
+
+### D-012 Reflection baseline is its own library, shared by tests and benchmarks
+- **Decided:** `Looah.Spike.Reflection` holds the reflection implementation, annotated `[RequiresUnreferencedCode]`/`[RequiresDynamicCode]`; tests and benchmarks reference it, AotSmoke doesn't.
+- **Alternatives:** inside the benchmarks project only, as task 3.4 put it; then the reflection code couldn't run the shared test cases, and a fast-but-wrong baseline would go unnoticed.
+- **Evidence:** `ReflectionShapeTests`, `ReflectionMarshalerTests` and `ReflectionObjectTests` run the same cases as the hand-written and generated classes.
+- **Revisit if:** never needed outside the spike (it isn't product code).
+
+### D-013 Shape member semantics on read
+- **Decided:** a missing key leaves a settable member at its initializer value; a `required` member, or a positional-constructor parameter that is non-nullable and has no default, must be present (error `missing required key`); an `init`-only optional member that is missing gets `default(T)`, because an object initializer can't skip a member conditionally.
+- **Alternatives:** generate one constructor call per presence combination (exponential); reflection-style post-construction assignment of `init` members (`Unsafe`/reflection, not AOT-friendly).
+- **Evidence:** `Null_and_missing_optionals_are_nil_and_defaults`, `Required_members_must_be_present`, `Positional_record_uses_its_constructor`.
+- **Revisit if:** real hosts rely on `init` members with non-default initializers; then emit a `with`-expression path for records or a diagnostic.
+
+### D-014 Generated code calls marshalers' statics directly
+- **Decided:** for `[LuaMarshal(typeof(M))]` and assembly `[LuaMarshaler]`s, the generator knows `M` and emits `M.ToLua(x)` / `M.TryFromLua(...)`; `ILuaMarshaler<T>` (static abstract) is the contract the generator checks, not a call site.
+- **Alternatives:** a constrained generic helper `Convert<TM>()` (same code after specialisation for struct marshalers, more indirection to read); instance marshalers in static fields (interface dispatch per call).
+- **Evidence:** `MarshalerBenchmarks` TwoMembers_* (static vs instance) in `RESULTS.md`.
+- **Revisit if:** marshalers need per-host configuration (instances would then be required).
+
+### D-015 Overloads: arity first, then Lua type tag; ambiguity is a compile error
+- **Decided:** method groups dispatch on argument count, then on cheap tag tests (number/string/boolean/table/userdata-of-type) for same-arity overloads; overloads that the tags can't tell apart (`F(int)` vs `F(double)`) are diagnostic LUA003.
+- **Alternatives:** try each overload's full conversion in order (what the reflection baseline does: slower, and order-dependent results); pick by "best numeric fit" (surprising for script authors).
+- **Evidence:** `View_overloads_dispatch_on_arity_and_argument_type`, `Non_partial_type_is_LUA002_and_ambiguous_overloads_LUA003`.
+- **Revisit if:** hosts need numeric-subtype overloads; then it needs Lua 5.3+ integers or an explicit `[LuaName]` split.
+
+### D-016 Generate both copies and views; `__index` uses a string `switch`
+- **Decided:** keep `[LuaTable]` (copy) and `[LuaTableView]` (live view) as separate opt-ins; generated `__index` matches keys with a C# string `switch` (the `Frozen` and `Interned` strategies stay in the spike only).
+- **Alternatives:** copies only (a one-field read costs 512 ns and 664 B against 15 ns and 0 B); `FrozenDictionary` or identity dispatch (no measurable gain at 4–64 members, plus startup cost or a dependency on interning).
+- **Evidence:** `spikes/generated-marshalers/RESULTS.md`, table shapes and `__index` dispatch; generated matches hand-written in every benchmark, AOT publish clean.
+- **Revisit if:** the M1 VM shortens the index path (cached `__index`, typed accessors) enough that key matching shows up; then rerun `DispatchBenchmarks` with a full job.
