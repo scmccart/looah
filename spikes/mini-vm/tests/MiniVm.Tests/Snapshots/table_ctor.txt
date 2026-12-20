@@ -1,0 +1,58 @@
+function main params=0 stack=4 upvals=0
+  000 NewTable 0 2 3
+  001 SetTable R0 K0 K0
+  002 SetTable R0 K1 K1
+  003 SetTable R0 K2 K3
+  004 GetGlobal R1 K5
+  005 SetTable R0 K4 R1
+  006 SetTable R0 K6 K7
+  007 GetTable R2 R0 K0
+  008 Len R3 R0
+  009 Add R1 R2 R3
+  010 SetTable R0 K8 R1
+  011 Return 0 2 0
+  012 Return 0 1 0
+  K: 1, 2, "x", 3, "k", "t", 10, 4, "y"
+-- stack lowering (main) --
+  000 NewTable 2 3
+  001 PopR 0 0
+  002 PushR 0 0
+  003 PushK 0 0
+  004 PushK 0 0
+  005 SetTable 0 0
+  006 PushR 0 0
+  007 PushK 1 0
+  008 PushK 1 0
+  009 SetTable 0 0
+  010 PushR 0 0
+  011 PushK 2 0
+  012 PushK 3 0
+  013 SetTable 0 0
+  014 PushG 5 0
+  015 PopR 1 0
+  016 PushR 0 0
+  017 PushK 4 0
+  018 PushR 1 0
+  019 SetTable 0 0
+  020 PushR 0 0
+  021 PushK 6 0
+  022 PushK 7 0
+  023 SetTable 0 0
+  024 PushR 0 0
+  025 PushK 0 0
+  026 GetTable 0 0
+  027 PopR 2 0
+  028 PushR 0 0
+  029 Len 0 0
+  030 PopR 3 0
+  031 PushR 2 0
+  032 PushR 3 0
+  033 Add 0 0
+  034 PopR 1 0
+  035 PushR 0 0
+  036 PushK 8 0
+  037 PushR 1 0
+  038 SetTable 0 0
+  039 PushR 0 0
+  040 Return 1 0
+  041 Return 0 0

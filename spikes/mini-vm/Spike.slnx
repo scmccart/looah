@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/bench/">
+    <Project Path="bench/MiniVm.AotHarness/MiniVm.AotHarness.csproj" />
+    <Project Path="bench/MiniVm.Benchmarks/MiniVm.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/MiniVm.Frontend/MiniVm.Frontend.csproj" />
+    <Project Path="src/MiniVm.Runtime/MiniVm.Runtime.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MiniVm.Tests/MiniVm.Tests.csproj" />
+  </Folder>
+</Solution>
