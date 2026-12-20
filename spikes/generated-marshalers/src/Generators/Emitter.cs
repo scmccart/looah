@@ -553,11 +553,18 @@ internal sealed class Emitter
         var hasGc = m.Metamethods.Any(x => x.Event == "__gc");
         var wrap = (m.Identity, hasGc) switch
         {
-            (true, false) => $"{I}LuaIdentity.Wrap(value, LuaMetatable)",
-            (true, true) => $"{I}LuaIdentity.WrapWithGc(value, LuaMetatable)",
+            (true, false) => "__identity.Wrap(value, LuaMetatable)",
+            (true, true) => "__identity.WrapWithGc(value, LuaMetatable)",
             (false, false) => $"{Value}.FromUserData(new {I}LuaUserData(value, LuaMetatable))",
             (false, true) => $"{Value}.FromUserData(new {I}LuaGcUserData(value, LuaMetatable))",
         };
+        if (m.Identity)
+        {
+            b.AppendLine("    // This wrapper's own identity cache: another wrapper of the same object must not get this metatable.");
+            b.AppendLine($"    private static readonly {I}LuaIdentity __identity = new();");
+            b.AppendLine();
+        }
+
         b.AppendLine($"    public static {Value} ToLua({target} value) => value is null ? default : {wrap};");
         b.AppendLine();
         b.AppendLine($"    public static bool TryFromLua(in {Value} value, out {target} result, ref {Err} e)");

@@ -457,6 +457,37 @@ public class IdentityTests
     }
 
     [Fact]
+    public void Each_wrapper_has_its_own_cache()
+    {
+        // One list under two identity-cached wrappers: each must get its own userdata and metatable, or the second
+        // wrapper would expose the first one's members.
+        var list = new List<string> { "a" };
+        var plain = LuaListView<string, StringElem>.ToLua(list);
+        var shout = LuaListView<string, ShoutElem>.ToLua(list);
+        Assert.Same(LuaListView<string, StringElem>.Metatable, LuaOps.GetMetatable(plain));
+        Assert.Same(LuaListView<string, ShoutElem>.Metatable, LuaOps.GetMetatable(shout));
+        Assert.Equal("a", LuaOps.Index(plain, 1).ToString());
+        Assert.Equal("A", LuaOps.Index(shout, 1).ToString());
+        Assert.Same(plain.RawRef, LuaListView<string, StringElem>.ToLua(list).RawRef);
+    }
+
+    private readonly struct ShoutElem : ILuaElement<string>
+    {
+        public static LuaValue ToLua(string value) => value.ToUpperInvariant();
+
+        public static bool TryFromLua(in LuaValue value, out string result, ref MarshalError error) =>
+            LuaConvert.TryToString(value, out result, ref error);
+    }
+
+    private readonly struct StringElem : ILuaElement<string>
+    {
+        public static LuaValue ToLua(string value) => value;
+
+        public static bool TryFromLua(in LuaValue value, out string result, ref MarshalError error) =>
+            LuaConvert.TryToString(value, out result, ref error);
+    }
+
+    [Fact]
     public void Value_like_types_opt_out()
     {
         var t = new Token { Id = 1 };
