@@ -36,6 +36,22 @@ public readonly ref struct LuaCall
 
 public sealed partial class LuaEngine
 {
+    /// <summary>Most nested .NET-level entries (host calls into Lua, resumes) at once, like Lua 5.1's <c>LUAI_MAXCCALLS</c>.</summary>
+    public const int MaxNativeNesting = 200;
+
+    private int _nativeNesting;
+
+    /// <summary>
+    /// Guards each .NET-level re-entry: untrusted Lua could otherwise nest <c>coroutine.resume</c> (or callbacks that
+    /// call back into Lua) until the .NET stack overflows, which kills the process. Both a count and the real stack are checked.
+    /// </summary>
+    private void EnterNative()
+    {
+        if (_nativeNesting >= MaxNativeNesting || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            throw new LuaException("C stack overflow");
+        _nativeNesting++;
+    }
+
     /// <summary>The running thread: the main thread, or the coroutine being resumed.</summary>
     public LuaThread Current { get; private set; }
 
@@ -66,6 +82,7 @@ public sealed partial class LuaEngine
     {
         var fv = th.Stack[func];
         var savedTop = th.Top;
+        EnterNative();
         var nested = th.Depth >= 0;
         if (nested) th.NestLevel++;
         try
@@ -126,6 +143,7 @@ public sealed partial class LuaEngine
         {
             if (nested) th.NestLevel--;
             th.Top = savedTop;
+            _nativeNesting--;
         }
     }
 
@@ -146,6 +164,7 @@ public sealed partial class LuaEngine
             return ResumeResult.Error;
         }
 
+        EnterNative();
         var prev = Current;
         prev.Status = CoStatus.Normal;
         co.Status = CoStatus.Running;
@@ -248,6 +267,7 @@ public sealed partial class LuaEngine
             Current = prev;
             prev.Status = CoStatus.Running;
             co.Resumer = null;
+            _nativeNesting--;
         }
     }
 
