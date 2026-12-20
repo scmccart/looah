@@ -1,32 +1,44 @@
 schema: spec-driven
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+# Project context, injected into every artifact instruction and into
+# apply/archive. Architecture and everyday conventions live in CLAUDE.md.
+context: |
+  Product: looah, the fastest and most accurate Lua implementation for .NET, for game engines, modding and plugin hosts.
+  Language: Lua 5.1 plus LuaJIT's extensions (bit, goto, its 5.2 compatibility features). Lua 5.2-5.4 semantics, LuaJIT's C FFI and binding native Lua are out of scope; the value layer must not rule out a later 5.4 mode.
+  Phase: M0 spikes - prototype and benchmark competing approaches (values, dispatch, tables, interop, tiering) before the architecture is written (M1), then interpreter core (M2), completeness (M3), source-generated interop (M4), dynamic IL and build-time tiers (M5). See CLAUDE.md "Direction".
+  Shape: tiered - one front end, IR and runtime shared by thin back ends (interpreter always; optional DynamicMethod tier; possible build-time Lua->C#). Interop is designed up front and shapes the core. See CLAUDE.md "Architecture".
+  Platforms: .NET 10 only (net10.0), JIT and NativeAOT, trimmed. Source generators target netstandard2.0. Current Unity is not supported.
+  Stack: C# on .NET 10, Roslyn incremental source generators, xUnit v3, BenchmarkDotNet.
+  Constraints:
+    - No runtime code generation on the core path; any dynamic-code tier sits behind RuntimeFeature.IsDynamicCodeSupported with the interpreter as fallback. No trim or AOT warnings.
+    - Interop is generated, not reflective.
+    - Accuracy is defined by the official Lua 5.1 test suite and LuaJIT's tests; behaviour follows the 5.1 manual, then PUC-Rio 5.1 / LuaJIT.
+    - MIT and original: never copy code from other implementations; reading them for compatibility details is fine.
+    - Safe by default: io, os, debug, bytecode loading and other sandbox escapes are opt-in for the host.
+    - Performance claims need BenchmarkDotNet results (time and allocations) against MoonSharp, NLua/KeraLua and Lua-CSharp where applicable.
+  Testing: xUnit v3 unit tests, the Lua 5.1 test suite as the conformance gate for every tier, differential testing across tiers, BenchmarkDotNet for performance.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+rules:
+  proposal:
+    - State explicitly what is out of scope.
+    - For an M0 spike, keep it short - the question being answered, the approaches compared, the benchmark that decides it - and skip specs.
+    - Say which milestone (M0-M5) the change belongs to.
+  specs:
+    - Scenarios must be concrete enough to become a test; cite the Lua 5.1 manual section or test-suite file when the behaviour comes from it.
+  design:
+    - Say how the design stays NativeAOT- and trim-safe and what it costs in allocations on hot paths.
+    - Say which tiers the change touches and how it affects interop; runtime changes must work for every back end.
+  tasks:
+    - Every task says how it is verified - a named test, a test-suite file, a benchmark, or a command.
+    - Keep each task completable in one focused session; split anything larger.
 
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+operations:
+  apply:
+    guidance:
+      - Run dotnet build and dotnet test before marking any task complete; for performance work, run the relevant BenchmarkDotNet benchmarks in Release and record the results.
+      - Mark a task done only when its verification has actually been run.
+      - Work lands as squash-merged PRs whose titles follow Conventional Commits (see CLAUDE.md).
+  archive:
+    guidance:
+      - Check the synced main specs still read as the product's behaviour, not as a change log.
+      - For a spike, record the benchmark results and the conclusion before archiving.
