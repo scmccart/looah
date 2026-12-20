@@ -98,6 +98,25 @@ public static class Resumable
         var pc = frame.Pc;
         ref var regs = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(stack), @base);
 
+        // A frame entered at its start whose function is compiled runs compiled (tiered IL compiler spike). A frame
+        // resumed mid-function (after a yield or a caught error) always continues here, from its saved pc.
+        if (pc == 0 && p.Compiled is null && e.Tier is { } entryTier && ++p.Calls == entryTier.CallThreshold) entryTier.Request(p);
+        while (pc == 0 && p.Compiled is { } entry && RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            if (entry(e, th)) return true;
+            if (depth == stopDepth) return false;
+            depth = th.Depth;
+            ref var caller = ref th.Frames[depth];
+            cl = caller.Closure;
+            p = cl.Proto;
+            code = p.Packed;
+            k = p.K;
+            stack = th.Stack;
+            @base = caller.Base;
+            pc = caller.Pc;
+            regs = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(stack), @base);
+        }
+
         while (true)
         {
             var w = code[pc++];
@@ -338,6 +357,19 @@ public static class Resumable
                         th.EnsureFrames(depth);
                         th.Frames[depth] = new CallInfo { Closure = callee, Base = nb, Pc = 0, ReturnTo = func, Results = nres, Flags = flags };
                         th.Depth = depth;
+                        var jit = cp.Compiled;
+                        if (jit is null && e.Tier is { } tier && ++cp.Calls == tier.CallThreshold) jit = tier.Request(cp);
+                        // Interpreted -> compiled probes every time: once the stack is low the interpreter must keep the calls.
+                        if (jit is not null && RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                        {
+                            // Compiled callee: it pops its own frame (or yields, leaving it for a later resume).
+                            if (jit(e, th)) return true;
+                            depth--;
+                            stack = th.Stack;
+                            regs = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(stack), @base);
+                            break;
+                        }
+
                         cl = callee;
                         p = cp;
                         code = p.Packed;
@@ -438,6 +470,7 @@ public static class Resumable
                         pc += PackedCode.SBx(w);
                         idx = Value.FromNumber(i);
                         Unsafe.Add(ref regs, a + 3) = idx;
+                        if (e.Tier is { } tier && ++p.BackEdges == tier.LoopThreshold && p.Compiled is null) tier.Request(p);
                     }
 
                     break;
@@ -456,7 +489,7 @@ public static class Resumable
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Value Index(in Value t, in Value key)
+    internal static Value Index(in Value t, in Value key)
     {
         if (t.Ref is LuaTable table)
         {
@@ -476,7 +509,7 @@ public static class Resumable
 
     /// <summary><c>pcall</c> of a plain .NET function: a .NET try/catch is enough, since it cannot yield.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ProtectedNative(LuaThread th, Value fv, int func, int nargs, int nres)
+    internal static void ProtectedNative(LuaThread th, Value fv, int func, int nargs, int nres)
     {
         try
         {

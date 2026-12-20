@@ -120,6 +120,37 @@ public sealed class RtProto
 
     /// <summary>Registers plus operand stack: the most stack slots one frame can touch.</summary>
     public int FrameSize => MaxStack + MaxOperands;
+
+    // ---- tiered IL compiler spike ----
+
+    /// <summary>The compiled entry point, or null while the function is interpreted. Set once, possibly from a background thread.</summary>
+    public volatile CompiledFunction? Compiled;
+
+    /// <summary>Calls counted toward the tier's call threshold.</summary>
+    public int Calls;
+
+    /// <summary>Loop back-edges counted toward the tier's loop threshold.</summary>
+    public int BackEdges;
+}
+
+/// <summary>
+/// A Lua function compiled by a tier. It runs the frame at <c>th.Frames[th.Depth]</c>, already pushed by its caller
+/// exactly as for the interpreter, and returns false when it returned (results stored, frame popped) or true when a
+/// callee yielded (the frame stays, with its <c>Pc</c> saved, for the interpreter to resume).
+/// </summary>
+public delegate bool CompiledFunction(LuaEngine e, LuaThread th);
+
+/// <summary>A tier the interpreter hands hot functions to (tiered IL compiler spike, design D4).</summary>
+public interface ITierCompiler
+{
+    /// <summary>Calls before a function is compiled (1 compiles at the first call).</summary>
+    int CallThreshold { get; }
+
+    /// <summary>Loop back-edges before a function is compiled (it is used from its next call).</summary>
+    int LoopThreshold { get; }
+
+    /// <summary>Compiles <paramref name="p"/>, or queues it; returns the entry point when it is ready now.</summary>
+    CompiledFunction? Request(RtProto p);
 }
 
 public sealed class LuaClosure(RtProto proto, Upvalue[] upvals) : LuaFunction
