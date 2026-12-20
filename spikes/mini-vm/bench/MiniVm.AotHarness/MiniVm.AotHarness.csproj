@@ -10,5 +10,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\corpus\bench\*.lua" LinkBase="corpus\bench" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\corpus\tables-bench\*.lua;..\..\corpus\bench\nbody.lua" LinkBase="corpus\tables-bench" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

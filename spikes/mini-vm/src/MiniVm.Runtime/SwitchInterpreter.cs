@@ -94,10 +94,11 @@ public struct NonReentrant : IFrameMode
 /// base and <see cref="Unsafe.Add{T}(ref T, int)"/>, which skips bounds checks without hiding
 /// object references from the GC. The thread's stack is sized for the frame on entry.
 /// </summary>
-public static class SwitchInterpreter<TWord, TCode, TMode>
+public static class SwitchInterpreter<TWord, TCode, TMode, TOps>
     where TWord : struct
     where TCode : struct, ICode<TWord>
     where TMode : struct, IFrameMode
+    where TOps : struct, ITableOps
 {
     public static void Run(LuaEngine e, LuaClosure entry, int frameBase, int returnTo, int results) =>
         Execute(e, entry, frameBase, returnTo, results, 0);
@@ -105,7 +106,7 @@ public static class SwitchInterpreter<TWord, TCode, TMode>
     private static void Execute(LuaEngine e, LuaClosure entry, int frameBase, int entryReturnTo, int entryResults, int depth)
     {
         var th = e.Thread;
-        var globals = e.Globals;
+        object globals = e.Globals;
         var cl = entry;
         var p = cl.Proto;
         var code = TCode.Of(p);
@@ -151,28 +152,17 @@ public static class SwitchInterpreter<TWord, TCode, TMode>
                     cl.Upvals[TCode.B(w)].Set(Unsafe.Add(ref regs, TCode.A(w)));
                     break;
                 case OpCode.GetGlobal:
-                    Unsafe.Add(ref regs, TCode.A(w)) = globals.Get(k[TCode.Bx(w)]);
+                    Unsafe.Add(ref regs, TCode.A(w)) = TOps.Get(globals, k[TCode.Bx(w)]);
                     break;
                 case OpCode.SetGlobal:
-                    globals.Set(k[TCode.Bx(w)], Unsafe.Add(ref regs, TCode.A(w)));
+                    TOps.Set(globals, k[TCode.Bx(w)], Unsafe.Add(ref regs, TCode.A(w)));
                     break;
                 case OpCode.GetTable:
                 {
                     ref readonly var t = ref Unsafe.Add(ref regs, TCode.B(w));
                     var c = TCode.C(w);
                     ref readonly var key = ref c >= Instr.RkConstant ? ref k[c - Instr.RkConstant] : ref Unsafe.Add(ref regs, c);
-                    Value v;
-                    if (t.Ref is LuaTable table)
-                    {
-                        v = table.Get(key);
-                        if (v.IsNil && table.Metatable is not null) v = Ops.Index(t, key);
-                    }
-                    else
-                    {
-                        v = Ops.Index(t, key);
-                    }
-
-                    Unsafe.Add(ref regs, TCode.A(w)) = v;
+                    Unsafe.Add(ref regs, TCode.A(w)) = Index(t, key);
                     break;
                 }
 
@@ -183,14 +173,40 @@ public static class SwitchInterpreter<TWord, TCode, TMode>
                     ref readonly var key = ref b >= Instr.RkConstant ? ref k[b - Instr.RkConstant] : ref Unsafe.Add(ref regs, b);
                     ref readonly var val = ref c >= Instr.RkConstant ? ref k[c - Instr.RkConstant] : ref Unsafe.Add(ref regs, c);
                     ref readonly var t = ref Unsafe.Add(ref regs, TCode.A(w));
-                    if (t.Ref is LuaTable table) table.Set(key, val);
+                    var tr = t.Ref;
+                    if (TOps.Is(tr) && Unsafe.As<LuaTable>(tr!).Metatable is null) TOps.Set(tr!, key, val);
                     else Ops.NewIndex(t, key, val);
                     break;
                 }
 
                 case OpCode.NewTable:
-                    Unsafe.Add(ref regs, TCode.A(w)) = new LuaTable(TCode.B(w), TCode.C(w));
+                    Unsafe.Add(ref regs, TCode.A(w)) = TOps.New(e, TCode.B(w), TCode.C(w));
                     break;
+                case OpCode.Self:
+                {
+                    var a = TCode.A(w);
+                    var c = TCode.C(w);
+                    var obj = Unsafe.Add(ref regs, TCode.B(w));
+                    ref readonly var key = ref c >= Instr.RkConstant ? ref k[c - Instr.RkConstant] : ref Unsafe.Add(ref regs, c);
+                    Unsafe.Add(ref regs, a + 1) = obj;
+                    Unsafe.Add(ref regs, a) = Index(obj, key);
+                    break;
+                }
+
+                case OpCode.TForLoop:
+                {
+                    var a = TCode.A(w);
+                    if (Unsafe.Add(ref regs, a).Ref is not NativeFunction iter)
+                        throw new LuaException("generic for over a Lua function iterator is not in the subset");
+                    var results = th.NativeResults.AsSpan();
+                    var nvars = TCode.C(w);
+                    var got = iter.Callback(MemoryMarshal.CreateReadOnlySpan(ref Unsafe.Add(ref regs, a + 1), 2), results);
+                    for (var i = 0; i < nvars; i++) Unsafe.Add(ref regs, a + 3 + i) = i < got ? results[i] : default;
+                    ref readonly var first = ref Unsafe.Add(ref regs, a + 3);
+                    if (!first.IsNil) Unsafe.Add(ref regs, a + 2) = first;
+                    else pc++;
+                    break;
+                }
                 case OpCode.Add:
                 case OpCode.Sub:
                 case OpCode.Mul:
@@ -401,5 +417,24 @@ public static class SwitchInterpreter<TWord, TCode, TMode>
                     throw new InvalidOperationException($"bad opcode {TCode.Op(w)}");
             }
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Value Index(in Value t, in Value key)
+    {
+        var r = t.Ref;
+        if (TOps.Is(r))
+        {
+            var v = TOps.Get(r!, key);
+            if (v.IsNil)
+            {
+                var table = Unsafe.As<LuaTable>(r!);
+                if (table.Metatable is not null) v = Ops.IndexMiss(table, key);
+            }
+
+            return v;
+        }
+
+        return Ops.Index(t, key);
     }
 }

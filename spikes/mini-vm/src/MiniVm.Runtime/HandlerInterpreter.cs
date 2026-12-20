@@ -149,11 +149,11 @@ public static unsafe class HandlerInterpreter
     private static void SetTable(ref Exec x, uint w)
     {
         ref readonly var t = ref R(ref x, PackedCode.A(w));
-        if (t.Ref is LuaTable table) table.Set(Rk(ref x, PackedCode.B(w)), Rk(ref x, PackedCode.C(w)));
+        if (t.Ref is LuaTable { Metatable: null } table) table.Set(Rk(ref x, PackedCode.B(w)), Rk(ref x, PackedCode.C(w)));
         else Ops.NewIndex(t, Rk(ref x, PackedCode.B(w)), Rk(ref x, PackedCode.C(w)));
     }
 
-    private static void NewTable(ref Exec x, uint w) => R(ref x, PackedCode.A(w)) = new LuaTable(PackedCode.B(w), PackedCode.C(w));
+    private static void NewTable(ref Exec x, uint w) => R(ref x, PackedCode.A(w)) = x.E.NewTable(PackedCode.B(w), PackedCode.C(w));
 
     private static void Add(ref Exec x, uint w)
     {

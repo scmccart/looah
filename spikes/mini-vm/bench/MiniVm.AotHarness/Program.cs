@@ -9,6 +9,50 @@ using MiniVm;
 var aot = System.Runtime.JitInfo.GetCompiledMethodCount() == 0;
 Console.WriteLine($"Runtime: {(aot ? "NativeAOT" : "JIT")}, {Environment.Version}");
 Console.WriteLine();
+
+if (args is ["tables"])
+{
+    // Table spike (task 4.2): the table workloads on each layout, same Stopwatch method and checksum rule.
+    var layouts = Enum.GetValues<TableLayout>();
+    Console.WriteLine("| Script | " + string.Join(" | ", layouts) + " |");
+    Console.WriteLine("| --- |" + string.Concat(Enumerable.Repeat(" ---: |", layouts.Length)));
+    long tsum = 17;
+    foreach (var script in new[] { "array", "hash_str", "hash_num", "globals", "oop", "iterate", "binary_trees", "nbody" })
+    {
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "corpus", "tables-bench", script + ".lua"));
+        var cells = new List<string>();
+        foreach (var layout in layouts)
+        {
+            var (ms, result) = Measure(new LuaEngine(Variant.SwitchPacked, layout: layout), source);
+            cells.Add(ms);
+            tsum = (tsum * 31) + BitConverter.DoubleToInt64Bits(result);
+        }
+
+        Console.WriteLine($"| {script} (median ms) | " + string.Join(" | ", cells) + " |");
+    }
+
+    Console.WriteLine();
+    Console.WriteLine($"Checksum: {tsum:X16}");
+    return;
+}
+
+static (string Ms, double Result) Measure(LuaEngine e, string source)
+{
+    e.Run(source);
+    var bench = (LuaFunction)e.Globals["bench"].Ref!;
+    var result = 0.0;
+    for (var i = 0; i < 3; i++) result = e.Call(bench).Number;
+    var times = new double[9];
+    for (var i = 0; i < times.Length; i++)
+    {
+        var sw = Stopwatch.StartNew();
+        result = e.Call(bench).Number;
+        times[i] = sw.Elapsed.TotalMilliseconds;
+    }
+
+    Array.Sort(times);
+    return (times[times.Length / 2].ToString("F2", System.Globalization.CultureInfo.InvariantCulture), result);
+}
 Console.WriteLine("| Script | " + string.Join(" | ", Enum.GetNames<Variant>()) + " |");
 Console.WriteLine("| --- |" + string.Concat(Enumerable.Repeat(" ---: |", Enum.GetValues<Variant>().Length)));
 

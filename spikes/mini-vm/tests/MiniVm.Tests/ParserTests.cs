@@ -26,8 +26,21 @@ public class ParserTests
     }
 
     [Fact]
-    public void Method_calls_are_rejected_as_outside_the_subset() =>
-        Assert.Contains("not in the subset", Assert.Throws<LuaSyntaxException>(() => Parser.Parse("obj:method()")).Message);
+    public void Method_call_parses_as_a_call_with_a_method_name()
+    {
+        var call = ((CallStat)Parser.Parse("obj:method(1, 2)").Stats[0]).Call;
+        Assert.Equal("method", call.Method);
+        Assert.Equal("obj", Assert.IsType<NameExpr>(call.Function).Name);
+        Assert.Equal(2, call.Args.Count);
+    }
+
+    [Fact]
+    public void Generic_for_parses_names_and_expressions()
+    {
+        var f = Assert.IsType<ForInStat>(Parser.Parse("for k, v in pairs(t) do end").Stats[0]);
+        Assert.Equal(["k", "v"], f.Names);
+        Assert.Single(f.Exprs);
+    }
 
     [Fact]
     public void Precedence_follows_Lua_5_1()

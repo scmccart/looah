@@ -1,0 +1,12 @@
+oop	1	base	2	derived
+miss	nil
+late	late
+changed	changed
+removed	nil
+class	base
+patched	patched	patched	derived
+newindex	nil	1
+existing	5	1
+rawget	nil	true
+rawset	9	9
+getmetatable	true	true

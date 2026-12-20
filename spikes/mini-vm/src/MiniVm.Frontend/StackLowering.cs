@@ -32,7 +32,16 @@ public static class StackLowering
 {
     public static void LowerAll(Proto p)
     {
-        Lower(p);
+        try
+        {
+            Lower(p);
+        }
+        catch (NotSupportedException)
+        {
+            // Method calls and generic for came with the table spike; the stack lowering is not extended to them.
+            p.StackCode = [];
+        }
+
         foreach (var child in p.Protos) LowerAll(child);
     }
 

@@ -4,99 +4,6 @@ namespace MiniVm;
 
 public sealed class LuaException(string message) : Exception(message);
 
-/// <summary>A simple table (the table-layout spike replaces it): 1-based array part plus a hash part, and a metatable for <c>__index</c>.</summary>
-public sealed class LuaTable
-{
-    private Value[] _array;
-    private int _count;
-    private Dictionary<Value, Value>? _hash;
-
-    public LuaTable(int arrayCapacity = 0, int hashCapacity = 0)
-    {
-        _array = arrayCapacity > 0 ? new Value[arrayCapacity] : [];
-        if (hashCapacity > 0) _hash = new Dictionary<Value, Value>(hashCapacity);
-    }
-
-    public LuaTable? Metatable { get; set; }
-
-    public int Length => _count;
-
-    public Value this[string key]
-    {
-        get => Get(key);
-        set => Set(key, value);
-    }
-
-    public Value Get(in Value key)
-    {
-        if (key.IsNumber)
-        {
-            var d = key.Number;
-            var i = (int)d;
-            if (i == d && (uint)(i - 1) < (uint)_count) return _array[i - 1];
-        }
-
-        return _hash is not null && _hash.TryGetValue(key, out var v) ? v : default;
-    }
-
-    public Value GetInt(int i) => (uint)(i - 1) < (uint)_count ? _array[i - 1] : Get(i);
-
-    public void Set(in Value key, in Value value)
-    {
-        if (key.IsNumber)
-        {
-            var d = key.Number;
-            if (double.IsNaN(d)) throw new LuaException("table index is NaN");
-            var i = (int)d;
-            if (i == d && i >= 1)
-            {
-                if (i <= _count)
-                {
-                    _array[i - 1] = value;
-                    if (i == _count && value.IsNil) ShrinkBorder();
-                    return;
-                }
-
-                if (i == _count + 1 && !value.IsNil)
-                {
-                    Append(value);
-                    return;
-                }
-            }
-        }
-        else if (key.IsNil)
-        {
-            throw new LuaException("table index is nil");
-        }
-
-        if (value.IsNil)
-        {
-            _hash?.Remove(key);
-            return;
-        }
-
-        (_hash ??= new Dictionary<Value, Value>())[key] = value;
-    }
-
-    private void Append(in Value value)
-    {
-        if (_count == _array.Length) Array.Resize(ref _array, Math.Max(4, _count * 2));
-        _array[_count++] = value;
-        _hash?.Remove(_count);
-        // Migrate following integer keys out of the hash part.
-        while (_hash is { Count: > 0 } && _hash.Remove(Value.FromNumber(_count + 1), out var next))
-        {
-            if (_count == _array.Length) Array.Resize(ref _array, _count * 2);
-            _array[_count++] = next;
-        }
-    }
-
-    private void ShrinkBorder()
-    {
-        while (_count > 0 && _array[_count - 1].IsNil) _count--;
-    }
-}
-
 public abstract class LuaFunction;
 
 public delegate int NativeCallback(ReadOnlySpan<Value> args, Span<Value> results);
@@ -122,7 +29,7 @@ public sealed class RtProto
         StackCode = p.StackCode;
         MaxOperands = p.MaxOperands;
         Upvals = p.Upvals;
-        K = p.Constants.Select(k => k is string s ? Value.FromObject(s) : Value.FromNumber((double)k)).ToArray();
+        K = p.Constants.Select(k => k is string s ? Value.FromObject(string.Intern(s)) : Value.FromNumber((double)k)).ToArray();
         Protos = p.Protos.Select(c => new RtProto(c)).ToArray();
     }
 

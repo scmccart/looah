@@ -58,27 +58,127 @@ public static class Ops
     public static Value Unm(in Value a) =>
         ToNumber(a, out var x) ? -x : throw new LuaException($"attempt to perform arithmetic on a {a.TypeName} value");
 
+    /// <summary>
+    /// Metamethod cache switch (design D3), for the with/without benchmarks; per thread so tests can flip it.
+    /// When the cache is on, a metatable remembers its <c>__index</c>/<c>__newindex</c> (present or absent)
+    /// until its next raw write.
+    /// </summary>
+    [ThreadStatic] private static bool t_metaCacheOff;
+
+    public static bool MetaCacheEnabled
+    {
+        get => !t_metaCacheOff;
+        set => t_metaCacheOff = !value;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Value MetaIndex(LuaTable mt)
+    {
+        if (t_metaCacheOff) return mt.Get(LuaTable.IndexKey);
+        if ((mt.MetaFlags & LuaTable.IndexCached) != 0) return mt.CachedIndex;
+        var h = mt.Get(LuaTable.IndexKey);
+        mt.CachedIndex = h;
+        mt.MetaFlags |= LuaTable.IndexCached;
+        return h;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Value MetaNewIndex(LuaTable mt)
+    {
+        if (t_metaCacheOff) return mt.Get(LuaTable.NewIndexKey);
+        if ((mt.MetaFlags & LuaTable.NewIndexCached) != 0) return mt.CachedNewIndex;
+        var h = mt.Get(LuaTable.NewIndexKey);
+        mt.CachedNewIndex = h;
+        mt.MetaFlags |= LuaTable.NewIndexCached;
+        return h;
+    }
+
+    /// <summary>Raw get that honours weak mode.</summary>
+    public static Value RawGet(LuaTable t, in Value key) => t.Weak is { } w ? w.Get(key) : t.Get(key);
+
+    /// <summary>Raw set that honours weak mode.</summary>
+    public static void RawSet(LuaTable t, in Value key, in Value value)
+    {
+        if (t.Weak is { } w) w.Set(key, value);
+        else t.Set(key, value);
+    }
+
+    public static bool RawNext(LuaTable t, ref Value key, out Value value) =>
+        t.Weak is { } w ? w.Next(ref key, out value) : t.Next(ref key, out value);
+
+    public static int RawLen(LuaTable t) => t.Weak is { } w ? w.Length : t.Length;
+
+    /// <summary><c>t[key]</c> with <c>__index</c> tables.</summary>
     public static Value Index(in Value t, in Value key)
     {
-        var cur = t;
+        if (t.Ref is not LuaTable table) throw new LuaException($"attempt to index a {t.TypeName} value");
+        var v = RawGet(table, key);
+        return v.IsNil && table.Metatable is not null ? IndexMiss(table, key) : v;
+    }
+
+    /// <summary>The slow path after the interpreter's raw get on <paramref name="table"/> found nil and the table has a metatable.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value IndexMiss(LuaTable table, in Value key)
+    {
         for (var loop = 0; loop < 100; loop++)
         {
-            if (cur.Ref is not LuaTable table) throw new LuaException($"attempt to index a {cur.TypeName} value");
-            var v = table.Get(key);
-            if (!v.IsNil || table.Metatable is null) return v;
-            var h = table.Metatable["__index"];
-            if (h.IsNil) return v;
-            if (h.Ref is LuaFunction) throw new LuaException("__index functions are not in the subset");
-            cur = h;
+            if (table.Weak is { } w)
+            {
+                var wv = w.Get(key);
+                if (!wv.IsNil) return wv;
+            }
+
+            var mt = table.Metatable;
+            if (mt is null) return default;
+            var h = MetaIndex(mt);
+            if (h.IsNil) return default;
+            if (h.Ref is not LuaTable next)
+            {
+                if (h.Ref is LuaFunction) throw new LuaException("__index functions are not in the subset");
+                throw new LuaException($"attempt to index a {h.TypeName} value");
+            }
+
+            var v = next.Get(key);
+            if (!v.IsNil) return v;
+            table = next;
         }
 
         throw new LuaException("loop in gettable");
     }
 
+    /// <summary><c>t[key] = value</c> with <c>__newindex</c> tables and weak mode.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static void NewIndex(in Value t, in Value key, in Value value)
     {
-        if (t.Ref is not LuaTable table) throw new LuaException($"attempt to index a {t.TypeName} value");
-        table.Set(key, value);
+        var cur = t;
+        for (var loop = 0; loop < 100; loop++)
+        {
+            if (cur.Ref is not LuaTable table) throw new LuaException($"attempt to index a {cur.TypeName} value");
+            if (table.Weak is { } w)
+            {
+                w.Set(key, value);
+                return;
+            }
+
+            var mt = table.Metatable;
+            if (mt is null)
+            {
+                table.Set(key, value);
+                return;
+            }
+
+            var h = MetaNewIndex(mt);
+            if (h.IsNil || !table.Get(key).IsNil)
+            {
+                table.Set(key, value);
+                return;
+            }
+
+            if (h.Ref is LuaFunction) throw new LuaException("__newindex functions are not in the subset");
+            cur = h;
+        }
+
+        throw new LuaException("loop in settable");
     }
 
     public static Value Concat(in Value a, in Value b)
@@ -90,7 +190,7 @@ public static class Ops
     public static Value Len(in Value a) => a.Ref switch
     {
         string s => s.Length,
-        LuaTable t => t.Length,
+        LuaTable t => RawLen(t),
         _ => throw new LuaException($"attempt to get length of a {a.TypeName} value"),
     };
 
@@ -154,16 +254,29 @@ public enum Variant
 /// <summary>A Lua state running one interpreter variant.</summary>
 public sealed class LuaEngine
 {
-    public LuaEngine(Variant variant, TextWriter? output = null, int maxDepth = 200_000)
+    public LuaEngine(Variant variant, TextWriter? output = null, int maxDepth = 200_000,
+        TableLayout layout = TableLayout.Node, bool specializeTables = true)
     {
         Variant = variant;
+        Layout = layout;
+        SpecializeTables = specializeTables;
+        Globals = NewTable(0, 0);
         Thread = new LuaThread(maxDepth);
         Output = output ?? TextWriter.Null;
         Stdlib.Open(this);
     }
 
     public Variant Variant { get; }
-    public LuaTable Globals { get; } = new();
+
+    /// <summary>The table layout every table of this state uses (table spike).</summary>
+    public TableLayout Layout { get; }
+
+    /// <summary>False: the <see cref="Variant.SwitchPacked"/> interpreter reaches tables through virtual calls instead of a layout-specialised instantiation.</summary>
+    public bool SpecializeTables { get; }
+
+    public LuaTable Globals { get; }
+
+    public LuaTable NewTable(int narr = 0, int nhash = 0) => LuaTable.Create(Layout, narr, nhash);
     public LuaThread Thread { get; }
     public TextWriter Output { get; }
 
@@ -202,10 +315,13 @@ public sealed class LuaEngine
         for (var i = args.Length; i < cl.Proto.NumParams; i++) th.Stack[1 + i] = default;
         switch (Variant)
         {
-            case Variant.SwitchPacked: SwitchInterpreter<uint, PackedCode, NonReentrant>.Run(this, cl, 1, 0, 1); break;
-            case Variant.SwitchStruct: SwitchInterpreter<Instr, StructCode, NonReentrant>.Run(this, cl, 1, 0, 1); break;
-            case Variant.SwitchPackedReentrant: SwitchInterpreter<uint, PackedCode, Reentrant>.Run(this, cl, 1, 0, 1); break;
-            case Variant.SwitchStructReentrant: SwitchInterpreter<Instr, StructCode, Reentrant>.Run(this, cl, 1, 0, 1); break;
+            case Variant.SwitchPacked when !SpecializeTables: SwitchInterpreter<uint, PackedCode, NonReentrant, AnyOps>.Run(this, cl, 1, 0, 1); break;
+            case Variant.SwitchPacked when Layout == TableLayout.Dictionary: SwitchInterpreter<uint, PackedCode, NonReentrant, DictOps>.Run(this, cl, 1, 0, 1); break;
+            case Variant.SwitchPacked when Layout == TableLayout.Node: SwitchInterpreter<uint, PackedCode, NonReentrant, NodeOps>.Run(this, cl, 1, 0, 1); break;
+            case Variant.SwitchPacked: SwitchInterpreter<uint, PackedCode, NonReentrant, OpenOps>.Run(this, cl, 1, 0, 1); break;
+            case Variant.SwitchStruct: SwitchInterpreter<Instr, StructCode, NonReentrant, AnyOps>.Run(this, cl, 1, 0, 1); break;
+            case Variant.SwitchPackedReentrant: SwitchInterpreter<uint, PackedCode, Reentrant, AnyOps>.Run(this, cl, 1, 0, 1); break;
+            case Variant.SwitchStructReentrant: SwitchInterpreter<Instr, StructCode, Reentrant, AnyOps>.Run(this, cl, 1, 0, 1); break;
             case Variant.HandlerTable: HandlerInterpreter.Run(this, cl, 1, 0, 1); break;
             default: StackInterpreter.Run(this, cl, 1, 0, 1); break;
         }
@@ -253,9 +369,120 @@ internal static class Stdlib
             r[0] = args[0];
             return 1;
         });
+        g["getmetatable"] = new NativeFunction("getmetatable", (args, r) =>
+        {
+            r[0] = args.Length > 0 && args[0].Ref is LuaTable { Metatable: { } mt } ? mt : Value.Nil;
+            return 1;
+        });
+        var next = new NativeFunction("next", (args, r) =>
+        {
+            var t = Table(args, 1, "next");
+            var key = args.Length > 1 ? args[1] : default;
+            if (Ops.RawNext(t, ref key, out var value))
+            {
+                r[0] = key;
+                r[1] = value;
+                return 2;
+            }
+
+            r[0] = default;
+            return 1;
+        });
+        g["next"] = next;
+        g["pairs"] = new NativeFunction("pairs", (args, r) =>
+        {
+            r[0] = next;
+            r[1] = Table(args, 1, "pairs");
+            r[2] = default;
+            return 3;
+        });
+        var ipairsAux = new NativeFunction("ipairs_aux", (args, r) =>
+        {
+            var i = args[1].Number + 1;
+            var v = Ops.RawGet((LuaTable)args[0].Ref!, i);
+            if (v.IsNil)
+            {
+                r[0] = default;
+                return 1;
+            }
+
+            r[0] = i;
+            r[1] = v;
+            return 2;
+        });
+        g["ipairs"] = new NativeFunction("ipairs", (args, r) =>
+        {
+            r[0] = ipairsAux;
+            r[1] = Table(args, 1, "ipairs");
+            r[2] = 0;
+            return 3;
+        });
+        g["rawget"] = new NativeFunction("rawget", (args, r) =>
+        {
+            r[0] = Ops.RawGet(Table(args, 1, "rawget"), args.Length > 1 ? args[1] : default);
+            return 1;
+        });
+        g["rawset"] = new NativeFunction("rawset", (args, r) =>
+        {
+            Ops.RawSet(Table(args, 1, "rawset"), args.Length > 1 ? args[1] : default, args.Length > 2 ? args[2] : default);
+            r[0] = args[0];
+            return 1;
+        });
+        g["rawequal"] = new NativeFunction("rawequal", (args, r) =>
+        {
+            r[0] = args.Length > 1 && args[0].Equals(args[1]);
+            return 1;
+        });
+        g["assert"] = new NativeFunction("assert", (args, r) =>
+        {
+            if (args.Length == 0 || !args[0].IsTruthy) throw new LuaException(args.Length > 1 ? args[1].ToString() : "assertion failed!");
+            r[0] = args[0];
+            return 1;
+        });
+        g["collectgarbage"] = new NativeFunction("collectgarbage", (args, r) =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            r[0] = 0;
+            return 1;
+        });
+        var table = e.NewTable();
+        table["insert"] = new NativeFunction("insert", (args, r) =>
+        {
+            var t = Table(args, 1, "insert");
+            if (args.Length == 2)
+            {
+                Ops.RawSet(t, Ops.RawLen(t) + 1, args[1]);
+                return 0;
+            }
+
+            var n = Ops.RawLen(t);
+            var pos = (int)args[1].Number;
+            for (var i = n; i >= pos; i--) Ops.RawSet(t, i + 1, Ops.RawGet(t, i));
+            Ops.RawSet(t, pos, args[2]);
+            return 0;
+        });
+        table["remove"] = new NativeFunction("remove", (args, r) =>
+        {
+            var t = Table(args, 1, "remove");
+            var n = Ops.RawLen(t);
+            if (n == 0)
+            {
+                r[0] = default;
+                return 1;
+            }
+
+            var pos = args.Length > 1 ? (int)args[1].Number : n;
+            r[0] = Ops.RawGet(t, pos);
+            for (var i = pos; i < n; i++) Ops.RawSet(t, i, Ops.RawGet(t, i + 1));
+            Ops.RawSet(t, n, default);
+            return 1;
+        });
+        g["table"] = table;
         g["error"] = new NativeFunction("error", (args, _) => throw new LuaException(args.Length > 0 ? args[0].ToString() : "nil"));
 
-        var math = new LuaTable();
+        var math = e.NewTable();
         math["sqrt"] = Num1("sqrt", Math.Sqrt);
         math["floor"] = Num1("floor", Math.Floor);
         math["abs"] = Num1("abs", Math.Abs);
@@ -265,6 +492,9 @@ internal static class Stdlib
         math["pi"] = Math.PI;
         g["math"] = math;
     }
+
+    private static LuaTable Table(ReadOnlySpan<Value> args, int n, string fn) =>
+        args.Length >= n && args[n - 1].Ref is LuaTable t ? t : throw new LuaException($"bad argument #{n} to '{fn}' (table expected)");
 
     private static NativeFunction Num1(string name, Func<double, double> f) => new(name, (args, r) =>
     {
