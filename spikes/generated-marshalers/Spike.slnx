@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/bench/">
+    <Project Path="bench/Marshalers.AotSmoke/Marshalers.AotSmoke.csproj" />
+    <Project Path="bench/Marshalers.Benchmarks/Marshalers.Benchmarks.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Generators/Generators.csproj" />
+    <Project Path="src/Reflection/Reflection.csproj" />
+    <Project Path="src/Runtime/Runtime.csproj" />
+    <Project Path="src/Samples/Samples.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Marshalers.Tests/Marshalers.Tests.csproj" />
+  </Folder>
+</Solution>

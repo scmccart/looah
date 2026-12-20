@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Stand-in Lua substrate (design D2): just enough value, table and call convention to marshal against. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Looah.Spike.Runtime</AssemblyName>
+    <RootNamespace>Looah.Spikes.Interop</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+</Project>
