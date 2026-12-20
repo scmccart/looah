@@ -1,0 +1,4 @@
+schema: spec-driven
+created: 2026-12-20
+goal: "M0 spike: decide how source generators should emit interop marshalers"
+skip_specs: true
