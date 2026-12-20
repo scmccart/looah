@@ -50,6 +50,11 @@ Milestones (a default, revisable):
   - **Values:** tagged struct vs NaN-boxing vs object references; cost of each in the interpreter, in IL, and across interop.
   - **Dispatch and tables:** interpreter loop shapes; array/hash table layout.
   - **Interop** (several spikes, before the architecture): how .NET objects and types appear in Lua (userdata, generated metatables); generated call stubs vs reflection, with no boxing or allocation per call; overload resolution at generation time; .NET calling Lua through typed delegates; structs, `Span<T>`, generics and collections; `Task`/`async` vs coroutines; object lifetime and GC handles; opt-in exposure (attributes) so hosts only expose what they mean to, which also serves the sandbox.
+  - **Generated marshalers** (the first interop spike): source generators that emit marshalers for user types, in three shapes:
+    - **Table shapes:** C# classes, structs and records that represent Lua tables, converted both ways field by field (names, nesting, arrays, optional fields, unknown keys) without reflection or intermediate dictionaries.
+    - **Precise value marshalers:** user-written marshaler classes the generator wires in, for exact conversions (numeric ranges and precision against Lua's doubles, strings, enums, nullability, failure behaviour).
+    - **Lua-facing views:** classes that customise how a .NET object looks to Lua - renamed or hidden members, computed properties, methods, metamethods (`__index`, `__call`, `__tostring`, operators) - compiled into a generated metatable.
+    Measure each against hand-written conversion code and reflection, in time and allocations.
   - **Tiering:** compile one hot function to IL, call it from the interpreter and back, and settle coroutines in compiled code.
   - **Build-time Lua→C#:** whether generated C# beats the interpreter enough to justify it.
 - **M1 Architecture:** write a normative `docs/architecture` from M0's findings, including the IR, the call convention and the interop contract.
