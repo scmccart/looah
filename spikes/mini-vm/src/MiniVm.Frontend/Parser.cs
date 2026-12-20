@@ -86,7 +86,16 @@ public sealed class Parser
                     target = new IndexExpr(target, new StringExpr(field));
                 }
 
-                return new AssignStat([target], [new FunctionExpr(FuncBody(full))]);
+                var isMethod = false;
+                if (Accept(Tok.Colon))
+                {
+                    var method = Name();
+                    full += ":" + method;
+                    target = new IndexExpr(target, new StringExpr(method));
+                    isMethod = true;
+                }
+
+                return new AssignStat([target], [new FunctionExpr(FuncBody(full, isMethod))]);
             }
 
             case Tok.If:
@@ -135,8 +144,19 @@ public sealed class Parser
             {
                 _lex.Next();
                 var v = Name();
-                if (_lex.Token != Tok.Assign) throw _lex.Error("'=' expected (only numeric for is supported)");
-                _lex.Next();
+                if (_lex.Token is Tok.Comma or Tok.In)
+                {
+                    var vars = new List<string> { v };
+                    while (Accept(Tok.Comma)) vars.Add(Name());
+                    Expect(Tok.In, "in");
+                    var exprs = ExprList();
+                    Expect(Tok.Do, "do");
+                    var forBody = ParseBlock();
+                    Expect(Tok.End, "end");
+                    return new ForInStat(vars, exprs, forBody);
+                }
+
+                Expect(Tok.Assign, "=");
                 var start = Expression();
                 Expect(Tok.Comma, ",");
                 var limit = Expression();
@@ -177,10 +197,11 @@ public sealed class Parser
 
     private Expr CheckAssignable(Expr e) => e is NameExpr or IndexExpr ? e : throw _lex.Error("cannot assign to this expression");
 
-    private FunctionBody FuncBody(string name)
+    private FunctionBody FuncBody(string name, bool isMethod = false)
     {
         Expect(Tok.LParen, "(");
         var ps = new List<string>();
+        if (isMethod) ps.Add("self");
         if (_lex.Token != Tok.RParen)
         {
             ps.Add(Name());
@@ -240,8 +261,33 @@ public sealed class Parser
                     e = new CallExpr(e, [new StringExpr(_lex.Text)]);
                     _lex.Next();
                     break;
+                case Tok.LBrace:
+                    e = new CallExpr(e, [SimpleExpr()]);
+                    break;
                 case Tok.Colon:
-                    throw _lex.Error("method calls ('a:b()') are not in the subset");
+                {
+                    _lex.Next();
+                    var method = Name();
+                    List<Expr> margs;
+                    if (_lex.Token == Tok.String)
+                    {
+                        margs = [new StringExpr(_lex.Text)];
+                        _lex.Next();
+                    }
+                    else if (_lex.Token == Tok.LBrace)
+                    {
+                        margs = [SimpleExpr()];
+                    }
+                    else
+                    {
+                        Expect(Tok.LParen, "(");
+                        margs = _lex.Token == Tok.RParen ? [] : ExprList();
+                        Expect(Tok.RParen, ")");
+                    }
+
+                    e = new CallExpr(e, margs, method);
+                    break;
+                }
                 default:
                     return e;
             }

@@ -37,6 +37,20 @@ public readonly struct Value : IEquatable<Value>
         _bits = decoded ^ Key;
     }
 
+    private Value(ulong raw, object? r)
+    {
+        _bits = raw;
+        _ref = r;
+    }
+
+    /// <summary>The stored (keyed) scalar bits, for weak tables that hold the reference half elsewhere.</summary>
+    internal ulong RawBits => _bits;
+
+    internal static Value FromRaw(ulong raw, object? r) => new(raw, r);
+
+    /// <summary>True for values the GC can collect out of a weak table: tables, functions and host objects (strings are values in Lua's weak-table rules).</summary>
+    public bool IsCollectable => _ref is not null and not string;
+
     public static Value Nil => default;
 
     public static readonly Value True = new(null, TrueTag);
@@ -126,15 +140,42 @@ public readonly struct Value : IEquatable<Value>
 
     public override bool Equals(object? obj) => obj is Value v && Equals(v);
 
+    /// <summary>
+    /// Well-mixed hash for power-of-two tables (table spike). Integer-valued numbers hash by their integer, so
+    /// <c>1</c>, <c>1.0</c> and <c>-0</c>/<c>0</c> agree; strings use a Lua-5.1-style sampled hash rather than
+    /// .NET's randomised Marvin hash (an interned M1 string would carry it precomputed).
+    /// </summary>
     public override int GetHashCode()
     {
         if (IsNumber)
         {
             var d = Number;
-            return d == 0 ? 0 : d.GetHashCode();
+            var l = (long)d;
+            return Mix(l == d ? (ulong)l : BitConverter.DoubleToUInt64Bits(d));
         }
 
-        return _ref is null ? _bits.GetHashCode() : _ref is string s ? s.GetHashCode() : RuntimeHelpers.GetHashCode(_ref);
+        if (_ref is null) return Mix(_bits);
+        if (_ref is string s) return StringHash(s);
+        return Mix((ulong)(uint)RuntimeHelpers.GetHashCode(_ref));
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int Mix(ulong x)
+    {
+        x ^= x >> 33;
+        x *= 0xFF51AFD7ED558CCDUL;
+        x ^= x >> 33;
+        return (int)x;
+    }
+
+    /// <summary>Lua 5.1's string hash shape: seeded with the length, sampling at most ~32 characters.</summary>
+    public static int StringHash(string s)
+    {
+        var len = s.Length;
+        var h = (uint)len;
+        var step = (len >> 5) + 1;
+        for (var i = len; i >= step; i -= step) h ^= (h << 5) + (h >> 2) + s[i - 1];
+        return Mix(h);
     }
 
     public override string ToString() => Type switch

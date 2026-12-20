@@ -346,14 +346,27 @@ public sealed class Compiler
         {
             var save = _freeReg;
             var f = Alloc();
-            Into(call.Function, f);
+            var nargs = call.Args.Count;
+            if (call.Method is not null)
+            {
+                Into(call.Function, f);
+                Alloc(); // self
+                Emit(OpCode.Self, f, f, ToRk(new StringExpr(call.Method)));
+                _freeReg = f + 2;
+                nargs++;
+            }
+            else
+            {
+                Into(call.Function, f);
+            }
+
             foreach (var a in call.Args)
             {
                 var r = Alloc();
                 Into(a, r);
             }
 
-            Emit(OpCode.Call, f, call.Args.Count + 1, results + 1);
+            Emit(OpCode.Call, f, nargs + 1, results + 1);
             _freeReg = save;
             return f;
         }
@@ -565,6 +578,41 @@ public sealed class Compiler
                     var loop = Emit(OpCode.ForLoop, b, 0, 0);
                     PatchTo(loop, bodyStart);
                     PatchTo(prep, loop);
+                    PatchHere(breaks);
+                    _freeReg = save;
+                    break;
+                }
+
+                case ForInStat f:
+                {
+                    // Lua 5.1 layout: R(b) iterator, R(b+1) state, R(b+2) control, then the loop variables.
+                    var save = _freeReg;
+                    var b = _freeReg;
+                    for (var i = 0; i < 3; i++)
+                    {
+                        var dst = b + i;
+                        if (i == f.Exprs.Count - 1 && f.Exprs[i] is CallExpr tail)
+                        {
+                            Call(tail, 3 - i);
+                            Reserve(b + 3);
+                            break;
+                        }
+
+                        if (i < f.Exprs.Count) Into(f.Exprs[i], dst);
+                        else Emit(OpCode.LoadNil, dst, 0, 0);
+                        Reserve(dst + 1);
+                    }
+
+                    _freeReg = b + 3;
+                    var toCheck = EmitJump();
+                    var bodyStart = Pc;
+                    EnterScope(isLoop: true);
+                    foreach (var name in f.Names) Declare(name, Alloc());
+                    foreach (var st in f.Body.Stats) Statement(st);
+                    var breaks = ExitScope();
+                    PatchTo(toCheck, Pc);
+                    Emit(OpCode.TForLoop, b, 0, f.Names.Count);
+                    PatchTo(EmitJump(), bodyStart);
                     PatchHere(breaks);
                     _freeReg = save;
                     break;

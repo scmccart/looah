@@ -66,13 +66,13 @@ public static class StackInterpreter
                 case StackOp.SetTable:
                 {
                     ref readonly var t = ref Unsafe.Add(ref s0, top - 3);
-                    if (t.Ref is LuaTable table) table.Set(Unsafe.Add(ref s0, top - 2), Unsafe.Add(ref s0, top - 1));
+                    if (t.Ref is LuaTable { Metatable: null } table) table.Set(Unsafe.Add(ref s0, top - 2), Unsafe.Add(ref s0, top - 1));
                     else Ops.NewIndex(t, Unsafe.Add(ref s0, top - 2), Unsafe.Add(ref s0, top - 1));
                     top -= 3;
                     break;
                 }
 
-                case StackOp.NewTable: Unsafe.Add(ref s0, top++) = new LuaTable(i.A, i.B); break;
+                case StackOp.NewTable: Unsafe.Add(ref s0, top++) = e.NewTable(i.A, i.B); break;
                 case StackOp.Add:
                 case StackOp.Sub:
                 case StackOp.Mul:

@@ -16,7 +16,8 @@ public sealed record NameExpr(string Name) : Expr;
 
 public sealed record IndexExpr(Expr Target, Expr Key) : Expr;
 
-public sealed record CallExpr(Expr Function, IReadOnlyList<Expr> Args) : Expr;
+/// <summary>A call; with <see cref="Method"/> set it is <c>Function:Method(Args)</c> (the object is passed as the first argument).</summary>
+public sealed record CallExpr(Expr Function, IReadOnlyList<Expr> Args, string? Method = null) : Expr;
 
 public sealed record FunctionExpr(FunctionBody Body) : Expr;
 
@@ -45,6 +46,8 @@ public sealed record CallStat(CallExpr Call) : Stat;
 public sealed record DoStat(Block Body) : Stat;
 
 public sealed record WhileStat(Expr Condition, Block Body) : Stat;
+
+public sealed record ForInStat(IReadOnlyList<string> Names, IReadOnlyList<Expr> Exprs, Block Body) : Stat;
 
 public sealed record NumericForStat(string Var, Expr Start, Expr Limit, Expr? Step, Block Body) : Stat;
 

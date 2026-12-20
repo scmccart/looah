@@ -64,6 +64,10 @@ public enum OpCode : byte
     Closure,
     /// <summary>close upvalues for R(A..)</summary>
     Close,
+    /// <summary>R(A+1) = R(B); R(A) = R(B)[RK(C)]</summary>
+    Self,
+    /// <summary>R(A+3..A+2+C) = R(A)(R(A+1), R(A+2)); if R(A+3) ~= nil then R(A+2) = R(A+3) else pc++</summary>
+    TForLoop,
 }
 
 /// <summary>An IR instruction; also the runtime's "struct" instruction format. B holds Bx/sBx where an op takes one.</summary>
@@ -100,6 +104,8 @@ public readonly struct Instr(OpCode op, int a, int b, int c) : IEquatable<Instr>
             OpCode.ForPrep or OpCode.ForLoop => $"{Op} R{A} {B:+0;-0}",
             OpCode.Closure => $"{Op} R{A} P{B}",
             OpCode.Close => $"{Op} R{A}",
+            OpCode.Self => $"{Op} R{A} R{B} {Rk(C)}",
+            OpCode.TForLoop => $"{Op} R{A} {C}",
             _ => $"{Op} {A} {B} {C}",
         };
     }

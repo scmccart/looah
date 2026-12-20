@@ -125,3 +125,27 @@ Decisions taken while running the M0 spikes (`openspec/changes/spike-*`) without
 - **Alternatives:** polyfill `Span` via System.Memory as the design expected (unneeded); a net10.0-only front end (would block the build-time compiler's source generator).
 - **Evidence:** `spikes/mini-vm/src/MiniVm.Frontend` builds for both targets; `RESULTS.md`, front end portability.
 - **Revisit if:** front-end speed matters (large mods loaded at startup); then measure before adding spans.
+
+### D-021 Tables: Lua-5.1-style hybrid (array part + chained node array)
+- **Decided:** M1 tables use an array part sized at rehash by Lua 5.1's "more than half used" rule, plus a power-of-two node array with chained scatter (Brent's variation, a downward free pointer). Removed keys stay as dead nodes until the next rehash, which keeps `next` valid while a traversal assigns or clears keys.
+- **Alternatives:** an array part plus .NET `Dictionary` (ties on time, ~15% slower on `binary_trees`, about twice the memory on hash workloads, and `next` needs a cached enumerator); open addressing with stored hashes (ties on time, twice the memory at load ≤ 3/4).
+- **Evidence:** `spikes/mini-vm/RESULTS-tables.md`: `LayoutsFull` (default job), `Layouts` (ShortRun), `TableSemanticsTests` including a 40,000-operation random model test, conformance on every layout, NativeAOT checksum match.
+- **Revisit if:** interned strings with cached hashes (D-010) change the balance on string-key workloads; rerun `LayoutsFull` then. Also once `tools/puc-lua.ps1` has been run, check the exact borders against PUC-Rio.
+
+### D-022 No per-layout interpreter specialisation for tables
+- **Decided:** the interpreter calls a single table class directly or through one virtual call. It is not generic over a table-ops type.
+- **Alternatives:** an `ITableOps` struct type argument per layout, as the spike built (no measurable gain).
+- **Evidence:** the `NodeVirtual` row in `RESULTS-tables.md` `Layouts` matches or beats the specialised `Node` on every workload.
+- **Revisit if:** table access becomes cheap enough (interned keys, inline caches) that one indirect call shows up in a profile.
+
+### D-023 Metatables cache `__index`/`__newindex`, cleared on any raw write
+- **Decided:** a table used as a metatable caches the values (or absence) of `__index` and `__newindex`, with validity bits. Any raw write to such a table clears the bits. Further metamethods M1 adds join the same cache as extra bits.
+- **Alternatives:** no cache (6–20% slower OOP method calls and instance writes); Lua 5.1's absence-only flags, invalidated by `__`-prefixed writes (doesn't help the common case where `__index` is present).
+- **Evidence:** `MetaCache` benchmark and `MetatableCacheTests` (late `__index`, host writes, `rawset`, cache on and off give identical output) in `RESULTS-tables.md`.
+- **Revisit if:** metatables get written in hot loops (the cache would thrash; measure).
+
+### D-024 Weak tables on `DependentHandle`; the VM must clear dead stack slots
+- **Decided:** `__mode` switches a table to a separate store built on `DependentHandle`: an ephemeron for weak keys, a weak handle for weak values. Strings and scalars are never weak. Hot paths never see weak tables. Because .NET collects the whole Lua heap, cycles through .NET objects need no special handling. The M1 VM must clear thread-stack slots above the live frames (on return or at a safepoint before collection), or objects referenced only from those slots stay alive.
+- **Alternatives:** `ConditionalWeakTable` (no `next` traversal order, no weak values); `WeakReference` slots (no ephemeron semantics, so a value that refers to its key leaks it).
+- **Evidence:** `WeakTableTests` (k, v, kv, ephemeron, a Lua↔.NET cycle collected; stale slots shown to keep a key alive) and the `WeakTables` costs (lookups 1.4–2.2×, inserts about 5× a strong table) in `RESULTS-tables.md`.
+- **Revisit if:** `__gc` finalizers arrive (resurrection order), or weak tables turn out to be hot in real mods.
