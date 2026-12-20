@@ -93,6 +93,9 @@ public enum LuaDispatch
 public sealed class LuaObjectAttribute : Attribute
 {
     public LuaDispatch Dispatch { get; set; }
+
+    /// <summary>Cross as the same userdata every time (default). Turn off for value-like objects that are created per crossing.</summary>
+    public bool Identity { get; set; } = true;
 }
 
 /// <summary>Defines how a type you don't own looks to Lua. Static members take the target as their first parameter.</summary>
@@ -105,7 +108,7 @@ public sealed class LuaViewAttribute(Type target) : Attribute
 }
 
 /// <summary>Exposes a property, field or method to Lua, optionally renamed.</summary>
-[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Method)]
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Method | AttributeTargets.Constructor | AttributeTargets.Event)]
 public sealed class LuaMemberAttribute(string? name = null) : Attribute
 {
     public string? Name { get; } = name;
@@ -132,6 +135,8 @@ public enum LuaMetamethods
     Len,
     Call,
     Concat,
+    /// <summary>Runs on the host thread after the object becomes unreachable (type-coverage spike, design D5).</summary>
+    Gc,
 }
 
 /// <summary>A static method implementing a metamethod.</summary>

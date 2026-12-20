@@ -65,6 +65,8 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
             spc.AddSource(Hint(m.Fqn), Emitter.TableView(m with { Members = members }));
         });
 
+        RegisterEnums(context);
+
         context.RegisterSourceOutput(objects.Collect().Combine(views.Collect()).Combine(resolution), (spc, input) =>
         {
             var ((owned, viewModels), r) = input;
@@ -72,17 +74,20 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
             {
                 var unresolved = new List<string>();
                 Conv Res(Conv c) => Analysis.Resolve(c, r, unresolved);
+                EquatableArray<MethodGroup> ResGroups(EquatableArray<MethodGroup> gs) => gs.Select(g => g with
+                {
+                    Overloads = g.Overloads.Select(o => o with
+                    {
+                        Params = o.Params.Select(p => p.Mode == ParamMode.TypeToken ? p : p with { Conv = Res(p.Conv) }).ToEquatable(),
+                        Return = o.Return is null ? null : Res(o.Return),
+                    }).ToEquatable(),
+                }).ToEquatable();
                 var resolved = m with
                 {
                     Props = m.Props.Select(p => p with { Conv = Res(p.Conv) }).ToEquatable(),
-                    Methods = m.Methods.Select(g => g with
-                    {
-                        Overloads = g.Overloads.Select(o => o with
-                        {
-                            Params = o.Params.Select(Res).ToEquatable(),
-                            Return = o.Return is null ? null : Res(o.Return),
-                        }).ToEquatable(),
-                    }).ToEquatable(),
+                    StaticProps = m.StaticProps.Select(p => p with { Conv = Res(p.Conv) }).ToEquatable(),
+                    Methods = ResGroups(m.Methods),
+                    Statics = ResGroups(m.Statics),
                     Metamethods = m.Metamethods.Select(x => x with
                     {
                         Params = x.Params.Select(Res).ToEquatable(),
@@ -93,6 +98,14 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
                 spc.AddSource(Hint(m.Fqn), Emitter.Object(resolved));
             }
         });
+    }
+
+    private static void RegisterEnums(IncrementalGeneratorInitializationContext context)
+    {
+        var enums = context.SyntaxProvider
+            .ForAttributeWithMetadataName(Ns + "LuaEnumAttribute", static (n, _) => n is EnumDeclarationSyntax, Analysis.Enum)
+            .WithTrackingName("Enums");
+        context.RegisterSourceOutput(enums, static (spc, m) => spc.AddSource(Hint(m.Fqn), Emitter.EnumTable(m)));
     }
 
     private static string Hint(string fqn) => fqn.Replace("global::", "").Replace('<', '_').Replace('>', '_') + ".Lua.g.cs";
@@ -126,6 +139,8 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
         ["LUA005"] = new("LUA005", "No usable constructor", "{0}", "LuaInterop", DiagnosticSeverity.Error, true),
         ["LUA006"] = new("LUA006", "Metamethod must be static", "{0}", "LuaInterop", DiagnosticSeverity.Error, true),
         ["LUA007"] = new("LUA007", "Invalid [LuaProperty] signature", "{0}", "LuaInterop", DiagnosticSeverity.Error, true),
+        ["LUA102"] = new("LUA102", "Generic method needs registered instantiations", "{0}", "LuaInterop", DiagnosticSeverity.Error, true),
+        ["LUA103"] = new("LUA103", "Unsupported parameter shape", "{0}", "LuaInterop", DiagnosticSeverity.Error, true),
     };
 
     private static DiagnosticDescriptor Descriptor(string id) => Descriptors[id];

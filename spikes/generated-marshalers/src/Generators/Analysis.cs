@@ -72,6 +72,7 @@ internal static class Analysis
             return new Conv(ConvKind.Marshaler, Fq(type), type.Name, Target: Fq(m));
 
         var nullableRef = type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated;
+        var asView = memberAttributes.Any(a => Is(a, "LuaCollectionViewAttribute"));
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nt)
         {
             var inner = Classify(nt.TypeArguments[0], ImmutableArray<AttributeData>.Empty);
@@ -93,6 +94,14 @@ internal static class Analysis
             case SpecialType.System_Byte: return Make(ConvKind.Byte);
             case SpecialType.System_Boolean: return Make(ConvKind.Boolean);
             case SpecialType.System_String: return Make(ConvKind.String);
+            case SpecialType.System_Char: return Make(ConvKind.Char);
+        }
+
+        if (type is INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke })
+        {
+            return new Conv(ConvKind.Delegate, fq, display, NullableRef: nullableRef,
+                DelegateParams: invoke.Parameters.Select(p => Classify(p.Type, ImmutableArray<AttributeData>.Empty)).ToEquatable(),
+                DelegateReturn: invoke.ReturnsVoid ? null : Classify(invoke.ReturnType, ImmutableArray<AttributeData>.Empty));
         }
 
         if (type is INamedTypeSymbol { TypeKind: TypeKind.Enum } e)
@@ -107,15 +116,20 @@ internal static class Analysis
         }
 
         if (type is IArrayTypeSymbol { Rank: 1 } arr)
-            return Make(ConvKind.Array, Classify(arr.ElementType, ImmutableArray<AttributeData>.Empty).NonNull);
+            return Make(asView ? ConvKind.ListView : ConvKind.Array, Classify(arr.ElementType, ImmutableArray<AttributeData>.Empty).NonNull);
 
         if (type is INamedTypeSymbol named)
         {
             var def = named.OriginalDefinition.ToDisplayString();
             if (def == "System.Collections.Generic.List<T>")
-                return Make(ConvKind.List, Classify(named.TypeArguments[0], ImmutableArray<AttributeData>.Empty).NonNull);
+                return Make(asView ? ConvKind.ListView : ConvKind.List, Classify(named.TypeArguments[0], ImmutableArray<AttributeData>.Empty).NonNull);
             if (def == "System.Collections.Generic.Dictionary<TKey, TValue>" && named.TypeArguments[0].SpecialType == SpecialType.System_String)
-                return Make(ConvKind.Dictionary, Classify(named.TypeArguments[1], ImmutableArray<AttributeData>.Empty).NonNull);
+                return Make(asView ? ConvKind.DictView : ConvKind.Dictionary, Classify(named.TypeArguments[1], ImmutableArray<AttributeData>.Empty).NonNull);
+            // Interfaces can't be copied into without picking a concrete type, so they cross as views.
+            if (def is "System.Collections.Generic.IList<T>")
+                return Make(ConvKind.ListView, Classify(named.TypeArguments[0], ImmutableArray<AttributeData>.Empty).NonNull);
+            if (def is "System.Collections.Generic.IDictionary<TKey, TValue>" && named.TypeArguments[0].SpecialType == SpecialType.System_String)
+                return Make(ConvKind.DictView, Classify(named.TypeArguments[1], ImmutableArray<AttributeData>.Empty).NonNull);
             var plain = named.ToDisplayString();
             if (plain is $"{Ns}.LuaTable" or $"{Ns}.LuaTable?") return Make(ConvKind.LuaTable);
             if (plain == $"{Ns}.LuaValue") return Make(ConvKind.LuaValue);
@@ -137,6 +151,12 @@ internal static class Analysis
 
         if (c.Element is not null)
             c = c with { Element = Resolve(c.Element, r, unresolved) };
+        if (c.Kind == ConvKind.Delegate)
+            c = c with
+            {
+                DelegateParams = c.DelegateParams.Select(p => Resolve(p, r, unresolved)).ToEquatable(),
+                DelegateReturn = c.DelegateReturn is null ? null : Resolve(c.DelegateReturn, r, unresolved),
+            };
 
         if (c.Kind != ConvKind.Unresolved) return c;
         foreach (var v in r.Views)
@@ -237,8 +257,11 @@ internal static class Analysis
         var typeFq = Fq(type);
 
         var props = new Dictionary<string, (Conv Conv, string? Get, string? Set)>();
+        var staticProps = new Dictionary<string, (Conv Conv, string? Get, string? Set)>();
         var groups = new Dictionary<string, List<Overload>>();
+        var statics = new Dictionary<string, List<Overload>>();
         var metas = new List<Metamethod>();
+        var identity = Named(attr, "Identity", true);
 
         foreach (var member in type.GetMembers())
         {
@@ -269,16 +292,44 @@ internal static class Analysis
                 switch (member)
                 {
                     case IPropertySymbol p:
-                        props[name] = (Classify(p.Type, attrs),
-                            p.GetMethod is { DeclaredAccessibility: Accessibility.Public } ? $"self.{p.Name}" : null,
-                            p.SetMethod is { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } ? $"self.{p.Name} = {{0}};" : null);
+                    {
+                        var owner = p.IsStatic ? typeFq : "self";
+                        (p.IsStatic ? staticProps : props)[name] = (Classify(p.Type, attrs),
+                            p.GetMethod is { DeclaredAccessibility: Accessibility.Public } ? $"{owner}.{p.Name}" : null,
+                            p.SetMethod is { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } ? $"{owner}.{p.Name} = {{0}};" : null);
                         break;
+                    }
+
                     case IFieldSymbol f:
-                        props[name] = (Classify(f.Type, attrs), $"self.{f.Name}", f.IsReadOnly ? null : $"self.{f.Name} = {{0}};");
+                    {
+                        var owner = f.IsStatic ? typeFq : "self";
+                        (f.IsStatic ? staticProps : props)[name] = (Classify(f.Type, attrs), $"{owner}.{f.Name}",
+                            f.IsReadOnly || f.IsConst ? null : $"{owner}.{f.Name} = {{0}};");
                         break;
-                    case IMethodSymbol m when !m.IsStatic:
-                        Add(groups, name, new Overload($"self.{m.Name}({{0}})",
-                            m.Parameters.Select(p => Classify(p.Type, p.GetAttributes())).ToEquatable(),
+                    }
+
+                    case IEventSymbol ev:
+                    {
+                        // Events become add_<name>/remove_<name>, mirroring .NET's accessors; the delegate cache makes remove work.
+                        var conv = Classify(ev.Type, ImmutableArray<AttributeData>.Empty);
+                        if (conv.Kind != ConvKind.Delegate) break;
+                        var ps = new[] { new Param(conv) }.ToEquatable();
+                        Add(groups, "add_" + name, new Overload($"self.{ev.Name} += {{0}}", ps, null));
+                        Add(groups, "remove_" + name, new Overload($"self.{ev.Name} -= {{0}}", ps, null));
+                        break;
+                    }
+
+                    case IMethodSymbol { MethodKind: MethodKind.Constructor } c:
+                        Add(statics, luaMember.ConstructorArguments.FirstOrDefault().Value as string ?? "new",
+                            new Overload($"new {typeFq}({{0}})", Params(c, diags), Classify(type, ImmutableArray<AttributeData>.Empty)));
+                        break;
+                    case IMethodSymbol m when m.IsGenericMethod:
+                        AddGeneric(m, name, m.IsStatic ? statics : groups, m.IsStatic ? typeFq : "self", diags);
+                        break;
+                    case IMethodSymbol m:
+                        Add(m.IsStatic ? statics : groups, name, new Overload(
+                            m.IsStatic ? $"{typeFq}.{m.Name}({{0}})" : $"self.{m.Name}({{0}})",
+                            Params(m, diags),
                             m.ReturnsVoid ? null : Classify(m.ReturnType, m.GetReturnTypeAttributes())));
                         break;
                 }
@@ -304,20 +355,23 @@ internal static class Analysis
                 {
                     var name = luaMember.ConstructorArguments.FirstOrDefault().Value as string ?? vm.Name;
                     Add(groups, name, new Overload($"{typeFq}.{vm.Name}(self{{1}}{{0}})",
-                        vm.Parameters.Skip(1).Select(p => Classify(p.Type, p.GetAttributes())).ToEquatable(),
+                        Params(vm, diags, skip: 1),
                         vm.ReturnsVoid ? null : Classify(vm.ReturnType, vm.GetReturnTypeAttributes())));
                 }
             }
         }
 
-        // Same-arity overloads must be distinguishable by argument tags (task 6.2).
-        foreach (var g in groups)
+        // Overloads Lua can't tell apart (design D1): at some argument count both accept, every argument has the same tag class.
+        foreach (var g in groups.Concat(statics))
         {
-            foreach (var arity in g.Value.GroupBy(o => o.Params.Length).Where(x => x.Count() > 1))
+            var reported = false;
+            for (var i = 0; i < g.Value.Count && !reported; i++)
+            for (var j = i + 1; j < g.Value.Count && !reported; j++)
             {
-                var sigs = arity.Select(o => string.Join(",", o.Params.Select(Emitter.TagClass))).ToList();
-                if (sigs.Distinct().Count() != sigs.Count)
-                    diags.Add(new("LUA003", $"overloads of '{g.Key}' with {arity.Key} argument(s) can't be told apart by Lua type", DiagLocation.From(type.Locations.FirstOrDefault())));
+                var n = Collide(g.Value[i], g.Value[j]);
+                if (n < 0) continue;
+                diags.Add(new("LUA003", $"overloads of '{g.Key}' with {n} argument(s) can't be told apart by Lua type", DiagLocation.From(type.Locations.FirstOrDefault())));
+                reported = true;
             }
         }
 
@@ -326,8 +380,144 @@ internal static class Analysis
             Fq(target), target.Name, isView, dispatch,
             props.Select(kv => new LuaProp(kv.Key, kv.Value.Conv, kv.Value.Get, kv.Value.Set)).ToEquatable(),
             groups.Select(kv => new MethodGroup(kv.Key, kv.Value.ToEquatable())).ToEquatable(),
-            metas.ToEquatable(), diags.ToEquatable());
+            metas.ToEquatable(), diags.ToEquatable(),
+            statics.Select(kv => new MethodGroup(kv.Key, kv.Value.ToEquatable())).ToEquatable(),
+            staticProps.Select(kv => new LuaProp(kv.Key, kv.Value.Conv, kv.Value.Get, kv.Value.Set)).ToEquatable(),
+            identity);
     }
+
+    /// <summary>The first argument count at which two overloads accept the same tags, or -1.</summary>
+    private static int Collide(Overload x, Overload y)
+    {
+        var (xMin, xMax) = Arity(x);
+        var (yMin, yMax) = Arity(y);
+        var xs = Tags(x);
+        var ys = Tags(y);
+        var top = Math.Max(xs.Count, ys.Count) + 1;
+        for (var n = Math.Max(xMin, yMin); n <= Math.Min(Math.Min(xMax, yMax), top); n++)
+        {
+            var same = true;
+            for (var k = 0; k < n && same; k++) same = TagAt(xs, k) == TagAt(ys, k);
+            if (same) return n;
+        }
+
+        return -1;
+
+        static List<string> Tags(Overload o) => o.Params.Where(p => p.Mode != ParamMode.Out).Select(Emitter.ParamTag).ToList();
+
+        // Past the fixed parameters, a params tail repeats its element's tag.
+        static string TagAt(List<string> tags, int k) => k < tags.Count ? tags[k] : tags.Count > 0 ? tags[tags.Count - 1] : "";
+    }
+
+    /// <summary>The range of Lua argument counts an overload accepts (optional parameters and <c>params</c> widen it).</summary>
+    public static (int Min, int Max) Arity(Overload o)
+    {
+        int min = 0, max = 0;
+        foreach (var p in o.Params)
+        {
+            switch (p.Mode)
+            {
+                case ParamMode.Out:
+                    break;
+                case ParamMode.ParamsArray:
+                case ParamMode.ParamsSpan:
+                    max = int.MaxValue;
+                    break;
+                default:
+                    if (max != int.MaxValue) max++;
+                    if (p.Default is null) min++;
+                    break;
+            }
+        }
+
+        return (min, max);
+    }
+
+    /// <summary>Parameters of a Lua-callable method (design D4).</summary>
+    private static EquatableArray<Param> Params(IMethodSymbol m, List<Diag> diags, int skip = 0) =>
+        m.Parameters.Skip(skip).Select(p => ParamOf(p, m, diags)).ToEquatable();
+
+    private static Param ParamOf(IParameterSymbol p, IMethodSymbol m, List<Diag> diags)
+    {
+        var attrs = p.GetAttributes();
+        if (p.Type is INamedTypeSymbol { IsGenericType: true } span &&
+            span.OriginalDefinition.ToDisplayString() is "System.Span<T>" or "System.ReadOnlySpan<T>")
+        {
+            var elem = Classify(span.TypeArguments[0], ImmutableArray<AttributeData>.Empty).NonNull;
+            var ro = span.Name == "ReadOnlySpan";
+            if (p.IsParamsCollection && ro) return new Param(elem, ParamMode.ParamsSpan);
+            if (p.IsParamsCollection) diags.Add(new("LUA103", $"'{m.Name}': params Span<T> is not supported; use params ReadOnlySpan<T>", DiagLocation.From(m.Locations.FirstOrDefault())));
+            return new Param(elem, ro ? ParamMode.ReadOnlySpan : ParamMode.Span);
+        }
+
+        if (p.IsParamsArray && p.Type is IArrayTypeSymbol pa)
+            return new Param(Classify(pa.ElementType, ImmutableArray<AttributeData>.Empty).NonNull, ParamMode.ParamsArray);
+        if (p.IsParamsCollection)
+            diags.Add(new("LUA103", $"'{m.Name}': params collections other than T[] and ReadOnlySpan<T> are not supported", DiagLocation.From(m.Locations.FirstOrDefault())));
+
+        var conv = Classify(p.Type, attrs);
+        switch (p.RefKind)
+        {
+            case RefKind.Out:
+                return new Param(conv, ParamMode.Out);
+            case RefKind.Ref:
+                return new Param(conv, ParamMode.Ref);
+            case RefKind.In or RefKind.RefReadOnlyParameter:
+                break;
+        }
+
+        return new Param(conv, ParamMode.In, p.HasExplicitDefaultValue ? DefaultLiteral(p) : null);
+    }
+
+    /// <summary>The C# expression for an optional parameter's compile-time default.</summary>
+    private static string DefaultLiteral(IParameterSymbol p)
+    {
+        var t = Fq(p.Type);
+        var v = p.ExplicitDefaultValue;
+        if (v is null) return $"default({t})!";
+        if (p.Type.TypeKind == TypeKind.Enum) return $"({t})({Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatPrimitive(v, false, false)})";
+        return $"({t})({Microsoft.CodeAnalysis.CSharp.SymbolDisplay.FormatPrimitive(v, true, false)})";
+    }
+
+    /// <summary>One overload per <c>[LuaGeneric]</c> instantiation, selected by a leading type argument (design D2).</summary>
+    private static void AddGeneric(IMethodSymbol m, string name, Dictionary<string, List<Overload>> into, string owner, List<Diag> diags)
+    {
+        var regs = m.GetAttributes().Where(a => Is(a, "LuaGenericAttribute")).ToList();
+        if (regs.Count == 0)
+        {
+            diags.Add(new("LUA102", $"generic method '{m.Name}' needs [LuaGeneric(typeof(...))] for each instantiation Lua may call", DiagLocation.From(m.Locations.FirstOrDefault())));
+            return;
+        }
+
+        foreach (var reg in regs)
+        {
+            var types = reg.ConstructorArguments.FirstOrDefault().Values.Select(v => v.Value).OfType<ITypeSymbol>().ToArray();
+            if (types.Length != m.TypeParameters.Length)
+            {
+                diags.Add(new("LUA102", $"[LuaGeneric] on '{m.Name}' gives {types.Length} type argument(s), the method has {m.TypeParameters.Length}", DiagLocation.From(m.Locations.FirstOrDefault())));
+                continue;
+            }
+
+            var closed = m.Construct(types);
+            var tokens = types.Select(t => new Param(new Conv(ConvKind.LuaValue, "", ""), ParamMode.TypeToken, Token: TypeToken(t)));
+            var typeArgs = string.Join(", ", types.Select(Fq));
+            Add(into, name, new Overload($"{owner}.{m.Name}<{typeArgs}>({{0}})",
+                tokens.Concat(closed.Parameters.Select(p => ParamOf(p, closed, diags))).ToEquatable(),
+                closed.ReturnsVoid ? null : Classify(closed.ReturnType, closed.GetReturnTypeAttributes())));
+        }
+    }
+
+    /// <summary>The name Lua uses for a type argument: the C# keyword for primitives, else the type's simple name.</summary>
+    public static string TypeToken(ITypeSymbol t) => t.SpecialType switch
+    {
+        SpecialType.System_Int32 => "int",
+        SpecialType.System_Int64 => "long",
+        SpecialType.System_Double => "double",
+        SpecialType.System_Single => "float",
+        SpecialType.System_Boolean => "bool",
+        SpecialType.System_String => "string",
+        _ => t.Name,
+    };
 
     private static void Add(Dictionary<string, List<Overload>> groups, string name, Overload o)
     {
@@ -348,8 +538,18 @@ internal static class Analysis
         8 => "__unm",
         9 => "__len",
         10 => "__call",
-        _ => "__concat",
+        11 => "__concat",
+        _ => "__gc",
     };
+
+    // ---------------------------------------------------------------- enums
+
+    public static EnumModel Enum(GeneratorAttributeSyntaxContext ctx, CancellationToken ct)
+    {
+        var e = (INamedTypeSymbol)ctx.TargetSymbol;
+        var c = Classify(e, ImmutableArray<AttributeData>.Empty);
+        return new EnumModel(Namespace(e), e.Name, Fq(e), c.EnumAsName, c.EnumUnderlying ?? "int", c.EnumMembers);
+    }
 
     // ---------------------------------------------------------------- shared
 
