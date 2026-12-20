@@ -23,26 +23,31 @@ public static class Resumable
     {
         while (true)
         {
-            if (pending is not null)
+            // Errors are only rethrown after the catch block has finished. A throw from inside a catch nests the
+            // exception dispatch on the stack, and with one Run per nested host call or resume that overflows.
+            Exception? escaping = pending is null ? null : Unwind(th, stopDepth, pending);
+            pending = null;
+            if (escaping is null)
             {
-                // An error raised outside the loop on this thread's behalf (a continuation on resume).
-                Unwind(th, stopDepth, pending);
-                pending = null;
+                try
+                {
+                    return Execute(e, th, stopDepth);
+                }
+                catch (Exception ex)
+                {
+                    escaping = Unwind(th, stopDepth, ex);
+                }
             }
 
-            try
-            {
-                return Execute(e, th, stopDepth);
-            }
-            catch (Exception ex)
-            {
-                Unwind(th, stopDepth, ex);
-            }
+            if (escaping is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(escaping);
         }
     }
 
-    /// <summary>Unwinds to the innermost <c>pcall</c> frame above <paramref name="stopDepth"/>, or rethrows as a <see cref="LuaException"/> with a traceback.</summary>
-    private static void Unwind(LuaThread th, int stopDepth, Exception ex)
+    /// <summary>
+    /// Unwinds to the innermost <c>pcall</c> frame above <paramref name="stopDepth"/> and returns null, or, with no such
+    /// frame, drops the frames and returns the <see cref="LuaException"/> (with a traceback) for the caller to throw.
+    /// </summary>
+    private static Exception? Unwind(LuaThread th, int stopDepth, Exception ex)
     {
         var err = ex is LuaException le ? le.Value : Value.FromObject(ex);
         var d = th.Depth;
@@ -55,10 +60,10 @@ public static class Resumable
             if (ex is LuaException lex)
             {
                 lex.LuaTraceback ??= trace;
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(lex);
+                return lex;
             }
 
-            throw new LuaException(err, trace, ex);
+            return new LuaException(err, trace, ex);
         }
 
         // The protected frame d's caller (d - 1) continues with false, err.
@@ -69,6 +74,7 @@ public static class Resumable
         stack[status] = Value.False;
         for (var i = 1; i <= ci.Results; i++) stack[status + i] = i == 1 ? err : default;
         th.Depth = d - 1;
+        return null;
     }
 
     private static string Traceback(LuaThread th, int stopDepth)

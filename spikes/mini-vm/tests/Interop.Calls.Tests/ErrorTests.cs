@@ -74,4 +74,36 @@ public class ErrorTests
         Assert.Equal(3.0, e.Run("return 1 + 2").Number);
         Assert.Equal("bottom", e.Run("local ok, err = pcall(deep, 30) return err").Ref);
     }
+
+    [Fact]
+    public void Unbounded_nested_resumes_fail_cleanly_instead_of_overflowing_the_stack()
+    {
+        // Each resume of a new coroutine from inside a coroutine nests the .NET stack; untrusted code must not crash the host.
+        var e = Lua.New();
+        e.Run("""
+            function nest(n)
+              local co = coroutine.create(nest)
+              local ok, err = coroutine.resume(co, n + 1)
+              if not ok then error(err) end
+              return err
+            end
+            """);
+        var ex = Assert.Throws<LuaException>(() => e.InvokeAction(e.Fn("nest"), 0.0));
+        Assert.Equal("C stack overflow", ex.Message);
+        Assert.Equal(3.0, e.Run("return 1 + 2").Number);
+    }
+
+    [Fact]
+    public void Unbounded_host_callback_recursion_fails_cleanly()
+    {
+        var e = Lua.New();
+        e.Globals["again"] = new NativeFunction("again", (args, r) =>
+        {
+            r[0] = e.Invoke<double, double>((LuaFunction)e.Globals["f"].Ref!, args[0].Number + 1);
+            return 1;
+        });
+        e.Run("function f(n) return again(n) end");
+        Assert.Equal("C stack overflow", Assert.Throws<LuaException>(() => e.InvokeAction(e.Fn("f"), 0.0)).Message);
+        Assert.Equal(3.0, e.Run("return 1 + 2").Number);
+    }
 }

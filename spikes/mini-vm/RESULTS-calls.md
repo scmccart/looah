@@ -163,6 +163,16 @@ The resumable variant also runs the whole dispatch conformance corpus (`Conforma
 - **For M1:** narrow the gap by making `CallInfo` smaller, or by keeping `depth` in a local and publishing it only before operations that can throw or yield. If the IL tier compiles hot functions, interpreter call overhead matters less.
 - **Elsewhere, the loops are the same code.** The other scripts are within noise.
 
+### Nesting guard (found after merge by a security review)
+
+**The problem:** every .NET-level re-entry nests the .NET stack. That means a host call into Lua (`InvokeAt`) or a resume (including `coroutine.resume` called from Lua). Untrusted code that recursively resumes fresh coroutines, or bounces through a callback that calls back into Lua, could therefore overflow it. A .NET stack overflow can't be caught, so it kills the host process.
+
+**The fix:**
+- **Both entries now check two limits:** a nesting counter, `MaxNativeNesting` = 200, like Lua 5.1's `LUAI_MAXCCALLS`, and `RuntimeHelpers.TryEnsureSufficientExecutionStack`. Either failing raises the Lua error `C stack overflow`.
+- **The guard alone was not enough.** `Run` rethrew the escaping error from *inside* its `catch` block, so at each level the next exception dispatch ran on top of the previous one. The test still overflowed at about 116 levels.
+- **`Run` now decides inside the `catch` but throws after leaving it.** M1 must keep this rule for every loop boundary.
+- **Tests:** `ErrorTests.Unbounded_nested_resumes_fail_cleanly_instead_of_overflowing_the_stack` and `Unbounded_host_callback_recursion_fails_cleanly`.
+
 ## Async bridge and scheduler (design D4)
 
 - **Lua awaiting .NET:**
