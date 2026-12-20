@@ -158,6 +158,12 @@ LuaUserData>` before creating a userdata. The same object is then always the sam
 holds, a metatable set on it survives, and views compare equal. The table holds the userdata only while the
 object lives (`IdentityTests.The_cache_does_not_keep_objects_alive`).
 
+There is one cache per wrapper: each generated object or view type, and each closed collection view. The
+same object can cross under two wrappers with different metatables (a `[LuaView]` and another view, or a list
+under two element converters). A single shared cache would hand the second wrapper the first one's userdata,
+exposing members it hides (`IdentityTests.Each_wrapper_has_its_own_cache`; found by security review). In M1
+the caches also belong to the Lua state, so userdata never crosses between states.
+
 | Method | Mean | Allocated |
 | --- | ---: | ---: |
 | new userdata per crossing | 7.7 ns | 32 B |

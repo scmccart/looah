@@ -176,29 +176,35 @@ public static class LuaInterop
 /// <c>rawequal</c> holds and anything stored on the userdata (its metatable) survives round trips. The table is
 /// weak on the object, and an entry keeps its userdata alive only while the object lives.
 /// </summary>
-public static class LuaIdentity
+/// <remarks>
+/// One cache per wrapper (each generated object or view type, each collection view), never one shared cache: the
+/// same object may cross under two wrappers with different metatables, and a shared cache would hand the second
+/// wrapper the first one's userdata, exposing members it hides. In M1 the caches belong to the Lua state too,
+/// so userdata never leaks between states.
+/// </remarks>
+public sealed class LuaIdentity
 {
-    private static readonly ConditionalWeakTable<object, LuaUserData> Cache = new();
+    private readonly ConditionalWeakTable<object, LuaUserData> _cache = new();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static LuaValue Wrap(object target, LuaTable metatable)
+    public LuaValue Wrap(object target, LuaTable metatable)
     {
-        if (Cache.TryGetValue(target, out var u)) return LuaValue.FromUserData(u);
+        if (_cache.TryGetValue(target, out var u)) return LuaValue.FromUserData(u);
         return WrapSlow(target, metatable, gc: false);
     }
 
     /// <summary><see cref="Wrap"/> for a type with <c>__gc</c>: the userdata queues itself for the host when it's collected.</summary>
-    public static LuaValue WrapWithGc(object target, LuaTable metatable)
+    public LuaValue WrapWithGc(object target, LuaTable metatable)
     {
-        if (Cache.TryGetValue(target, out var u)) return LuaValue.FromUserData(u);
+        if (_cache.TryGetValue(target, out var u)) return LuaValue.FromUserData(u);
         return WrapSlow(target, metatable, gc: true);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static LuaValue WrapSlow(object target, LuaTable metatable, bool gc)
+    private LuaValue WrapSlow(object target, LuaTable metatable, bool gc)
     {
         var fresh = gc ? new LuaGcUserData(target, metatable) : new LuaUserData(target, metatable);
-        return LuaValue.FromUserData(Cache.TryAdd(target, fresh) ? fresh : Cache.TryGetValue(target, out var won) ? won : fresh);
+        return LuaValue.FromUserData(_cache.TryAdd(target, fresh) ? fresh : _cache.TryGetValue(target, out var won) ? won : fresh);
     }
 }
 
@@ -286,7 +292,9 @@ public static class LuaListView<T, TElem>
 
     public static readonly LuaTable Metatable = Build();
 
-    public static LuaValue ToLua(IList<T>? list) => list is null ? default : LuaIdentity.Wrap(list, Metatable);
+    private static readonly LuaIdentity Identity = new();
+
+    public static LuaValue ToLua(IList<T>? list) => list is null ? default : Identity.Wrap(list, Metatable);
 
     public static bool TryFromLua(in LuaValue v, out IList<T> list, ref MarshalError e)
     {
@@ -371,7 +379,9 @@ public static class LuaDictView<T, TElem>
 
     public static readonly LuaTable Metatable = Build();
 
-    public static LuaValue ToLua(IDictionary<string, T>? d) => d is null ? default : LuaIdentity.Wrap(d, Metatable);
+    private static readonly LuaIdentity Identity = new();
+
+    public static LuaValue ToLua(IDictionary<string, T>? d) => d is null ? default : Identity.Wrap(d, Metatable);
 
     public static bool TryFromLua(in LuaValue v, out IDictionary<string, T> d, ref MarshalError e)
     {
