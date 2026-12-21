@@ -1,5 +1,7 @@
 <Solution>
   <Folder Name="/bench/">
+    <Project Path="bench/BuildTime.Benchmarks/BuildTime.Benchmarks.csproj" />
+    <Project Path="bench/BuildTime.Sample/BuildTime.Sample.csproj" />
     <Project Path="bench/IlTier.Benchmarks/IlTier.Benchmarks.csproj" />
     <Project Path="bench/Interop.Calls.Benchmarks/Interop.Calls.Benchmarks.csproj" />
     <Project Path="bench/MiniVm.AotHarness/MiniVm.AotHarness.csproj" />
@@ -7,6 +9,7 @@
     <Project Path="bench/MiniVm.Tables.Benchmarks/MiniVm.Tables.Benchmarks.csproj" />
   </Folder>
   <Folder Name="/src/">
+    <Project Path="src/BuildTime.Generator/BuildTime.Generator.csproj" />
     <Project Path="src/IlTier/IlTier.csproj" />
     <Project Path="src/Interop.Calls.Generators/Interop.Calls.Generators.csproj" />
     <Project Path="src/Interop.Calls/Interop.Calls.csproj" />
@@ -14,6 +17,7 @@
     <Project Path="src/MiniVm.Runtime/MiniVm.Runtime.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/BuildTime.Tests/BuildTime.Tests.csproj" />
     <Project Path="tests/IlTier.Tests/IlTier.Tests.csproj" />
     <Project Path="tests/Interop.Calls.Tests/Interop.Calls.Tests.csproj" />
     <Project Path="tests/MiniVm.Tables.Tests/MiniVm.Tables.Tests.csproj" />

@@ -210,3 +210,21 @@ Decisions taken while running the M0 spikes (`openspec/changes/spike-*`) without
 - **Alternatives:** a single `[FeatureGuard]` property combining both checks (the analyzer rejects that body with IL4000); the tier inside the runtime assembly (it could still be trimmed, but keeping it out makes the boundary obvious and stops the runtime from depending on Reflection.Emit).
 - **Evidence:** `bench/MiniVm.AotHarness iltier`. NativeAOT: no warnings, tier not engaged, the `IlCompiler` type absent from the binary, checksum `542DC4C9C8C309DD`. The JIT build with the tier engaged gives the same checksum.
 - **Revisit if:** the M1 runtime gets a natural home for a combined guard that the analyzer accepts.
+
+### D-035 Build-time Lua→C#: go, as an opt-in third back end on the shared contract
+- **Decided:** M5 builds the build-time compiler. A Roslyn incremental generator lowers each `.lua` AdditionalFile to C#. Each function becomes a static `CompiledFunction` (the IL tier's contract, D-032) that calls the same `TierOps` helpers, with registers in the shared stack. Each chunk embeds its IR, so the interpreter can resume generated frames after a yield, and registers itself through `[ModuleInitializer]`. Compilation is opt-in per script set, ideally in a separate project.
+- **Alternatives:** no build-time tier (AOT hosts stay interpreter-only); lowering to idiomatic C# with locals (faster leaf code, but a second frame model that breaks yields and mixed calls); compiling every script by default (generated code is about 20× the Lua source and costs seconds of build and IDE time).
+- **Evidence:** `spikes/mini-vm/RESULTS-buildtime.md`. Under NativeAOT, compiled against interpreted: fib 2.28×, loops 2.41×, closures 1.63×, nbody 1.50×, spectral 1.43×, strings 1.18×, with identical results and allocations. Under the JIT it is level with the IL tier. The generator takes 36 ms for 50 files and under 1 ms per incremental edit, with caching asserted. The 122 KB of Lua becomes 2.4 MB of C#, which takes 3.4 s to compile. Each Lua instruction costs about 200 B of native code. `ConformanceTests`, `ResolverTests`, `BuildTimeYieldTests` and `AllocationTests` pass.
+- **Revisit if:** generated-code size or IDE cost blocks real script sets (lower straight-line runs to tighter code, or emit IL with a Roslyn-free emitter at build time).
+
+### D-036 Module resolution: overrides, then compiled chunks, then loaders
+- **Decided:** the runtime resolves a module name in a fixed order. First come sources the host supplies at run time (mods), then build-time compiled chunks, then the host's loaders. `require` caches results per state, as in Lua 5.1. A mod therefore always replaces a shipped, compiled script.
+- **Alternatives:** compiled chunks first (mods could not override shipped scripts); resolving compiled code only through explicit host calls (`require` would then behave differently depending on how a script shipped).
+- **Evidence:** `ResolverTests` in `RESULTS-buildtime.md`.
+- **Revisit if:** hosts need to pin compiled versions against mods, for anti-cheat or integrity (add a host policy hook, keeping overrides first by default).
+
+### D-037 The front end stays netstandard2.0-compatible and is compiled into the generator from source
+- **Decided:** the M1 front end (lexer, parser, compiler, IR) must build for `netstandard2.0` with no dependencies beyond the BCL. The build-time generator compiles those sources in rather than referencing the assembly, because generator hosts (Visual Studio on .NET Framework, `dotnet build`) don't reliably load an analyzer's dependencies. The IR's serialized form should be a compact data blob, not code.
+- **Alternatives:** a separate front-end assembly packed beside the generator (fragile loading across hosts); a second, generator-only front end (two parsers to keep in agreement).
+- **Evidence:** `FrontEnd`: the `netstandard2.0` build parses at the same speed as `net10.0` (fib 3.5 against 3.8 µs, nbody 53.5 against 50.9 µs), allocating identically. The embedded IR built as code is about a third of the generated source.
+- **Revisit if:** the front end needs APIs missing from `netstandard2.0` that polyfills can't cover (share it as a source package instead).

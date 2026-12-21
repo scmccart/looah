@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>MiniVm.BuildTime.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <PackageReference Include="xunit.v3.mtp-v2" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MiniVm.Runtime\MiniVm.Runtime.csproj" />
+    <ProjectReference Include="..\..\src\IlTier\IlTier.csproj" />
+    <!-- As the generator (compiles the .lua files below) and, under an alias, as a library for the driver tests:
+         it carries its own copy of the front end, which must not clash with MiniVm.Frontend. -->
+    <ProjectReference Include="..\..\src\BuildTime.Generator\BuildTime.Generator.csproj" OutputItemType="Analyzer" Aliases="gen" />
+  </ItemGroup>
+  <ItemGroup>
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="LuaModule" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="LuaFacade" />
+    <AdditionalFiles Include="..\..\corpus\conformance\*.lua" LuaModule="conformance/%(Filename)" />
+    <AdditionalFiles Include="..\..\corpus\bench\*.lua" LuaModule="bench/%(Filename)" />
+    <AdditionalFiles Include="lua\*.lua" />
+    <AdditionalFiles Update="lua\shop.lua" LuaFacade="ShopApi" />
+    <None Include="..\..\corpus\**\*.lua;..\..\corpus\**\*.expected" LinkBase="corpus" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="lua\*.lua" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
