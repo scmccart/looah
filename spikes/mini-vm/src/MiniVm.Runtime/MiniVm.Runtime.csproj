@@ -8,4 +8,8 @@
   <ItemGroup>
     <ProjectReference Include="..\MiniVm.Frontend\MiniVm.Frontend.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Flyweights spike: compared against the engine-owned free list (F4). -->
+    <PackageReference Include="Microsoft.Extensions.ObjectPool" />
+  </ItemGroup>
 </Project>

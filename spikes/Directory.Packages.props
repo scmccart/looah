@@ -8,5 +8,6 @@
     <PackageVersion Include="MoonSharp" Version="2.0.0" />
     <PackageVersion Include="NLua" Version="1.7.9" />
     <PackageVersion Include="LuaCSharp" Version="0.5.8" />
+    <PackageVersion Include="Microsoft.Extensions.ObjectPool" Version="10.0.16" />
   </ItemGroup>
 </Project>

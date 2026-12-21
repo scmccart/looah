@@ -19,6 +19,13 @@ if (args is ["calls"])
     return;
 }
 
+if (args is ["frames"])
+{
+    // Flyweights spike (task 3.2): the frame workloads under each candidate, same harness as the JIT run.
+    Flyweights.FrameHarness.RunAll(Console.Out, repeat: 5, frames: 2000);
+    return;
+}
+
 if (args is ["iltier"])
 {
     // Tiered IL compiler spike (task 3.3): the tier is installed only under the dynamic-code guard and the feature

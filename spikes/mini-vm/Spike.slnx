@@ -2,6 +2,7 @@
   <Folder Name="/bench/">
     <Project Path="bench/BuildTime.Benchmarks/BuildTime.Benchmarks.csproj" />
     <Project Path="bench/BuildTime.Sample/BuildTime.Sample.csproj" />
+    <Project Path="bench/Flyweights.Benchmarks/Flyweights.Benchmarks.csproj" />
     <Project Path="bench/IlTier.Benchmarks/IlTier.Benchmarks.csproj" />
     <Project Path="bench/Interop.Calls.Benchmarks/Interop.Calls.Benchmarks.csproj" />
     <Project Path="bench/MiniVm.AotHarness/MiniVm.AotHarness.csproj" />

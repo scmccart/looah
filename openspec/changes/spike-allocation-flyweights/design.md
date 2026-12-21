@@ -59,6 +59,15 @@ See proposal.md (Why). The spike reuses mini-vm's resumable interpreter, layout-
 - Every candidate keeps the full mini-vm test suite green: conformance on every tier, the PUC-Rio oracle, tables and coroutines.
 - Pooling tests show that a reused thread carries no state from its last use. That covers upvalues, stack values, status and `HostData`.
 
+## As built (deviations found while applying)
+
+- **D1:** the interop workload lives in `corpus/frames-host/interop.lua`, because it needs the host's objects and cannot run on PUC-Rio. `GC.GetGCMemoryInfo` allocates, so it is read only in frames where a gen0 collection happened, and peak heap is only sampled then.
+- **D2:** there is no `ShareUpvaluelessClosures` flag (D5 rejected F3) and no `BufferPool` flag (see D6).
+- **D3:** shapes are a global tree shared by every engine, with copy-on-write transitions, and the tree is not bounded. Assigning `nil` keeps the table shaped: the slot holds nil, `next` skips it, and storing the key again reuses the slot. That makes clearing during a traversal (which 5.1 allows) work without a fallback. After the fallback every access goes through one more indirection.
+- **D4:** F2 is a bounded, direct-mapped strong cache (4,096 slots, strings up to 40 characters), not a weak intern table. An evicted string is collected normally, so no `DependentHandle` is needed. It covers only `..` and `tostring`, because the spike has no `string` library.
+- **D5:** PUC-Rio prints `false false false` / `false` / `3`: every evaluation makes a new closure, so F3 was rejected and not built.
+- **D6:** pooling covers `coroutine.wrap` threads and scheduler jobs. Threads from `coroutine.create`, and any thread Lua obtained with `coroutine.running`, are never pooled. Reset clears the whole stack and frame arrays (and shrinks oversized ones), not just up to a high-water mark. Steady-state calls already allocate nothing (D-027), so there is no per-call buffer for F5 to pool. F5 is measured as primitives instead: renting and returning a 16-slot `Value[]` from `ArrayPool`, `ObjectPool` and a free list, against allocating it.
+
 ## Risks / Trade-offs
 
 - **[GC numbers are noisy]** → Use fixed frame counts, a full collection before measuring, and median runs, and repeat each configuration 5 times. Report the spread.

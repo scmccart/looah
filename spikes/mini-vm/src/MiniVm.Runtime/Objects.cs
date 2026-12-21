@@ -260,6 +260,42 @@ public sealed class LuaThread(int maxDepth, int stackSize = 1024, int frames = 6
         PendingState = state;
     }
 
+    /// <summary>F4: created for an owner that releases it when dead (<see cref="LuaEngine.NewPoolableCoroutine"/>).</summary>
+    internal bool Poolable;
+
+    /// <summary>F4: Lua code obtained this thread (<c>coroutine.running</c>), so it may be referenced and must never be reused.</summary>
+    internal bool Escaped;
+
+    /// <summary>
+    /// F4: makes a dead thread like new. Open upvalues are closed first, so a closure that outlived the coroutine
+    /// keeps its value instead of reading the next coroutine's stack.
+    /// </summary>
+    internal void Reset()
+    {
+        CloseUpvals(0);
+        if (Stack.Length > 1024) Stack = new Value[LuaEngine.CoroutineStack];
+        else Array.Clear(Stack);
+        if (Frames.Length > 64) Frames = new CallInfo[LuaEngine.CoroutineFrames];
+        else Array.Clear(Frames);
+        Array.Clear(NativeResults);
+        Array.Clear(Transfer);
+        TransferCount = 0;
+        Depth = -1;
+        Top = 0;
+        Status = CoStatus.Suspended;
+        Body = null;
+        Started = false;
+        HostData = null;
+        Resumer = null;
+        NestLevel = 0;
+        PendingFunc = 0;
+        PendingResults = 0;
+        PendingProtected = false;
+        PendingContinuation = null;
+        PendingState = null;
+        Escaped = false;
+    }
+
     public void EnsureStack(int needed)
     {
         if (needed <= Stack.Length) return;

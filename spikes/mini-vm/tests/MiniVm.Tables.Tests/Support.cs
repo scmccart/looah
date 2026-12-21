@@ -4,7 +4,7 @@ namespace MiniVm.Tables.Tests;
 
 internal static class Support
 {
-    public static readonly TableLayout[] Layouts = [TableLayout.Dictionary, TableLayout.Node, TableLayout.Open];
+    public static readonly TableLayout[] Layouts = [TableLayout.Dictionary, TableLayout.Node, TableLayout.Open, TableLayout.Shaped];
 
     public static TheoryData<TableLayout> AllLayouts() => new(Layouts);
 

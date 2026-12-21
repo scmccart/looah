@@ -11,6 +11,8 @@ public enum TableLayout
     Node,
     /// <summary>C: array part plus open addressing (linear probing) with stored hashes.</summary>
     Open,
+    /// <summary>Flyweights spike F1: string-keyed tables share a <see cref="Shape"/>; tables with an array part, and any table that outgrows a shape, use B.</summary>
+    Shaped,
 }
 
 /// <summary>
@@ -105,6 +107,7 @@ public abstract class LuaTable
     {
         TableLayout.Dictionary => new DictTable(narr, nhash),
         TableLayout.Node => new NodeTable(narr, nhash),
+        TableLayout.Shaped => narr > 0 ? new NodeTable(narr, nhash) : new ShapedTable(nhash),
         _ => new OpenTable(narr, nhash),
     };
 
