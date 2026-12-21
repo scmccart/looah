@@ -19,6 +19,9 @@ public sealed record IndexExpr(Expr Target, Expr Key) : Expr;
 /// <summary>A call; with <see cref="Method"/> set it is <c>Function:Method(Args)</c> (the object is passed as the first argument).</summary>
 public sealed record CallExpr(Expr Function, IReadOnlyList<Expr> Args, string? Method = null) : Expr;
 
+/// <summary>A parenthesized call, kept so <c>return (f(x))</c> is not a tail call and adjusts to one value.</summary>
+public sealed record ParenExpr(Expr Inner) : Expr;
+
 public sealed record FunctionExpr(FunctionBody Body) : Expr;
 
 public sealed record BinaryExpr(Tok Op, Expr Left, Expr Right) : Expr;

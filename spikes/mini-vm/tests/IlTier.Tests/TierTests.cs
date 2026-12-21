@@ -322,3 +322,73 @@ public class TierAllocationTests
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
 }
+
+/// <summary>Tail-call spike, task 2.3: the tail-call corpus matches PUC-Rio in every mode (design D3's trampoline).</summary>
+public class TailCallTests
+{
+    public static TheoryData<Mode, string> Cases()
+    {
+        var d = new TheoryData<Mode, string>();
+        foreach (var m in Enum.GetValues<Mode>())
+        foreach (var s in new[] { "deep", "method", "coroutines", "protected" })
+            d.Add(m, s);
+        return d;
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Tail_calls_match_PUC_Rio(Mode mode, string script)
+    {
+        var expected = File.ReadAllText(Path.Combine(T.Dir("tailcalls"), script + ".puc")).ReplaceLineEndings("\n");
+        Assert.Equal(expected, T.Run(mode, T.Read("tailcalls", script)));
+    }
+
+    /// <summary>A compiled function tail-calling itself a million times: the trampoline reruns the compiled code in one frame.</summary>
+    [Theory]
+    [MemberData(nameof(T.RegisterModes), MemberType = typeof(T))]
+    public void A_compiled_tail_call_chain_runs_in_one_frame(RegisterMode mode)
+    {
+        var e = new LuaEngine(Variant.Resumable);
+        e.Run("function down(n, acc) if n == 0 then return acc end return down(n - 1, acc + 2) end");
+        var cl = T.Compile(e, "down", mode);
+        Assert.NotNull(cl.Proto.Compiled);
+        Assert.Equal(2_000_000.0, T.Call(e, "down", 1_000_000.0, 0.0).Number);
+    }
+
+    /// <summary>Design D5 in every mode: compiled frames give the same traceback as the interpreter, tail-call markers included.</summary>
+    [Theory]
+    [InlineData(Mode.Interpreter)]
+    [InlineData(Mode.Threshold1)]
+    [InlineData(Mode.Locals)]
+    public void A_traceback_through_tail_calls_has_PUC_Rio_s_shape(Mode mode)
+    {
+        static string[] Shape(string t) =>
+            t.ReplaceLineEndings("\n").Split('\n').SkipWhile(l => !l.StartsWith("stack traceback:", StringComparison.Ordinal)).Skip(1)
+                .Select(l => l.Trim()).Where(l => l.Length > 0 && !l.StartsWith("[C]", StringComparison.Ordinal))
+                .Select(l => l.StartsWith("(tail call)", StringComparison.Ordinal) ? "tail" : "lua").ToArray();
+        const string chain = """
+            local function c() error("boom") end
+            local function b() return c() end
+            local function a() return b() end
+            local function top() a() end
+            top()
+            """;
+        var ex = Assert.Throws<LuaException>(() => T.Engine(mode).Run(chain));
+        var puc = File.ReadAllText(Path.Combine(T.Dir("tailcalls"), "traceback.puc"));
+        Assert.Equal(Shape(puc), Shape(ex.LuaTraceback!));
+    }
+
+    /// <summary>The strategies compared in RESULTS-tailcalls.md agree on the tail-call benchmark (whose chains fit the frame limit).</summary>
+    [Theory]
+    [InlineData(TailCallStrategy.Trampoline)]
+    [InlineData(TailCallStrategy.Interpret)]
+    [InlineData(TailCallStrategy.DirectCall)]
+    public void Every_tail_call_strategy_gives_PUC_Rio_s_benchmark_result(TailCallStrategy strategy)
+    {
+        var e = new LuaEngine(Variant.Resumable);
+        IlCompiler.Install(e, new TierOptions { CallThreshold = 1, TailCalls = strategy });
+        e.Run(T.Read("bench", "tailcalls"));
+        var puc = double.Parse(File.ReadAllText(Path.Combine(T.Dir("bench"), "tailcalls.puc")).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(puc, T.Call(e, "bench").Number);
+    }
+}

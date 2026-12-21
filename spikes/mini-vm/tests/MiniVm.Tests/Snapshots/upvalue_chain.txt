@@ -2,16 +2,16 @@ function main params=0 stack=3 upvals=0
   000 LoadK R0 K0
   001 Closure R1 P0
   002 Move R2 R1
-  003 Call 2 1 2
-  004 Return 2 2 0
+  003 TailCall 2 1 0
+  004 Return 2 0 0
   005 Close R0
   006 Return 0 1 0
   K: 1
   function f params=0 stack=2 upvals=1
     000 Closure R0 P0
     001 Move R1 R0
-    002 Call 1 1 2
-    003 Return 1 2 0
+    002 TailCall 1 1 0
+    003 Return 1 0 0
     004 Return 0 1 0
     function g params=0 stack=2 upvals=1
       000 GetUpval R1 U0
@@ -29,9 +29,7 @@ function main params=0 stack=3 upvals=0
   004 PushR 1 0
   005 PopR 2 0
   006 PushR 2 0
-  007 Call 0 1
-  008 PopR 2 0
-  009 PushR 2 0
-  010 Return 1 0
-  011 Close 0 0
-  012 Return 0 0
+  007 TailCall 0 0
+  008 Return -1 0
+  009 Close 0 0
+  010 Return 0 0

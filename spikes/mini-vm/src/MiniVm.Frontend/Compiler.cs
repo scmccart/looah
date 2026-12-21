@@ -216,6 +216,9 @@ public sealed class Compiler
             var save = _freeReg;
             switch (e)
             {
+                case ParenExpr paren:
+                    Into(paren.Inner, dst);
+                    break;
                 case NilExpr:
                     Emit(OpCode.LoadNil, dst, 0, 0);
                     break;
@@ -342,7 +345,7 @@ public sealed class Compiler
         }
 
         /// <summary>Compiles a call with its function in a fresh register; returns that register (first result).</summary>
-        private int Call(CallExpr call, int results)
+        private int Call(CallExpr call, int results, bool tail = false)
         {
             var save = _freeReg;
             var f = Alloc();
@@ -366,7 +369,18 @@ public sealed class Compiler
                 Into(a, r);
             }
 
-            Emit(OpCode.Call, f, nargs + 1, results + 1);
+            if (tail)
+            {
+                // Like PUC-Rio's TAILCALL + RETURN: the RETURN marks the function's end for every pass that
+                // looks for one; no back end reaches it.
+                Emit(OpCode.TailCall, f, nargs + 1, 0);
+                Emit(OpCode.Return, f, 0, 0);
+            }
+            else
+            {
+                Emit(OpCode.Call, f, nargs + 1, results + 1);
+            }
+
             _freeReg = save;
             return f;
         }
@@ -636,6 +650,12 @@ public sealed class Compiler
 
                 case ReturnStat r:
                 {
+                    if (r.Values.Count == 1 && r.Values[0] is CallExpr tailCall)
+                    {
+                        Call(tailCall, 1, tail: true);
+                        break;
+                    }
+
                     if (r.Values.Count == 1 && r.Values[0] is NameExpr n && FindLocal(n.Name) is { } l)
                     {
                         Emit(OpCode.Return, l.Reg, 2, 0);

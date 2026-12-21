@@ -19,6 +19,39 @@ if (args is ["calls"])
     return;
 }
 
+if (args is ["tailcalls"])
+{
+    // Tail-call spike (task 3.2): the tail-call corpus on every interpreter variant, compared with PUC-Rio's output.
+    // The IL tier is trimmed away under NativeAOT, so this checks the interpreters' frame replacement.
+    var failed = 0;
+    foreach (var script in new[] { "deep", "method", "coroutines", "protected" })
+    {
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "corpus", "tailcalls", script + ".lua"));
+        var expected = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "corpus", "tailcalls", script + ".puc")).ReplaceLineEndings("\n");
+        foreach (var variant in Enum.GetValues<Variant>())
+        {
+            if (script is "coroutines" or "protected" && variant != Variant.Resumable) continue;
+            if (script == "method" && variant is Variant.HandlerTable or Variant.Stack) continue;
+            var w = new StringWriter { NewLine = "\n" };
+            try
+            {
+                new LuaEngine(variant, w).Run(source);
+            }
+            catch (LuaException ex)
+            {
+                w.Write("error: " + ex.Message + "\n");
+            }
+
+            var ok = w.ToString() == expected;
+            if (!ok) failed++;
+            Console.WriteLine($"{script,-11} {variant,-22} {(ok ? "matches PUC-Rio" : "DIFFERS: " + w.ToString().Split('\n')[0])}");
+        }
+    }
+
+    Console.WriteLine(failed == 0 ? "All match." : $"{failed} differ.");
+    return;
+}
+
 if (args is ["frames"])
 {
     // Flyweights spike (task 3.2): the frame workloads under each candidate, same harness as the JIT run.

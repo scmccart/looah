@@ -75,6 +75,7 @@ public static unsafe class HandlerInterpreter
         t[(int)OpCode.Test] = &Test;
         t[(int)OpCode.Call] = &Call;
         t[(int)OpCode.Return] = &Return;
+        t[(int)OpCode.TailCall] = &TailCall;
         t[(int)OpCode.ForPrep] = &ForPrep;
         t[(int)OpCode.ForLoop] = &ForLoop;
         t[(int)OpCode.Closure] = &Closure;
@@ -277,6 +278,34 @@ public static unsafe class HandlerInterpreter
         }
     }
 
+    /// <summary>Tail-call spike (design D2): a Lua callee replaces the frame; a .NET callee is called for the frame's results.</summary>
+    private static void TailCall(ref Exec x, uint w)
+    {
+        var func = x.Base + PackedCode.A(w);
+        var nargs = PackedCode.B(w) - 1;
+        var fv = x.Stack[func];
+        ref var ci = ref x.Th.Frames[x.Depth];
+        if (fv.Ref is LuaClosure callee)
+        {
+            Ops.ReplaceFrame(x.Th, x.Base, func, nargs, callee.Proto);
+            x.Stack = x.Th.Stack;
+            ci.Closure = callee;
+            ci.TailCalls++;
+            x.Pc = 0;
+            x.Enter(callee, x.Base);
+        }
+        else if (fv.Ref is NativeFunction nf)
+        {
+            Ops.TailNative(x.Th, nf, func, nargs, ci.Results);
+            x.Stack = x.Th.Stack;
+            x.Rebase();
+        }
+        else
+        {
+            throw Ops.NotCallable(fv);
+        }
+    }
+
     private static void Return(ref Exec x, uint w)
     {
         var a = PackedCode.A(w);
@@ -285,6 +314,7 @@ public static unsafe class HandlerInterpreter
         if (th.OpenUpvals is not null && th.OpenUpvals.Index >= x.Base) th.CloseUpvals(x.Base);
         ref var ci = ref th.Frames[x.Depth];
         var stack = x.Stack;
+        if (n < 0) n = ci.Results;
         for (var i = 0; i < ci.Results; i++) stack[ci.ReturnTo + i] = i < n ? stack[x.Base + a + i] : default;
         if (x.Depth == x.EntryDepth)
         {

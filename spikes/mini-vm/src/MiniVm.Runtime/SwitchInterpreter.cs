@@ -346,6 +346,47 @@ public static class SwitchInterpreter<TWord, TCode, TMode, TOps>
                     break;
                 }
 
+                case OpCode.TailCall:
+                {
+                    var func = @base + TCode.A(w);
+                    var nargs = TCode.B(w) - 1;
+                    var fv = stack[func];
+                    if (fv.Ref is LuaClosure callee)
+                    {
+                        // Replace the frame: same base, depth, ReturnTo and Results; a reentrant frame loops instead.
+                        var cp = callee.Proto;
+                        Ops.ReplaceFrame(th, @base, func, nargs, cp);
+                        stack = th.Stack;
+                        if (!TMode.IsReentrant)
+                        {
+                            ref var ci = ref th.Frames[depth];
+                            ci.Closure = callee;
+                            ci.Pc = 0;
+                            ci.TailCalls++;
+                        }
+
+                        cl = callee;
+                        p = cp;
+                        code = TCode.Of(p);
+                        k = p.K;
+                        pc = 0;
+                        regs = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(stack), @base);
+                    }
+                    else if (fv.Ref is NativeFunction nf)
+                    {
+                        // A .NET callee: an ordinary call for as many results as the frame wants; RETURN A 0 passes them on.
+                        Ops.TailNative(th, nf, func, nargs, TMode.IsReentrant ? entryResults : th.Frames[depth].Results);
+                        stack = th.Stack;
+                        regs = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(stack), @base);
+                    }
+                    else
+                    {
+                        throw Ops.NotCallable(fv);
+                    }
+
+                    break;
+                }
+
                 case OpCode.Return:
                 {
                     var a = TCode.A(w);
@@ -364,6 +405,7 @@ public static class SwitchInterpreter<TWord, TCode, TMode, TOps>
                         want = ci.Results;
                     }
 
+                    if (n < 0) n = want;
                     for (var i = 0; i < want; i++) stack[dst + i] = i < n ? stack[@base + a + i] : default;
                     if (TMode.IsReentrant || depth == entryDepth) return;
                     depth--;

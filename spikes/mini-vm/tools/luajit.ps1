@@ -27,10 +27,12 @@ Write-Host "LuaJIT commit $commit"
 & $exe -v
 
 # Same fixtures as puc-lua.ps1, so the two references can be compared script by script.
-foreach ($dir in 'conformance', 'tables', 'luajit') {
+foreach ($dir in 'conformance', 'tables', 'tailcalls', 'luajit') {
     $d = Join-Path $root "corpus/$dir"
     if (-not (Test-Path $d)) { continue }
     foreach ($f in Get-ChildItem $d -Filter *.lua) {
+        # LuaJIT's tracebacks differ from PUC-Rio's (no "(tail call)" lines) and print addresses, so they are not fixtures.
+        if ((Get-Content $f.FullName -TotalCount 1) -like '-- oracle: traceback only*') { continue }
         $out = [IO.Path]::ChangeExtension($f.FullName, '.luajit')
         & $exe $f.FullName 2>$null | Out-File -Encoding utf8NoBOM $out
         Write-Host "wrote $out"

@@ -207,11 +207,49 @@ public static class StackInterpreter
                     break;
                 }
 
+                case StackOp.TailCall:
+                {
+                    var nargs = i.A;
+                    var func = top - nargs - 1;
+                    var fv = stack[func];
+                    if (fv.Ref is LuaClosure callee)
+                    {
+                        var cp = callee.Proto;
+                        Ops.ReplaceFrame(th, @base, func, nargs, cp);
+                        stack = th.Stack;
+                        s0 = ref MemoryMarshal.GetArrayDataReference(stack);
+                        ref var tci = ref th.Frames[depth];
+                        tci.Closure = callee;
+                        tci.TailCalls++;
+                        cl = callee;
+                        p = cp;
+                        code = p.StackCode;
+                        k = p.K;
+                        top = @base + p.MaxStack;
+                        pc = 0;
+                    }
+                    else if (fv.Ref is NativeFunction nf)
+                    {
+                        var want = th.Frames[depth].Results;
+                        Ops.TailNative(th, nf, func, nargs, want);
+                        stack = th.Stack;
+                        s0 = ref MemoryMarshal.GetArrayDataReference(stack);
+                        top = func + want;
+                    }
+                    else
+                    {
+                        throw Ops.NotCallable(fv);
+                    }
+
+                    break;
+                }
+
                 case StackOp.Return:
                 {
                     var n = i.A;
                     if (th.OpenUpvals is not null && th.OpenUpvals.Index >= @base) th.CloseUpvals(@base);
                     ref var ci = ref th.Frames[depth];
+                    if (n < 0) n = ci.Results;
                     var first = top - n;
                     for (var a = 0; a < ci.Results; a++) stack[ci.ReturnTo + a] = a < n ? stack[first + a] : default;
                     if (depth == 0) return;

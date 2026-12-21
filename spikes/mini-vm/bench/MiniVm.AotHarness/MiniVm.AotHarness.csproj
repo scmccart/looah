@@ -19,6 +19,7 @@
     <None Include="..\..\corpus\bench\*.lua" LinkBase="corpus\bench" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\corpus\frames\*.lua" LinkBase="corpus\frames" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\corpus\frames-host\*.lua" LinkBase="corpus\frames-host" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\corpus\tailcalls\*.lua;..\..\corpus\tailcalls\*.puc" LinkBase="corpus\tailcalls" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\corpus\calls-bench\*.lua" LinkBase="corpus\calls-bench" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\corpus\tables-bench\*.lua;..\..\corpus\bench\nbody.lua" LinkBase="corpus\tables-bench" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

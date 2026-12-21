@@ -32,6 +32,20 @@ public sealed record TierOptions
     public bool Background { get; init; }
 
     public RegisterMode Mode { get; init; } = RegisterMode.SharedStack;
+
+    /// <summary>How compiled code makes tail calls (tail-call spike, design D3); only the trampoline is unbounded.</summary>
+    public TailCallStrategy TailCalls { get; init; } = TailCallStrategy.Trampoline;
+}
+
+/// <summary>The tail-call strategies the tail-call spike compares.</summary>
+public enum TailCallStrategy
+{
+    /// <summary>The frame is replaced and the caller's trampoline runs the callee (unbounded).</summary>
+    Trampoline,
+    /// <summary>(a) Functions that make tail calls are never compiled; the interpreter runs them.</summary>
+    Interpret,
+    /// <summary>(b) An ordinary .NET call while the stack has room, the trampoline otherwise; bounded by the frame limit, so for measurement only.</summary>
+    DirectCall,
 }
 
 /// <summary>
@@ -79,6 +93,7 @@ public sealed class IlCompiler : ITierCompiler
     public CompiledFunction? Request(RtProto p)
     {
         if (p.Compiled is { } done) return done;
+        if (Options.TailCalls == TailCallStrategy.Interpret && p.Code.Any(i => i.Op == OpCode.TailCall)) return null;
         if (Options.Background)
         {
             if (_queued.TryAdd(p, 0)) ThreadPool.UnsafeQueueUserWorkItem(static s => s.Self.Publish(s.P), (Self: this, P: p), preferLocal: false);
@@ -91,7 +106,7 @@ public sealed class IlCompiler : ITierCompiler
     private CompiledFunction Publish(RtProto p)
     {
         var start = Stopwatch.GetTimestamp();
-        var fn = Compile(p, Options.Mode, out var ilBytes);
+        var fn = Compile(p, Options.Mode, out var ilBytes, Options.TailCalls == TailCallStrategy.DirectCall);
         Interlocked.Add(ref _compileTicks, Stopwatch.GetElapsedTime(start).Ticks);
         Interlocked.Add(ref _ilBytes, ilBytes);
         Interlocked.Add(ref _instructions, p.Code.Length);
@@ -101,11 +116,11 @@ public sealed class IlCompiler : ITierCompiler
     }
 
     /// <summary>Compiles one function.</summary>
-    public static CompiledFunction Compile(RtProto p, RegisterMode mode, out int ilBytes)
+    public static CompiledFunction Compile(RtProto p, RegisterMode mode, out int ilBytes, bool directTailCalls = false)
     {
-        var dm = new DynamicMethod("lua:" + p.Name, typeof(bool), [typeof(LuaEngine), typeof(LuaThread)], typeof(IlCompiler).Module, skipVisibility: true);
+        var dm = new DynamicMethod("lua:" + p.Name, typeof(CompiledResult), [typeof(LuaEngine), typeof(LuaThread)], typeof(IlCompiler).Module, skipVisibility: true);
         var il = dm.GetILGenerator(p.Code.Length * 24 + 64);
-        new Emitter(il, p, mode).Emit();
+        new Emitter(il, p, mode, directTailCalls).Emit();
         ilBytes = il.ILOffset;
         return dm.CreateDelegate<CompiledFunction>();
     }
@@ -126,8 +141,11 @@ public sealed class IlCompiler : ITierCompiler
         private readonly Label[] _labels;
         private readonly Label _yield;
 
-        public Emitter(ILGenerator il, RtProto p, RegisterMode mode)
+        private readonly bool _directTailCalls;
+
+        public Emitter(ILGenerator il, RtProto p, RegisterMode mode, bool directTailCalls)
         {
+            _directTailCalls = directTailCalls;
             _il = il;
             _p = p;
             _locals = mode == RegisterMode.Locals && !p.Code.Any(i => i.Op is OpCode.Closure or OpCode.TForLoop);
@@ -302,6 +320,28 @@ public sealed class IlCompiler : ITierCompiler
                     if (_locals)
                         for (var r = i.A; r < i.A + i.C - 1; r++) LoadLocal(r);
                     break;
+                case OpCode.TailCall:
+                {
+                    // Tail-call spike (design D3): TierOps.TailCall replaces the frame (2) or makes an ordinary call (0, or 1 if
+                    // it yielded); a non-zero result is this function's CompiledResult, 0 carries on to the RETURN A 0.
+                    WriteBack(0, _r.Length);
+                    il.Emit(OpCodes.Ldarg_0);
+                    il.Emit(OpCodes.Ldarg_1);
+                    il.Emit(OpCodes.Ldloc, _base);
+                    Int(i.A);
+                    Int(i.B);
+                    Int(pc + 1);
+                    Call(_directTailCalls ? nameof(TierOps.TailCallDirect) : nameof(TierOps.TailCall));
+                    var carryOn = il.DefineLabel();
+                    il.Emit(OpCodes.Dup);
+                    il.Emit(OpCodes.Brfalse, carryOn);
+                    il.Emit(OpCodes.Ret);
+                    il.MarkLabel(carryOn);
+                    il.Emit(OpCodes.Pop);
+                    ReloadRegs();
+                    break;
+                }
+
                 case OpCode.Return:
                 {
                     var n = i.B - 1;

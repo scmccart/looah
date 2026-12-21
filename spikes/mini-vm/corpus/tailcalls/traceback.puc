@@ -1,0 +1,10 @@
+traceback.lua:4: boom
+stack traceback:
+	[C]: in function 'error'
+	traceback.lua:4: in function <traceback.lua:4>
+	(tail call): ?
+	(tail call): ?
+	traceback.lua:7: in function <traceback.lua:7>
+	[C]: in function 'xpcall'
+	traceback.lua:8: in main chunk
+	[C]: ?

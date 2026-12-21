@@ -244,7 +244,42 @@ public static class Ops
         var results = th.NativeResults.AsSpan();
         results.Clear();
         var got = f.Callback(th.Stack.AsSpan(func + 1, nargs), results);
-        for (var i = 0; i < nresults; i++) th.Stack[func + i] = i < got ? results[i] : default;
+        Deliver(th, func, nresults, results, got);
+    }
+
+    /// <summary>Stores a .NET call's results at <paramref name="func"/>: <paramref name="want"/> of them, or all when it is -1 (a tail call from a frame that wants all).</summary>
+    public static void Deliver(LuaThread th, int func, int want, ReadOnlySpan<Value> results, int got)
+    {
+        if (want < 0)
+        {
+            th.EnsureStack(func + got);
+            results[..got].CopyTo(th.Stack.AsSpan(func));
+            th.TailResults = got;
+            return;
+        }
+
+        var stack = th.Stack;
+        for (var i = 0; i < want; i++) stack[func + i] = i < got ? results[i] : default;
+    }
+
+    /// <summary>
+    /// <c>TAILCALL</c> to a Lua closure (tail-call spike, design D2): closes the frame's upvalues and moves the callee
+    /// and its arguments down to the frame's own function slot, so the callee runs in the frame it replaces.
+    /// </summary>
+    public static void ReplaceFrame(LuaThread th, int @base, int func, int nargs, RtProto callee)
+    {
+        if (th.OpenUpvals is not null && th.OpenUpvals.Index >= @base) th.CloseUpvals(@base);
+        Array.Copy(th.Stack, func, th.Stack, @base - 1, nargs + 1);
+        th.EnsureStack(@base + callee.FrameSize);
+        var stack = th.Stack;
+        for (var i = nargs; i < callee.NumParams; i++) stack[@base + i] = default;
+    }
+
+    /// <summary><c>TAILCALL</c> to a .NET function: an ordinary call for the frame's <paramref name="want"/> results, left at <paramref name="func"/>.</summary>
+    public static void TailNative(LuaThread th, NativeFunction f, int func, int nargs, int want)
+    {
+        th.EnsureStack(func + Math.Max(want, 0));
+        CallNative(th, f, func, nargs, want);
     }
 
     public static LuaException NotCallable(in Value v) => new($"attempt to call a {v.TypeName} value");

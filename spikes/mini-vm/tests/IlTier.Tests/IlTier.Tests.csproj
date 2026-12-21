@@ -13,6 +13,6 @@
     <ProjectReference Include="..\..\src\IlTier\IlTier.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\..\corpus\**\*.lua;..\..\corpus\**\*.expected" LinkBase="corpus" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\corpus\**\*.lua;..\..\corpus\**\*.expected;..\..\corpus\**\*.puc" LinkBase="corpus" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

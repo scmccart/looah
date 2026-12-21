@@ -54,7 +54,7 @@ public enum OpCode : byte
     Test,
     /// <summary>R(A..A+C-2) = R(A)(R(A+1..A+B-1)): B-1 arguments, C-1 results (fixed counts only).</summary>
     Call,
-    /// <summary>return R(A..A+B-2)</summary>
+    /// <summary>return R(A..A+B-2); B = 0 (only after TailCall) returns as many as the frame wants, left at R(A) by a non-Lua callee.</summary>
     Return,
     /// <summary>R(A) -= R(A+2); pc += B</summary>
     ForPrep,
@@ -68,6 +68,8 @@ public enum OpCode : byte
     Self,
     /// <summary>R(A+3..A+2+C) = R(A)(R(A+1), R(A+2)); if R(A+3) ~= nil then R(A+2) = R(A+3) else pc++</summary>
     TForLoop,
+    /// <summary>return R(A)(R(A+1..A+B-1)): B-1 arguments; the call replaces the current frame (tail-call spike).</summary>
+    TailCall,
 }
 
 /// <summary>An IR instruction; also the runtime's "struct" instruction format. B holds Bx/sBx where an op takes one.</summary>
