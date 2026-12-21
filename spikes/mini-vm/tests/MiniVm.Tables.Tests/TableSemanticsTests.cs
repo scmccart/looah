@@ -14,7 +14,7 @@ public class TableSemanticsTests(ITestOutputHelper output)
 
     /// <summary>
     /// The exact border is implementation-defined; how often each layout picks PUC-Rio 5.1's border is recorded,
-    /// not required. The fixture comes from tools/puc-lua.ps1; without it, MoonSharp stands in.
+    /// not required. The fixture comes from spikes/mini-vm/tools/puc-lua.ps1; without it, MoonSharp stands in.
     /// </summary>
     [Fact]
     public void Border_agreement_with_the_reference_is_reported()
