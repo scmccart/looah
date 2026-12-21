@@ -32,6 +32,10 @@ internal static class Corpus
     public static string Expected(string name) =>
         File.ReadAllText(Path.Combine(Dir("conformance"), name + ".expected")).ReplaceLineEndings("\n");
 
+    /// <summary>PUC-Rio Lua 5.1.5's recorded output for a corpus script (see tools/puc-lua.ps1).</summary>
+    public static string Puc(string sub, string name) =>
+        File.ReadAllText(Path.Combine(Dir(sub), name + ".puc")).ReplaceLineEndings("\n");
+
     /// <summary>Runs a script on a variant; output is what it printed, then "error: msg" if it raised.</summary>
     public static string Run(Variant v, string source)
     {

@@ -47,16 +47,17 @@ The front end builds for `netstandard2.0` and `net10.0` from the same source. Th
 The tests are `dotnet test --solution Spike.slnx -c Release`: **145 pass**.
 
 - **Conformance** (`ConformanceTests`): the 10 corpus scripts give their `.expected` output on all 6 variants, which is 60 cases. Runtime errors surface as `LuaException`, and the engine stays usable after one.
-- **Oracle** (`OracleTests`): the `.expected` files must equal MoonSharp's output for the same script, so they aren't just a recording of mini-vm.
-  - Two scripts are exempt with a stated reason: `errors.lua`, because error messages differ, and `lua51.lua`.
-  - `lua51.lua` holds the places where MoonSharp departs from Lua 5.1 and its expectations are hand-checked against the manual:
+- **Oracle** (`OracleTests`): the `.expected` files must equal PUC-Rio Lua 5.1.5's output (`corpus/*/*.puc`, written by `spikes/mini-vm/tools/puc-lua.ps1` and committed, so CI needs no Lua binary). The first version of this spike used MoonSharp as the oracle, because no reference binary was available; switching to PUC-Rio found one bug, below.
+  - `errors.lua` is exempt: an uncaught error is reported by the host, and PUC-Rio's message names the variable (`attempt to index local 't' (a nil value)`). mini-vm doesn't name variables yet; M1 must, since the official test suite checks such messages.
+  - PUC-Rio's output exposed a number-formatting bug that MoonSharp shared: `%.14g` writes 1e14 as `1e+14`, but mini-vm printed integers in full up to 1e15. Fixed in `Value.FormatNumber`.
+  - `lua51.lua` holds the places where MoonSharp departs from Lua 5.1, which were hand-checked against the manual before PUC-Rio was available. PUC-Rio agrees with every one:
     - numbers formatted with `%.14g` (MoonSharp prints 17 digits and `Infinity`);
     - floored `%` (`7 % -3 == -2`);
     - byte-wise string comparison;
     - hexadecimal `tonumber`;
     - the evaluation order of `i, t[i] = i+1, 20`.
   - Writing the corpus caught two mini-vm bugs: that evaluation order, and the multiple results of a trailing call.
-- **Benchmark corpus** (`BenchCorpusTests`): every variant's `bench()` result equals MoonSharp's. `MiniVm.Benchmarks check` shows mini-vm, MoonSharp, NLua and Lua-CSharp agreeing bit for bit on all six scripts.
+- **Benchmark corpus** (`BenchCorpusTests`): every variant's `bench()` result equals PUC-Rio's (within 1e-9 relative). `MiniVm.Benchmarks check` shows mini-vm, MoonSharp, NLua and Lua-CSharp agreeing bit for bit on all six scripts.
 - **IR** (`CompilerTests`): snapshots of the register IR and its stack lowering for six representative programs (`tests/MiniVm.Tests/Snapshots/`). Packed encoding round-trips every instruction and rejects out-of-range operands.
 - **Parser** (`ParserTests`): every corpus script parses. Malformed scripts report `line:column` (four cases). Method calls are rejected as outside the subset. Precedence and right associativity of `..` and `^` match Lua 5.1.
 - **Recursion** (`RecursionTests`, task 3.3):

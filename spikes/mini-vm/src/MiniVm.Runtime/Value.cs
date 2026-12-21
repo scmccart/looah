@@ -204,7 +204,8 @@ public readonly struct Value : IEquatable<Value>
         if (double.IsPositiveInfinity(d)) return "inf";
         if (double.IsNegativeInfinity(d)) return "-inf";
         if (d == 0) return double.IsNegative(d) ? "-0" : "0";
-        if (d == Math.Floor(d) && Math.Abs(d) < 1e15) return ((long)d).ToString(CultureInfo.InvariantCulture);
+        // %.14g writes an integer in full only while it has at most 14 digits; 1e14 is already "1e+14".
+        if (d == Math.Floor(d) && Math.Abs(d) < 1e14) return ((long)d).ToString(CultureInfo.InvariantCulture);
         var s = d.ToString("G14", CultureInfo.InvariantCulture);
         return s.Contains("E") ? s.Replace("E+", "e+").Replace("E-", "e-") : s;
     }

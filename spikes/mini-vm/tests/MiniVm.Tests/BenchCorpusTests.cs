@@ -7,19 +7,17 @@ public class BenchCorpusTests
 
     [Theory]
     [MemberData(nameof(Scripts))]
-    public void Every_variant_agrees_with_MoonSharp(string name)
+    public void Every_variant_agrees_with_PUC_Rio(string name)
     {
         var source = Corpus.Read("bench", name);
-        var script = new MoonSharp.Interpreter.Script(MoonSharp.Interpreter.CoreModules.Preset_SoftSandbox);
-        script.DoString(source);
-        var oracle = script.Call(script.Globals.Get("bench")).Number;
+        var oracle = double.Parse(Corpus.Puc("bench", name).Trim(), System.Globalization.CultureInfo.InvariantCulture);
         foreach (var v in Enum.GetValues<Variant>())
         {
             var e = new LuaEngine(v);
             e.Run(source);
             var r = e.Call((LuaFunction)e.Globals["bench"].Ref!);
             Assert.True(r.IsNumber, $"{v}: {r}");
-            Assert.True(Math.Abs(r.Number - oracle) <= 1e-9 * Math.Max(1, Math.Abs(oracle)), $"{v}: {r.Number} vs MoonSharp {oracle}");
+            Assert.True(Math.Abs(r.Number - oracle) <= 1e-9 * Math.Max(1, Math.Abs(oracle)), $"{v}: {r.Number} vs PUC-Rio {oracle}");
         }
     }
 

@@ -1,5 +1,5 @@
--- oracle: skip. Expectations are hand-checked against the Lua 5.1 reference manual:
--- MoonSharp formats numbers with 17 digits and evaluates assignment targets in another order.
+-- Places where other Lua implementations (MoonSharp among them) depart from Lua 5.1:
+-- %.14g number formatting, assignment evaluation order and the like.
 print(1 / 0, -1 / 0, 2 ^ 0.5)
 print(math.huge, -math.huge, math.pi)
 print(tostring(1e15), tostring(1e100), 1e-5, 0.1, 1 / 3, 123456789012345678)

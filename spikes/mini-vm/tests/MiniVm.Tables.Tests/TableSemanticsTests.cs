@@ -14,16 +14,14 @@ public class TableSemanticsTests(ITestOutputHelper output)
 
     /// <summary>
     /// The exact border is implementation-defined; how often each layout picks PUC-Rio 5.1's border is recorded,
-    /// not required. The fixture comes from spikes/mini-vm/tools/puc-lua.ps1; without it, MoonSharp stands in.
+    /// not required. The fixture comes from spikes/mini-vm/tools/puc-lua.ps1.
     /// </summary>
     [Fact]
     public void Border_agreement_with_the_reference_is_reported()
     {
         var source = Support.Read("tables", "borders");
-        var pucPath = Path.Combine(Support.Dir("tables"), "borders.puc");
-        var (refName, reference) = File.Exists(pucPath)
-            ? ("PUC-Rio 5.1.5", File.ReadAllText(pucPath).ReplaceLineEndings("\n"))
-            : ("MoonSharp", Support.MoonSharp(source));
+        const string refName = "PUC-Rio 5.1.5";
+        var reference = File.ReadAllText(Path.Combine(Support.Dir("tables"), "borders.puc")).ReplaceLineEndings("\n");
         var refLines = reference.Split('\n', StringSplitOptions.RemoveEmptyEntries);
         foreach (var layout in Support.Layouts)
         {
@@ -48,16 +46,14 @@ public class TableSemanticsTests(ITestOutputHelper output)
         Assert.Equal(expected, Support.Run(layout, Support.Read("tables", name)));
     }
 
-    /// <summary>The expectations are independent of mini-vm: they must agree with MoonSharp (MINIVM_BLESS=1 writes missing ones).</summary>
+    /// <summary>The expectations are independent of mini-vm: they must equal PUC-Rio 5.1.5's output (the .puc fixtures).</summary>
     [Theory]
     [InlineData("traversal")]
     [InlineData("metatables")]
-    public void Expected_output_matches_MoonSharp(string name)
+    public void Expected_output_matches_PUC_Rio(string name)
     {
-        var oracle = Support.MoonSharp(Support.Read("tables", name));
-        var path = Path.Combine(Support.SourceDir("tables"), name + ".expected");
-        if (Environment.GetEnvironmentVariable("MINIVM_BLESS") == "1" && !File.Exists(path)) File.WriteAllText(path, oracle);
-        Assert.Equal(Support.Expected("tables", name), oracle);
+        var puc = File.ReadAllText(Path.Combine(Support.Dir("tables"), name + ".puc")).ReplaceLineEndings("\n");
+        Assert.Equal(puc, Support.Expected("tables", name));
     }
 
     [Theory]
