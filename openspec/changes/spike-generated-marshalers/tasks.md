@@ -15,7 +15,7 @@
 - [x] 3.1 Hand-write copy marshalers and a table view for the table-shape samples (class, struct, positional record, `required`/`init`, nested, arrays/lists, string dictionary, enum, nullable, unknown-keys policies); verify round-trip and error-path tests pass (`HandWrittenShapeTests`)
 - [x] 3.2 Hand-write the precise-marshaler samples (`long` beyond 2^53, fractional-to-int, `decimal`, `Guid`, `DateTime`, enum by name, vector `{x,y,z}`) applying the default numeric rules from design D4; verify tests for every accept/reject case (`HandWrittenMarshalerTests`)
 - [x] 3.3 Hand-write a Lua-facing object (owned type) and a view class (foreign type) with rename, hidden member, computed property, overloaded method and metamethods; verify `__index`/`__newindex`/`__call`/`__tostring`/`__eq`/arithmetic/`__len` tests through the metatable (`HandWrittenObjectTests`)
-- [x] 3.4 Implement the reflection-based equivalents of 3.1–3.3 in `Looah.Spike.Reflection` (shared by tests and benchmarks, see D-012); verify they pass the same test cases via a shared test-case source
+- [x] 3.4 Implement the reflection-based equivalents of 3.1–3.3 in `Looah.Spike.Reflection` (shared by tests and benchmarks); verify they pass the same test cases via a shared test-case source
 
 ## 4. Generator: table shapes
 

@@ -196,7 +196,7 @@ The outputs are identical in all four modes (task 4.1), and the bench results eq
 - **Gate the tier with `RuntimeFeature.IsDynamicCodeSupported` and the `Looah.IlTier` switch,** in a separate
   assembly.
 - **Table access is the next bottleneck.** It needs inline caches or shape-specialized access in the compiled code;
-  the table spike's layout work (D-021/D-022) is where that starts.
+  the table spike's layout work (D-021) is where that starts.
 
 ### Requirements on the M1 register/frame/call contract
 
