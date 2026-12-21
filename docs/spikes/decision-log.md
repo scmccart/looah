@@ -129,8 +129,8 @@ Decisions taken while running the M0 spikes (`openspec/changes/spike-*`) without
 ### D-021 Tables: Lua-5.1-style hybrid (array part + chained node array)
 - **Decided:** M1 tables use an array part sized at rehash by Lua 5.1's "more than half used" rule, plus a power-of-two node array with chained scatter (Brent's variation, a downward free pointer). Removed keys stay as dead nodes until the next rehash, which keeps `next` valid while a traversal assigns or clears keys.
 - **Alternatives:** an array part plus .NET `Dictionary` (ties on time, ~15% slower on `binary_trees`, about twice the memory on hash workloads, and `next` needs a cached enumerator); open addressing with stored hashes (ties on time, twice the memory at load ≤ 3/4).
-- **Evidence:** `spikes/mini-vm/RESULTS-tables.md`: `LayoutsFull` (default job), `Layouts` (ShortRun), `TableSemanticsTests` including a 40,000-operation random model test, conformance on every layout, NativeAOT checksum match.
-- **Revisit if:** interned strings with cached hashes (D-010) change the balance on string-key workloads; rerun `LayoutsFull` then. Also once `tools/puc-lua.ps1` has been run, check the exact borders against PUC-Rio.
+- **Evidence:** `spikes/mini-vm/RESULTS-tables.md`: `LayoutsFull` (default job), `Layouts` (ShortRun), `TableSemanticsTests` including a 40,000-operation random model test, conformance on every layout, NativeAOT checksum match. B picks the same border as PUC-Rio 5.1.5 in all 20 border cases, and the traversal and metatable fixtures match PUC-Rio's output exactly (`corpus/tables/*.puc`, from `spikes/mini-vm/tools/puc-lua.ps1`).
+- **Revisit if:** interned strings with cached hashes (D-010) change the balance on string-key workloads; rerun `LayoutsFull` then.
 
 ### D-022 No per-layout interpreter specialisation for tables
 - **Decided:** the interpreter calls a single table class directly or through one virtual call. It is not generic over a table-ops type.

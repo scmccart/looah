@@ -27,9 +27,10 @@ spikes/mini-vm/
   tests/MiniVm.Tables.Tests      111 tests (semantics, conformance per layout, metatable cache,
                                  weak tables, allocations)
   bench/MiniVm.Tables.Benchmarks Layouts, LayoutsFull, MetaCache, WeakTables, TableCompetitors; `check`
-  corpus/tables         borders.lua, traversal.lua (+ .expected), metatables.lua (+ .expected)
+  corpus/tables         borders.lua, traversal.lua (+ .expected), metatables.lua (+ .expected), each with a PUC-Rio .puc
   corpus/tables-bench   array, hash_str, hash_num, globals, oop, iterate, binary_trees (+ nbody)
   tools/puc-lua.ps1     builds PUC-Rio Lua 5.1.5 from lua.org source and writes corpus/tables/*.puc
+                        (run from anywhere: pwsh spikes/mini-vm/tools/puc-lua.ps1)
 ```
 
 The layouts live in `MiniVm.Runtime` rather than in a separate `Tables` project, unlike the task list says: the interpreter has to be generic over them, and `Value` lives in the runtime.
@@ -51,7 +52,7 @@ Every layout passes all of these (`TableSemanticsTests`, `LayoutConformanceTests
 | `#t` is a valid border in 20 cases (holes, constructors with nil, clearing from the end, sparse, mixed, 1000-element) | `Every_border_is_valid` |
 | traversal output (assigning and clearing existing keys mid-`pairs`, `next` loops, float/`-0` keys, array↔hash migration, `table.insert`/`remove`, `ipairs`, boolean/table/function keys, churn) equals `traversal.expected` | `Script_output_matches_expected` |
 | `metatables.lua` (1- and 2-level `__index` classes, late `__index`, `__newindex` tables, `rawget`/`rawset`, patching a class method) equals `metatables.expected` | same |
-| both `.expected` files equal MoonSharp's output (D-019) and were hand-checked | `Expected_output_matches_MoonSharp` |
+| both `.expected` files equal MoonSharp's output (D-019), were hand-checked, and equal PUC-Rio 5.1.5's output (`.puc`) | `Expected_output_matches_MoonSharp` |
 | nil key / NaN key raise `table index is nil` / `table index is NaN`; reading them gives nil | `Nil_and_NaN_keys_raise_and_read_as_nil` |
 | `t[3.0]` is `t[3]`, `t[-0]` is `t[0]` | `Integer_valued_floats_and_negative_zero_share_a_slot` |
 | `next` with a key not in the table raises `invalid key to 'next'` | `Next_with_a_key_not_in_the_table_raises` |
@@ -62,17 +63,17 @@ Every layout passes all of these (`TableSemanticsTests`, `LayoutConformanceTests
 
 These checks caught one bug during development: layout A's `next` lost its place when clearing the last array element moved the border below the current key. It now resumes from the border.
 
-**Exact borders.** Lua 5.1 leaves the border of a table with holes unspecified. The PUC-Rio fixtures could not be generated in this session (see below), so MoonSharp stands in as the reference that `Border_agreement_with_the_reference_is_reported` prints:
+**Exact borders.** Lua 5.1 leaves the border of a table with holes unspecified. `Border_agreement_with_the_reference_is_reported` compares each layout's choice with PUC-Rio 5.1.5 (`corpus/tables/borders.puc`):
 
-| Layout | Equal to MoonSharp | Differs on |
+| Layout | Equal to PUC-Rio 5.1.5 | Differs on |
 | --- | --- | --- |
-| A Dictionary | 15/20 | the five cases that clear a middle element of a dense array: A keeps the dense count (e.g. `fill10_hole5` gives 9, MoonSharp 4) |
-| B Node | 12/20 | those five plus `ctor_hole` 4 vs 2, `ctor_first_nil` 3 vs 0, `sparse124` 4 vs 2 |
-| C Open | 12/20 | same as B |
+| A Dictionary | 17/20 | `ctor_hole` 2 vs 4, `ctor_first_nil` 0 vs 3, `sparse124` 2 vs 4: A's array part holds only the dense prefix, so constructors with holes are not presized |
+| B Node | 20/20 | |
+| C Open | 20/20 | |
 
-B and C follow Lua 5.1's own rules: the constructor presizes the array part, and the border is found by binary search in the array, then by unbound search. So `{1, 2, nil, 4}` gives 4, as PUC-Rio 5.1 does. MoonSharp's table is not a 5.1 table. All borders are valid on every layout.
+B and C follow Lua 5.1's own rules: the constructor presizes the array part, and the border is found by binary search in the array, then by unbound search. So `{1, 2, nil, 4}` gives 4, as PUC-Rio 5.1 does. All borders are valid on every layout. (Before the PUC fixtures existed, MoonSharp stood in as the reference; it agreed with A on 15 and with B and C on 12. MoonSharp's table is not a 5.1 table.)
 
-**Not verified here:** B's exact agreement with PUC-Rio. `tools/puc-lua.ps1` downloads lua-5.1.5.tar.gz from lua.org, checks its SHA-256, builds it with MSVC and writes `corpus/tables/*.puc`. The automated session was not allowed to download and build it, so running it is left to a human. `Border_agreement_with_the_reference_is_reported` switches to the `.puc` fixture once it exists.
+**Fixtures:** `spikes/mini-vm/tools/puc-lua.ps1` downloads lua-5.1.5.tar.gz from lua.org, checks its SHA-256, builds it with MSVC (Visual Studio Build Tools, C++ workload) and writes `corpus/tables/*.puc`. Lua is not needed at test time; without the `.puc` files the test falls back to MoonSharp. The automated session was not allowed to download and build PUC-Rio, so the fixtures were generated by hand.
 
 ## Layouts: performance
 
@@ -186,7 +187,7 @@ These are single Stopwatch runs (median of 9 after 3 warm-ups). Under the JIT, s
 1. **Table layout: B**, a Lua-5.1-style hybrid.
    - An array part sized by the "more than half used" rule at rehash, plus a power-of-two node array with chained scatter, Brent's move-the-intruder and a downward free pointer.
    - Removal leaves dead keys in place until rehash, which makes `next` correct under assignment and clearing without extra machinery.
-   - It is the fastest or tied on every workload and allocates about half of A's memory on hash-heavy workloads (`Layouts`, `LayoutsFull`). It matches Lua 5.1's own border choices for constructor-presized arrays.
+   - It is the fastest or tied on every workload and allocates about half of A's memory on hash-heavy workloads (`Layouts`, `LayoutsFull`). It picks PUC-Rio 5.1.5's border in all 20 border cases.
 2. **One table class, no per-layout interpreter instantiation.** Specialisation measured as zero gain (`NodeVirtual` row).
 3. **Metamethod cache.** Cache `__index`/`__newindex` (value or absence) on the metatable, cleared by any raw write to a table that is a metatable (`MetaCache`: 6–20%; `MetatableCacheTests`). Extend the same mechanism to the other metamethods M1 adds (`__eq`, `__len`, arithmetic) as flag bits.
 4. **Weak tables:** a separate `DependentHandle` store selected at `setmetatable`, off the hot path (`WeakTables`, `WeakTableTests`).
@@ -199,5 +200,4 @@ These are single Stopwatch runs (median of 9 after 3 warm-ups). Under the JIT, s
    - **Copying marshalers:** these build tables through `NewTable(narr, nhash)` hints, which B uses to presize both parts (the constructor path).
 7. **VM obligation found here:** clear dead stack slots (on return, or at a safepoint before collection), or garbage referenced only from them stays alive (`Weak_table_works_from_Lua`).
 8. **Still open:**
-   - Exact border agreement with PUC-Rio needs `tools/puc-lua.ps1` run once by a human.
    - The interned-string field-access path is not built yet; this spike predicts it is the next big gain for `nbody`-style code.
