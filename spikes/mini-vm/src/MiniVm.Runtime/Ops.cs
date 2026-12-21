@@ -383,7 +383,13 @@ public sealed partial class LuaEngine
     public Value Run(string source) => Call(Load(source));
 
     /// <summary>Calls a Lua function from the host and returns its first result.</summary>
+#if INLINE_ARRAYS
+    // C# 13 span params: the compiler puts a call's arguments in an inline array on the stack (design D2's small
+    // fixed argument buffer, applied where the mini VM builds one, since its Lua subset has no varargs).
+    public Value Call(LuaFunction fn, params ReadOnlySpan<Value> args)
+#else
     public Value Call(LuaFunction fn, params Value[] args)
+#endif
     {
         if (Variant == Variant.Resumable)
         {

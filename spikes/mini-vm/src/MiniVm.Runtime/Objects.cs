@@ -220,7 +220,11 @@ public sealed class LuaThread(int maxDepth, int stackSize = 1024, int frames = 6
     public CallInfo[] Frames = new CallInfo[frames];
     public int MaxDepth { get; } = maxDepth;
     internal Upvalue? OpenUpvals;
+#if INLINE_ARRAYS
+    internal ValueBuffer16 NativeResults;
+#else
     internal readonly Value[] NativeResults = new Value[16];
+#endif
 
     // ---- resumable interpreter state (calls-and-coroutines spike) ----
 
@@ -249,7 +253,11 @@ public sealed class LuaThread(int maxDepth, int stackSize = 1024, int frames = 6
     internal int NestLevel;
 
     /// <summary>Values passed by the last yield, or the results of the last completed host call.</summary>
+#if INLINE_ARRAYS
+    internal ValueBuffer16 Transfer;
+#else
     internal readonly Value[] Transfer = new Value[16];
+#endif
     internal int TransferCount;
 
     // A yield from a .NET function: where its results go, and what runs on resume.
@@ -266,8 +274,8 @@ public sealed class LuaThread(int maxDepth, int stackSize = 1024, int frames = 6
     {
         if (Resumer is null) throw new LuaException("attempt to yield from outside a coroutine");
         if (NestLevel > 0) throw new LuaException("attempt to yield across a .NET call boundary");
-        if (values.Length > Transfer.Length) throw new LuaException("too many values to yield");
-        values.CopyTo(Transfer);
+        if (values.Length > Transfer.AsSpan().Length) throw new LuaException("too many values to yield");
+        values.CopyTo(Transfer.AsSpan());
         TransferCount = values.Length;
         PendingContinuation = k;
         PendingState = state;
@@ -290,8 +298,8 @@ public sealed class LuaThread(int maxDepth, int stackSize = 1024, int frames = 6
         else Array.Clear(Stack);
         if (Frames.Length > 64) Frames = new CallInfo[LuaEngine.CoroutineFrames];
         else Array.Clear(Frames);
-        Array.Clear(NativeResults);
-        Array.Clear(Transfer);
+        NativeResults.AsSpan().Clear();
+        Transfer.AsSpan().Clear();
         TransferCount = 0;
         Depth = -1;
         Top = 0;
@@ -353,3 +361,19 @@ public sealed class LuaThread(int maxDepth, int stackSize = 1024, int frames = 6
         }
     }
 }
+
+#if INLINE_ARRAYS
+/// <summary>Sixteen values stored inside their owner (C# modelling spike, design D2): no array object, no indirection.</summary>
+[System.Runtime.CompilerServices.InlineArray(16)]
+internal struct ValueBuffer16
+{
+    private Value _first;
+}
+
+internal static class ValueBuffers
+{
+    public static Span<Value> AsSpan(ref this ValueBuffer16 buffer) => buffer;
+
+    public static Span<Value> AsSpan(ref this ValueBuffer16 buffer, int start, int length) => ((Span<Value>)buffer).Slice(start, length);
+}
+#endif

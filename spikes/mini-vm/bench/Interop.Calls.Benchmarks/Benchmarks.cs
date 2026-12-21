@@ -92,6 +92,15 @@ public class CallStyles
         return s;
     }
 
+    /// <summary>C# modelling spike: <c>Call(fn, params …)</c>, an array per call, or an inline array with -p:InlineArrays=true.</summary>
+    [Benchmark(OperationsPerInvoke = N)]
+    public double MiniParams()
+    {
+        var s = 0.0;
+        for (var i = 0; i < N; i++) s += _mini.Call(_add, i, 1.0).Number;
+        return s;
+    }
+
     [Benchmark(OperationsPerInvoke = N)]
     public double MiniInvoke()
     {
