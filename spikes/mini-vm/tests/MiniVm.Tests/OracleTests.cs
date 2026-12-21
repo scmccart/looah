@@ -14,4 +14,22 @@ public class OracleTests
         if (Corpus.Read("conformance", name).StartsWith("-- oracle: skip", StringComparison.Ordinal)) return;
         Assert.Equal(Corpus.Puc("conformance", name), Corpus.Expected(name));
     }
+
+    /// <summary>
+    /// D-019: looah targets PUC-Rio 5.1.5 and LuaJIT 2.1, so the two must agree wherever 5.1 defines one answer.
+    /// <c>#t</c> on a table with holes may return any border, so for <c>borders</c> each line must only be valid.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Corpus.BothOracles), MemberType = typeof(Corpus))]
+    public void LuaJIT_agrees_with_PUC_Rio(string sub, string name)
+    {
+        if (name == "borders")
+        {
+            foreach (var line in Corpus.LuaJit(sub, name).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                Assert.EndsWith("\ttrue", line);
+            return;
+        }
+
+        Assert.Equal(Corpus.Puc(sub, name), Corpus.LuaJit(sub, name));
+    }
 }
