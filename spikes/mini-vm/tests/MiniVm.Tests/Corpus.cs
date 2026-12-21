@@ -36,6 +36,20 @@ internal static class Corpus
     public static string Puc(string sub, string name) =>
         File.ReadAllText(Path.Combine(Dir(sub), name + ".puc")).ReplaceLineEndings("\n");
 
+    /// <summary>LuaJIT 2.1's recorded output for a corpus script (see tools/luajit.ps1).</summary>
+    public static string LuaJit(string sub, string name) =>
+        File.ReadAllText(Path.Combine(Dir(sub), name + ".luajit")).ReplaceLineEndings("\n");
+
+    /// <summary>Every corpus script with both a PUC-Rio and a LuaJIT fixture, as (folder, name).</summary>
+    public static TheoryData<string, string> BothOracles()
+    {
+        var d = new TheoryData<string, string>();
+        foreach (var f in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "corpus"), "*.luajit", SearchOption.AllDirectories).Order())
+            if (File.Exists(Path.ChangeExtension(f, ".puc")))
+                d.Add(Path.GetFileName(Path.GetDirectoryName(f)!), Path.GetFileNameWithoutExtension(f));
+        return d;
+    }
+
     /// <summary>Runs a script on a variant; output is what it printed, then "error: msg" if it raised.</summary>
     public static string Run(Variant v, string source)
     {
