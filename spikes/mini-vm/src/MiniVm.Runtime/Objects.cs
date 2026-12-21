@@ -135,10 +135,19 @@ public sealed class RtProto
 
 /// <summary>
 /// A Lua function compiled by a tier. It runs the frame at <c>th.Frames[th.Depth]</c>, already pushed by its caller
-/// exactly as for the interpreter, and returns false when it returned (results stored, frame popped) or true when a
-/// callee yielded (the frame stays, with its <c>Pc</c> saved, for the interpreter to resume).
+/// exactly as for the interpreter, and says what happened: it returned (results stored, frame popped), a callee yielded
+/// (the frame stays, with its <c>Pc</c> saved, for the interpreter to resume), or it made a tail call (the frame now
+/// holds the callee at pc 0, for the caller's trampoline to run; see <see cref="TierOps.RunCompiled"/>).
 /// </summary>
-public delegate bool CompiledFunction(LuaEngine e, LuaThread th);
+public delegate CompiledResult CompiledFunction(LuaEngine e, LuaThread th);
+
+/// <summary>What a <see cref="CompiledFunction"/> did. The values are the IL tier's return constants.</summary>
+public enum CompiledResult
+{
+    Returned = 0,
+    Yielded = 1,
+    TailCall = 2,
+}
 
 /// <summary>A tier the interpreter hands hot functions to (tiered IL compiler spike, design D4).</summary>
 public interface ITierCompiler
@@ -189,6 +198,8 @@ public struct CallInfo
     public int Results;
     /// <summary><see cref="ProtectedFlag"/>: this frame was called through <c>pcall</c>; its status slot is <c>ReturnTo - 1</c>.</summary>
     public byte Flags;
+    /// <summary>Tail calls that replaced this frame, for tracebacks (tail-call spike).</summary>
+    public int TailCalls;
 
     public const byte ProtectedFlag = 1;
 }
@@ -244,6 +255,8 @@ public sealed class LuaThread(int maxDepth, int stackSize = 1024, int frames = 6
     // A yield from a .NET function: where its results go, and what runs on resume.
     internal int PendingFunc;
     internal int PendingResults;
+    /// <summary>How many results a .NET call for all results (-1) left, for the <c>RETURN A 0</c> after a tail call.</summary>
+    internal int TailResults;
     /// <summary>The yielding function was called directly by <c>pcall</c>: its status slot is <c>PendingFunc - 1</c>, and a continuation error lands there instead of unwinding.</summary>
     internal bool PendingProtected;
     internal Continuation? PendingContinuation;

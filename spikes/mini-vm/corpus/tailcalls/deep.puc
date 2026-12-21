@@ -1,0 +1,6 @@
+self	1000000
+mutual	true	false
+native	42
+results	1	2
+upvalue	0
+not_tail	0	0	0

@@ -22,9 +22,10 @@
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="LuaFacade" />
     <AdditionalFiles Include="..\..\corpus\conformance\*.lua" LuaModule="conformance/%(Filename)" />
     <AdditionalFiles Include="..\..\corpus\bench\*.lua" LuaModule="bench/%(Filename)" />
+    <AdditionalFiles Include="..\..\corpus\tailcalls\*.lua" Exclude="..\..\corpus\tailcalls\traceback.lua" LuaModule="tailcalls/%(Filename)" />
     <AdditionalFiles Include="lua\*.lua" />
     <AdditionalFiles Update="lua\shop.lua" LuaFacade="ShopApi" />
-    <None Include="..\..\corpus\**\*.lua;..\..\corpus\**\*.expected" LinkBase="corpus" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\corpus\**\*.lua;..\..\corpus\**\*.expected;..\..\corpus\**\*.puc" LinkBase="corpus" CopyToOutputDirectory="PreserveNewest" />
     <None Include="lua\*.lua" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

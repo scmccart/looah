@@ -228,7 +228,7 @@ public sealed class Parser
         {
             var e = Expression();
             Expect(Tok.RParen, ")");
-            return e;
+            return e is CallExpr ? new ParenExpr(e) : e;
         }
 
         throw _lex.Error($"unexpected symbol near '{_lex.Text}'");

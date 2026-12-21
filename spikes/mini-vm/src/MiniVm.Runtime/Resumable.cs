@@ -80,7 +80,14 @@ public static class Resumable
     private static string Traceback(LuaThread th, int stopDepth)
     {
         var sb = new System.Text.StringBuilder("stack traceback:");
-        for (var d = th.Depth; d >= stopDepth && d >= 0; d--) sb.Append("\n\tin function '").Append(th.Frames[d].Closure.Proto.Name).Append('\'');
+        for (var d = th.Depth; d >= stopDepth && d >= 0; d--)
+        {
+            sb.Append("\n\tin function '").Append(th.Frames[d].Closure.Proto.Name).Append('\'');
+
+            // As PUC-Rio 5.1: one line for each tail call that replaced this frame (tail-call spike, design D5).
+            for (var t = 0; t < th.Frames[d].TailCalls; t++) sb.Append("\n\t(tail call): ?");
+        }
+
         return sb.ToString();
     }
 
@@ -103,7 +110,21 @@ public static class Resumable
         if (pc == 0 && p.Compiled is null && e.Tier is { } entryTier && ++p.Calls == entryTier.CallThreshold) entryTier.Request(p);
         while (pc == 0 && p.Compiled is { } entry && RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
-            if (entry(e, th)) return true;
+            var outcome = entry(e, th);
+            if (outcome == CompiledResult.Yielded) return true;
+            if (outcome == CompiledResult.TailCall)
+            {
+                // The frame now holds the tail-called function at pc 0: run it, compiled or here.
+                cl = th.Frames[depth].Closure;
+                p = cl.Proto;
+                code = p.Packed;
+                k = p.K;
+                stack = th.Stack;
+                regs = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(stack), @base);
+                if (p.Compiled is null && e.Tier is { } tailTier && ++p.Calls == tailTier.CallThreshold) tailTier.Request(p);
+                continue;
+            }
+
             if (depth == stopDepth) return false;
             depth = th.Depth;
             ref var caller = ref th.Frames[depth];
@@ -365,7 +386,7 @@ public static class Resumable
                         if (jit is not null && RuntimeHelpers.TryEnsureSufficientExecutionStack())
                         {
                             // Compiled callee: it pops its own frame (or yields, leaving it for a later resume).
-                            if (jit(e, th)) return true;
+                            if (TierOps.RunCompiled(e, th, jit)) return true;
                             depth--;
                             stack = th.Stack;
                             regs = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(stack), @base);
@@ -402,8 +423,8 @@ public static class Resumable
                             return true;
                         }
 
+                        Ops.Deliver(th, func, nres, results, got);
                         stack = th.Stack;
-                        for (var i = 0; i < nres; i++) stack[func + i] = i < got ? results[i] : default;
                         regs = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(stack), @base);
                     }
                     else
@@ -411,6 +432,57 @@ public static class Resumable
                         throw Ops.NotCallable(fv);
                     }
 
+                    break;
+                }
+
+                case OpCode.TailCall:
+                {
+                    var func = @base + PackedCode.A(w);
+                    var nargs = PackedCode.B(w) - 1;
+                    var fv = stack[func];
+                    if (fv.Ref is not LuaClosure callee)
+                    {
+                        // pcall, .NET and context functions: an ordinary CALL for as many results as the frame wants
+                        // (all, for a host or coroutine entry frame), so yields and pcall work unchanged; the RETURN A 0
+                        // after it passes the results on.
+                        w = Packed.Encode(new Instr(OpCode.Call, PackedCode.A(w), PackedCode.B(w), th.Frames[depth].Results + 1));
+                        goto case OpCode.Call;
+                    }
+
+                    // Replace the frame (design D2): same base, depth, ReturnTo, Results and pcall protection.
+                    var cp = callee.Proto;
+                    Ops.ReplaceFrame(th, @base, func, nargs, cp);
+                    stack = th.Stack;
+                    ref var tci = ref th.Frames[depth];
+                    tci.Closure = callee;
+                    tci.Pc = 0;
+                    tci.TailCalls++;
+                    var jit = cp.Compiled;
+                    if (jit is null && e.Tier is { } tier && ++cp.Calls == tier.CallThreshold) jit = tier.Request(cp);
+                    if (jit is not null && RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                    {
+                        // A compiled callee runs the replaced frame and pops it, so carry on as after this frame's RETURN.
+                        if (TierOps.RunCompiled(e, th, jit)) return true;
+                        if (depth == stopDepth) return false;
+                        depth--;
+                        ref var back = ref th.Frames[depth];
+                        cl = back.Closure;
+                        p = cl.Proto;
+                        code = p.Packed;
+                        k = p.K;
+                        @base = back.Base;
+                        pc = back.Pc;
+                        stack = th.Stack;
+                        regs = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(stack), @base);
+                        break;
+                    }
+
+                    cl = callee;
+                    p = cp;
+                    code = p.Packed;
+                    k = p.K;
+                    pc = 0;
+                    regs = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(stack), @base);
                     break;
                 }
 
@@ -422,6 +494,7 @@ public static class Resumable
                     ref var ci = ref th.Frames[depth];
                     var dst = ci.ReturnTo;
                     var want = ci.Results;
+                    if (n < 0) n = want >= 0 ? want : th.TailResults;
                     if (want < 0)
                     {
                         want = n;

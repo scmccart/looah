@@ -57,6 +57,16 @@ PUC-Rio prints one `(tail call): ?` line per tail call: `a` tail-calling `b` tai
 - For the IL tier, the trampoline against options (a) and (b).
 - Allocations must stay at zero for steady-state calls (D-027).
 
+## As built (deviations found while applying)
+
+- **Out of the spike's subset:** mini-vm has no varargs and no `__call`, so `return f(...)` and a `__call` callee aren't tested. Its calls also return fixed result counts, so the scripts put multiple results in locals before printing them.
+- **D1:** the parser now keeps a `ParenExpr` around a parenthesized call. The compiler emits `TAILCALL A B 0` followed by `RETURN A 0`. `RETURN` with B = 0 means "as many results as the frame wants", which a non-Lua callee has left at R(A).
+- **D2:** a Lua callee replaces the frame through one shared helper (`Ops.ReplaceFrame`). Any other callee is an ordinary call for the frame's result count. The resumable variant re-encodes the instruction as `CALL` for that count, so `pcall`, context functions and yields reuse the call path unchanged. A frame that wants all results (a host or coroutine entry) gets them through `LuaThread.TailResults`. Limitation: `return pcall(f)` in such a frame passes on only the status.
+- **D3:** `CompiledFunction` returns `CompiledResult { Returned = 0, Yielded = 1, TailCall = 2 }`, so the IL tier's existing return constants are unchanged. `TierOps.RunCompiled` is the trampoline, and every place that ran a compiled function now goes through it. Options (a) and (b) are `TierOptions.TailCalls` values (`Interpret`, `DirectCall`), for measurement only.
+- **D5:** mini-vm's traceback has no line numbers, so tests compare its shape (Lua frames and `(tail call)` lines in order, C frames left out) with PUC-Rio's fixture, in the interpreter and every IL tier mode. LuaJIT 2.1 prints no `(tail call)` lines and puts addresses in tracebacks, so it has no traceback fixture.
+- **D6:** the benchmark chains are 100,000 calls deep, inside the frame limit, so the same script also runs on `main`, where every tail call pushes a frame.
+- The handler-table and stack variants never supported method calls (`SELF`), so `method.lua` skips them.
+
 ## Risks / Trade-offs
 
 - **[The trampoline slows every compiled call]** → The extra outcome is checked only after a call returns, and (b) keeps direct calls for shallow stacks. Both are measured.

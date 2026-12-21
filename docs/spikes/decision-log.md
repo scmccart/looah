@@ -163,7 +163,7 @@ These change how far the numbers in the results files can be trusted.
 ## Faster back ends
 
 ### D-032 The IL tier: one `DynamicMethod` per function, on the interpreter's frame contract
-- **Decided:** each hot Lua function compiles to a `DynamicMethod` with signature `bool (LuaEngine, LuaThread)`. It runs the `CallInfo` frame its caller pushed and keeps its registers in the shared Lua stack. Each opcode becomes a call of the interpreter's own `AggressiveInlining` handlers (`TierOps`), with constant operands. Calls cross freely in both directions: the interpreter invokes `Proto.Compiled`, and compiled code enters the interpreter through a nested loop that stops when the callee returns. A yield returns up the .NET stack, and the interpreter resumes every suspended frame from its saved `pc`. The helpers compiled code calls out of line are `AggressiveOptimization`.
+- **Decided:** each hot Lua function compiles to a `DynamicMethod` with signature `bool (LuaEngine, LuaThread)` (now three outcomes, D-042). It runs the `CallInfo` frame its caller pushed and keeps its registers in the shared Lua stack. Each opcode becomes a call of the interpreter's own `AggressiveInlining` handlers (`TierOps`), with constant operands. Calls cross freely in both directions: the interpreter invokes `Proto.Compiled`, and compiled code enters the interpreter through a nested loop that stops when the callee returns. A yield returns up the .NET stack, and the interpreter resumes every suspended frame from its saved `pc`. The helpers compiled code calls out of line are `AggressiveOptimization`.
 - **Alternatives:** registers in IL locals with write-back at calls and returns (13–14% faster on call-free loops, 1.5–1.75× slower on `fib` and `spectral`, and a second register model); lowering yielding functions to state machines (not needed, since the frame already holds everything a resume needs); refusing to compile functions that call (gives up most of the gain).
 - **Evidence:** `spikes/mini-vm/RESULTS-iltier.md`. Tiered against the resumable interpreter (ShortRun): fib 17.9 against 36.0 ms, loops 18.1 against 45.2, closures 12.6 against 19.2, spectral 29.5 against 45.6, nbody 120 against 150. That is level with NLua on fib and ahead of it on loops, closures and strings. `ConformanceTests` gives identical output in four modes. `TierYieldTests`, `MixedCallTests` (including 100k-deep mutual recursion) and `TierAllocationTests` (0 B in steady state) pass for both register models.
 - **Revisit if:** table access stays the bottleneck (nbody and spectral trail NLua 2×; that needs inline caches or shape-specialized access, which the shared-stack model allows), or leaf loops dominate real mod workloads (then add liveness-based register caching).
@@ -223,3 +223,18 @@ These change how far the numbers in the results files can be trusted.
 - **Alternatives:** time-only benchmarks (allocation is what causes the visible pauses); budgets for competitors' numbers (MoonSharp allocates 10 to 1,000 times as much).
 - **Evidence:** `RESULTS-flyweights.md` (JIT and NativeAOT agree within 1%).
 - **Revisit if:** D-010's interned strings change what `ui` allocates.
+
+### D-042 Proper tail calls: frame replacement, and a third outcome for compiled functions
+- **Decided:**
+  - `return f(args)` (a lone, unparenthesized call) compiles to `TAILCALL`. Before a Lua callee runs, the interpreter closes the frame's upvalues, moves the callee and its arguments down, and reuses the frame: its return slot, result count and `pcall` protection stay. Any other callee is an ordinary call for the frame's results.
+  - The compiled contract (D-032) returns `CompiledResult { Returned, Yielded, TailCall }`. On a tail call, compiled code replaces its frame and returns `TailCall`, and a trampoline in the caller runs the frame's new function, compiled or interpreted. The build-time compiler (D-035) uses the same contract.
+  - Each frame counts the tail calls that replaced it, and tracebacks print one `(tail call)` line per call, as PUC-Rio 5.1 does.
+- **Alternatives:**
+  - Leaving functions with tail calls to the interpreter: 1.5× slower on tail-call-heavy code.
+  - A direct .NET call while the stack has room: no faster, and bounded by the frame limit, so it breaks the guarantee.
+  - LuaJIT's traceback, with no `(tail call)` lines: PUC-Rio is the reference (D-019).
+- **Evidence:** `spikes/mini-vm/RESULTS-tailcalls.md`.
+  - Million-deep tail chains run in every interpreter variant, every IL tier mode, build-time code and NativeAOT, matching PUC-Rio. This includes yields mid-chain and `pcall` around a chain.
+  - On a tail-call state machine: 148 against 250 ms (switch), 145 against 271 (resumable) and 98 against 257 (IL tier).
+  - Call-heavy code without tail calls is unchanged in the interpreter. It is 5–7% slower in the IL tier, from checking the outcome after each compiled call. Allocations are unchanged.
+- **Revisit if:** M1 can't recover the IL tier's 5–7% (by checking the outcome inline, or by calling callees with no `TAILCALL` directly). Also revisit once varargs or `__call` are implemented, since the spike tested neither.

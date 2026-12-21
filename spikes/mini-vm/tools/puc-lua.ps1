@@ -1,5 +1,5 @@
 # Builds the PUC-Rio Lua 5.1.5 reference interpreter (lua.org source, checksum-verified) with MSVC,
-# then regenerates the reference fixtures (*.puc) for corpus/conformance, corpus/tables, corpus/bench and corpus/frames:
+# then regenerates the reference fixtures (*.puc) for corpus/conformance, corpus/tables, corpus/tailcalls, corpus/bench and corpus/frames:
 #   pwsh spikes/mini-vm/tools/puc-lua.ps1
 # Output goes to .puc/ (git-ignored). Needs Visual Studio Build Tools (C++). Lua is not needed at test time.
 $ErrorActionPreference = 'Stop'
@@ -21,7 +21,7 @@ if (-not (Test-Path $lua)) {
     if (-not (Test-Path $lua)) { throw 'build failed' }
 }
 # Scripts print their output; stdout is the fixture (an uncaught error goes to stderr and is not recorded).
-foreach ($dir in 'conformance', 'tables') {
+foreach ($dir in 'conformance', 'tables', 'tailcalls') {
     foreach ($f in Get-ChildItem (Join-Path $root "corpus/$dir") -Filter *.lua) {
         $out = [IO.Path]::ChangeExtension($f.FullName, '.puc')
         & $lua $f.FullName 2>$null | Out-File -Encoding utf8NoBOM $out

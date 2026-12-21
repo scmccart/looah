@@ -3,8 +3,8 @@ function main params=0 stack=3 upvals=0
   001 Move R2 R0
   002 Call 2 1 2
   003 Move R1 R2
-  004 Call 1 1 2
-  005 Return 1 2 0
+  004 TailCall 1 1 0
+  005 Return 1 0 0
   006 Return 0 1 0
   function counter params=0 stack=2 upvals=0
     000 LoadK R0 K0
@@ -32,8 +32,6 @@ function main params=0 stack=3 upvals=0
   007 PushR 2 0
   008 PopR 1 0
   009 PushR 1 0
-  010 Call 0 1
-  011 PopR 1 0
-  012 PushR 1 0
-  013 Return 1 0
-  014 Return 0 0
+  010 TailCall 0 0
+  011 Return -1 0
+  012 Return 0 0

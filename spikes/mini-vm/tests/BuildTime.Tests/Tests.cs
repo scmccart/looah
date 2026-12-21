@@ -103,6 +103,24 @@ public class ConformanceTests
     }
 }
 
+/// <summary>
+/// Tail-call spike, task 2.4: the tail-call corpus compiled at build time matches PUC-Rio. In <c>coroutines</c> a
+/// generated frame yields mid-chain and the interpreter resumes it.
+/// </summary>
+public class TailCallTests
+{
+    [Theory]
+    [InlineData("deep")]
+    [InlineData("method")]
+    [InlineData("coroutines")]
+    [InlineData("protected")]
+    public void Compiled_tail_calls_match_PUC_Rio(string name)
+    {
+        var expected = File.ReadAllText(Path.Combine(T.Dir("tailcalls"), name + ".puc")).ReplaceLineEndings("\n");
+        Assert.Equal(expected, T.Run("tailcalls/" + name, compiled: true));
+    }
+}
+
 /// <summary>Task 3.1: resolver precedence and calls between generated and interpreted functions.</summary>
 public class ResolverTests
 {

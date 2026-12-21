@@ -305,7 +305,59 @@ public static class TierOps
     private static bool CallClosure(LuaEngine e, LuaThread th, LuaClosure callee, int func, int nargs, int nres)
     {
         var jit = Push(e, th, callee, func, nargs, nres, 0);
-        return jit is not null && StackOk(th.Depth) ? jit(e, th) : Resumable.Run(e, th, th.Depth);
+        return jit is not null && StackOk(th.Depth) ? RunCompiled(e, th, jit) : Resumable.Run(e, th, th.Depth);
+    }
+
+    /// <summary>
+    /// The trampoline (tail-call spike, design D3): runs the compiled frame at <c>th.Depth</c>, then whatever its tail
+    /// calls put in that frame, compiled or interpreted, until the chain returns (false) or yields (true).
+    /// </summary>
+    public static bool RunCompiled(LuaEngine e, LuaThread th, CompiledFunction jit)
+    {
+        var depth = th.Depth;
+        while (true)
+        {
+            var r = jit(e, th);
+            if (r != CompiledResult.TailCall) return r == CompiledResult.Yielded;
+            var cp = th.Frames[depth].Closure.Proto;
+            var next = cp.Compiled;
+            if (next is null && e.Tier is { } tier && ++cp.Calls == tier.CallThreshold) next = tier.Request(cp);
+            if (next is null) return Resumable.Run(e, th, depth);
+            jit = next;
+        }
+    }
+
+    /// <summary>
+    /// <c>TAILCALL A B</c> from compiled code: 2 when a Lua callee replaced the frame (the compiled function returns
+    /// <see cref="CompiledResult.TailCall"/>), otherwise an ordinary call for the frame's results: 1 if it yielded, 0 to
+    /// carry on to the <c>RETURN A 0</c> after it.
+    /// </summary>
+    /// <summary>
+    /// Option (b) for measurement: a compiled Lua callee is called as an ordinary .NET call while the stack has room, so
+    /// frames build up to the frame limit; anything else goes through <see cref="TailCall"/>.
+    /// </summary>
+    public static int TailCallDirect(LuaEngine e, LuaThread th, int @base, int a, int b, int resumePc)
+    {
+        var want = th.Frames[th.Depth].Results;
+        if (want >= 0 && th.Stack[@base + a].Ref is LuaClosure { Proto.Compiled: not null } && StackOk(th.Depth))
+            return Call(e, th, @base, a, b, want + 1, resumePc) ? 1 : 0;
+        return TailCall(e, th, @base, a, b, resumePc);
+    }
+
+    public static int TailCall(LuaEngine e, LuaThread th, int @base, int a, int b, int resumePc)
+    {
+        var func = @base + a;
+        if (th.Stack[func].Ref is LuaClosure callee)
+        {
+            Ops.ReplaceFrame(th, @base, func, b - 1, callee.Proto);
+            ref var ci = ref th.Frames[th.Depth];
+            ci.Closure = callee;
+            ci.Pc = 0;
+            ci.TailCalls++;
+            return 2;
+        }
+
+        return Call(e, th, @base, a, b, th.Frames[th.Depth].Results + 1, resumePc) ? 1 : 0;
     }
 
     /// <summary><c>pcall</c> of a Lua function from compiled code: an error lands in the status slot, as in the interpreter.</summary>
@@ -316,7 +368,7 @@ public static class TierOps
         var depth = th.Depth;
         try
         {
-            return jit is not null && StackOk(depth) ? jit(e, th) : Resumable.Run(e, th, depth);
+            return jit is not null && StackOk(depth) ? RunCompiled(e, th, jit) : Resumable.Run(e, th, depth);
         }
         catch (Exception ex)
         {
@@ -344,6 +396,7 @@ public static class TierOps
         ref var ci = ref th.Frames[th.Depth];
         var dst = ci.ReturnTo;
         var want = ci.Results;
+        if (n < 0) n = want >= 0 ? want : th.TailResults; // RETURN A 0 after a tail call
         if (want < 0)
         {
             want = n;

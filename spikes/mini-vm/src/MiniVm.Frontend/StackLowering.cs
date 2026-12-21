@@ -8,7 +8,7 @@ public enum StackOp : byte
     Add, Sub, Mul, Div, Mod, Pow, Unm, Not, Len, Concat,
     Eq, Lt, Le,
     Jmp, JmpIf, JmpIfNot,
-    Call, Return,
+    Call, Return, TailCall,
     ForPrep, ForLoop,
     Closure, Close,
 }
@@ -139,9 +139,17 @@ public static class StackLowering
                     E(StackOp.Call, i.B - 1, i.C - 1, -i.B + (i.C - 1));
                     for (var r = i.A + i.C - 2; r >= i.A; r--) E(StackOp.PopR, r, 0, -1);
                     break;
+                case OpCode.Return when i.B == 0:
+                    // After TailCall: a .NET callee left the frame's results on top of the stack.
+                    E(StackOp.Return, -1, 0, 0);
+                    break;
                 case OpCode.Return:
                     for (var r = i.A; r < i.A + i.B - 1; r++) E(StackOp.PushR, r, 0, 1);
                     E(StackOp.Return, i.B - 1, 0, -(i.B - 1));
+                    break;
+                case OpCode.TailCall:
+                    for (var r = i.A; r < i.A + i.B; r++) E(StackOp.PushR, r, 0, 1);
+                    E(StackOp.TailCall, i.B - 1, 0, -i.B);
                     break;
                 case OpCode.ForPrep: Jump(StackOp.ForPrep, pc + 1 + i.B, i.A); break;
                 case OpCode.ForLoop: Jump(StackOp.ForLoop, pc + 1 + i.B, i.A); break;

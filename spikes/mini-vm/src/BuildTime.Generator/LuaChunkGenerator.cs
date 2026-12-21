@@ -202,7 +202,7 @@ internal sealed class ChunkWriter(string module, string className, Proto root)
     {
         var sb = _sb;
         sb.Append("        // function ").Append(p.Name.Replace("\n", " ")).Append(": ").Append(p.Code.Length).AppendLine(" instructions");
-        sb.Append("        private static bool F").Append(index).AppendLine("(LuaEngine e, LuaThread th)");
+        sb.Append("        private static CompiledResult F").Append(index).AppendLine("(LuaEngine e, LuaThread th)");
         sb.AppendLine("        {");
         sb.AppendLine("            int @base = TierOps.Base(th);");
         sb.AppendLine("            LuaClosure cl = TierOps.Closure(th);");
@@ -248,8 +248,10 @@ internal sealed class ChunkWriter(string module, string className, Proto root)
             // if ((B op C) != A) skip the following jump.
             OpCode.Eq or OpCode.Lt or OpCode.Le => $"if ({(i.A != 0 ? "!" : "")}TierOps.{i.Op}(in {Rk(i.B)}, in {Rk(i.C)})) goto L{pc + 2};",
             OpCode.Test => $"if ({(i.C != 0 ? "!" : "")}TierOps.Truthy(in {R(i.A)})) goto L{pc + 2};",
-            OpCode.Call => $"if (TierOps.Call(e, th, @base, {i.A}, {i.B}, {i.C}, {pc + 1})) return true; {Reload}",
-            OpCode.Return => $"TierOps.Return(th, @base, {i.A}, {i.B - 1}); return false;",
+            OpCode.Call => $"if (TierOps.Call(e, th, @base, {i.A}, {i.B}, {i.C}, {pc + 1})) return CompiledResult.Yielded; {Reload}",
+            OpCode.Return => $"TierOps.Return(th, @base, {i.A}, {i.B - 1}); return CompiledResult.Returned;",
+            // Tail-call spike (design D3): a replaced frame (2) or a yield (1) is this function's result; 0 carries on to RETURN A 0.
+            OpCode.TailCall => $"{{ int tail = TierOps.TailCall(e, th, @base, {i.A}, {i.B}, {pc + 1}); if (tail != 0) return (CompiledResult)tail; {Reload} }}",
             OpCode.ForPrep => $"TierOps.ForPrep(ref {R(i.A)}, in {R(i.A + 1)}, in {R(i.A + 2)}); goto L{pc + 1 + i.B};",
             OpCode.ForLoop => $"if (TierOps.ForLoop(ref {R(i.A)}, in {R(i.A + 1)}, in {R(i.A + 2)}, ref {R(i.A + 3)})) goto L{pc + 1 + i.B};",
             // The iterator runs Lua, which can move the stack: reload before testing the result.

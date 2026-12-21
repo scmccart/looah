@@ -255,12 +255,12 @@ public sealed partial class LuaEngine
                     }
                     else if (deliver)
                     {
-                        for (var i = 0; i < want; i++) co.Stack[func + i] = i < got ? res[i] : default;
+                        Ops.Deliver(co, func, want, res, got);
                     }
                 }
                 else
                 {
-                    for (var i = 0; i < want; i++) co.Stack[func + i] = i < args.Length ? args[i] : default;
+                    Ops.Deliver(co, func, want, args, args.Length);
                 }
 
                 if (deliver) yielded = Resumable.Run(this, co, 0);
