@@ -1,6 +1,6 @@
 # Spike results: proper tail calls
 
-Change: `openspec/changes/spike-tail-calls`. Builds on `spikes/mini-vm`. Machine: i7-10875H, 32 GB, Windows 11, .NET SDK 10.0.405 / runtime 10.0.16, x64.
+Change: `openspec/changes/archive/2026-12-21-spike-tail-calls`. Builds on `spikes/mini-vm`. Machine: i7-10875H, 32 GB, Windows 11, .NET SDK 10.0.405 / runtime 10.0.16, x64.
 
 **Recommendation:**
 - **Interpreter:** `return f(args)` compiles to `TAILCALL`, and a Lua callee reuses the frame: close its upvalues, move the callee and arguments down, keep the caller's return slot, result count and `pcall` protection. Any other callee is an ordinary call for the frame's results. It costs nothing measurable on code without tail calls and makes tail-call-heavy code 1.7–1.9× faster.

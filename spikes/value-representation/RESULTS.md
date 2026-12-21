@@ -1,6 +1,6 @@
 # Value representation spike: results
 
-Change: `openspec/changes/spike-value-representation`. Spike code is throwaway; this file is what carries forward.
+Change: `openspec/changes/archive/2026-12-21-spike-value-representation`. Spike code is throwaway; this file is what carries forward.
 
 **Machine and runtime.** Intel Core i7-10875H (8 cores, 16 threads), 32 GB, Windows 11 Pro 10.0.26300; .NET SDK 10.0.405, runtime 10.0.16, x64 RyuJIT (x86-64-v3); BenchmarkDotNet 0.15.8. NativeAOT figures come from `bench/Values.AotHarness`, published with `dotnet publish -c Release -r win-x64`.
 

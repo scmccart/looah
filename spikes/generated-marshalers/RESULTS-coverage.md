@@ -1,6 +1,6 @@
 # Interop type coverage: results
 
-Spike `spike-interop-type-coverage` (`openspec/changes/spike-interop-type-coverage`). It extends the
+Spike `spike-interop-type-coverage` (`openspec/changes/archive/2026-12-21-spike-interop-type-coverage`). It extends the
 generated-marshalers spike (`RESULTS.md`) from plain properties and same-arity methods to the method and
 type shapes real .NET APIs use. Code lives beside the original spike:
 

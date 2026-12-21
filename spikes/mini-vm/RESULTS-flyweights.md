@@ -1,6 +1,6 @@
 # Spike results: allocation flyweights and pooling
 
-Change: `openspec/changes/spike-allocation-flyweights`. Builds on `spikes/mini-vm` (resumable variant, layout B tables). Machine: i7-10875H, 32 GB, Windows 11, .NET SDK 10.0.405 / runtime 10.0.16, x64, workstation concurrent GC.
+Change: `openspec/changes/archive/2026-12-21-spike-allocation-flyweights`. Builds on `spikes/mini-vm` (resumable variant, layout B tables). Machine: i7-10875H, 32 GB, Windows 11, .NET SDK 10.0.405 / runtime 10.0.16, x64, workstation concurrent GC.
 
 **Recommendation:**
 - **F1 table shapes: adopt** for tables with up to 16 string keys, falling back one way to layout B. They cut a 3-key record from 280 B to 168 B and its creation time by 42%, field reads and writes are about 30% faster, and they take 24% of the bytes out of `particles` and 40% out of the copy form of interop. A table created empty and then used as an array pays for the fallback (see `events`), so in M1 the choice should be made at the first key. The spike's shape tree is global and unbounded, so M1 must make it per engine with caps (D-038), since modding hosts run untrusted scripts.

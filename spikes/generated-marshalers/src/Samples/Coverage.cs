@@ -2,7 +2,7 @@ using Looah.Spikes.Interop;
 
 namespace Looah.Spikes.Samples;
 
-// Samples for the type-coverage spike (openspec/changes/spike-interop-type-coverage). Each type exercises one
+// Samples for the type-coverage spike (openspec/changes/archive/2026-12-21-spike-interop-type-coverage). Each type exercises one
 // row of the coverage matrix in RESULTS-coverage.md.
 
 /// <summary>Overloads Lua tells apart by argument count and refined tag (design D1).</summary>

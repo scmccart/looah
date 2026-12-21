@@ -1,6 +1,6 @@
 # Spike results: C# modelling choices
 
-Change: `openspec/changes/spike-csharp-modelling`. Builds on `spikes/mini-vm`. Machine: i7-10875H, 32 GB, Windows 11, .NET SDK 10.0.405 / runtime 10.0.16, x64.
+Change: `openspec/changes/archive/2026-12-21-spike-csharp-modelling`. Builds on `spikes/mini-vm`. Machine: i7-10875H, 32 GB, Windows 11, .NET SDK 10.0.405 / runtime 10.0.16, x64.
 
 **Recommendation:**
 - **Front end input:** M1's lexer reads a `ReadOnlyMemory<char>`, keeps tokens as offsets, and interns names through a per-lexer table seeded with the keywords. On real scripts it allocates 13–23% less than the `string` lexer and parses about 15–20% faster (8–24% across runs on the largest input), which clears the design's 10% bar. It makes no measurable difference to the generator's total time, because lowering costs about six times as much as parsing. The `netstandard2.0` build gets the same gain through System.Memory 4.6.0.

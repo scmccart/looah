@@ -1,6 +1,6 @@
 # Spike results: table layout
 
-Change: `openspec/changes/spike-table-layout`. Builds on `spikes/mini-vm` (D-017/D-018). Machine: i7-10875H, 32 GB, Windows 11, .NET SDK 10.0.405 / runtime 10.0.16, x64.
+Change: `openspec/changes/archive/2026-12-21-spike-table-layout`. Builds on `spikes/mini-vm` (D-017/D-018). Machine: i7-10875H, 32 GB, Windows 11, .NET SDK 10.0.405 / runtime 10.0.16, x64.
 
 **Recommendation:**
 - **Layout:** use **layout B**, a Lua-5.1-style array part plus a node array with chained scatter. On time, all three layouts tie within noise on every workload except `binary_trees`, where B is fastest in the full run. B allocates about half as much as the `Dictionary` baseline on hash-heavy and allocation-heavy workloads. It also has the simplest correct `next`: a removed key keeps its node until rehash.
