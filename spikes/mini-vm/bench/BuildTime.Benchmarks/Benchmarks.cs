@@ -75,11 +75,18 @@ public class FrontEnd
 {
     private string _source = "";
 
-    [Params("fib", "nbody")]
+    /// <summary>The bench scripts, and "all" (the six concatenated four times, about 20 KB) for a script of realistic size.</summary>
+    [Params("fib", "nbody", "strings", "all")]
     public string Script { get; set; } = "";
 
     [GlobalSetup]
-    public void Setup() => _source = Scripts.Read(Script);
+    public void Setup()
+    {
+        Console.WriteLine($"// lexer: net10.0 {MiniVm.Frontend.Lexer.Kind}, netstandard2.0 {(gen::MiniVm.Frontend.Lexer.Kind)}");
+        _source = Script == "all"
+            ? string.Concat(Enumerable.Repeat(string.Join("\n", Scripts.Names.Select(Scripts.Read)), 4))
+            : Scripts.Read(Script);
+    }
 
     [Benchmark(Baseline = true)]
     public object Net10() => MiniVm.Frontend.Compiler.Compile(_source);
@@ -119,7 +126,7 @@ internal static class GeneratorCost
         CSharpCompilation Comp(string cs) => CSharpCompilation.Create("Host", [CSharpSyntaxTree.ParseText(cs)], refs,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
-        Console.WriteLine($"50 files, {bytes / 1024.0:F0} KB of Lua");
+        Console.WriteLine($"50 files, {bytes / 1024.0:F0} KB of Lua; generator lexer: {(gen::MiniVm.Frontend.Lexer.Kind)}");
         Console.WriteLine("| Run | ms (median of 7) |");
         Console.WriteLine("| --- | ---: |");
         Report("clean (first run, includes generator JIT)", 1, () => Driver(texts).RunGenerators(Comp("class A {}")));

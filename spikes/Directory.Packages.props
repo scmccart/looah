@@ -9,5 +9,7 @@
     <PackageVersion Include="NLua" Version="1.7.9" />
     <PackageVersion Include="LuaCSharp" Version="0.5.8" />
     <PackageVersion Include="Microsoft.Extensions.ObjectPool" Version="10.0.16" />
+    <!-- Pinned to the version Microsoft.CodeAnalysis 5.0.0 depends on, so every host that loads the generator already has it. -->
+    <PackageVersion Include="System.Memory" Version="4.6.0" />
   </ItemGroup>
 </Project>

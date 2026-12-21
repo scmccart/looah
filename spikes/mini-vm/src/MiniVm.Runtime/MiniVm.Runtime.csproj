@@ -5,6 +5,10 @@
     <IsAotCompatible>true</IsAotCompatible>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <!-- C# modelling spike (design D2): [InlineArray] thread buffers and a span params Call, with -p:InlineArrays=true. -->
+  <PropertyGroup Condition="'$(InlineArrays)' == 'true'">
+    <DefineConstants>$(DefineConstants);INLINE_ARRAYS</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\MiniVm.Frontend\MiniVm.Frontend.csproj" />
   </ItemGroup>

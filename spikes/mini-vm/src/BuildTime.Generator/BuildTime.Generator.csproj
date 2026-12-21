@@ -11,6 +11,9 @@
     <!-- Spike generator: diagnostics are not released, so no release tracking. -->
     <NoWarn>$(NoWarn);RS2008</NoWarn>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(StringLexer)' == 'true'">
+    <DefineConstants>$(DefineConstants);STRING_LEXER</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <Using Include="System" />
     <Using Include="System.Collections.Generic" />
@@ -20,6 +23,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all" />
+    <!-- C# modelling spike: the version Roslyn itself loads (Directory.Packages.props), so the host provides it. -->
+    <PackageReference Include="System.Memory" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\MiniVm.Frontend\*.cs" Link="Frontend\%(Filename)%(Extension)" />
