@@ -1,5 +1,6 @@
 # Builds the PUC-Rio Lua 5.1.5 reference interpreter (lua.org source, checksum-verified) with MSVC,
-# then regenerates the table-spike fixtures:  pwsh tools/puc-lua.ps1
+# then regenerates the reference fixtures (*.puc) for corpus/conformance, corpus/tables and corpus/bench:
+#   pwsh spikes/mini-vm/tools/puc-lua.ps1
 # Output goes to .puc/ (git-ignored). Needs Visual Studio Build Tools (C++). Lua is not needed at test time.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -19,8 +20,18 @@ if (-not (Test-Path $lua)) {
     cmd /c "`"$vcvars`" >nul && cd /d `"$work`" && cl /nologo /O2 /MD /W0 /Fe:lua.exe $files" | Out-Null
     if (-not (Test-Path $lua)) { throw 'build failed' }
 }
-foreach ($f in Get-ChildItem (Join-Path $root 'corpus/tables') -Filter *.lua) {
+# Scripts print their output; stdout is the fixture (an uncaught error goes to stderr and is not recorded).
+foreach ($dir in 'conformance', 'tables') {
+    foreach ($f in Get-ChildItem (Join-Path $root "corpus/$dir") -Filter *.lua) {
+        $out = [IO.Path]::ChangeExtension($f.FullName, '.puc')
+        & $lua $f.FullName 2>$null | Out-File -Encoding utf8NoBOM $out
+        Write-Host "wrote $out"
+    }
+}
+# Benchmark scripts define bench(); the fixture is its result with all 17 significant digits.
+foreach ($f in Get-ChildItem (Join-Path $root 'corpus/bench') -Filter *.lua) {
     $out = [IO.Path]::ChangeExtension($f.FullName, '.puc')
-    & $lua $f.FullName | Out-File -Encoding utf8NoBOM $out
+    $path = $f.FullName.Replace('\', '/')
+    & $lua -e "dofile('$path') print(string.format('%.17g', bench()))" | Out-File -Encoding utf8NoBOM $out
     Write-Host "wrote $out"
 }

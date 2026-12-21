@@ -26,10 +26,10 @@ These change how far the numbers in the results files can be trusted.
 - **Evidence:** the layout synthetic workload's allocation is the same for A–C (1.34 MB), all of it strings.
 - **Revisit if:** a layout ever stores string bytes inline.
 
-### D-019 Conformance expectations come from an independent Lua, with hand-checked 5.1 exceptions
-- **Decided:** spike corpus `.expected` files must equal MoonSharp's output (`OracleTests`); scripts headed `-- oracle: skip` (with the reason) hold behaviour where MoonSharp departs from Lua 5.1 and are checked by hand against the manual.
-- **Alternatives:** record mini-vm's own output (would have hidden two compiler bugs the oracle found); require a native `lua5.1` binary (not on the dev machine or CI); NLua as oracle (it is Lua 5.4: integer formatting differs).
-- **Evidence:** `lua51.lua` documents five MoonSharp departures (`%.14g` formatting, floored `%`, byte-wise string comparison, hex `tonumber`, assignment evaluation order).
+### D-019 Conformance expectations come from PUC-Rio Lua 5.1.5; LuaJIT 2.1 for its extensions
+- **Decided:** corpus `.expected` files must equal PUC-Rio Lua 5.1.5's output, recorded as committed `.puc` fixtures by `spikes/mini-vm/tools/puc-lua.ps1` (`OracleTests`, `Expected_output_matches_PUC_Rio`), so CI needs no Lua binary. LuaJIT 2.1's output is recorded the same way by `spikes/mini-vm/tools/luajit.ps1` (`.luajit`) and is the reference for LuaJIT extensions. Scripts headed `-- oracle: skip` state why. Only `errors.lua` is skipped, because uncaught errors are reported by the host. No other Lua versions are needed: 5.2–5.4 are out of scope, and NLua covers 5.4 for benchmarks.
+- **Alternatives:** MoonSharp as the oracle, which the spikes used until a PUC-Rio build existed (it is not a 5.1 implementation: it departs on number formatting, `%`, string comparison, hex `tonumber` and assignment order); recording mini-vm's own output (would have hidden two compiler bugs the first oracle found).
+- **Evidence:** switching to PUC-Rio found a formatting bug MoonSharp shared (`%.14g` writes 1e14 as `1e+14`; mini-vm wrote integers in full up to 1e15) and reversed the table-border comparison (B and C match PUC-Rio on 20 of 20 borders, A on 17). PUC-Rio agrees with every hand-checked expectation in `lua51.lua`. `errors.lua` shows that PUC-Rio's messages name the variable (`attempt to index local 't'`), which M1 must do too.
 - **Revisit if:** M1 vendors the official Lua 5.1 test suite, which supersedes this corpus.
 
 ## Values and strings
@@ -38,6 +38,8 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** `{object? Ref; ulong Bits}`, scalars NaN-boxed and XOR-keyed so all-zero bits decode to nil.
 - **Alternatives:** A (16 B, sentinel objects as tags: pays a GC write barrier on every number store); B (24 B, explicit tag: same store cost as C, fastest arithmetic, 50% larger); D (8 B, boxed: allocates on arithmetic, +24% time and +62% allocation on the workload).
 - **Evidence:** `spikes/value-representation/RESULTS.md`: micro tables (JIT and AOT), `CORINFO_HELP_ASSIGN_REF` in A's disassembly and not in B's or C's, synthetic workload. A, B and C tie on the synthetic workload, so the call rests on the store barrier and size.
+- **Not boxing:** "NaN-boxed" means scalars are packed into the spare bits of a NaN in `Bits`; numbers, booleans and nil never allocate. A closed record hierarchy for values (one object per value) would bring back layout D's allocation on every number.
+- **M1 follow-up (maintainer, 2026-12-21):** type `Ref` as a closed class hierarchy (`LuaObject` → `LuaTable`, `LuaString`, `LuaFunction`, `Userdata`) instead of `object`, for exhaustive type switches without allocation; measure that the type tests cost no more than today's.
 - **Revisit if:** the interpreter-dispatch spike measures C's decode as a real cost in the dispatch loop (then B), or if 5.4 integers come into scope (C's `IsNumber` would need a `Ref` check).
 
 ### D-010 Strings: bytes, interned up to ~40 bytes
@@ -114,6 +116,7 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** `Microsoft.CodeAnalysis.CSharp` is pinned to 5.0.0 (the .NET 10 GA compiler) for generator projects, and `Microsoft.CodeAnalysis.Analyzers` to 5.3.0; generators target `netstandard2.0` with an `IsExternalInit` polyfill for records.
 - **Alternatives:** 5.13.0 (latest), which would refuse to load in any SDK or IDE older than its compiler.
 - **Evidence:** a generator only loads in hosts whose Roslyn is at least the version it references; SDK 10.0.405 ships Roslyn 5.9. Nothing in the spike needs an API newer than 5.0.
+- **What it costs:** only Roslyn APIs added after 5.0; none of the spikes needed one. The pin does not limit C# language features, in the generators' own source (built with `LangVersion latest`) or in the code they generate (the user's compiler decides that). Roslyn 5.0 ships in the first .NET 10 SDK (10.0.100), so it is exactly the floor every supported user has.
 - **Revisit if:** a needed API (for example, newer incremental-pipeline helpers) only exists in a later version.
 
 ### D-013 Shape member semantics on read
@@ -126,6 +129,7 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** for `[LuaMarshal(typeof(M))]` and assembly `[LuaMarshaler]`s, the generator knows `M` and emits `M.ToLua(x)` / `M.TryFromLua(...)`; `ILuaMarshaler<T>` (static abstract) is the contract the generator checks, not a call site.
 - **Alternatives:** a constrained generic helper `Convert<TM>()` (same code after specialisation for struct marshalers, more indirection to read); instance marshalers in static fields (interface dispatch per call).
 - **Evidence:** `MarshalerBenchmarks` TwoMembers_* (static vs instance) in `RESULTS.md`.
+- **Copy or live:** a marshaler's `ToLua` is a conversion, so the Lua value is a snapshot. Liveness comes from how a type is exposed: `[LuaObject]`/`[LuaView]` classes cross as userdata, and Lua's writes go straight to the .NET object (with one userdata per object, D-031); `[LuaTableView]` is a live .NET view over a Lua table; `[LuaTable]` shapes, custom marshalers and collections by default (D-030) copy. Structs are always copies.
 - **Revisit if:** marshalers need per-host configuration (instances would then be required).
 
 ### D-016 Generate both copies and views; `__index` uses a string `switch`
@@ -144,6 +148,8 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** `List<T>`, `T[]` and `Dictionary<string, T>` cross as copied tables. `[LuaCollectionView]`, or an interface type (`IList<T>`, `IDictionary<string, T>`), makes a live userdata view: 1-based indexing, `#`, appending only at `#v + 1`, and `v:iter()` for a generic `for`. Views are generic over a generated `ILuaElement<T>`, so they need no reflection, and they are identity-cached. Static members, constructors and `[LuaEnum]` enums live on class tables (`Type.LuaClass`, with `__type`). Events become `add_<name>`/`remove_<name>`, and a per-function delegate cache makes removal work.
 - **Alternatives:** views by default (Lua code expects tables, and views let Lua mutate host state invisibly); proxy tables with `__index` (no `#` on tables in 5.1, and they cost the same as userdata).
 - **Evidence:** `CollectionTests`, `ClassTableTests` and `EventTests` in `RESULTS-coverage.md`.
+- **Confirmed by the maintainer (2026-12-21):** copies stay the default, with objects and views opt-in.
+- **Proposed with it:** an analyzer for copies that are likely to be expensive. The clearest case is a copied collection or `[LuaTable]` shape exposed as a member of a `[LuaObject]`: every Lua read (`obj.Items[3]`) copies the whole value. The analyzer warns there, with a fix that switches to a view or an interface type. Also: copied parameters of exported functions and callbacks whose element type is itself a deep copy. Severity is a warning, suppressible per member.
 - **Revisit if:** element conversion in views and spans needs the primitive fast path (`total` over 16 doubles costs 55 ns pooled against 15 ns for a hand loop).
 
 ### D-031 Identity-cached userdata; `__gc` through a host-pumped queue
@@ -184,8 +190,9 @@ These change how far the numbers in the results files can be trusted.
 - **Evidence:** `ResolverTests` in `RESULTS-buildtime.md`.
 - **Revisit if:** hosts need to pin compiled versions against mods, for anti-cheat or integrity (add a host policy hook, keeping overrides first by default).
 
-### D-037 The front end stays netstandard2.0-compatible and is compiled into the generator from source
-- **Decided:** the M1 front end (lexer, parser, compiler, IR) must build for `netstandard2.0` with no dependencies beyond the BCL. The build-time generator compiles those sources in rather than referencing the assembly, because generator hosts (Visual Studio on .NET Framework, `dotnet build`) don't reliably load an analyzer's dependencies. It uses `string` and `List<T>`, not spans, since it runs once per chunk. The IR's serialized form should be a compact data blob, not code.
-- **Alternatives:** a separate front-end assembly packed beside the generator (fragile loading across hosts); a second, generator-only front end (two parsers to keep in agreement).
-- **Evidence:** `FrontEnd`: the `netstandard2.0` build parses at the same speed as `net10.0` (fib 3.5 against 3.8 µs, nbody 53.5 against 50.9 µs), allocating identically. The embedded IR built as code is about a third of the generated source.
-- **Revisit if:** the front end needs APIs missing from `netstandard2.0` that polyfills can't cover (share it as a source package instead).
+### D-037 The front end targets netstandard2.0 with System.Memory and is compiled into the generator from source
+- **Decided:** the M1 front end (lexer, parser, compiler, IR) builds for `netstandard2.0` and `net10.0` from one source, because the build-time generator compiles those sources in rather than referencing an assembly: generator hosts (Visual Studio on .NET Framework, `dotnet build`) don't reliably load an analyzer's dependencies. It uses current C# throughout (records for the syntax tree, `LangVersion latest`, polyfills such as `IsExternalInit`) and spans through System.Memory, which Roslyn itself depends on and so is always loaded. APIs missing from `netstandard2.0` (`SearchValues`, generic math, `FrozenDictionary`) go behind `#if NET`. Only the front end carries this constraint; the runtime, interop and tiers are `net10.0` only. The IR's serialized form should be a compact data blob, not code.
+- **Alternatives:** `string` and `List<T>` without System.Memory, as the spike built it (gives up spans for no gain, since Roslyn loads System.Memory anyway); a `net10.0`-only front end run by an MSBuild step outside the compiler (full API, but generated code no longer updates live in the IDE); a separate front-end assembly packed beside the generator (fragile loading across hosts); a second, generator-only front end (two parsers to keep in agreement).
+- **Evidence:** `FrontEnd`: the `netstandard2.0` build parses at the same speed as `net10.0` (fib 3.5 against 3.8 µs, nbody 53.5 against 50.9 µs), allocating identically. The embedded IR built as code is about a third of the generated source. System.Memory chosen by the maintainer (2026-12-21).
+- **Revisit if:** the front end needs APIs that neither System.Memory nor `#if NET` can cover (share it as a source package instead).
+

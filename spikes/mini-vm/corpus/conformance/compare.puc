@@ -1,0 +1,9 @@
+true	false	true	false	true	false
+true	true	false	true
+false	false	false
+true	false	true
+true	false	true	false
+2	nil	x	false	1
+nil	default
+chain ok
+not ok
