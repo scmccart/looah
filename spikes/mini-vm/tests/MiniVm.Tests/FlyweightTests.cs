@@ -232,6 +232,33 @@ public class FlyweightTests
         Assert.Equal(CoStatus.Dead, ((LuaThread)seen!).Status);
     }
 
+    /// <summary>A coroutine that calls its own wrapper: the inner call fails, but the coroutine stays alive (PUC-Rio output).</summary>
+    [Theory]
+    [InlineData(PoolKind.None)]
+    [InlineData(PoolKind.ObjectPool)]
+    [InlineData(PoolKind.FreeList)]
+    public void A_coroutine_resuming_its_own_wrapper_fails_without_killing_it(PoolKind pool)
+    {
+        var w = new StringWriter { NewLine = "\n" };
+        var e = new LuaEngine(Variant.Resumable, w) { Options = new() { CoroutinePool = pool } };
+        e.Run("""
+              local f
+              f = coroutine.wrap(function()
+                local ok, e = pcall(f)
+                print(ok, e)
+                coroutine.yield(1)
+                local ok2 = pcall(f)
+                print(ok2)
+                return 2
+              end)
+              print(f())
+              print(f())
+              local ok, err = pcall(f)
+              print(ok, err)
+              """);
+        Assert.Equal("false\tcannot resume running coroutine\n1\nfalse\n2\nfalse\tcannot resume dead coroutine\n", w.ToString());
+    }
+
     [Fact]
     public void Coroutines_from_create_are_never_pooled()
     {

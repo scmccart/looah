@@ -200,10 +200,10 @@ These change how far the numbers in the results files can be trusted.
 ## Allocation
 
 ### D-038 Records with string keys get shapes
-- **Decided:** a table whose keys are all strings, up to 16 of them, stores its values in a slot array described by a shared, immutable shape (the key list plus transitions to the shape with one more key). Any other key, or a 17th key, moves the table to layout B (D-021) for good. Assigning `nil` keeps the shape: the slot holds nil and `next` skips it. An empty `{}` should choose its storage at its first key, not at creation, since a table created empty and used as an array otherwise pays for both.
+- **Decided:** a table whose keys are all strings, up to 16 of them, stores its values in a slot array described by a shared, immutable shape (the key list plus transitions to the shape with one more key). Any other key, or a 17th key, moves the table to layout B (D-021) for good. Assigning `nil` keeps the shape: the slot holds nil and `next` skips it. An empty `{}` should choose its storage at its first key, not at creation, since a table created empty and used as an array otherwise pays for both. Shapes belong to one engine and are bounded: the spike's tree is global and only grows, so one untrusted script could make it grow without limit and keep it alive for every engine in the process. M1 caps the transitions per shape and the shapes per engine (past the cap a table uses layout B), and looks transitions up in a dictionary rather than a list.
 - **Alternatives:** layout B for everything (280 B against 168 B for a 3-key record, and 42% slower to build); shapes with per-table dictionaries above 8 keys (no workload needed one).
 - **Evidence:** `RESULTS-flyweights.md`: `particles` −24% bytes and −24% collections, the copy form of interop −40% bytes, field reads and writes about 30% faster. `TableSemanticsTests` and the conformance corpus pass on shaped tables.
-- **Revisit if:** the global shape tree grows without bound on real scripts (bound it, or make it per engine), or shapes slow `pairs` on large records.
+- **Revisit if:** the caps make real scripts fall back to layout B often, or shapes slow `pairs` on large records.
 
 ### D-039 No run-time string cache; closures are never shared
 - **Decided:** M1 doesn't cache concatenation or `tostring` results at run time; it relies on D-010's interned strings with a precomputed hash, plus a static table for integer `tostring`. Closures are created fresh on every evaluation, as PUC-Rio does.

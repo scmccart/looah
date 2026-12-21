@@ -183,7 +183,7 @@ public sealed partial class LuaEngine
     {
         if (co.Status != CoStatus.Suspended)
         {
-            if (results.Length > 0) results[0] = co.Status == CoStatus.Dead ? "cannot resume dead coroutine" : "cannot resume non-suspended coroutine";
+            if (results.Length > 0) results[0] = "cannot resume " + co.Status.ToString().ToLowerInvariant() + " coroutine"; // as PUC-Rio 5.1 names it
             count = 1;
             return ResumeResult.Error;
         }
@@ -349,14 +349,20 @@ internal static class CoroutineLib
             LuaThread? t = e.NewPoolableCoroutine(f);
             r[0] = new NativeFunction("wrapped", (a, rr) =>
             {
-                if (t is null) throw new LuaException("cannot resume dead coroutine");
-                var status = e.Resume(t, a, rr, out var n);
+                var cur = t ?? throw new LuaException("cannot resume dead coroutine");
+                var status = e.Resume(cur, a, rr, out var n);
                 if (status != ResumeResult.Yielded)
                 {
-                    var dead = t;
-                    t = null;
                     var error = status == ResumeResult.Error ? rr[0] : default;
-                    e.ReleaseCoroutine(dead);
+
+                    // A failed resume of a coroutine that is still running (it called its own wrapper) leaves it alive:
+                    // only a coroutine that died gives up its thread, and only once.
+                    if (cur.Status == CoStatus.Dead && ReferenceEquals(t, cur))
+                    {
+                        t = null;
+                        e.ReleaseCoroutine(cur);
+                    }
+
                     if (status == ResumeResult.Error) throw new LuaException(error);
                 }
 
