@@ -150,6 +150,7 @@ These change how far the numbers in the results files can be trusted.
 - **Evidence:** `CollectionTests`, `ClassTableTests` and `EventTests` in `RESULTS-coverage.md`.
 - **Confirmed by the maintainer (2026-12-21):** copies stay the default, with objects and views opt-in.
 - **Proposed with it:** an analyzer for copies that are likely to be expensive. The clearest case is a copied collection or `[LuaTable]` shape exposed as a member of a `[LuaObject]`: every Lua read (`obj.Items[3]`) copies the whole value. The analyzer warns there, with a fix that switches to a view or an interface type. Also: copied parameters of exported functions and callbacks whose element type is itself a deep copy. Severity is a warning, suppressible per member.
+- **Measured since (flyweights spike):** passing 200 host objects to Lua every frame allocates 56 KB a frame as copies (one table each, 6.5 gen0 collections per 1,000 frames) and nothing as a userdata or table view (`RESULTS-flyweights.md`). That is the cost the analyzer should point at.
 - **Revisit if:** element conversion in views and spans needs the primitive fast path (`total` over 16 doubles costs 55 ns pooled against 15 ns for a hand loop).
 
 ### D-031 Identity-cached userdata; `__gc` through a host-pumped queue
@@ -196,3 +197,28 @@ These change how far the numbers in the results files can be trusted.
 - **Evidence:** `FrontEnd`: the `netstandard2.0` build parses at the same speed as `net10.0` (fib 3.5 against 3.8 µs, nbody 53.5 against 50.9 µs), allocating identically. The embedded IR built as code is about a third of the generated source. System.Memory chosen by the maintainer (2026-12-21).
 - **Revisit if:** the front end needs APIs that neither System.Memory nor `#if NET` can cover (share it as a source package instead).
 
+## Allocation
+
+### D-038 Records with string keys get shapes
+- **Decided:** a table whose keys are all strings, up to 16 of them, stores its values in a slot array described by a shared, immutable shape (the key list plus transitions to the shape with one more key). Any other key, or a 17th key, moves the table to layout B (D-021) for good. Assigning `nil` keeps the shape: the slot holds nil and `next` skips it. An empty `{}` should choose its storage at its first key, not at creation, since a table created empty and used as an array otherwise pays for both.
+- **Alternatives:** layout B for everything (280 B against 168 B for a 3-key record, and 42% slower to build); shapes with per-table dictionaries above 8 keys (no workload needed one).
+- **Evidence:** `RESULTS-flyweights.md`: `particles` −24% bytes and −24% collections, the copy form of interop −40% bytes, field reads and writes about 30% faster. `TableSemanticsTests` and the conformance corpus pass on shaped tables.
+- **Revisit if:** the global shape tree grows without bound on real scripts (bound it, or make it per engine), or shapes slow `pairs` on large records.
+
+### D-039 No run-time string cache; closures are never shared
+- **Decided:** M1 doesn't cache concatenation or `tostring` results at run time; it relies on D-010's interned strings with a precomputed hash, plus a static table for integer `tostring`. Closures are created fresh on every evaluation, as PUC-Rio does.
+- **Alternatives:** a bounded strong cache (saved 29% of `ui`'s bytes, but hit only 32% of the time, made frames 66% slower at p50 and raised total pause time eightfold); sharing closures that capture nothing (visible to Lua as `==` and as table keys).
+- **Evidence:** `RESULTS-flyweights.md` (`ui`, `strings-stats`); `corpus/frames/closure_identity.puc`.
+- **Revisit if:** a workload shows repeated identical concatenations that compile-time folding can't reach.
+
+### D-040 Pool coroutine threads Lua can no longer reach, with an engine-owned free list
+- **Decided:** a thread made for `coroutine.wrap` or a scheduler job goes back to a free list (capped at 64) when it dies, after its upvalues are closed and its stack, frames and buffers are cleared. Threads from `coroutine.create`, and any thread Lua has seen through `coroutine.running`, are never pooled, because Lua may still hold them. The runtime uses its own free lists rather than `Microsoft.Extensions.ObjectPool`, since the engine is single-threaded and doesn't need the pool's thread safety.
+- **Alternatives:** no pooling (1,768 B and 91 ns per coroutine); `ObjectPool<T>` (20 ns per rent and return against 4 ns, and a dependency); pooling every dead thread (a dead coroutine is still a Lua value).
+- **Evidence:** `RESULTS-flyweights.md`: `ai` 13.5 KB → 2.1 KB a frame and no collections; `FlyweightTests` and `PooledJobTests` show a reused thread carries nothing over.
+- **Revisit if:** the engine becomes usable from several threads at once.
+
+### D-041 M1 allocation budgets for frame workloads
+- **Decided:** M1's benchmarks check per-frame allocation on the frame workloads against budgets: 0 B for a host-to-Lua call and for interop through a view, 152 B per new `{x, y}` record, and 2.1 KB per 100 respawned `coroutine.wrap` agents. Strings and closures are bounded by what Lua itself creates.
+- **Alternatives:** time-only benchmarks (allocation is what causes the visible pauses); budgets for competitors' numbers (MoonSharp allocates 10 to 1,000 times as much).
+- **Evidence:** `RESULTS-flyweights.md` (JIT and NativeAOT agree within 1%).
+- **Revisit if:** D-010's interned strings change what `ui` allocates.

@@ -129,7 +129,8 @@ public sealed class LuaScheduler
 
     private void Spawn(LuaFunction fn, TaskCompletionSource<Value[]>? tcs, ReadOnlySpan<Value> args)
     {
-        var co = _engine.NewCoroutine(fn);
+        // F4: a job's thread is reachable only through the job, so it goes back to the pool when the job ends.
+        var co = _engine.NewPoolableCoroutine(fn);
         var job = new Job(this, co, tcs);
         co.HostData = job;
         Count++;
@@ -152,11 +153,13 @@ public sealed class LuaScheduler
                 Count--;
                 job.Thread.HostData = null;
                 job.Tcs?.SetResult(_results.AsSpan(0, Math.Min(n, _results.Length)).ToArray());
+                _engine.ReleaseCoroutine(job.Thread);
                 break;
             default:
                 Count--;
                 job.Thread.HostData = null;
                 var ex = new LuaException(_results[0]);
+                _engine.ReleaseCoroutine(job.Thread);
                 if (job.Tcs is { } tcs) tcs.SetException(ex);
                 else if (Error is { } handler) handler(ex);
                 else throw ex;

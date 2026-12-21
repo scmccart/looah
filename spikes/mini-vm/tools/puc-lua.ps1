@@ -1,5 +1,5 @@
 # Builds the PUC-Rio Lua 5.1.5 reference interpreter (lua.org source, checksum-verified) with MSVC,
-# then regenerates the reference fixtures (*.puc) for corpus/conformance, corpus/tables and corpus/bench:
+# then regenerates the reference fixtures (*.puc) for corpus/conformance, corpus/tables, corpus/bench and corpus/frames:
 #   pwsh spikes/mini-vm/tools/puc-lua.ps1
 # Output goes to .puc/ (git-ignored). Needs Visual Studio Build Tools (C++). Lua is not needed at test time.
 $ErrorActionPreference = 'Stop'
@@ -33,5 +33,17 @@ foreach ($f in Get-ChildItem (Join-Path $root 'corpus/bench') -Filter *.lua) {
     $out = [IO.Path]::ChangeExtension($f.FullName, '.puc')
     $path = $f.FullName.Replace('\', '/')
     & $lua -e "dofile('$path') print(string.format('%.17g', bench()))" | Out-File -Encoding utf8NoBOM $out
+    Write-Host "wrote $out"
+}
+# Frame workloads define init(), frame(dt) and checksum(); the fixture is the checksum after 300 frames at 60 Hz.
+# Scripts without init() are plain scripts, recorded as printed.
+foreach ($f in Get-ChildItem (Join-Path $root 'corpus/frames') -Filter *.lua) {
+    $out = [IO.Path]::ChangeExtension($f.FullName, '.puc')
+    $path = $f.FullName.Replace('\', '/')
+    if ((Get-Content $f.FullName -Raw) -match 'function init\(') {
+        & $lua -e "dofile('$path') init() for i = 1, 300 do frame(1/60) end print(string.format('%.17g', checksum()))" | Out-File -Encoding utf8NoBOM $out
+    } else {
+        & $lua $f.FullName | Out-File -Encoding utf8NoBOM $out
+    }
     Write-Host "wrote $out"
 }

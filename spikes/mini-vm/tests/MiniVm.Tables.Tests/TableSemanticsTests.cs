@@ -36,9 +36,11 @@ public class TableSemanticsTests(ITestOutputHelper output)
     [InlineData("traversal", TableLayout.Dictionary)]
     [InlineData("traversal", TableLayout.Node)]
     [InlineData("traversal", TableLayout.Open)]
+    [InlineData("traversal", TableLayout.Shaped)]
     [InlineData("metatables", TableLayout.Dictionary)]
     [InlineData("metatables", TableLayout.Node)]
     [InlineData("metatables", TableLayout.Open)]
+    [InlineData("metatables", TableLayout.Shaped)]
     public void Script_output_matches_expected(string name, TableLayout layout)
     {
         var expected = Support.Expected("tables", name);

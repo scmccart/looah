@@ -6,6 +6,10 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Flyweights spike (task 3.2): the same frame harness as the JIT measurements. -->
+    <Compile Include="..\Flyweights.Benchmarks\FrameHarness.cs" Link="FrameHarness.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\MiniVm.Runtime\MiniVm.Runtime.csproj" />
     <ProjectReference Include="..\..\src\Interop.Calls\Interop.Calls.csproj" />
     <ProjectReference Include="..\..\src\IlTier\IlTier.csproj" />
@@ -13,6 +17,8 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\corpus\bench\*.lua" LinkBase="corpus\bench" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\corpus\frames\*.lua" LinkBase="corpus\frames" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\corpus\frames-host\*.lua" LinkBase="corpus\frames-host" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\corpus\calls-bench\*.lua" LinkBase="corpus\calls-bench" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\corpus\tables-bench\*.lua;..\..\corpus\bench\nbody.lua" LinkBase="corpus\tables-bench" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

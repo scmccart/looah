@@ -111,7 +111,12 @@ public static class Ops
     /// <summary><c>t[key]</c> with <c>__index</c> tables.</summary>
     public static Value Index(in Value t, in Value key)
     {
-        if (t.Ref is not LuaTable table) throw new LuaException($"attempt to index a {t.TypeName} value");
+        if (t.Ref is not LuaTable table)
+        {
+            if (t.Ref is ILuaIndexable ud) return ud.Index(key);
+            throw new LuaException($"attempt to index a {t.TypeName} value");
+        }
+
         var v = RawGet(table, key);
         return v.IsNil && table.Metatable is not null ? IndexMiss(table, key) : v;
     }
@@ -153,7 +158,17 @@ public static class Ops
         var cur = t;
         for (var loop = 0; loop < 100; loop++)
         {
-            if (cur.Ref is not LuaTable table) throw new LuaException($"attempt to index a {cur.TypeName} value");
+            if (cur.Ref is not LuaTable table)
+            {
+                if (cur.Ref is ILuaIndexable ud)
+                {
+                    ud.NewIndex(key, value);
+                    return;
+                }
+
+                throw new LuaException($"attempt to index a {cur.TypeName} value");
+            }
+
             if (table.Weak is { } w)
             {
                 w.Set(key, value);
@@ -261,6 +276,7 @@ public sealed partial class LuaEngine
     {
         Variant = variant;
         Layout = layout;
+        _tableLayout = layout;
         SpecializeTables = specializeTables;
         Globals = NewTable(0, 0);
         Thread = new LuaThread(maxDepth);
@@ -283,7 +299,34 @@ public sealed partial class LuaEngine
 
     public LuaTable Globals { get; }
 
-    public LuaTable NewTable(int narr = 0, int nhash = 0) => LuaTable.Create(Layout, narr, nhash);
+    public LuaTable NewTable(int narr = 0, int nhash = 0) => LuaTable.Create(_tableLayout, narr, nhash);
+
+    private TableLayout _tableLayout;
+    private EngineOptions _options = EngineOptions.Default;
+
+    /// <summary>The flyweights spike's candidates (design D2). Set once, right after construction.</summary>
+    public EngineOptions Options
+    {
+        get => _options;
+        init
+        {
+            _options = value;
+            _tableLayout = value.TableShapes ? TableLayout.Shaped : Layout;
+            Strings = value.StringFlyweights ? new StringCache() : null;
+            CoroutinePool = value.CoroutinePool switch
+            {
+                PoolKind.ObjectPool => new ObjectPoolCoroutines(Thread.MaxDepth),
+                PoolKind.FreeList => new FreeListCoroutines(),
+                _ => null,
+            };
+        }
+    }
+
+    /// <summary>F2's string cache; null unless <see cref="EngineOptions.StringFlyweights"/>.</summary>
+    public StringCache? Strings { get; private set; }
+
+    /// <summary>F4's pool; null unless <see cref="EngineOptions.CoroutinePool"/> is set.</summary>
+    public ICoroutinePool? CoroutinePool { get; private set; }
     public LuaThread Thread { get; }
     public TextWriter Output { get; }
 
@@ -332,7 +375,8 @@ public sealed partial class LuaEngine
             case Variant.SwitchPacked when !SpecializeTables: SwitchInterpreter<uint, PackedCode, NonReentrant, AnyOps>.Run(this, cl, 1, 0, 1); break;
             case Variant.SwitchPacked when Layout == TableLayout.Dictionary: SwitchInterpreter<uint, PackedCode, NonReentrant, DictOps>.Run(this, cl, 1, 0, 1); break;
             case Variant.SwitchPacked when Layout == TableLayout.Node: SwitchInterpreter<uint, PackedCode, NonReentrant, NodeOps>.Run(this, cl, 1, 0, 1); break;
-            case Variant.SwitchPacked: SwitchInterpreter<uint, PackedCode, NonReentrant, OpenOps>.Run(this, cl, 1, 0, 1); break;
+            case Variant.SwitchPacked when Layout == TableLayout.Open: SwitchInterpreter<uint, PackedCode, NonReentrant, OpenOps>.Run(this, cl, 1, 0, 1); break;
+            case Variant.SwitchPacked: SwitchInterpreter<uint, PackedCode, NonReentrant, AnyOps>.Run(this, cl, 1, 0, 1); break;
             case Variant.SwitchStruct: SwitchInterpreter<Instr, StructCode, NonReentrant, AnyOps>.Run(this, cl, 1, 0, 1); break;
             case Variant.SwitchPackedReentrant: SwitchInterpreter<uint, PackedCode, Reentrant, AnyOps>.Run(this, cl, 1, 0, 1); break;
             case Variant.SwitchStructReentrant: SwitchInterpreter<Instr, StructCode, Reentrant, AnyOps>.Run(this, cl, 1, 0, 1); break;
@@ -363,7 +407,7 @@ internal static class Stdlib
         });
         g["tostring"] = new NativeFunction("tostring", (args, r) =>
         {
-            r[0] = args.Length > 0 ? args[0].ToString() : "nil";
+            r[0] = args.Length == 0 ? "nil" : e.Strings is { } sc && args[0].IsNumber ? sc.FromNumber(args[0].Number) : args[0].ToString();
             return 1;
         });
         g["tonumber"] = new NativeFunction("tonumber", (args, r) =>

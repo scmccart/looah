@@ -249,7 +249,9 @@ public static class Resumable
                     Unsafe.Add(ref regs, PackedCode.A(w)) = Ops.Len(Unsafe.Add(ref regs, PackedCode.B(w)));
                     break;
                 case OpCode.Concat:
-                    Unsafe.Add(ref regs, PackedCode.A(w)) = Ops.Concat(Unsafe.Add(ref regs, PackedCode.B(w)), Unsafe.Add(ref regs, PackedCode.C(w)));
+                    Unsafe.Add(ref regs, PackedCode.A(w)) = e.Strings is { } sc
+                        ? sc.Concat(Unsafe.Add(ref regs, PackedCode.B(w)), Unsafe.Add(ref regs, PackedCode.C(w)))
+                        : Ops.Concat(Unsafe.Add(ref regs, PackedCode.B(w)), Unsafe.Add(ref regs, PackedCode.C(w)));
                     break;
                 case OpCode.Jmp:
                     pc += PackedCode.SBx(w);

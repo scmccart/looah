@@ -42,3 +42,13 @@ foreach ($f in Get-ChildItem (Join-Path $root 'corpus/bench') -Filter *.lua) {
     & $exe -e "dofile('$path') print(string.format('%.17g', bench()))" | Out-File -Encoding utf8NoBOM $out
     Write-Host "wrote $out"
 }
+foreach ($f in Get-ChildItem (Join-Path $root 'corpus/frames') -Filter *.lua) {
+    $out = [IO.Path]::ChangeExtension($f.FullName, '.luajit')
+    $path = $f.FullName.Replace('\', '/')
+    if ((Get-Content $f.FullName -Raw) -match 'function init\(') {
+        & $exe -e "dofile('$path') init() for i = 1, 300 do frame(1/60) end print(string.format('%.17g', checksum()))" | Out-File -Encoding utf8NoBOM $out
+    } else {
+        & $exe $f.FullName | Out-File -Encoding utf8NoBOM $out
+    }
+    Write-Host "wrote $out"
+}
