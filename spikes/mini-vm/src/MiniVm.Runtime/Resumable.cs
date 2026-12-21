@@ -9,7 +9,7 @@ namespace MiniVm;
 /// non-reentrant frames; D-017/D-018) restructured so that every entry starts from the thread's saved frame
 /// state. That one property gives coroutines (a yield returns from the loop, a resume re-enters it), <c>pcall</c>
 /// as a frame (an error unwinds the frame array to the protected frame and re-enters the loop), and
-/// continuations for .NET functions that yield. Tables go through one virtual call (D-022).
+/// continuations for .NET functions that yield. Tables go through one virtual call (D-021).
 /// </summary>
 public static class Resumable
 {

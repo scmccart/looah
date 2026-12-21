@@ -24,5 +24,5 @@
 
 ## Workflow follow-up
 
-- Land through a PR titled like `test(runtime): spike value representation` (not `perf`: see D-002).
+- Land through a PR titled like `test(runtime): spike value representation` (not `perf`, which release-please would release).
 - Archive once `RESULTS.md` is reviewed; carry the decision into M1's `docs/architecture`.

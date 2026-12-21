@@ -72,7 +72,7 @@ Static abstract and instance-interface marshalers perform the same once the JIT 
 
 ## Lua-facing objects
 
-`[LuaObject]` on a type we own exposes only `[LuaMember]` members (opt-in, so `SecretKey` and `Log` stay unreachable); `[LuaView(typeof(T))]` describes a foreign type through static methods, with `[LuaProperty]` getters and setters. Both generate a lazily built metatable with `__index`, `__newindex`, method stubs cached as `LuaFunction` instances, and `[LuaMetamethod]` entries (`__tostring`, `__eq`, `__lt`, `__add`, `__sub`, `__len`, `__call` tested). Overloads dispatch on arity, then on Lua type tags; overloads the tags can't tell apart are a compile-time error, LUA003 (D-015). Tests: `ObjectTests` (×3), `DispatchStrategyTests`.
+`[LuaObject]` on a type we own exposes only `[LuaMember]` members (opt-in, so `SecretKey` and `Log` stay unreachable); `[LuaView(typeof(T))]` describes a foreign type through static methods, with `[LuaProperty]` getters and setters. Both generate a lazily built metatable with `__index`, `__newindex`, method stubs cached as `LuaFunction` instances, and `[LuaMetamethod]` entries (`__tostring`, `__eq`, `__lt`, `__add`, `__sub`, `__len`, `__call` tested). Overloads dispatch on arity, then on Lua type tags; overloads the tags can't tell apart are a compile-time error, LUA003 (D-029). Tests: `ObjectTests` (×3), `DispatchStrategyTests`.
 
 | Through the metatable | Hand-written | Generated | Reflection |
 | --- | ---: | ---: | ---: |

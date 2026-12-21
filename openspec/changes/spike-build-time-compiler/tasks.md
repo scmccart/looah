@@ -24,5 +24,5 @@
 
 ## Workflow follow-up
 
-- Land through a PR titled `test(generators): spike build-time Lua compiler` (spikes land as `test`, D-002).
+- Land through a PR titled `test(generators): spike build-time Lua compiler`.
 - Archive once `RESULTS-buildtime.md` is reviewed.

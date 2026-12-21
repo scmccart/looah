@@ -24,5 +24,5 @@
 
 ## Workflow follow-up
 
-- Land through a PR titled `test(vm): spike tiered IL compiler` (spikes land as `test`, D-002).
+- Land through a PR titled `test(vm): spike tiered IL compiler`.
 - Archive once `RESULTS-iltier.md` is reviewed.
