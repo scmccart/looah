@@ -1,6 +1,6 @@
 # Build-time Lua→C# compiler: results
 
-Spike `spike-build-time-compiler` (`openspec/changes/spike-build-time-compiler`). A Roslyn incremental generator
+Spike `spike-build-time-compiler` (`openspec/changes/archive/2026-12-21-spike-build-time-compiler`). A Roslyn incremental generator
 compiles `.lua` AdditionalFiles to C#. It uses the mini VM's front end and IR, the IL tier's runtime helpers
 (`TierOps`), and its frame contract, so generated functions are a third back end next to the interpreter and the IL
 tier.

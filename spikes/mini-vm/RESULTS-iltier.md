@@ -1,6 +1,6 @@
 # Tiered IL compiler: results
 
-Spike `spike-tiered-il-compiler` (`openspec/changes/spike-tiered-il-compiler`). It adds an optional compiled tier to
+Spike `spike-tiered-il-compiler` (`openspec/changes/archive/2026-12-21-spike-tiered-il-compiler`). It adds an optional compiled tier to
 the mini VM's resumable interpreter (D-025): each Lua function becomes one `DynamicMethod`, with the interpreter's
 frame contract, so the two call each other freely, yields cross compiled frames, and NativeAOT trims the tier away.
 

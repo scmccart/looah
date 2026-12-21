@@ -1,6 +1,6 @@
 # Spike results: interpreter dispatch (mini-vm)
 
-Change: `openspec/changes/spike-interpreter-dispatch`. Machine: i7-10875H, 32 GB, Windows 11, .NET SDK 10.0.405 / runtime 10.0.16, x64.
+Change: `openspec/changes/archive/2026-12-21-spike-interpreter-dispatch`. Machine: i7-10875H, 32 GB, Windows 11, .NET SDK 10.0.405 / runtime 10.0.16, x64.
 
 **Recommendation:** a register-based bytecode in packed 32-bit words, run by one big `switch` loop with **non-reentrant** frames: Lua→Lua calls push a `CallInfo` and loop rather than recursing in .NET. The handler table and the stack machine lose clearly. Packed and struct instructions tie on speed, and packed is 4× smaller. The reentrant model is at most about 7% faster on `fib`, which doesn't pay for a recursion limit of about 600 at tier 0 on a 1 MB thread, or for coroutines that would need a thread each.
 

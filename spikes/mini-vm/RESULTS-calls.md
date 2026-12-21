@@ -1,6 +1,6 @@
 # Spike results: interop calls and coroutines
 
-Change: `openspec/changes/spike-interop-calls-and-coroutines`. Builds on `spikes/mini-vm` (D-017/D-018, D-021–D-024). Machine: i7-10875H, 32 GB, Windows 11, .NET SDK 10.0.405 / runtime 10.0.16, x64. Competitors: MoonSharp 2.0.0, NLua 1.7.9 (native Lua 5.4), Lua-CSharp 0.5.8.
+Change: `openspec/changes/archive/2026-12-21-spike-interop-calls-and-coroutines`. Builds on `spikes/mini-vm` (D-017/D-018, D-021–D-024). Machine: i7-10875H, 32 GB, Windows 11, .NET SDK 10.0.405 / runtime 10.0.16, x64. Competitors: MoonSharp 2.0.0, NLua 1.7.9 (native Lua 5.4), Lua-CSharp 0.5.8.
 
 **Recommendation:**
 - **One interpreter loop entered from saved frame state.** Every entry to the loop (a host call, a resume, an error unwound to a `pcall`) starts from the thread's `CallInfo` array, which gives three features at once:
