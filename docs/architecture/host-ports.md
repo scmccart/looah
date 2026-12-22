@@ -11,18 +11,19 @@ Mods are untrusted, and hosts differ: a game's files may live in an archive, its
 The host composes a state out of explicit choices. A new state has no libraries at all; a library that can reach outside the script needs its port to be opened.
 
 ```csharp
-// Output, Open and LuaLibraries.Safe are as add-base-library built them; the clock and io are still illustrative.
-var engine = new LuaEngine(new LuaEngineOptions { Output = gameLog, Time = gameClock });
+using var engine = new LuaEngine(new LuaEngineOptions { Output = gameLog });
 engine.Open(LuaLibraries.Safe);                          // base, coroutine, string, table and math
-engine.Open(LuaLibraries.Io(new ModFolder(modRoot)));    // explicit opt-in, with its port
+engine.Open(LuaLibraries.Io(new LuaFolder(modRoot)));    // explicit opt-in, with its port
+engine.Open(LuaLibraries.OsTime(gameClock));             // os.time, os.date and os.clock on the game's TimeProvider
 ```
 
-| Capability | Used by | Without a port |
-| --- | --- | --- |
-| Text output | `print` | discarded |
-| Files | `io`, `loadfile`, `dofile` | the functions don't exist |
-| Clock | `os.time`, `os.clock`, scheduler timers | `TimeProvider.System` for the scheduler; `os` is absent |
-| Process and environment | `os.execute`, `os.getenv`, `os.exit` | the functions don't exist |
+| Capability | Port | Used by | Without a port |
+| --- | --- | --- | --- |
+| Text output | `ILuaOutput` | `print`, `io.write`, `io.stdout` | discarded |
+| Files | `ILuaFileSystem` | `io`, `os.remove`, `os.rename`, `os.tmpname`; later `loadfile`, `dofile` | the functions don't exist |
+| Clock | `TimeProvider` | `os.time`, `os.date`, `os.clock`, `os.difftime` | the functions don't exist |
+| Environment | `ILuaEnvironment` | `os.getenv` | the function doesn't exist |
+| Process | `ILuaProcess` | `os.execute`, `os.exit` | the functions don't exist |
 | Module source | `require` | only modules compiled at build time are found |
 
 ## Rules

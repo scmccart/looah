@@ -582,3 +582,44 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Where looah is slower:** than NLua on `tbl_build`. Each `insert`, `remove` and `concat` is a .NET host call, as `str_method`'s calls are (D-071).
 - **Proof:** the whole suite passes (1,419 tests), the corpus runs `language/strings.lua`, `language/lua51.lua` and `tables/traversal.lua`, and the NativeAOT harness prints what the JIT prints, with no warnings.
 - **Revisit if:** a lockstep host needs portable math; the official suite's `sort.lua` or `math.lua` (add-official-test-suite) disagrees; or `tbl_build` matters enough to make host calls cheaper.
+
+### D-073 The io and os libraries as built: a component walk for links, glibc's modes, and an exit that unwinds
+- **Decided:**
+  - **`LuaFolder` walks the path one component at a time** instead of calling `ResolveLinkTarget(returnFinalTarget: true)` (add-host-libraries D3 as built).
+    - It starts from the root's real path and follows each symbolic link or junction it meets, including links inside link targets. It applies `..` after a link physically, as the kernel does. Up to 40 links are followed (Linux's `MAXSYMLINKS`), and past that it fails with `ELOOP`.
+    - `ResolveLinkTarget` resolves only the last component, and only if it exists. A link in a parent, or a dangling link a create would follow, slipped past it.
+    - A Windows junction's `\??\X:\` target is taken as a drive path, and `\??\UNC\` as `\\`. Any other NT-namespace target is refused.
+    - Names compare ordinally (`LuaPath.IsWithin`), so on a case-insensitive file system a differently cased root is refused, which is the safe direction.
+    - `Remove` and `Rename` act on a final link itself, as C does, but its target must be inside too.
+  - **Every refusal is `nil, "<path>: path not allowed", 13`** (`EACCES`), whether the policy or a link refused it. A script can't tell them apart.
+  - **Links that stay inside the root are followed** (open question 1), so a host can link an asset folder into a mod's root.
+  - **The race between check and open stays open** (open question 2). Only a program other than the script can create a link, and `docs/embedding.md` says not to point a `LuaFolder` at a folder another untrusted program can write to.
+    - **Closing it would take P/Invoke.** On Linux, `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS` (kernel 5.6 and later) does it in one call. macOS needs `openat(O_NOFOLLOW)` per component, and Windows needs `FILE_FLAG_OPEN_REPARSE_POINT` with a handle-relative walk.
+    - **What the walk costs:** about 0.85 µs per component under the root, against about 4.6 µs to open and close a file (throwaway Stopwatch loop, 100,000 iterations, tmpfs; not a decision benchmark). That is 20–60% on an open one to three levels deep.
+    - **Revisit:** when a host shares a mod folder with other writers.
+  - **Ports report stream failures as `IOException` with a POSIX `HResult`.** A code from 1 to 133 is that error number, and any other `IOException` is `EIO`. `LuaMemoryFileSystem` uses this for a full capacity (`ENOSPC`), and a host's archive-backed port can do the same.
+  - **`LuaMemoryFileSystem` has a capacity,** 64 MiB by default. Without one, a script could seek far past the end, write a byte, and make the host allocate the hole. The io quota (`MaxBytesWritten`) counts the holes a seek leaves, for the same reason.
+  - **Modes follow glibc's `fopen`, not D4's "invalid mode".** 5.1.5's `io.open` passes the mode string to `fopen` unchecked, so a bad mode is `nil, "<path>: Invalid argument", 22`. `x` makes a create exclusive, and glibc's leniency (`rt`, `rw` and trailing letters it ignores) is kept. All of this was recorded from PUC-Rio.
+  - **`a+` reads from the start,** as glibc's does. In both append modes the io library seeks to the end before each write, so a port's stream need not append by itself.
+  - **Reading a file opened only for writing gives `nil, "Bad file descriptor", 9`**, and so does writing one opened only for reading. D8 said a Lua error; 5.1.5 returns the C library's failure (recorded).
+  - **Lines keep their zero bytes.** 5.1.5's `fgets` loop cuts a line at a zero byte (fixed in 5.2), and LuaJIT keeps them. Keeping them is the useful behaviour, and no 5.1 script relies on the cut.
+  - **Handles have no `__gc` until M3** (D-031). A replaced default file, or an `io.lines` loop left unfinished, stays open until the engine is disposed. `MaxOpenFiles` (64 by default) bounds how many. After `Dispose`, `io.open` and `io.tmpfile` give "Bad file descriptor", so nothing can be opened that no one would close.
+  - **`LuaEngine` is `IDisposable`, with `Own(IDisposable)`.** It disposes what it owns in reverse order, each once, keeps going past one that throws, and then rethrows the first exception. `Own` after `Dispose` throws `ObjectDisposedException`.
+  - **`LuaExitException` is not a `LuaException`.** `Interpreter.IsHostError` excludes it, as it does out-of-memory, so `pcall`, `xpcall` and coroutines pass it to the host, and the engine stays usable.
+  - **`ILuaProcess.Execute` returns the exit code, and the os library returns the wait status.** That is the code × 256, as PUC-Rio's raw `system()` result is on Linux; −1 (no shell) stays −1. `os.execute()` returns the port's answer unchanged. Converting in the library makes every platform's result the same.
+  - **The os clock piece:**
+    - `os.clock` is the clock's elapsed time since the piece was opened, not CPU time, so it pauses with a game's clock (D5).
+    - `strftime` runs per conversion, so glibc's flags such as `%-d` print as a bad conversion does.
+    - `mktime`'s memory of the last offset, which picks between two candidate times at a transition, is per engine. glibc's is per process. Within one script, the results are the same.
+    - `os.date`'s result is capped by `MaxStringLength`.
+- **Divergences from PUC-Rio:**
+  - `os.tmpname` returns the port's relative path (`.tmp/lua_1`), not `/tmp/lua_XXXXXX`.
+  - `os.setlocale` knows only the C locale. `""` returns `"C"` where PUC-Rio gives the environment's locale, and other names return nil.
+  - `%Z` comes from .NET's zone names. Australia/Lord_Howe gives `LHDT` where glibc gives `+11`, and the names depend on the UI culture. A host can pass a `TimeZoneInfo` whose names are the abbreviations it wants (tested).
+  - America/New_York before 1883-11-18 is −04:57:00, because .NET rounds local mean time to the minute; glibc gives −04:56:02. That range is left out of the corpus.
+  - A path the policy refuses, including one with a zero byte, fails where PUC-Rio would touch the real file system.
+- **The recorder runs each script in an empty temporary directory,** with `TZ` from a `-- tz:` header (UTC by default) and `LOOAH_CONFORMANCE=1` set. The runner gives the same script a memory file system, a fixed clock at 2026-01-01 in that zone, that one environment variable, and a process that reports a shell. Re-recording the 37 earlier scripts changed nothing.
+- **Checked against glibc:** both 2026 New York transitions, every minute of the skipped and repeated hours with `isdst` nil, false and true, and years up to 10000. A throwaway differential over Europe/London, Lord_Howe and Asia/Kolkata for 2025–2027 matched in 31,104 lines, apart from Lord_Howe's `%Z`.
+- **CI gains a `windows` job** for the path policy, junctions and line endings. It first ran on this change's PR.
+- **Proof:** the whole suite passes, and the NativeAOT harness prints what the JIT prints for the io and os scripts over a memory file system and a fixed clock, with no trim or AOT warnings (2,727,048 B).
+- **Revisit if:** a host shares a mod folder with other writers (close the race with `openat2` and its kin); M3 brings `__gc` (close handles with it); or a host needs locales or exact zone abbreviations.

@@ -38,6 +38,10 @@ What the build and tests check today, and what relies on review. When a rule gai
 | engine R3, R4, for the string library | `PatternContainmentTests`: an exponential pattern fails with "pattern too complex", 100,000 backtracking items on a 256 KB thread don't crash, and a nested `gsub` works; `StringLibraryTests`: `rep`, `gsub` and `format` fail at `MaxStringLength` before building their result |
 | engine R5 and testing R5, for the table and math libraries | `TableAllocationTests` and `MathAllocationTests` in `Looah.StdLib.Tests`: zero bytes for warm `insert`, `remove`, `getn`, `maxn`, `sort` of numbers and strings and with a Lua comparator, `foreach`, `foreachi`, a short numeric `concat`, and every `math` function, `random` and `randomseed` form |
 | engine R3, R9, for the table and math libraries | `SortSafetyTests`: an erroring, inconsistent or table-changing comparator keeps the elements and the engine usable; `TableLibraryTests`: a yield inside a comparator or `foreach` fails at the .NET boundary; `SortDifferentialTests`: the inline path orders 10,000 random arrays as the general one does; `RandomTests`: engines' generators are independent, and save and restore repeat a sequence |
+| host-ports R6 | `PathPolicyTests`: absolute, UNC, `\\?\` and drive paths, alternate data streams, device names in every case with and without extensions, trailing dots and spaces, mixed separators and `..` that leaves or stays inside, on Linux and CI's Windows job; `FolderEscapeTests` in a temporary directory: symbolic links (and on Windows junctions) leading out are refused for open, create, remove and rename, links staying inside work |
+| host-ports R1, R2, R5, for the io and os libraries | `ReachabilityTests`: each of `Io`, `OsTime`, `OsFiles`, `OsEnvironment` and `OsProcess` adds exactly a reviewed list, file handles' metatable included, only `OsProcess` reaches the process, and a null port is refused; `HostAdapterTests`: nothing outside `Host/` names `LuaFolder`, `SystemEnvironment` or `SystemProcess` but `docs/embedding.md`'s samples |
+| host-ports R7, testing R1, for io and os | `ConformanceTests` over `tests/conformance/io` and `os`, recorded from PUC-Rio 5.1.5 in an empty temporary directory under a fixed `TZ`, and run over a memory file system and a fixed clock; `IoLibraryTests` and `OsLibraryTests` for the limits, quotas and failures a script can't record |
+| engine R3, for host resources and `os.exit` | `DisposalAndExitTests`: an engine disposes what it owns once, in reverse order, past a failing one; `LuaExitException` passes `pcall`, `xpcall`, nested calls and coroutines; `IoLibraryTests`: a disposed engine closes its files and opens no more |
 | engine R5, for frame workloads | `FrameWorkloadTests`: each of the spike's frame scripts stays within its bytes-per-frame budget, and a host-to-Lua call allocates nothing (D-041, D-070) |
 
 Suppressing one of these in code needs a comment that names the rule and an entry under "Exceptions in force" in the [README](README.md).
@@ -48,7 +52,6 @@ Suppressing one of these in code needs a comment that names the rule and an entr
 | --- | --- | --- |
 | engine R1, R2, R13; testing R1, R2 | the official Lua 5.1 suite; each new tier joins `Tier.All` | M2 for the suite; each tier as it lands |
 | engine R4, for memory | memory attack tests (huge tables and strings under a budget) | M2 |
-| host-ports R6 | path-escape tests | M2 |
 | pure-core R5, R7; testing R6 | generator caching and determinism tests | M3 |
 
 ## Review only
