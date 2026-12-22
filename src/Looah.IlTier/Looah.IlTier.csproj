@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The optional DynamicMethod tier. Separate so that the runtime never depends on Reflection.Emit (D-034). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Looah.Runtime/Looah.Runtime.csproj" />
+  </ItemGroup>
+</Project>

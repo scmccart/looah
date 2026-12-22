@@ -1,0 +1,15 @@
+<Project>
+  <!-- Package versions for the product. Spikes have their own file, which takes precedence there. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Generators load only in hosts whose Roslyn is at least this version: 5.0 is the .NET 10 GA compiler (D-011). Don't bump. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
+    <!-- The version Microsoft.CodeAnalysis 5.0.0 depends on, so every generator host already has it (D-037). Moves only with Roslyn. -->
+    <PackageVersion Include="System.Memory" Version="4.6.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.Analyzers" Version="5.3.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.3.0" />
+    <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.4" />
+  </ItemGroup>
+</Project>

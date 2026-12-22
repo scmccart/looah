@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Looah.Frontend/Looah.Frontend.csproj" />
+    <Project Path="src/Looah.Generators/Looah.Generators.csproj" />
+    <Project Path="src/Looah.IlTier/Looah.IlTier.csproj" />
+    <Project Path="src/Looah.Runtime/Looah.Runtime.csproj" />
+    <Project Path="src/Looah.StdLib/Looah.StdLib.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Looah.Architecture.Tests/Looah.Architecture.Tests.csproj" />
+  </Folder>
+</Solution>

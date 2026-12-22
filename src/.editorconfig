@@ -1,0 +1,10 @@
+[*.cs]
+# types-and-errors R2: a switch expression must cover every case.
+dotnet_diagnostic.CS8509.severity = error
+dotnet_diagnostic.CS8524.severity = none
+# host-ports R2, engine R6: BannedSymbols*.txt.
+dotnet_diagnostic.RS0030.severity = error
+
+# host-ports R5: default adapters are the one place that touches the outside.
+[Looah.StdLib/Host/**.cs]
+dotnet_diagnostic.RS0030.severity = none

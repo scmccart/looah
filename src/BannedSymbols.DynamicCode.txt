@@ -1,0 +1,7 @@
+N:System.Reflection.Emit;Only Looah.IlTier generates code at run time (docs/architecture/engine.md R6)
+M:System.Linq.Expressions.LambdaExpression.Compile;Only Looah.IlTier generates code at run time (docs/architecture/engine.md R6)
+M:System.Linq.Expressions.Expression`1.Compile;Only Looah.IlTier generates code at run time (docs/architecture/engine.md R6)
+M:System.Type.MakeGenericType(System.Type[]);Breaks under NativeAOT (docs/architecture/engine.md R6)
+M:System.Reflection.MethodInfo.MakeGenericMethod(System.Type[]);Breaks under NativeAOT (docs/architecture/engine.md R6)
+M:System.Reflection.MethodBase.Invoke(System.Object,System.Object[]);Interop is generated, not reflective (docs/architecture/engine.md R7)
+M:System.Activator.CreateInstance(System.Type);Interop is generated, not reflective (docs/architecture/engine.md R7)
