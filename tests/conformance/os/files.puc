@@ -1,0 +1,26 @@
+nil missing.txt: No such file or directory 2
+nil 12: No such file or directory 2
+nil missing.txt: No such file or directory 2
+nil nowhere/x.txt: No such file or directory 2
+string true
+true
+nil 2
+true
+true
+nil a.txt: No such file or directory 2
+true
+nil b.txt: No such file or directory 2
+nil 2
+1 nil nil
+0
+false bad argument #1 to '?' (string expected, got no value)
+false bad argument #1 to '?' (string expected, got table)
+false bad argument #2 to '?' (string expected, got no value)
+false bad argument #1 to '?' (string expected, got table)
+false bad argument #2 to '?' (string expected, got table)
+false bad argument #1 to '?' (string expected, got no value)
+false bad argument #1 to '?' (string expected, got table)
+false bad argument #1 to '?' (string expected, got table)
+false bad argument #1 to '?' (number expected, got boolean)
+false bad argument #1 to '?' (number expected, got string)
+before exit
