@@ -7,12 +7,6 @@ namespace Looah.StdLib.Tests;
 /// </summary>
 public sealed class SortSafetyTests
 {
-    private static Lua WithTable()
-    {
-        var lua = new Lua();
-        lua.Engine.Open(LuaLibraries.Table);
-        return lua;
-    }
 
     // A Park-Miller generator in Lua, exact in doubles: no math library, and the same numbers on every run.
     private static string Seeded(int seed) => $"local seed = {seed}\n" + Random + "\n";
@@ -37,7 +31,7 @@ public sealed class SortSafetyTests
     [Fact]
     public void An_error_in_the_comparator_propagates_and_keeps_the_elements()
     {
-        var lua = WithTable();
+        var lua = new Lua();
         for (var stopAt = 1; stopAt <= 600; stopAt += 7)
         {
             Assert.Equal("false\tstop\ttrue\n", lua.Run($$"""
@@ -61,7 +55,7 @@ public sealed class SortSafetyTests
     [Fact]
     public void An_inconsistent_comparator_gives_some_order_or_the_lua_error_and_keeps_the_elements()
     {
-        var lua = WithTable();
+        var lua = new Lua();
         for (var seed = 1; seed <= 300; seed++)
         {
             var output = lua.Run(Seeded(seed) + """
@@ -79,7 +73,7 @@ public sealed class SortSafetyTests
     [Fact]
     public void A_comparator_answering_always_true_or_always_false_is_contained()
     {
-        var lua = WithTable();
+        var lua = new Lua();
         Assert.Equal("false\tinvalid order function for sorting\ntrue\n", lua.Run("""
             local t = {}
             for i = 1, 500 do t[i] = i end
@@ -99,7 +93,7 @@ public sealed class SortSafetyTests
     [InlineData("table.insert(t, 1, rand(10))")]
     public void A_comparator_that_changes_the_table_ends_with_a_result_or_a_lua_error(string change)
     {
-        var lua = WithTable();
+        var lua = new Lua();
         for (var seed = 1; seed <= 60; seed++)
         {
             var output = lua.Run(Seeded(seed) + $$"""
@@ -124,7 +118,7 @@ public sealed class SortSafetyTests
     {
         // NaN makes < inconsistent, as an inconsistent comparator does; the inline path falls back to the operator for
         // the nil past the end, which raises the comparison error PUC-Rio raises.
-        var lua = WithTable();
+        var lua = new Lua();
         for (var seed = 1; seed <= 100; seed++)
         {
             var output = lua.Run(Seeded(seed) + """
@@ -147,7 +141,7 @@ public sealed class SortSafetyTests
     [Fact]
     public void A_comparator_that_sorts_its_own_table_recursively_is_bounded_by_the_nesting_limit()
     {
-        var lua = WithTable();
+        var lua = new Lua();
         var output = lua.Run("""
             local t = {5, 4, 3, 2, 1}
             local function cmp(a, b) table.sort(t, cmp) return a < b end

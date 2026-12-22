@@ -42,8 +42,9 @@ public sealed class LuaRandom
     {
         // LuaJIT's mapping: each component's state is the bit pattern of the next value of d = d * pi + e, raised to at
         // least 2^(64 - k) so that its k used bits aren't all zero, which would stick at zero. Then ten steps to mix.
-        // Every NaN is the one x86-64 makes for 0/0, which LuaJIT there seeds from: ARM64's 0/0 has another bit pattern,
-        // and the sequence must be the same on every platform.
+        // Every NaN seeds as the one x86-64 makes for 0/0, from which LuaJIT there seeds: a script's NaN reaches here as
+        // LuaValue's one NaN, a host may pass any, and ARM64's 0/0 has another bit pattern. The sequence must be the
+        // same on every platform.
         if (double.IsNaN(seed))
         {
             seed = BitConverter.UInt64BitsToDouble(0xFFF8_0000_0000_0000);

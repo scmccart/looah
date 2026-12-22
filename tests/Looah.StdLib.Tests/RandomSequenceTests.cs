@@ -19,7 +19,6 @@ public sealed class RandomSequenceTests
     {
         var (values, ranges) = Blocks()[seed];
         var lua = new Lua();
-        lua.Engine.Open(LuaLibraries.Math);
         var setup = seed == "none" ? "" : $"math.randomseed({seed})\n";
         var output = lua.Run(setup + """
             for _ = 1, 1000 do print(string.format("%.17g", math.random())) end

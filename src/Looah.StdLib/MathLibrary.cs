@@ -126,7 +126,7 @@ internal sealed class MathLibrary : LuaLibrary
     /// C's <c>frexp</c>, as glibc computes it: <paramref name="x"/> = fraction * 2^exponent with |fraction| in [0.5, 1).
     /// Zeros (keeping their sign), infinities and NaN come back unchanged, with exponent 0.
     /// </summary>
-    internal static double Frexp(double x, out int exponent)
+    private static double Frexp(double x, out int exponent)
     {
         var bits = BitConverter.DoubleToInt64Bits(x);
         var biased = (int)((bits & ExponentMask) >> FractionBits);
@@ -159,7 +159,7 @@ internal sealed class MathLibrary : LuaLibrary
     /// C's <c>modf</c>, as glibc computes it: the fraction, with <paramref name="integral"/> the integral part, both with
     /// <paramref name="x"/>'s sign. An infinity has fraction ±0, and NaN gives NaN for both.
     /// </summary>
-    internal static double Modf(double x, out double integral)
+    private static double Modf(double x, out double integral)
     {
         var bits = BitConverter.DoubleToInt64Bits(x);
         var power = (int)((bits & ExponentMask) >> FractionBits) - 1023;

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 
 namespace Looah;
 
@@ -14,12 +13,10 @@ internal sealed partial class TableLibrary : LuaLibrary
 
     public override void Install(LuaEngine engine)
     {
-        // Per engine, like the string library's: concat builds its result in it (D4). Nothing is static (engine R9).
-        var state = new StringState(engine);
         var t = engine.CreateTable(0, 10);
         void Set(string name, LuaHostFunction body) => t[engine.CreateString(name)] = engine.CreateFunction(name, body);
 
-        Set("concat", (ref LuaCallContext c) => Concat(ref c, state));
+        Set("concat", ConcatWith(new StringState(engine)));
         Set("foreach", Foreach);
         Set("foreachi", Foreachi);
         Set("getn", static (ref LuaCallContext c) => c.Return(c.CheckTable(0).Length));
@@ -31,6 +28,10 @@ internal sealed partial class TableLibrary : LuaLibrary
 
         engine.Globals[engine.CreateString("table")] = t;
     }
+
+    // Per engine, like the string library's: concat builds its result in it (D4). Nothing is static (engine R9). Made
+    // here so the delegate holds the state alone, not the rest of Install's locals.
+    private static LuaHostFunction ConcatWith(StringState state) => (ref LuaCallContext c) => Concat(ref c, state);
 
     private static int SetN(ref LuaCallContext c)
     {
@@ -53,6 +54,8 @@ internal sealed partial class TableLibrary : LuaLibrary
             case 3:
                 pos = c.CheckInt(1);
                 end = Math.Max(end, pos);
+
+                // Above zero the shift is bounded by #t; below it, by the keys present (ShiftBelowZero).
                 for (var i = end; i > Math.Max(pos, 0); i--)
                 {
                     t[i] = t.RawGet(i - 1);
@@ -60,7 +63,7 @@ internal sealed partial class TableLibrary : LuaLibrary
 
                 if (pos < 0)
                 {
-                    ShiftBelowOne(t, pos);
+                    ShiftBelowZero(t, pos);
                 }
 
                 break;
@@ -75,38 +78,34 @@ internal sealed partial class TableLibrary : LuaLibrary
 
     // The rest of insert's shift, for a position below zero: t[i] = t[i - 1] for i from 0 down to pos + 1, as PUC-Rio
     // does one key at a time. A position such as -2^31 would make that two billion steps inside one host call, which
-    // nothing can interrupt, so only the keys present move: those in pos..-1 go up by one, and the rest of pos+1..0
-    // becomes nil. The result is the same; the cost is the table's size. Rare, so the list may allocate.
-    private static void ShiftBelowOne(LuaTable t, int pos)
+    // nothing can interrupt, so only the keys present move: those in pos+1..0 are cleared, then those in pos..-1 go up
+    // by one. The result is the same; the cost is the table's size. Rare, so the list may allocate.
+    private static void ShiftBelowZero(LuaTable t, int pos)
     {
-        var moving = new List<(int Key, LuaValue Value)>();
-        var clearing = new List<int>();
+        var present = new List<(int Key, LuaValue Value)>();
         LuaValue key = default;
         while (t.Next(ref key, out var value))
         {
             if (key.TryGetNumber(out var d) && d >= pos && d <= 0 && d == Math.Floor(d))
             {
-                var k = (int)d;
-                if (k > pos)
-                {
-                    clearing.Add(k);
-                }
-
-                if (k < 0)
-                {
-                    moving.Add((k, value));
-                }
+                present.Add(((int)d, value));
             }
         }
 
-        foreach (var k in clearing)
+        foreach (var (k, _) in present)
         {
-            t[k] = LuaValue.Nil;
+            if (k > pos)
+            {
+                t[k] = LuaValue.Nil;
+            }
         }
 
-        foreach (var (k, value) in moving)
+        foreach (var (k, value) in present)
         {
-            t[k + 1] = value;
+            if (k < 0)
+            {
+                t[k + 1] = value;
+            }
         }
     }
 
@@ -148,16 +147,16 @@ internal sealed partial class TableLibrary : LuaLibrary
         return c.Return(max);
     }
 
-    // D3: the function is called as a nested call, so a yield inside it is refused.
+    // D3: the function is called as a nested call, so a yield inside it is refused. The arguments are a params span on
+    // the .NET stack: nothing is allocated (D8).
     private static int Foreach(ref LuaCallContext c)
     {
         var t = c.CheckTable(0);
-        c.CheckFunction(1);
-        var f = c[1];
+        var f = c.CheckFunction(1);
         LuaValue key = default;
         while (t.Next(ref key, out var value))
         {
-            var result = CallTwo(ref c, f, key, value);
+            var result = c.Engine.Call(f, key, value);
             if (!result.IsNil)
             {
                 return c.Return(result);
@@ -170,12 +169,11 @@ internal sealed partial class TableLibrary : LuaLibrary
     private static int Foreachi(ref LuaCallContext c)
     {
         var t = c.CheckTable(0);
-        c.CheckFunction(1);
-        var f = c[1];
+        var f = c.CheckFunction(1);
         var n = t.Length; // once, before any call
         for (var i = 1; i <= n; i++)
         {
-            var result = CallTwo(ref c, f, i, t.RawGet(i));
+            var result = c.Engine.Call(f, i, t.RawGet(i));
             if (!result.IsNil)
             {
                 return c.Return(result);
@@ -185,32 +183,21 @@ internal sealed partial class TableLibrary : LuaLibrary
         return 0;
     }
 
-    // f(a, b), adjusted to one result. The arguments live on the .NET stack: nothing is allocated (D8).
-    internal static LuaValue CallTwo(ref LuaCallContext c, LuaValue f, LuaValue a, LuaValue b)
-    {
-        var args = default(Two);
-        args[0] = a;
-        args[1] = b;
-        LuaValue result = default;
-        c.Call(f, args, new Span<LuaValue>(ref result));
-        return result;
-    }
-
     // D4: every element is checked and measured first, so a bad value or an oversized result fails before anything is
-    // built; then the result is written once.
+    // built; then the result is written once. Numbers are formatted on the stack, as tostring's %.14g, in both passes.
     private static int Concat(ref LuaCallContext c, StringState state)
     {
         // Checked in PUC-Rio's order: the separator, the table, then the range.
         var sep = c[1].IsNil ? LuaString.Empty : c.CheckString(1);
         var t = c.CheckTable(0);
         var first = c.OptionalInt(2, 1);
-        var last = c[3].IsNil ? t.Length : c.CheckInt(3);
+        var last = c.OptionalInt(3, t.Length);
         if (first > last)
         {
             return c.Return(LuaString.Empty);
         }
 
-        var engine = c.Engine;
+        Span<byte> number = stackalloc byte[LuaEngine.MaxNumberLength];
         var total = (long)sep.Length * ((long)last - first);
         for (long i = first; i <= last; i++)
         {
@@ -219,9 +206,9 @@ internal sealed partial class TableLibrary : LuaLibrary
             {
                 total += s.Length;
             }
-            else if (value.IsNumber)
+            else if (value.TryGetNumber(out var d))
             {
-                total += engine.ToText(value).Length; // tostring's %.14g
+                total += LuaEngine.FormatNumber(d, number);
             }
             else
             {
@@ -229,7 +216,7 @@ internal sealed partial class TableLibrary : LuaLibrary
             }
         }
 
-        if (total > engine.Options.MaxStringLength)
+        if (total > c.Engine.Options.MaxStringLength)
         {
             throw new LuaException("string length overflow");
         }
@@ -241,7 +228,9 @@ internal sealed partial class TableLibrary : LuaLibrary
         for (long i = first; i <= last; i++)
         {
             var value = t.RawGet((int)i);
-            var text = value.TryGetString(out var s) ? s.AsSpan() : engine.ToText(value).AsSpan();
+            ReadOnlySpan<byte> text = value.TryGetString(out var s)
+                ? s.AsSpan()
+                : number[..LuaEngine.FormatNumber(value.AsNumber(), number)];
             text.CopyTo(bytes[at..]);
             at += text.Length;
             if (i < last)
@@ -252,11 +241,5 @@ internal sealed partial class TableLibrary : LuaLibrary
         }
 
         return c.Return(result.ToLuaString());
-    }
-
-    [InlineArray(2)]
-    private struct Two
-    {
-        private LuaValue _first;
     }
 }

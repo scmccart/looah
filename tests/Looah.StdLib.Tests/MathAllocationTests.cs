@@ -44,7 +44,6 @@ public sealed class MathAllocationTests
     {
         _ = name;
         var lua = new Lua();
-        lua.Engine.Open(LuaLibraries.Math);
         var loop = lua.Engine.Call(lua.Compile($"return function() for x = 1, 10000 do {call} end end"));
         lua.Engine.Call(loop);
         lua.Engine.Call(loop);

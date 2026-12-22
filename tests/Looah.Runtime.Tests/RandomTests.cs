@@ -160,15 +160,21 @@ public sealed class RandomTests
     public void Drawing_allocates_nothing()
     {
         var random = new LuaRandom(1);
-        Draw(random, 10);
+        Run(random);
+        Run(random); // warm, as the other allocation tests are, so JIT work isn't counted
         var before = GC.GetAllocatedBytesForCurrentThread();
-        var sum = 0.0;
-        for (var i = 0; i < 10_000; i++)
-        {
-            sum += random.NextDouble();
-        }
-
-        random.Seed(sum);
+        Run(random);
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+
+        static void Run(LuaRandom random)
+        {
+            var sum = 0.0;
+            for (var i = 0; i < 10_000; i++)
+            {
+                sum += random.NextDouble();
+            }
+
+            random.Seed(sum);
+        }
     }
 }

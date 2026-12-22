@@ -379,6 +379,17 @@ public sealed partial class LuaEngine
     /// </summary>
     public LuaTable? GetMetatable(LuaValue value) => LuaOps.GetMetatable(this, value);
 
+    /// <summary>The most bytes <see cref="FormatNumber"/> writes.</summary>
+    public const int MaxNumberLength = NumberFormatter.MaxLength;
+
+    /// <summary>
+    /// Writes <paramref name="value"/> as <c>tostring</c> does (<c>%.14g</c>) into <paramref name="destination"/>,
+    /// without creating a string, and returns the byte count.
+    /// </summary>
+    /// <param name="value">The number.</param>
+    /// <param name="destination">At least <see cref="MaxNumberLength"/> bytes.</param>
+    public static int FormatNumber(double value, Span<byte> destination) => NumberFormatter.Format(value, destination);
+
     /// <summary>
     /// The text Lua's <c>tostring</c> gives <paramref name="value"/> without a <c>__tostring</c> metamethod: numbers as
     /// <c>%.14g</c>, and objects as their type and an id unique within this engine, such as <c>table: 0x0000002a</c>.

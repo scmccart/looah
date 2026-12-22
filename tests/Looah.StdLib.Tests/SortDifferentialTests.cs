@@ -69,14 +69,7 @@ public sealed class SortDifferentialTests
             string result;
             try
             {
-                if (Comparator.IsNil)
-                {
-                    Engine.Call(Sort, t);
-                }
-                else
-                {
-                    Engine.Call(Sort, t, Comparator);
-                }
+                Engine.Call(Sort, t, Comparator); // nil for the inline path
 
                 result = string.Join(",", Enumerable.Range(1, values.Length).Select(i => Engine.ToText(t[i]).ToString()));
             }

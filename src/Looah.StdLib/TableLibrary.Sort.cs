@@ -25,20 +25,9 @@ internal sealed partial class TableLibrary
     {
         var t = c.CheckTable(0);
         var n = t.Length;
-        var comparator = c[1];
-        if (!comparator.IsNil)
+        if (!c[1].IsNil)
         {
-            c.CheckFunction(1);
-        }
-
-        if (n < 2)
-        {
-            return 0;
-        }
-
-        if (!comparator.IsNil)
-        {
-            var order = new FunctionOrder(comparator);
+            var order = new FunctionOrder(c.CheckFunction(1));
             Sort(ref c, t, 1, n, in order);
         }
         else
@@ -187,7 +176,7 @@ internal sealed partial class TableLibrary
     {
         public bool Less(ref LuaCallContext c, LuaValue a, LuaValue b)
         {
-            return CallTwo(ref c, comparator, a, b).IsTruthy;
+            return c.Engine.Call(comparator, a, b).IsTruthy;
         }
     }
 }

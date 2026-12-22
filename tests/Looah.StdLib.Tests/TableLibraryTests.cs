@@ -9,12 +9,6 @@ public sealed class TableLibraryTests
 {
     private const string Boundary = "attempt to yield across a .NET call boundary";
 
-    private static Lua WithTable(LuaEngineOptions? options = null)
-    {
-        var lua = new Lua(options);
-        lua.Engine.Open(LuaLibraries.Table);
-        return lua;
-    }
 
     [Fact]
     public void The_table_library_installs_on_its_own()
@@ -35,8 +29,8 @@ public sealed class TableLibraryTests
     [Fact]
     public void A_second_engine_gets_its_own_table()
     {
-        var first = WithTable();
-        var second = WithTable();
+        var first = new Lua();
+        var second = new Lua();
         first.Run("table.insert = nil table.extra = 1");
         Assert.Equal("function\tnil\n", second.Run("print(type(table.insert), table.extra)"));
         Assert.NotSame(
@@ -47,7 +41,7 @@ public sealed class TableLibraryTests
     [Fact]
     public void Reopening_the_library_restores_it()
     {
-        var lua = WithTable();
+        var lua = new Lua();
         lua.Run("table.sort = nil");
         lua.Engine.Open(LuaLibraries.Table);
         Assert.Equal("1 2 3\n", lua.Run("local t = {3, 1, 2} table.sort(t) print(table.concat(t, ' '))"));
@@ -59,7 +53,7 @@ public sealed class TableLibraryTests
     [InlineData("table.foreachi({1}, function() coroutine.yield() end)")]
     public void A_yield_inside_a_callback_is_refused_and_pcall_catches_it(string call)
     {
-        var lua = WithTable();
+        var lua = new Lua();
         Assert.Equal($"false\t{Boundary}\ntrue\tafter\n", lua.Run($$"""
             local co = coroutine.create(function()
               print(pcall(function() {{call}} end))
@@ -72,7 +66,7 @@ public sealed class TableLibraryTests
     [Fact]
     public void A_yield_inside_an_lt_metamethod_during_sort_is_refused()
     {
-        var lua = WithTable();
+        var lua = new Lua();
         Assert.Equal($"false\t{Boundary}\n", lua.Run("""
             local mt = {__lt = function(a, b) coroutine.yield() return a.v < b.v end}
             local co = coroutine.wrap(function()
@@ -85,7 +79,7 @@ public sealed class TableLibraryTests
     [Fact]
     public void A_huge_join_is_refused_before_it_is_built_and_the_engine_stays_usable()
     {
-        var lua = WithTable(new LuaEngineOptions { MaxStringLength = 256 * 1024 * 1024 });
+        var lua = new Lua(new LuaEngineOptions { MaxStringLength = 256 * 1024 * 1024 });
         var before = GC.GetAllocatedBytesForCurrentThread();
         Assert.Equal("false\tstring length overflow\n", lua.Run("""
             local big = string.rep("x", 1024 * 1024)
@@ -101,7 +95,7 @@ public sealed class TableLibraryTests
     [Fact]
     public void A_join_just_within_the_limit_is_built()
     {
-        var lua = WithTable(new LuaEngineOptions { MaxStringLength = 1000 });
+        var lua = new Lua(new LuaEngineOptions { MaxStringLength = 1000 });
         Assert.Equal("1000\nfalse\tstring length overflow\n", lua.Run("""
             local t = {}
             for i = 1, 100 do t[i] = "123456789" end
@@ -115,7 +109,7 @@ public sealed class TableLibraryTests
     [Fact]
     public void Insert_past_the_border_moves_nothing()
     {
-        Assert.Equal("9\t3\n", WithTable().Run("local t = {5, 3, 1} table.insert(t, 10, 9) print(t[10], #t)"));
+        Assert.Equal("9\t3\n", new Lua().Run("local t = {5, 3, 1} table.insert(t, 10, 9) print(t[10], #t)"));
     }
 
     // PUC-Rio shifts one key at a time from 0 down to -2^31 + 1: two billion steps in one call, which a host can't
@@ -126,6 +120,6 @@ public sealed class TableLibraryTests
     {
         Assert.Equal(
             "7\tnil\ty\tnil\tnil\t5\t3\n",
-            WithTable().Run("local t = {5, 3, [-2] = 'y'} table.insert(t, -2^31, 7) print(t[-2^31], t[-2], t[-1], t[0], t[1], t[2], t[3])"));
+            new Lua().Run("local t = {5, 3, [-2] = 'y'} table.insert(t, -2^31, 7) print(t[-2^31], t[-2], t[-1], t[0], t[1], t[2], t[3])"));
     }
 }
