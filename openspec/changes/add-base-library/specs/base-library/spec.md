@@ -7,7 +7,7 @@ Defines the basic functions of Lua 5.1 (§5.1) that looah provides without file 
 ## ADDED Requirements
 
 ### Requirement: The basic functions are available
-The system SHALL provide `_G`, `_VERSION`, `assert`, `collectgarbage`, `error`, `getfenv`, `getmetatable`, `ipairs`, `load`, `loadstring`, `next`, `pairs`, `pcall`, `print`, `rawequal`, `rawget`, `rawset`, `select`, `setfenv`, `setmetatable`, `tonumber`, `tostring`, `type`, `unpack` and `xpcall` as manual §5.1 describes them.
+The system SHALL provide `_G`, `_VERSION`, `assert`, `collectgarbage`, `error`, `getmetatable`, `ipairs`, `load`, `loadstring`, `next`, `pairs`, `pcall`, `print`, `rawequal`, `rawget`, `rawset`, `select`, `setmetatable`, `tonumber`, `tostring`, `type`, `unpack` and `xpcall` as manual §5.1 describes them, and `getfenv` and `setfenv` in a library of their own.
 
 #### Scenario: Version
 - **WHEN** a script reads `_VERSION`
@@ -63,12 +63,19 @@ The system SHALL compile the text given to `load` and `loadstring`, return nil a
 - **WHEN** `loadstring("\27Lua")` is called
 - **THEN** it returns nil and a message
 
+### Requirement: Loaded source and printed lines are bounded
+The system SHALL refuse to gather more source in `load`, or to print a longer line, than the engine's string limit, with the error "memory allocation error: block too big".
+
+#### Scenario: Endless reader
+- **WHEN** `load` is given a reader that never returns nil or an empty string
+- **THEN** the call fails with that error once the pieces pass the limit
+
 ### Requirement: Collection requests are answered
 The system SHALL make `collectgarbage("collect")` run a full collection after which unreachable weak entries are gone, and `collectgarbage("count")` return the managed heap's size in KB. Tuning options SHALL be accepted without effect.
 
 #### Scenario: Weak entry
 - **WHEN** a script drops the last reference to a weak table's key and calls `collectgarbage()`
-- **THEN** the entry is gone
+- **THEN** the entry is gone, even when the script built or stored the key just before the call
 
 #### Scenario: Unknown option
 - **WHEN** `collectgarbage("bad")` is called

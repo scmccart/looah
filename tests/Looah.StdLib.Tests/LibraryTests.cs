@@ -94,10 +94,44 @@ public sealed class LibraryTests
     }
 
     [Fact]
+    public void Environment_functions_are_opened_apart_from_the_safe_set()
+    {
+        var lua = new Lua();
+        Assert.Equal("nil\tnil\n", lua.Run("print(getfenv, setfenv)"));
+        lua.Engine.Open(LuaLibraries.Environments);
+        Assert.Equal("true\ttrue\n", lua.Run("print(getfenv() == _G, getfenv(print) == _G)"));
+    }
+
+    [Fact]
     public void Setfenv_level_zero_is_refused()
     {
         // The engine's globals are fixed (D-066): changing the thread's environment is PUC-Rio's only use of level 0.
-        Assert.Equal("false\t'setfenv' cannot change environment of given object\n", new Lua().Run("print(pcall(setfenv, 0, {}))"));
+        var lua = new Lua();
+        lua.Engine.Open(LuaLibraries.Environments);
+        Assert.Equal("false\t'setfenv' cannot change environment of given object\n", lua.Run("print(pcall(setfenv, 0, {}))"));
+    }
+
+    [Fact]
+    public void Load_caps_its_source_at_the_string_limit()
+    {
+        var lua = new Lua(new LuaEngineOptions { MaxStringLength = 1000 });
+        // A reader that never ends.
+        Assert.Equal(
+            "false\tmemory allocation error: block too big\n",
+            lua.Run("print(pcall(load, function() return '-- 123456789 123456789 123456789\\n' end))"));
+        Assert.Equal("function\n", lua.Run("local n = 0 print(type(load(function() n = n + 1 if n < 20 then return 'x = 1 ' end end)))"));
+    }
+
+    [Fact]
+    public void Print_caps_a_line_at_the_string_limit()
+    {
+        var output = new Recording();
+        var engine = new LuaEngine(new LuaEngineOptions { Output = output, MaxStringLength = 1000 });
+        engine.Open(LuaLibraries.Safe);
+        var s = new string('x', 400);
+        var source = $"local s = '{s}' print(s, s) print(pcall(print, s, s, s))";
+        engine.Call(((LuaLoadResult.Loaded)engine.Load(source, "=test")).Function);
+        Assert.Equal([s + "\t" + s + "\n", "false\tmemory allocation error: block too big\n"], output.Lines);
     }
 
     private sealed class Greeting : LuaLibrary

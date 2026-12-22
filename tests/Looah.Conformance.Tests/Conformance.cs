@@ -50,8 +50,9 @@ public static class Conformance
     public static byte[] Run(Tier tier, string script)
     {
         var output = new MemoryStream();
-        var engine = tier.Create(new LuaEngineOptions { Output = new ConsoleOutput(output) });
+        var engine = tier.Create(new LuaEngineOptions { Output = new StreamOutput(output) });
         engine.Open(LuaLibraries.Safe);
+        engine.Open(LuaLibraries.Environments);
         var path = Path.Combine(Root, script);
         try
         {

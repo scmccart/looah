@@ -1,0 +1,74 @@
+namespace Looah;
+
+/// <summary>
+/// <c>getfenv</c> and <c>setfenv</c> (§5.1), opened apart from the base functions (D-066). They read and replace the
+/// environment of any Lua function a script can reach, and of the functions that called it. That is no escape while
+/// every function shares the globals, but a host that loads code with an environment of its own and lets scripts
+/// reach that code or be called by it would hand them that environment.
+/// </summary>
+internal sealed class EnvironmentLibrary : LuaLibrary
+{
+    public override string Name => "fenv";
+
+    public override void Install(LuaEngine engine)
+    {
+        engine.Globals[engine.CreateString("getfenv")] = engine.CreateFunction("getfenv", GetFenv);
+        engine.Globals[engine.CreateString("setfenv")] = engine.CreateFunction("setfenv", SetFenv);
+    }
+
+    // getfenv([f]): a function's environment, or the one of the function at level f (default 1). Level 0 and .NET
+    // functions give the global table (add-base-library D3).
+    private static int GetFenv(ref LuaCallContext c)
+    {
+        var function = FunctionArgument(ref c, defaultLevel: 1);
+        var env = function is null ? null : c.Engine.GetEnvironment(function);
+        return c.Return(env ?? c.Engine.Globals);
+    }
+
+    // setfenv(f, table). Level 0, the thread's environment, is refused: an engine's globals are fixed (D-066).
+    private static int SetFenv(ref LuaCallContext c)
+    {
+        var env = c.CheckTable(1);
+        var function = FunctionArgument(ref c, defaultLevel: 0);
+        if (function is null || !c.Engine.TrySetEnvironment(function, env))
+        {
+            c.Error("'setfenv' cannot change environment of given object");
+        }
+
+        return c.Return(function!);
+    }
+
+    // The function argument 1 names: a function, or a level of the caller's calls. Null for level 0 and for a pcall
+    // level, which have no function of their own.
+    private static LuaFunction? FunctionArgument(ref LuaCallContext c, int defaultLevel)
+    {
+        if (c[0].TryGetFunction(out var function))
+        {
+            return function;
+        }
+
+        var level = c[0].IsNil && defaultLevel > 0 ? defaultLevel : (int)c.CheckInteger(0);
+        if (level < 0)
+        {
+            c.ArgumentError(0, "level must be non-negative");
+        }
+
+        if (level == 0)
+        {
+            return null;
+        }
+
+        var at = c.GetLevel(level);
+        if (!at.Exists)
+        {
+            c.ArgumentError(0, "invalid level");
+        }
+
+        if (at.IsTailCall)
+        {
+            c.Error($"no function environment for tail call at level {level}");
+        }
+
+        return at.Function;
+    }
+}

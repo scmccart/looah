@@ -6,7 +6,7 @@ namespace Looah;
 /// </summary>
 /// <example>
 /// <code>
-/// var engine = new LuaEngine(new LuaEngineOptions { Output = new ConsoleOutput() });
+/// var engine = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(Console.OpenStandardOutput()) });
 /// engine.Open(LuaLibraries.Safe);
 /// </code>
 /// </example>
@@ -14,9 +14,17 @@ public static class LuaLibraries
 {
     /// <summary>
     /// The basic functions (§5.1): <c>print</c>, <c>pcall</c>, <c>pairs</c>, <c>tostring</c> and the rest, without
-    /// <c>loadfile</c> and <c>dofile</c>, which need file access.
+    /// <c>loadfile</c> and <c>dofile</c>, which need file access, and without <c>getfenv</c> and <c>setfenv</c>
+    /// (<see cref="Environments"/>).
     /// </summary>
     public static LuaLibrary Base { get; } = new BaseLibrary();
+
+    /// <summary>
+    /// <c>getfenv</c> and <c>setfenv</c>. Not in <see cref="Safe"/>: they hand a script the environment of any Lua
+    /// function it can reach or that called it, so open them only if every such function may share the script's
+    /// environment, as when everything runs in the globals.
+    /// </summary>
+    public static LuaLibrary Environments { get; } = new EnvironmentLibrary();
 
     /// <summary>
     /// Every library that reaches nothing outside the engine: no files, processes, environment, clock or engine

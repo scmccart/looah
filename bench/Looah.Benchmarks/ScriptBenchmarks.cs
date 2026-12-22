@@ -3,7 +3,8 @@ using BenchmarkDotNet.Attributes;
 namespace Looah.Benchmarks;
 
 /// <summary>
-/// The interpreter on the spike's bench scripts (add-interpreter 6.2): looah against the spike's resumable interpreter,
+/// The interpreter on the spike's bench scripts (add-interpreter 6.2), and pcall_ok and pcall_error from the spike's
+/// calls-bench corpus (add-base-library 4.3, gate: within 20% of the spike): looah against the spike's resumable interpreter,
 /// the baseline whose design it implements (D-017, D-018, D-025), and against MoonSharp, NLua and Lua-CSharp. Each
 /// engine loads the script once in setup; an op is one call of the script's global <c>bench()</c>.
 /// </summary>
@@ -15,7 +16,7 @@ namespace Looah.Benchmarks;
 [MemoryDiagnoser]
 public class ScriptBenchmarks
 {
-    public static readonly string[] Names = ["fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls"];
+    public static readonly string[] Names = ["fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls", "pcall_ok", "pcall_error"];
 
     private LuaEngine _looah = null!;
     private LuaValue _looahBench;
@@ -28,7 +29,7 @@ public class ScriptBenchmarks
     private Lua.LuaState _luaCs = null!;
     private Lua.LuaValue _luaCsBench;
 
-    [Params("fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls")]
+    [Params("fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls", "pcall_ok", "pcall_error")]
     public string Script { get; set; } = "";
 
     public static string Read(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Scripts", name + ".lua"));
@@ -37,6 +38,7 @@ public class ScriptBenchmarks
     public static (LuaEngine Engine, LuaValue Bench) LoadLooah(string source)
     {
         var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Base);
         var math = engine.CreateTable();
         math[engine.CreateString("sqrt")] = engine.CreateFunction("sqrt", static (ref LuaCallContext c) => c.Return(Math.Sqrt(c.CheckNumber(0))));
         math[engine.CreateString("pi")] = Math.PI;

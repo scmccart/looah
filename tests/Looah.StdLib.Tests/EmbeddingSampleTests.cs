@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace Looah.Runtime.Tests;
+namespace Looah.StdLib.Tests;
 
 /// <summary>
 /// The C# samples of <c>docs/embedding.md</c>, each copied verbatim into a test here and run, with its printed lines
@@ -40,6 +40,34 @@ public sealed partial class EmbeddingSampleTests
                 Console.WriteLine(rejected.Message);  // e.g. answer.lua:1: unexpected symbol near '*'
                 break;
         }
+
+        Assert.Equal(["42"], Console.Lines);
+    }
+
+    [Fact]
+    public void Open_the_standard_library()
+    {
+        var Console = new Output();
+        var log = new MemoryStream(); // or Console.OpenStandardOutput()
+        var engine = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(log) });
+        engine.Open(LuaLibraries.Safe);
+        var chunk = (LuaLoadResult.Loaded)engine.Load("print('hello', 6 * 7, nil)", "=sample");
+        engine.Call(chunk.Function);
+        Console.Write(Encoding.UTF8.GetString(log.ToArray())); // hello	42	nil
+
+        Assert.Equal(["hello\t42\tnil\n"], Console.Lines);
+    }
+
+    [Fact]
+    public void Call_Lua_and_continue()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        engine.Globals[engine.CreateString("twice")] = engine.CreateFunction("twice", static (ref LuaCallContext c) =>
+            c.CallThen(c[0], [c[1]], static (ref LuaCallContext c, bool succeeded, int count) =>
+                c.Return(count > 0 ? c.Pushed(count)[0].AsNumber() * 2 : 0)));
+        var chunk = (LuaLoadResult.Loaded)engine.Load("return twice(function(x) return x + 1 end, 20)", "=sample");
+        Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 42
 
         Assert.Equal(["42"], Console.Lines);
     }
@@ -153,5 +181,7 @@ public sealed partial class EmbeddingSampleTests
         public List<string> Lines { get; } = [];
 
         public void WriteLine(object? value) => Lines.Add(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? "");
+
+        public void Write(string text) => Lines.Add(text);
     }
 }

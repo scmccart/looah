@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace Looah;
 
 /// <summary>
@@ -42,8 +44,6 @@ internal sealed class BaseLibrary : LuaLibrary
         Set("print", Print);
         Set("load", Load);
         Set("loadstring", LoadString);
-        Set("getfenv", GetFenv);
-        Set("setfenv", SetFenv);
         Set("collectgarbage", CollectGarbage);
 
         // The iterators pairs and ipairs hand out: the same function every time, as PUC-Rio's upvalues. pairs's is
@@ -353,7 +353,13 @@ internal sealed class BaseLibrary : LuaLibrary
             return c.CallThen(tostring, [c[done]], static (ref LuaCallContext c, bool ok, int count) =>
             {
                 One(ref c, count);
-                if (!c.Pushed(1)[0].IsString && !c.Pushed(1)[0].IsNumber)
+                var text = c.Pushed(1)[0];
+                if (text.IsNumber)
+                {
+                    c.Pop(1);
+                    c.Push(c.Engine.ToText(text));
+                }
+                else if (!text.IsString)
                 {
                     c.Error("'tostring' must return a string to 'print'");
                 }
@@ -370,38 +376,59 @@ internal sealed class BaseLibrary : LuaLibrary
         return 0;
     }
 
+    // One line, capped at MaxStringLength like a string a script builds: the texts are strings by now, but there may be
+    // many long ones.
     private static void WriteLine(ref LuaCallContext c, ILuaOutput output, ReadOnlySpan<LuaValue> texts)
     {
-        var length = Math.Max(texts.Length, 1); // a tab between texts, and the newline
+        var total = (long)Math.Max(texts.Length, 1); // a tab between texts, and the newline
         foreach (var text in texts)
         {
-            length += c.Engine.ToText(text).Length;
+            total += text.AsString().Length;
         }
 
-        var buffer = length <= 512 ? stackalloc byte[length] : new byte[length];
-        var at = 0;
-        for (var i = 0; i < texts.Length; i++)
+        if (total > c.Engine.Options.MaxStringLength)
         {
-            if (i > 0)
+            c.Error("memory allocation error: block too big");
+        }
+
+        var length = (int)total;
+        byte[]? rented = null;
+        var buffer = length <= 512 ? stackalloc byte[512] : (rented = ArrayPool<byte>.Shared.Rent(length));
+        try
+        {
+            var at = 0;
+            for (var i = 0; i < texts.Length; i++)
             {
-                buffer[at++] = (byte)'\t';
+                if (i > 0)
+                {
+                    buffer[at++] = (byte)'\t';
+                }
+
+                var bytes = texts[i].AsString().AsSpan();
+                bytes.CopyTo(buffer[at..]);
+                at += bytes.Length;
             }
 
-            var bytes = c.Engine.ToText(texts[i]).AsSpan();
-            bytes.CopyTo(buffer[at..]);
-            at += bytes.Length;
+            buffer[at] = (byte)'\n';
+            output.Write(buffer[..length]);
         }
-
-        buffer[at] = (byte)'\n';
-        output.Write(buffer);
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
     }
 
     // load(func [, chunkname]): calls func for pieces until it returns nil or "", each protected, as lua_load does;
-    // a failing reader or bad source gives nil and the message. The pieces wait on the stack.
+    // a failing reader or bad source gives nil and the message. The pieces go into one buffer, which waits on the
+    // stack as userdata no script can reach, and the source is capped at MaxStringLength like any string.
     private static int Load(ref LuaCallContext c)
     {
         c.CheckFunction(0);
         OptionalString(ref c, 1, "=(load)");
+        c.Push(new LuaUserdata(new ArrayBufferWriter<byte>()));
         return LoadNext(ref c);
     }
 
@@ -410,51 +437,33 @@ internal sealed class BaseLibrary : LuaLibrary
         {
             if (!ok)
             {
-                var error = c.Pushed(1)[0];
-                return c.Return(LuaValue.Nil, error);
+                return c.Return(LuaValue.Nil, c.Pushed(1)[0]);
             }
 
             One(ref c, count);
             var piece = c.Pushed(1)[0];
+            c.Pop(1);
+            var source = (ArrayBufferWriter<byte>)c.Pushed(1)[0].AsUserdata().Value;
             if (piece.IsNil || (piece.TryGetString(out var s) && s.Length == 0))
             {
-                c.Pop(1);
-                return Compile(ref c, c.Pushed(c.PushedCount), OptionalString(ref c, 1, "=(load)"));
+                return Loaded(ref c, c.Engine.Load(source.WrittenMemory, OptionalString(ref c, 1, "=(load)")));
             }
 
-            if (piece.IsNumber)
+            if (!piece.IsString && !piece.IsNumber)
             {
-                // lua_load's reader takes what lua_tostring does, so a number is its text.
-                c.Pop(1);
-                c.Push(c.Engine.ToText(piece));
-            }
-            else if (!piece.IsString)
-            {
-                c.Pop(1);
                 return c.Return(LuaValue.Nil, c.Engine.CreateString("reader function must return a string"));
             }
 
+            // lua_load's reader takes what lua_tostring does, so a number is its text.
+            var text = c.Engine.ToText(piece).AsSpan();
+            if ((long)source.WrittenCount + text.Length > c.Engine.Options.MaxStringLength)
+            {
+                c.Error("memory allocation error: block too big");
+            }
+
+            source.Write(text);
             return LoadNext(ref c);
         });
-
-    private static int Compile(ref LuaCallContext c, ReadOnlySpan<LuaValue> pieces, string chunkName)
-    {
-        var length = 0L;
-        foreach (var piece in pieces)
-        {
-            length += piece.AsString().Length;
-        }
-
-        var source = new byte[length];
-        var at = 0;
-        foreach (var piece in pieces)
-        {
-            piece.AsString().AsSpan().CopyTo(source.AsSpan(at));
-            at += piece.AsString().Length;
-        }
-
-        return Loaded(ref c, c.Engine.Load(source, chunkName));
-    }
 
     private static int LoadString(ref LuaCallContext c)
     {
@@ -469,61 +478,6 @@ internal sealed class BaseLibrary : LuaLibrary
         LuaLoadResult.Rejected rejected => c.Return(LuaValue.Nil, c.Engine.CreateString(rejected.Message)),
         _ => throw new System.Diagnostics.UnreachableException(),
     };
-
-    // getfenv([f]): a function's environment, or the one of the function at level f (default 1). Level 0 and .NET
-    // functions give the global table (add-base-library D3).
-    private static int GetFenv(ref LuaCallContext c)
-    {
-        var function = FunctionArgument(ref c, "getfenv", 1);
-        var env = function is null ? null : c.Engine.GetEnvironment(function);
-        return c.Return(env ?? c.Engine.Globals);
-    }
-
-    private static int SetFenv(ref LuaCallContext c)
-    {
-        var env = c.CheckTable(1);
-        var function = FunctionArgument(ref c, "setfenv", 0);
-        if (function is null || !c.Engine.TrySetEnvironment(function, env))
-        {
-            c.Error("'setfenv' cannot change environment of given object");
-        }
-
-        return c.Return(function!);
-    }
-
-    // The function argument 1 names for getfenv and setfenv: a function, or a level of the caller's calls. Null for
-    // level 0 and for a pcall level, which have no function of their own.
-    private static LuaFunction? FunctionArgument(ref LuaCallContext c, string name, int defaultLevel)
-    {
-        if (c[0].TryGetFunction(out var function))
-        {
-            return function;
-        }
-
-        var level = c[0].IsNil && defaultLevel > 0 ? defaultLevel : (int)c.CheckInteger(0);
-        if (level < 0)
-        {
-            c.ArgumentError(0, "level must be non-negative");
-        }
-
-        if (level == 0)
-        {
-            return null;
-        }
-
-        var at = c.GetLevel(level);
-        if (!at.Exists)
-        {
-            c.ArgumentError(0, "invalid level");
-        }
-
-        if (at.IsTailCall)
-        {
-            c.Error($"no function environment for tail call at level {level}");
-        }
-
-        return at.Function;
-    }
 
     private static readonly string[] GcOptions = ["stop", "restart", "collect", "count", "step", "setpause", "setstepmul"];
 

@@ -20,6 +20,13 @@ The system SHALL open only the libraries the host lists, and SHALL offer a set o
 - **WHEN** a host opens the safe set and a test walks everything a script can reach from its globals, including metatables and environments
 - **THEN** it finds only functions on a reviewed list
 
+### Requirement: Environment functions are opted into
+The system SHALL keep `getfenv` and `setfenv` out of the safe set, in a library the host opens by name, because they reach the environment of any Lua function a script can get hold of and of the functions that called it.
+
+#### Scenario: Safe set alone
+- **WHEN** a host opens only the safe set
+- **THEN** `getfenv` and `setfenv` are nil
+
 ### Requirement: Printed text goes to the host
 The system SHALL send each `print` call to an output the host supplies, as bytes ending in a newline, and discard it when the host supplies none.
 
