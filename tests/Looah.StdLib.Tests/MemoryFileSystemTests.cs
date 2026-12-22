@@ -132,7 +132,7 @@ public sealed class MemoryFileSystemTests
         }
 
         Assert.Equal([0, 0, 0, 7], files.GetFile("a.bin"));
-        Assert.Equal(4, files.Used);
+        Assert.Equal(4 + LuaMemoryFileSystem.EntrySize("a.bin"), files.Used);
     }
 
     [Fact]
@@ -229,7 +229,7 @@ public sealed class MemoryFileSystemTests
         Assert.Equal("a", Contents(files, "dir/c.txt"));
         Assert.True(files.Rename("dir/c.txt", "b.txt").Succeeded);
         Assert.Equal("a", Contents(files, "b.txt"));
-        Assert.Equal(1, files.Used);
+        Assert.Equal(1 + LuaMemoryFileSystem.EntrySize("b.txt") + LuaMemoryFileSystem.EntrySize("dir"), files.Used);
         Assert.True(files.Rename("b.txt", "b.txt").Succeeded);
         Assert.Equal("a", Contents(files, "b.txt"));
     }
@@ -303,11 +303,12 @@ public sealed class MemoryFileSystemTests
     public void Capacity_bounds_what_the_files_hold()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new LuaMemoryFileSystem(-1));
-        var files = new LuaMemoryFileSystem(10);
+        var entry = LuaMemoryFileSystem.EntrySize("a"); // "b" takes as much
+        var files = new LuaMemoryFileSystem(10 + entry);
         files.AddFile("a", "12345"u8);
-        Assert.Throws<ArgumentException>(() => files.AddFile("b", "123456"u8));
+        Assert.Throws<ArgumentException>(() => files.AddFile("b", "1"u8));
         files.AddFile("a", "1234567890"u8); // replacing frees the old contents first
-        Assert.Equal(10, files.Used);
+        Assert.Equal(10 + entry, files.Used);
         Assert.True(files.Remove("a").Succeeded);
         Assert.Equal(0, files.Used);
 
@@ -319,24 +320,26 @@ public sealed class MemoryFileSystemTests
         Assert.Equal(10, stream.Length);
         stream.Seek(0, SeekOrigin.Begin);
         stream.Write("overwrite!"u8); // within the length, so no growth
-        Assert.Equal(10, files.Used);
+        Assert.Equal(10 + entry, files.Used);
     }
 
     [Fact]
     public void Emptying_a_file_frees_its_bytes()
     {
-        var files = new LuaMemoryFileSystem(4);
+        var entry = LuaMemoryFileSystem.EntrySize("a");
+        var files = new LuaMemoryFileSystem(4 + (2 * entry));
         files.AddFile("a", "1234"u8);
         Opened(files, "a", LuaFileMode.Write).Dispose();
-        Assert.Equal(0, files.Used);
+        Assert.Equal(entry, files.Used);
         using var stream = Opened(files, "b", LuaFileMode.Write);
         stream.Write("1234"u8);
     }
 
     [Fact]
-    public void A_zero_capacity_holds_only_empty_files()
+    public void A_capacity_of_one_entry_holds_one_empty_file()
     {
-        var files = new LuaMemoryFileSystem(0);
+        Assert.Equal(LuaIoResult.NoSpace, new LuaMemoryFileSystem(0).Open("a", LuaFileMode.Write, out _).Code);
+        var files = new LuaMemoryFileSystem(LuaMemoryFileSystem.EntrySize("a"));
         using var stream = Opened(files, "a", LuaFileMode.Write);
         stream.Write(ReadOnlySpan<byte>.Empty);
         Assert.Equal(LuaIoResult.NoSpace, Assert.Throws<IOException>(() => stream.WriteByte(1)).HResult);
@@ -355,22 +358,48 @@ public sealed class MemoryFileSystemTests
         Assert.Equal(LuaIoResult.NoSpace, full.HResult);
         Assert.True(allocated < 64 * 1024, $"allocated {allocated} bytes");
         Assert.Equal(0, stream.Length);
-        Assert.Equal(0, files.Used);
+        Assert.Equal(LuaMemoryFileSystem.EntrySize("hole"), files.Used);
     }
 
     [Fact]
     public void Growth_stops_at_the_capacity_not_at_double()
     {
         // Byte-by-byte writes up to the capacity succeed: doubling never asks for more than the capacity allows.
-        var files = new LuaMemoryFileSystem(1000);
+        var files = new LuaMemoryFileSystem(1000 + LuaMemoryFileSystem.EntrySize("a"));
         using var stream = Opened(files, "a", LuaFileMode.Write);
         for (var i = 0; i < 1000; i++)
         {
             stream.WriteByte((byte)i);
         }
 
-        Assert.Equal(1000, files.Used);
+        Assert.Equal(1000 + LuaMemoryFileSystem.EntrySize("a"), files.Used);
         Assert.Throws<IOException>(() => stream.WriteByte(0));
+    }
+
+    [Fact]
+    public void Every_entry_counts_against_the_capacity()
+    {
+        // Empty files, directories and long names cost the host memory too, so they come out of the capacity.
+        var files = new LuaMemoryFileSystem(2 * LuaMemoryFileSystem.EntrySize("a") + LuaMemoryFileSystem.EntrySize("d"));
+        files.AddDirectory("d");
+        Assert.Equal(LuaMemoryFileSystem.EntrySize("d"), files.Used);
+        Opened(files, "a", LuaFileMode.Write).Dispose();
+        Opened(files, "b", LuaFileMode.Write).Dispose();
+        var full = files.Open("c", LuaFileMode.Write, out var none);
+        Assert.Null(none);
+        Assert.Equal((LuaIoResult.NoSpace, "No space left on device"), (full.Code, full.Message));
+        Assert.Null(files.GetFile("c"));
+        Assert.Equal(LuaIoResult.NoSpace, files.CreateTemporary(out _).Code);
+        Assert.Equal(LuaIoResult.NoSpace, files.Rename("a", "longer").Code); // a longer name takes more
+        Assert.Throws<ArgumentException>(() => files.AddFile("c", []));
+        Assert.Throws<ArgumentException>(() => files.AddDirectory("e"));
+
+        Assert.True(files.Rename("a", "b").Succeeded); // replacing frees an entry
+        Assert.Equal(LuaMemoryFileSystem.EntrySize("d") + LuaMemoryFileSystem.EntrySize("b"), files.Used);
+        Assert.True(files.Remove("b").Succeeded);
+        Assert.True(files.Remove("d").Succeeded);
+        Assert.Equal(0, files.Used);
+        Assert.Equal(LuaMemoryFileSystem.EntryOverhead + 8, LuaMemoryFileSystem.EntrySize("abcd"));
     }
 
     [Fact]

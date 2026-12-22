@@ -312,7 +312,8 @@ between them. Scripts can't create links, so this matters only if something else
 point a `LuaFolder` at a directory another untrusted program can write to.
 
 `LuaMemoryFileSystem` holds files as byte arrays, up to its capacity (64 MiB by default), past which writes fail with
-"No space left on device". It suits tests and hosts that serve files from an archive. `LuaFileSystems.ReadOnly(inner)`
+"No space left on device". Each file and directory also takes `LuaMemoryFileSystem.EntrySize(path)` from it (256 bytes
+plus two per character of its path), so a script can't fill the host's memory with empty files or long names either. It suits tests and hosts that serve files from an archive. `LuaFileSystems.ReadOnly(inner)`
 refuses every write, removal and rename with "Read-only file system".
 
 ### io

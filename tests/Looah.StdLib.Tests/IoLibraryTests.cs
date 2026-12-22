@@ -189,6 +189,29 @@ public sealed class IoLibraryTests
     }
 
     [Fact]
+    public void Empty_files_and_temporary_names_fill_a_memory_file_system()
+    {
+        // Each entry costs the host memory, so a loop of empty files with long names stops at the capacity.
+        var files = new LuaMemoryFileSystem(1 << 20);
+        var lua = Open(files);
+        lua.Engine.Open(LuaLibraries.OsFiles(files));
+        Assert.Equal("nil\tNo space left on device\t28\t127\nunable to generate a unique filename\n", lua.Run("""
+            local pad = string.rep("x", 4000)
+            local i, f, message, code = 0, true
+            repeat
+              i = i + 1
+              f, message, code = io.open(pad .. i, "w")
+              if f then f:close() end
+            until not f or i > 10000
+            print(f, message:sub(-23), code, i)
+            for j = 1, i - 1 do os.remove(pad .. j) end
+            local ok, e = pcall(function() for j = 1, 100000 do os.tmpname() end end)
+            print(e:match("unable.*"))
+            """));
+        Assert.InRange(files.Used, 0, 1 << 20);
+    }
+
+    [Fact]
     public void Disposing_the_engine_flushes_and_closes_every_open_file()
     {
         var files = new RecordingFileSystem(new LuaMemoryFileSystem());
