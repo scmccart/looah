@@ -1,5 +1,3 @@
-using System.Buffers;
-
 namespace Looah;
 
 /// <summary>
@@ -14,7 +12,7 @@ namespace Looah;
 /// below a protected call has no function. <c>getregistry</c> is a table of this library's own, one per engine, so code
 /// that keeps things there works and reaches nothing of the engine.
 /// </remarks>
-internal sealed partial class DebugLibrary : LuaLibrary
+internal sealed class DebugLibrary : LuaLibrary
 {
     public override string Name => "debug";
 
@@ -24,8 +22,10 @@ internal sealed partial class DebugLibrary : LuaLibrary
         void Set(string name, LuaHostFunction body) => debug[engine.CreateString(name)] = engine.CreateFunction(name, body);
 
         var registry = engine.CreateTable();
+        var keys = new InfoKeys(engine);
+        var text = new StringState(engine); // one per engine, for tracebacks with a message
         Set("getregistry", (ref LuaCallContext c) => c.Return(registry));
-        Set("getinfo", GetInfo);
+        Set("getinfo", (ref LuaCallContext c) => GetInfo(ref c, keys));
         Set("getlocal", GetLocal);
         Set("setlocal", SetLocal);
         Set("getupvalue", GetUpvalue);
@@ -34,13 +34,11 @@ internal sealed partial class DebugLibrary : LuaLibrary
         Set("setmetatable", SetMetatable);
         Set("getfenv", GetFenv);
         Set("setfenv", SetFenv);
-        Set("traceback", Traceback);
-        InstallHooks(engine, debug);
+        Set("sethook", SetHook);
+        Set("gethook", GetHook);
+        Set("traceback", (ref LuaCallContext c) => Traceback(ref c, text));
         engine.Globals[engine.CreateString("debug")] = debug;
     }
-
-    /// <summary>Where <c>sethook</c> and <c>gethook</c> are added to <paramref name="debug"/>, in a file of their own.</summary>
-    static partial void InstallHooks(LuaEngine engine, LuaTable debug);
 
     // ldblib's getthread: an optional thread before the other arguments. Returns the index of the first of those, and
     // the thread, or null for the running one.
@@ -60,12 +58,26 @@ internal sealed partial class DebugLibrary : LuaLibrary
     private static LuaCallLevel Level(ref LuaCallContext c, LuaThread? thread, int level) =>
         thread is null ? c.GetLevel(level) : thread.GetLevel(level);
 
+    // getlocal's and setlocal's [thread,] level: the level, which must exist, and the index of the argument after it.
+    private static LuaCallLevel CheckLevel(ref LuaCallContext c, out int next)
+    {
+        var arg = ThreadArgument(ref c, out var thread);
+        var level = Level(ref c, thread, c.CheckInt(arg));
+        if (!level.Exists)
+        {
+            c.ArgumentError(arg, "level out of range");
+        }
+
+        next = arg + 1;
+        return level;
+    }
+
     // lua_isnumber: a number, or a string that converts to one.
     private static bool IsNumber(LuaValue value) =>
         value.IsNumber || (value.TryGetString(out var s) && LuaEngine.TryParseNumber(s.AsSpan(), out _));
 
     // getinfo([thread,] function or level [, what]): a table of what the options ask for (db_getinfo).
-    private static int GetInfo(ref LuaCallContext c)
+    private static int GetInfo(ref LuaCallContext c, InfoKeys keys)
     {
         var arg = ThreadArgument(ref c, out var thread);
         var options = c[arg + 1].IsNil ? null : c.CheckString(arg + 1);
@@ -84,66 +96,72 @@ internal sealed partial class DebugLibrary : LuaLibrary
 
             function = level.Function;
         }
-        else if (c[arg].TryGetFunction(out function))
-        {
-        }
-        else
+        else if (!c[arg].TryGetFunction(out function))
         {
             c.ArgumentError(arg, "function or level expected");
             return 0;
         }
 
-        // A tail call's level has nothing to check the options against, so PUC-Rio takes any.
-        if (!level.IsTailCall)
+        // A tail call's level has nothing to check the options against, so PUC-Rio takes any. Sized for the fields
+        // the options ask for.
+        var fields = 0;
+        foreach (var option in what)
         {
-            foreach (var option in what)
+            var index = "SlunfL"u8.IndexOf(option);
+            if (index < 0 && !level.IsTailCall)
             {
-                if ("SlunfL"u8.IndexOf(option) < 0)
-                {
-                    c.ArgumentError(arg + 1, "invalid option");
-                }
+                c.ArgumentError(arg + 1, "invalid option");
             }
+
+            fields += index switch { 0 => 5, 3 => 2, < 0 => 0, _ => 1 };
         }
 
-        var info = engine.CreateTable(0, 2);
+        var info = engine.CreateTable(0, fields);
         var onLevel = level.Exists;
-        void Field(string name, LuaValue value) => info[engine.CreateString(name)] = value;
         LuaValue Text(string? text) => text is null ? LuaValue.Nil : engine.CreateString(text);
 
         if (what.Contains((byte)'S'))
         {
-            Field("source", Text(onLevel ? level.Source : function!.Source));
-            Field("short_src", Text(onLevel ? level.ShortSource : function!.ShortSource));
-            Field("linedefined", onLevel ? level.LineDefined : function!.LineDefined);
-            Field("lastlinedefined", onLevel ? level.LastLineDefined : function!.LastLineDefined);
-            Field("what", Text(onLevel ? level.What : function!.What));
+            info[keys.Source] = Text(onLevel ? level.Source : function!.Source);
+            info[keys.ShortSource] = Text(onLevel ? level.ShortSource : function!.ShortSource);
+            info[keys.LineDefined] = onLevel ? level.LineDefined : function!.LineDefined;
+            info[keys.LastLineDefined] = onLevel ? level.LastLineDefined : function!.LastLineDefined;
+            info[keys.What] = Text(onLevel ? level.What : function!.What);
         }
 
         if (what.Contains((byte)'l'))
         {
-            Field("currentline", onLevel ? level.CurrentLine : -1);
+            info[keys.CurrentLine] = onLevel ? level.CurrentLine : -1;
         }
 
         if (what.Contains((byte)'u'))
         {
-            Field("nups", onLevel ? level.UpvalueCount : function!.UpvalueCount);
+            info[keys.Nups] = onLevel ? level.UpvalueCount : function!.UpvalueCount;
         }
 
         if (what.Contains((byte)'n'))
         {
+            string? name = null;
+            var nameWhat = "";
+            if (onLevel)
+            {
+                name = level.GetName(out nameWhat);
+            }
+
             // A tail call's name is empty rather than absent, as in PUC-Rio.
-            Field("name", Text(level.IsTailCall ? "" : onLevel ? level.Name : null));
-            Field("namewhat", Text(onLevel ? level.NameWhat : ""));
+            info[keys.Name] = Text(level.IsTailCall ? "" : name);
+            info[keys.NameWhat] = Text(nameWhat);
         }
 
         if (what.Contains((byte)'L'))
         {
-            Field("activelines", function is null || function.What == "C" ? LuaValue.Nil : ActiveLines(engine, function));
+            // A .NET function, the only kind with no instructions, has no lines.
+            info[keys.ActiveLines] = function is null || function.InstructionLines.IsEmpty ? LuaValue.Nil : ActiveLines(engine, function);
         }
 
         if (what.Contains((byte)'f'))
         {
-            Field("func", function);
+            info[keys.Func] = function;
         }
 
         return c.Return(info);
@@ -164,29 +182,17 @@ internal sealed partial class DebugLibrary : LuaLibrary
     // getlocal([thread,] level, local): its name and value, or nil.
     private static int GetLocal(ref LuaCallContext c)
     {
-        var arg = ThreadArgument(ref c, out var thread);
-        var level = Level(ref c, thread, c.CheckInt(arg));
-        if (!level.Exists)
-        {
-            c.ArgumentError(arg, "level out of range");
-        }
-
-        var name = level.GetLocal(c.CheckInt(arg + 1), out var value);
+        var level = CheckLevel(ref c, out var arg);
+        var name = level.GetLocal(c.CheckInt(arg), out var value);
         return name is null ? c.Return(LuaValue.Nil) : c.Return(c.Engine.CreateString(name), value);
     }
 
     // setlocal([thread,] level, local, value): the local's name, or nil.
     private static int SetLocal(ref LuaCallContext c)
     {
-        var arg = ThreadArgument(ref c, out var thread);
-        var level = Level(ref c, thread, c.CheckInt(arg));
-        if (!level.Exists)
-        {
-            c.ArgumentError(arg, "level out of range");
-        }
-
-        var value = c.CheckAny(arg + 2);
-        var name = level.SetLocal(c.CheckInt(arg + 1), value);
+        var level = CheckLevel(ref c, out var arg);
+        var value = c.CheckAny(arg + 1);
+        var name = level.SetLocal(c.CheckInt(arg), value);
         return c.Return(name is null ? LuaValue.Nil : c.Engine.CreateString(name));
     }
 
@@ -218,13 +224,7 @@ internal sealed partial class DebugLibrary : LuaLibrary
     // past __metatable. Returns true, as 5.1.5 does.
     private static int SetMetatable(ref LuaCallContext c)
     {
-        var mt = c[1];
-        if (!(mt.IsTable || (mt.IsNil && c.ArgumentCount >= 2)))
-        {
-            c.ArgumentError(1, "nil or table expected");
-        }
-
-        var table = mt.IsNil ? null : mt.AsTable();
+        var table = Metatables.CheckArgument(ref c, 1);
         var value = c[0];
         if (value.TryGetTable(out var t))
         {
@@ -260,7 +260,7 @@ internal sealed partial class DebugLibrary : LuaLibrary
         var env = c.CheckTable(1);
         if (!c[0].TryGetFunction(out var function) || !c.Engine.TrySetEnvironment(function, env))
         {
-            c.Error("'setfenv' cannot change environment of given object");
+            c.Error(EnvironmentLibrary.SetFenvRefused);
         }
 
         return c.Return(c[0]);
@@ -269,7 +269,7 @@ internal sealed partial class DebugLibrary : LuaLibrary
     // traceback([thread,] [message [, level]]) as db_errorfb, quirks included: a numeric level pops the last argument,
     // which is the level only when it is the last; the message is everything left, concatenated; a message that isn't
     // a string or number is returned as it is.
-    private static int Traceback(ref LuaCallContext c)
+    private static int Traceback(ref LuaCallContext c, StringState text)
     {
         var arg = ThreadArgument(ref c, out var thread);
         var count = c.ArgumentCount;
@@ -284,11 +284,12 @@ internal sealed partial class DebugLibrary : LuaLibrary
             level = thread is null ? 1 : 0;
         }
 
+        // The running thread's through the context, which leaves a coroutine reusable (design D4).
         var engine = c.Engine;
-        var text = engine.Traceback(thread ?? c.Thread, null, level);
+        var traceback = thread is null ? c.Traceback(null, level) : engine.Traceback(thread, null, level);
         if (count <= arg)
         {
-            return c.Return(engine.CreateString(text));
+            return c.Return(engine.CreateString(traceback));
         }
 
         if (!(c[arg].IsString || c[arg].IsNumber))
@@ -305,27 +306,102 @@ internal sealed partial class DebugLibrary : LuaLibrary
             }
         }
 
-        // Measured before anything is built: many parts, each within the limit, can still add up past it.
-        var tail = System.Text.Encoding.UTF8.GetBytes(text);
-        long total = 1 + tail.Length;
+        // Refused with "string length overflow" the moment it would pass the string limit (StringState).
+        using var b = text.Begin();
         for (var i = arg; i < count; i++)
         {
-            total += engine.ToText(c[i]).AsSpan().Length;
+            b.Append(engine.ToText(c[i]).AsSpan());
         }
 
-        if (total > engine.Options.MaxStringLength)
+        b.Append((byte)'\n');
+        b.Append(traceback);
+        return c.Return(b.ToLuaString());
+    }
+
+    // sethook([thread,] hook, mask [, count]): mask letters c, r and l, and count events when count > 0. No hook (nil
+    // or nothing) turns hooks off. The hook belongs to the thread: coroutines it creates get the mask and count but no
+    // function, as in PUC-Rio, whose hookf looks the Lua hook up by thread. The count is kept as given, and the function
+    // with an empty mask, for gethook (ldblib's hook table).
+    private static int SetHook(ref LuaCallContext c)
+    {
+        var arg = ThreadArgument(ref c, out var thread);
+        LuaValue function = default;
+        var mask = LuaHookMask.None;
+        var count = 0;
+        if (!c[arg].IsNil)
         {
-            c.Error(engine.CreateString("string length overflow"), 0);
+            function = c.CheckFunction(arg);
+            var letters = c.CheckString(arg + 1).AsSpan();
+            count = c.OptionalInt(arg + 2, 0);
+            mask |= letters.Contains((byte)'c') ? LuaHookMask.Call : 0;
+            mask |= letters.Contains((byte)'r') ? LuaHookMask.Return : 0;
+            mask |= letters.Contains((byte)'l') ? LuaHookMask.Line : 0;
+            mask |= count > 0 ? LuaHookMask.Count : 0;
         }
 
-        var buffer = new ArrayBufferWriter<byte>((int)total);
-        for (var i = arg; i < count; i++)
+        if (thread is null)
         {
-            buffer.Write(engine.ToText(c[i]).AsSpan());
+            c.SetHook(function, mask, count, inherited: false);
+        }
+        else
+        {
+            thread.SetHook(function, mask, count, inherited: false);
         }
 
-        buffer.Write("\n"u8);
-        buffer.Write(tail);
-        return c.Return(engine.CreateString(buffer.WrittenSpan));
+        return 0;
+    }
+
+    // gethook([thread]): the hook, its mask letters in "crl" order, and its count.
+    private static int GetHook(ref LuaCallContext c)
+    {
+        ThreadArgument(ref c, out var thread);
+        var hook = thread is null ? c.GetHook() : thread.GetHook();
+        Span<byte> letters = stackalloc byte[3];
+        var n = 0;
+        if ((hook.Mask & LuaHookMask.Call) != 0)
+        {
+            letters[n++] = (byte)'c';
+        }
+
+        if ((hook.Mask & LuaHookMask.Return) != 0)
+        {
+            letters[n++] = (byte)'r';
+        }
+
+        if ((hook.Mask & LuaHookMask.Line) != 0)
+        {
+            letters[n++] = (byte)'l';
+        }
+
+        c.Push(hook.Function);
+        c.Push(c.Engine.CreateString(letters[..n]));
+        c.Push(hook.Count);
+        return 3;
+    }
+
+    // getinfo's field names, made once per engine.
+    private sealed class InfoKeys(LuaEngine engine)
+    {
+        public LuaString Source { get; } = engine.CreateString("source");
+
+        public LuaString ShortSource { get; } = engine.CreateString("short_src");
+
+        public LuaString LineDefined { get; } = engine.CreateString("linedefined");
+
+        public LuaString LastLineDefined { get; } = engine.CreateString("lastlinedefined");
+
+        public LuaString What { get; } = engine.CreateString("what");
+
+        public LuaString CurrentLine { get; } = engine.CreateString("currentline");
+
+        public LuaString Nups { get; } = engine.CreateString("nups");
+
+        public LuaString Name { get; } = engine.CreateString("name");
+
+        public LuaString NameWhat { get; } = engine.CreateString("namewhat");
+
+        public LuaString ActiveLines { get; } = engine.CreateString("activelines");
+
+        public LuaString Func { get; } = engine.CreateString("func");
     }
 }

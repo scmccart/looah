@@ -58,7 +58,7 @@ public sealed class DebugLibraryTests
     }
 
     [Fact]
-    public void A_traceback_message_is_measured_before_it_is_built()
+    public void A_traceback_message_past_the_string_limit_is_refused()
     {
         var lua = new Lua(new LuaEngineOptions { MaxStringLength = 1000 });
         lua.Engine.Open(LuaLibraries.Debug);

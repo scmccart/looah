@@ -450,6 +450,17 @@ public ref struct LuaCallContext
     /// <summary>The hook of the thread running this call, as <see cref="LuaThread.GetHook"/> reports it.</summary>
     public readonly LuaHook GetHook() => _thread.GetHook();
 
+    /// <summary>
+    /// The traceback of the thread running this call, as <see cref="LuaEngine.Traceback"/> gives it: level 0 is this
+    /// function. Unlike reading <see cref="Thread"/>, it doesn't make the thread visible, so a coroutine that asks can
+    /// still be reused.
+    /// </summary>
+    public readonly string Traceback(string? message = null, int level = 0)
+    {
+        var text = LuaErrors.Traceback(_thread, level);
+        return message is null ? text : message + "\n" + text;
+    }
+
     /// <summary>The last <paramref name="count"/> values pushed: in a continuation, the results of the call.</summary>
     public readonly ReadOnlySpan<LuaValue> Pushed(int count)
     {

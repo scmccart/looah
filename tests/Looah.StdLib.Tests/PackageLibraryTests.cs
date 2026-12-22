@@ -44,6 +44,15 @@ public sealed class PackageLibraryTests
     }
 
     [Fact]
+    public void A_module_source_is_loaded_as_a_file_skipping_a_shebang_line_and_refusing_binary()
+    {
+        // As luaL_loadfile, which PUC-Rio's Lua loader uses: '#' starts a line to skip, and a 1B after it is binary.
+        var lua = WithPackage(Modules(("run.lua", "#!/usr/bin/env lua\nreturn 42"), ("bin.lua", "#!x\n\u001bLua")));
+        Assert.Equal("42\n", lua.Run("print(require('run'))"));
+        Assert.Contains("from file 'bin.lua':", lua.Run("print(pcall(require, 'bin'))"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_override_wins_over_the_source_which_is_not_asked()
     {
         var source = new RecordingSource(Modules(("ai.lua", "return 'from the source'")));

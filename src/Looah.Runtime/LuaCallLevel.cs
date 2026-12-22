@@ -1,5 +1,24 @@
 namespace Looah;
 
+/// <summary>What a level of a thread's calls is (<see cref="LuaErrors.FrameAtLevel"/>).</summary>
+internal enum LevelKind : byte
+{
+    /// <summary>Past the bottom of the stack.</summary>
+    None,
+
+    /// <summary>A frame's own level.</summary>
+    Frame,
+
+    /// <summary>A level a tail call replaced: it has no function.</summary>
+    TailCall,
+
+    /// <summary>The <c>pcall</c> or <c>xpcall</c> below a protected frame, which has no frame of its own (D-057).</summary>
+    ProtectedCall,
+
+    /// <summary>The level below the main thread's bottom frame: the host that entered the engine, which has no frame.</summary>
+    Entry,
+}
+
 /// <summary>
 /// A level of a thread's calls, from <see cref="LuaCallContext.GetLevel"/> or <see cref="LuaThread.GetLevel"/>: what
 /// <c>debug.getinfo</c>, <c>getlocal</c> and <c>setlocal</c> read (add-debug-and-package-libraries D7). A host's own
@@ -27,15 +46,6 @@ public readonly struct LuaCallLevel
         _kind = kind;
     }
 
-    private enum LevelKind : byte
-    {
-        None,
-        Frame,
-        TailCall,
-        ProtectedCall,
-        Entry,
-    }
-
     // Level n of thread, counted as lua_getstack counts: a negative level is a lost tail call, as there.
     internal static LuaCallLevel At(LuaThread thread, int level)
     {
@@ -44,14 +54,8 @@ public readonly struct LuaCallLevel
             return new(thread, -1, LevelKind.TailCall);
         }
 
-        return LuaErrors.FrameAtLevel(thread, level, out var frame) switch
-        {
-            LuaErrors.NoLevel => default,
-            LuaErrors.TailCallLevel => new(thread, -1, LevelKind.TailCall),
-            LuaErrors.ProtectedCallLevel => new(thread, frame, LevelKind.ProtectedCall),
-            LuaErrors.EntryLevel => new(thread, -1, LevelKind.Entry),
-            var depth => new(thread, depth, LevelKind.Frame),
-        };
+        var kind = LuaErrors.FrameAtLevel(thread, level, out var frame);
+        return kind == LevelKind.None ? default : new(thread, frame, kind);
     }
 
     /// <summary>Whether the level is on the stack; false past the bottom. The other members need a level that is.</summary>
@@ -74,7 +78,7 @@ public readonly struct LuaCallLevel
     {
         LevelKind.Frame => Frame().Function.What,
         LevelKind.TailCall => "tail",
-        _ => "C",
+        _ => LuaFunction.HostWhat,
     };
 
     /// <summary>The chunk name of the function, as <see cref="LuaFunction.Source"/>; <c>=(tail call)</c> for a tail call.</summary>
@@ -82,7 +86,7 @@ public readonly struct LuaCallLevel
     {
         LevelKind.Frame => Frame().Function.Source,
         LevelKind.TailCall => "=(tail call)",
-        _ => "=[C]",
+        _ => LuaFunction.HostSource,
     };
 
     /// <summary>The chunk name as messages print it, as <see cref="LuaFunction.ShortSource"/>; <c>(tail call)</c> for a tail call.</summary>
@@ -90,7 +94,7 @@ public readonly struct LuaCallLevel
     {
         LevelKind.Frame => Frame().Function.ShortSource,
         LevelKind.TailCall => "(tail call)",
-        _ => "[C]",
+        _ => LuaFunction.HostShortSource,
     };
 
     /// <summary>The line running there, or -1 for a level that isn't Lua.</summary>
@@ -127,6 +131,17 @@ public readonly struct LuaCallLevel
     /// <summary>The name the calling Lua function used, with <see cref="NameWhat"/>; null when that is empty.</summary>
     public string? Name => Naming().Name;
 
+    /// <summary>
+    /// <see cref="Name"/> and <see cref="NameWhat"/> at once, for the cost of one: both read the calling function's
+    /// code up to the call.
+    /// </summary>
+    public string? GetName(out string nameWhat)
+    {
+        var (kind, name) = Naming();
+        nameWhat = kind ?? "";
+        return name;
+    }
+
     private (string? Kind, string? Name) Naming() => Check() switch
     {
         LevelKind.Frame => LuaErrors.CalledAs(_thread!, _depth),
@@ -144,7 +159,7 @@ public readonly struct LuaCallLevel
     /// <returns>Its name, or null if there is no such local, or the level isn't a Lua function.</returns>
     public string? GetLocal(int index, out LuaValue value)
     {
-        var slot = Local(index, out var name);
+        var slot = Local(index, out var name, out _);
         value = slot >= 0 ? _thread!.Stack[slot] : default;
         return name;
     }
@@ -156,12 +171,12 @@ public readonly struct LuaCallLevel
     /// <remarks>
     /// Temporaries are read-only: they hold what the compiler put there for the instruction in progress, such as the
     /// table a constructor is filling, and the interpreter relies on their types (engine R3). PUC-Rio writes them, and
-    /// can crash for it; here a script can't (D-074).
+    /// can crash for it; here a script can't (D-075).
     /// </remarks>
     public string? SetLocal(int index, LuaValue value)
     {
-        var slot = Local(index, out var name);
-        if (slot < 0 || ReferenceEquals(name, Temporary))
+        var slot = Local(index, out var name, out var temporary);
+        if (slot < 0 || temporary)
         {
             return null;
         }
@@ -170,12 +185,11 @@ public readonly struct LuaCallLevel
         return name;
     }
 
-    private const string Temporary = "(*temporary)";
-
-    // The stack slot of local index and its name (findlocal), or -1.
-    private int Local(int index, out string? name)
+    // The stack slot of local index and its name (findlocal), or -1; temporary for a live register that is no local.
+    private int Local(int index, out string? name, out bool temporary)
     {
         name = null;
+        temporary = false;
         if (Check() != LevelKind.Frame)
         {
             return -1;
@@ -205,7 +219,8 @@ public readonly struct LuaCallLevel
                 return -1;
             }
 
-            name = Temporary;
+            name = "(*temporary)";
+            temporary = true;
         }
 
         return ci.Base + index - 1;

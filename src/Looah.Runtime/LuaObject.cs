@@ -33,16 +33,19 @@ public abstract class LuaFunction : LuaObject
     // What debug.getinfo reports of a function (add-debug-and-package-libraries D7), as lua_getinfo's 'S', 'u' and 'L'.
 
     /// <summary><c>Lua</c> for a Lua function, <c>main</c> for a main chunk, <c>C</c> for a .NET function.</summary>
-    public string What => this is LuaClosure closure ? (closure.Proto.IsMain ? "main" : "Lua") : "C";
+    public string What => this is LuaClosure closure ? (closure.Proto.IsMain ? "main" : "Lua") : HostWhat;
+
+    // What a .NET function reports, and every level that isn't Lua (LuaCallLevel).
+    internal const string HostWhat = "C", HostSource = "=[C]", HostShortSource = "[C]";
 
     /// <summary>
     /// The chunk name the function was loaded with, as given (<c>=name</c>, <c>@file</c>, or the source text for a
     /// string loaded without a name); <c>=[C]</c> for a .NET function.
     /// </summary>
-    public string Source => this is LuaClosure closure ? closure.Proto.Source.Source : "=[C]";
+    public string Source => this is LuaClosure closure ? closure.Proto.Source.Source : HostSource;
 
     /// <summary>The chunk name as messages print it, such as <c>mod.lua</c> for <c>@mod.lua</c>; <c>[C]</c> for a .NET function.</summary>
-    public string ShortSource => this is LuaClosure closure ? LuaString.Utf8.GetString(closure.Proto.ChunkId) : "[C]";
+    public string ShortSource => this is LuaClosure closure ? LuaString.Utf8.GetString(closure.Proto.ChunkId) : HostShortSource;
 
     /// <summary>The line the function's definition starts on: 0 for a main chunk, -1 for a .NET function.</summary>
     public int LineDefined => this is LuaClosure closure ? closure.Proto.LineDefined : -1;

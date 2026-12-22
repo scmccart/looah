@@ -69,6 +69,10 @@ package.loaded = {}
 print(require("counter") == m)
 package.loaded = loaded
 
+-- A module file's first line is skipped if it starts with '#', as loadfile skips it; line numbers stay right.
+local shebang = require("shebang")
+print(shebang.name, shebang.where)
+
 -- Templates: empty ones are skipped, and every ? is replaced.
 package.path = ";;?.x;?/?.y;;"
 try(require, "a.b")

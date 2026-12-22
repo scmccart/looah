@@ -1,4 +1,4 @@
-using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
 namespace Looah;
@@ -24,10 +24,13 @@ internal sealed class PackageLibrary : LuaLibrary
         ArgumentNullException.ThrowIfNull(options);
         _source = source;
         _overrides = new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal);
-        foreach (var (name, text) in options.Overrides ?? new Dictionary<string, ReadOnlyMemory<byte>>())
+        if (options.Overrides is { } overrides)
         {
-            ArgumentNullException.ThrowIfNull(name, nameof(options));
-            _overrides[name] = text;
+            foreach (var (name, text) in overrides)
+            {
+                ArgumentNullException.ThrowIfNull(name, nameof(options));
+                _overrides[name] = text;
+            }
         }
     }
 
@@ -47,7 +50,7 @@ internal sealed class PackageLibrary : LuaLibrary
 
         package[state.LoadersKey] = loaders;
         package[state.PreloadKey] = engine.CreateTable();
-        package[state.LoadedKey] = state.Loaded;
+        package[engine.CreateString("loaded")] = state.Loaded;
         package[state.PathKey] = engine.CreateString("?.lua;?/init.lua"); // no LUA_PATH: that would be the environment (host-ports R2)
         package[state.CPathKey] = LuaString.Empty;
         package[engine.CreateString("config")] = engine.CreateString("/\n;\n?\n!\n-");
@@ -80,7 +83,7 @@ internal sealed class PackageLibrary : LuaLibrary
         {
             if (loaded == state.Sentinel)
             {
-                c.Error(Message(c.Engine, "loop or previous error loading module '", name, "'"));
+                c.Error(Message(state, "loop or previous error loading module '", name, "'"));
             }
 
             return c.Return(loaded);
@@ -109,7 +112,7 @@ internal sealed class PackageLibrary : LuaLibrary
         var loader = slots[1].AsTable().RawGet(index);
         if (loader.IsNil)
         {
-            c.Error(Message(c.Engine, "module '", name, "' not found:", slots[2].AsString()));
+            c.Error(Message((PackageState)slots[0].AsUserdata().Value, "module '", name, "' not found:", slots[2].AsString()));
         }
 
         return c.CallThen(loader, [name], static (ref LuaCallContext c, bool ok, int count) =>
@@ -153,10 +156,10 @@ internal sealed class PackageLibrary : LuaLibrary
                 var piece = c.Engine.ToText(found);
                 if ((long)message.Length + piece.Length > c.Engine.Options.MaxStringLength)
                 {
-                    c.Error("memory allocation error: block too big"); // the message is a string a script builds
+                    c.Error(ChunkFiles.TooBig); // the message is a string a script builds
                 }
 
-                message = Message(c.Engine, message, piece);
+                message = Message(state, message, piece);
             }
 
             c.Pop(2);
@@ -177,7 +180,7 @@ internal sealed class PackageLibrary : LuaLibrary
         }
 
         var loader = c.Index(preload, name);
-        return loader.IsNil ? c.Return(Message(c.Engine, "\n\tno field package.preload['", name, "']")) : c.Return(loader);
+        return loader.IsNil ? c.Return(Message(state, "\n\tno field package.preload['", name, "']")) : c.Return(loader);
     }
 
     // Loader 2, the Lua loader: the host's overrides by name, then build-time compiled modules, then the module source
@@ -187,8 +190,7 @@ internal sealed class PackageLibrary : LuaLibrary
         var name = c.CheckString(0);
         if (state.Overrides.Count > 0 && state.Overrides.TryGetValue(name.ToString(), out var text))
         {
-            var label = "=" + name;
-            return Compiled(ref c, name, "override", c.Engine.Load(Capped(ref c, text), label));
+            return Compiled(ref c, state, name, file: null, c.Engine.Load(Capped(ref c, text), "=" + name));
         }
 
         if (TryCompiledModule(name, out var compiled))
@@ -196,27 +198,13 @@ internal sealed class PackageLibrary : LuaLibrary
             return c.Return(compiled);
         }
 
-        var path = PathTemplates(ref c, state, state.PathKey);
-        var file = Slashed(name.AsSpan());
-        var limit = c.Engine.Options.MaxStringLength;
-        var tried = new ArrayBufferWriter<byte>();
-        var candidate = new ArrayBufferWriter<byte>();
-        var rest = CText.UpToZero(path.AsSpan());
-        while (NextTemplate(ref rest, out var template))
+        if (!SearchPath(ref c, state, state.PathKey, name.AsSpan(), state.Source, out var module, out var label, out var tried))
         {
-            Expand(template, file, candidate, limit);
-            var bytes = candidate.WrittenSpan;
-            if (state.Source is { } source && LuaPath.TryNormalize(bytes, out var normalized) && source.TryRead(normalized, limit, out var module))
-            {
-                var label = Encoding.UTF8.GetString(bytes); // valid UTF-8: the policy refuses anything else
-                return Compiled(ref c, name, "file '" + label + "'", c.Engine.Load(Capped(ref c, module), "@" + label));
-            }
-
-            // A candidate the policy refuses is listed like a missing one: for the script, no such file exists.
-            AppendTried(tried, bytes, limit);
+            return c.Return(tried);
         }
 
-        return c.Return(c.Engine.CreateString(tried.WrittenSpan));
+        // A module source is a file: luaL_loadfile's '#' line and binary check apply, as in PUC-Rio's loader.
+        return Compiled(ref c, state, name, label, ChunkFiles.Load(c.Engine, Capped(ref c, module), "@" + label, fromFile: true));
     }
 
     // M4's seam (D-036, host-ports R10): modules compiled to C# at build time are found here, by name, between the
@@ -232,20 +220,23 @@ internal sealed class PackageLibrary : LuaLibrary
     {
         if (source.Length > c.Engine.Options.MaxStringLength)
         {
-            c.Error("memory allocation error: block too big");
+            c.Error(ChunkFiles.TooBig);
         }
 
         return source;
     }
 
-    private static int Compiled(ref LuaCallContext c, LuaString name, string from, LuaLoadResult result)
+    // The loaded chunk, or the error naming where it came from: the file, or (with no file) the host's override.
+    private static int Compiled(ref LuaCallContext c, PackageState state, LuaString name, string? file, LuaLoadResult result)
     {
-        if (result is LuaLoadResult.Rejected rejected)
+        if (!ChunkFiles.TryFunction(result, out var function, out var message))
         {
-            c.Error(Message(c.Engine, "error loading module '", name, "' from " + from + ":\n\t" + rejected.Message));
+            c.Error(file is null
+                ? Message(state, "error loading module '", name, "' from override:\n\t", message)
+                : Message(state, "error loading module '", name, "' from file '", file, "':\n\t", message));
         }
 
-        return c.Return(((LuaLoadResult.Loaded)result).Function);
+        return c.Return(function);
     }
 
     // Loaders 3 and 4, the C loaders: they search package.cpath (for the all-in-one loader, by the name's root, and only
@@ -264,19 +255,54 @@ internal sealed class PackageLibrary : LuaLibrary
             name = name[..dot];
         }
 
-        var cpath = PathTemplates(ref c, state, state.CPathKey);
+        SearchPath(ref c, state, state.CPathKey, name, source: null, out _, out _, out var tried);
+        return c.Return(tried);
+    }
+
+    // findfile: each template of package.path or package.cpath (key) with the name, asking source for each candidate the
+    // path policy allows, until one is there. Returns true with that module and its candidate's text, or false with the
+    // lines naming the candidates tried. Both are refused with "string length overflow" when they would pass the string
+    // limit, the candidate on its own and the lines as a whole: a script controls both the path and the name (engine R4).
+    private static bool SearchPath(
+        ref LuaCallContext c,
+        PackageState state,
+        LuaString key,
+        ReadOnlySpan<byte> name,
+        ILuaModuleSource? source,
+        out ReadOnlyMemory<byte> module,
+        [NotNullWhen(true)] out string? label,
+        [NotNullWhen(false)] out LuaString? tried)
+    {
+        var path = PathTemplates(ref c, state, key);
         var file = Slashed(name);
         var limit = c.Engine.Options.MaxStringLength;
-        var tried = new ArrayBufferWriter<byte>();
-        var candidate = new ArrayBufferWriter<byte>();
-        var rest = CText.UpToZero(cpath.AsSpan());
+        var rest = CText.UpToZero(path.AsSpan());
+        using var lines = state.Text.Begin();
         while (NextTemplate(ref rest, out var template))
         {
-            Expand(template, file, candidate, limit);
-            AppendTried(tried, candidate.WrittenSpan, limit);
+            if (source is not null)
+            {
+                // Above the lines, which a miss then extends with the candidate.
+                using var candidate = state.Text.Begin();
+                Expand(template, file, candidate);
+                if (LuaPath.TryNormalize(candidate.Written, out var normalized) && source.TryRead(normalized, limit, out module))
+                {
+                    label = Encoding.UTF8.GetString(candidate.Written); // valid UTF-8: the policy refuses anything else
+                    tried = null;
+                    return true;
+                }
+            }
+
+            // A candidate the policy refuses is listed like a missing one: for the script, no such file exists.
+            lines.Append("\n\tno file '"u8);
+            Expand(template, file, lines);
+            lines.Append((byte)'\'');
         }
 
-        return c.Return(c.Engine.CreateString(tried.WrittenSpan));
+        module = default;
+        label = null;
+        tried = lines.ToLuaString();
+        return false;
     }
 
     // package.path or package.cpath, which must be a string (or a number, as lua_tostring reads it).
@@ -314,43 +340,21 @@ internal sealed class PackageLibrary : LuaLibrary
         return !template.IsEmpty;
     }
 
-    // The template with every '?' replaced by the file name, into candidate, refused before it is built if it would be
-    // longer than a string may be: a script controls both the path and the name (engine R4).
-    private static void Expand(ReadOnlySpan<byte> template, ReadOnlySpan<byte> file, ArrayBufferWriter<byte> candidate, int limit)
+    // The template with every '?' replaced by the file name, appended to text (which refuses it past the string limit).
+    private static void Expand(ReadOnlySpan<byte> template, ReadOnlySpan<byte> file, StringBuilderScope text)
     {
-        var marks = template.Count((byte)'?');
-        if (template.Length - marks + ((long)marks * file.Length) > limit)
-        {
-            throw new LuaException("string length overflow");
-        }
-
-        candidate.ResetWrittenCount();
         while (true)
         {
             var mark = template.IndexOf((byte)'?');
-            candidate.Write(mark < 0 ? template : template[..mark]);
+            text.Append(mark < 0 ? template : template[..mark]);
             if (mark < 0)
             {
                 return;
             }
 
-            candidate.Write(file);
+            text.Append(file);
             template = template[(mark + 1)..];
         }
-    }
-
-    // Adds "\n\tno file 'candidate'" to the message, refused if the message would pass the string limit.
-    private static void AppendTried(ArrayBufferWriter<byte> tried, ReadOnlySpan<byte> candidate, int limit)
-    {
-        var prefix = "\n\tno file '"u8;
-        if ((long)tried.WrittenCount + prefix.Length + candidate.Length + 1 > limit)
-        {
-            throw new LuaException("string length overflow");
-        }
-
-        tried.Write(prefix);
-        tried.Write(candidate);
-        tried.Write("'"u8);
     }
 
     // package.loadlib(path, init): no dynamic libraries, as a PUC-Rio built without dlopen.
@@ -371,11 +375,7 @@ internal sealed class PackageLibrary : LuaLibrary
     {
         var module = c.CheckTable(0);
         var mt = module.Metatable;
-        if (mt is not null && !mt.RawGet(c.Engine.CreateString("__metatable")).IsNil)
-        {
-            c.Error("cannot change a protected metatable");
-        }
-
+        Metatables.ThrowIfProtected(ref c, mt);
         if (mt is null)
         {
             mt = c.Engine.CreateTable();
@@ -398,7 +398,7 @@ internal sealed class PackageLibrary : LuaLibrary
         {
             if (!FindTable(engine, engine.Globals, name.AsSpan(), out module))
             {
-                c.Error(Message(engine, "name conflict for module '", name, "'"));
+                c.Error(Message(state, "name conflict for module '", name, "'"));
             }
 
             state.Loaded[name] = module;
@@ -477,23 +477,23 @@ internal sealed class PackageLibrary : LuaLibrary
         }
     }
 
-    // A message from text and Lua strings, keeping the strings' bytes.
-    private static LuaString Message(LuaEngine engine, params ReadOnlySpan<object> parts)
+    // A message from text and Lua strings, keeping the strings' bytes; refused past the string limit, as any string.
+    private static LuaString Message(PackageState state, params ReadOnlySpan<object> parts)
     {
-        var buffer = new ArrayBufferWriter<byte>();
+        using var text = state.Text.Begin();
         foreach (var part in parts)
         {
             if (part is LuaString s)
             {
-                buffer.Write(s.AsSpan());
+                text.Append(s.AsSpan());
             }
             else
             {
-                buffer.Write(Encoding.UTF8.GetBytes((string)part));
+                text.Append((string)part);
             }
         }
 
-        return engine.CreateString(buffer.WrittenSpan);
+        return text.ToLuaString();
     }
 
     private sealed class PackageState
@@ -506,9 +506,9 @@ internal sealed class PackageLibrary : LuaLibrary
             Overrides = overrides;
             Self = new LuaUserdata(this);
             Sentinel = new LuaUserdata(new object());
+            Text = new StringState(engine);
             LoadersKey = engine.CreateString("loaders");
             PreloadKey = engine.CreateString("preload");
-            LoadedKey = engine.CreateString("loaded");
             PathKey = engine.CreateString("path");
             CPathKey = engine.CreateString("cpath");
             NameKey = engine.CreateString("_NAME");
@@ -530,11 +530,12 @@ internal sealed class PackageLibrary : LuaLibrary
         /// <summary>What <c>package.loaded[name]</c> holds while the module loads, and after it failed to.</summary>
         public LuaUserdata Sentinel { get; }
 
+        /// <summary>Scratch space for the loaders' and require's messages, one per engine.</summary>
+        public StringState Text { get; }
+
         public LuaString LoadersKey { get; }
 
         public LuaString PreloadKey { get; }
-
-        public LuaString LoadedKey { get; }
 
         public LuaString PathKey { get; }
 

@@ -32,7 +32,7 @@ internal static class LuaErrors
     /// </summary>
     public static LuaString AtLevel(LuaThread thread, int level, LuaString message)
     {
-        var d = FrameAtLevel(thread, level);
+        var d = FrameDepth(thread, level);
         if (d < 0 || thread.Frames[d].Function is not LuaClosure closure)
         {
             return message;
@@ -96,26 +96,19 @@ internal static class LuaErrors
     /// a flag on the protected frame rather than as a frame of its own. A level that is .NET, a tail call or past the
     /// bottom gives nothing.
     /// </summary>
-    public static string WhereLevel(LuaThread thread, int level) => Where(thread, FrameAtLevel(thread, level));
+    public static string WhereLevel(LuaThread thread, int level) => Where(thread, FrameDepth(thread, level));
 
     /// <summary>
-    /// The frame at <paramref name="level"/>, counted as <see cref="WhereLevel"/> counts (lua_getstack): its depth, or
-    /// <see cref="NoLevel"/> past the bottom, <see cref="TailCallLevel"/> for a level a tail call replaced, or
-    /// <see cref="ProtectedCallLevel"/> for the <c>pcall</c> below a protected frame (D-057).
+    /// What is at <paramref name="level"/>, counted as <see cref="WhereLevel"/> counts (lua_getstack), and in
+    /// <paramref name="frame"/> the depth of the frame it belongs to: the level's own frame, or for
+    /// <see cref="LevelKind.ProtectedCall"/> the frame the <c>pcall</c> protects (D-057); -1 for the other kinds.
     /// </summary>
-    public static int FrameAtLevel(LuaThread thread, int level) => FrameAtLevel(thread, level, out _);
-
-    /// <summary>
-    /// As <see cref="FrameAtLevel(LuaThread, int)"/>, and <paramref name="frame"/> is the depth of the frame the level
-    /// belongs to: the level's own frame, or for <see cref="ProtectedCallLevel"/> the frame the <c>pcall</c> protects;
-    /// -1 otherwise.
-    /// </summary>
-    public static int FrameAtLevel(LuaThread thread, int level, out int frame)
+    public static LevelKind FrameAtLevel(LuaThread thread, int level, out int frame)
     {
         frame = -1;
         if (level < 0)
         {
-            return NoLevel;
+            return LevelKind.None;
         }
 
         for (var d = thread.Depth; d >= 0; d--)
@@ -123,14 +116,14 @@ internal static class LuaErrors
             if (level == 0)
             {
                 frame = d;
-                return d;
+                return LevelKind.Frame;
             }
 
             ref var ci = ref thread.Frames[d];
             var tailCalls = ci.Function is LuaClosure ? ci.TailCalls : 0;
             if (level <= tailCalls)
             {
-                return TailCallLevel;
+                return LevelKind.TailCall;
             }
 
             level -= 1 + tailCalls;
@@ -139,7 +132,7 @@ internal static class LuaErrors
                 if (level == 0)
                 {
                     frame = d;
-                    return ProtectedCallLevel;
+                    return LevelKind.ProtectedCall;
                 }
 
                 level--;
@@ -147,20 +140,12 @@ internal static class LuaErrors
         }
 
         // Below the main thread's frames, the host that entered the engine plays lua.c's C caller, as tracebacks show it.
-        return level == 0 && thread.IsMain ? EntryLevel : NoLevel;
+        return level == 0 && thread.IsMain ? LevelKind.Entry : LevelKind.None;
     }
 
-    /// <summary>A level past the bottom of the stack.</summary>
-    public const int NoLevel = -1;
-
-    /// <summary>A level a tail call replaced: it has no function.</summary>
-    public const int TailCallLevel = -2;
-
-    /// <summary>The <c>pcall</c> or <c>xpcall</c> below a protected frame, which has no frame of its own.</summary>
-    public const int ProtectedCallLevel = -3;
-
-    /// <summary>The level below the main thread's bottom frame: the host that entered the engine, which has no frame.</summary>
-    public const int EntryLevel = -4;
+    // The depth of the frame at level when the level is a frame's own, else -1.
+    private static int FrameDepth(LuaThread thread, int level) =>
+        FrameAtLevel(thread, level, out var frame) == LevelKind.Frame ? frame : -1;
 
     /// <summary>"stack overflow", from too many frames or stack slots.</summary>
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]

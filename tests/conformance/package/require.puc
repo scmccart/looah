@@ -32,6 +32,7 @@ false	'package.path' must be a string
 false	'package.preload' must be a table
 false	'package.loaders' must be a table
 true
+shebang	shebang.lua:3: here
 false	module 'a.b' not found:
 	no field package.preload['a.b']
 	no file 'a/b.x'
