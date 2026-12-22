@@ -413,6 +413,47 @@ environment the module table. Open `Package` for scripts that share the globals.
 policy, compile source only, and refuse precompiled chunks. Without a file name they read standard input: pass the
 same `LuaIoOptions` given to `LuaLibraries.Io`, and both read the same stream.
 
+## Debugging and hooks
+
+`LuaLibraries.Debug` is the `debug` table of §5.9, without the interactive `debug.debug`. It is not in
+`LuaLibraries.Safe`. A script with it can read and change everything on its stack, every function's upvalues and
+environment, and every value's metatable, including the ones all strings or numbers share. Give it to development
+builds and trusted tools, not to mods.
+
+The same information is host API. A host's own debugger or error reporter doesn't need the library:
+
+- **`LuaCallContext.GetLevel(n)` and `LuaThread.GetLevel(n)`:** the level's `Source`, `ShortSource`, `CurrentLine`,
+  `Name` and `NameWhat`, and `GetLocal`/`SetLocal`. A suspended coroutine's levels can be read too. Unnamed
+  temporaries can be read but not written.
+- **`LuaFunction`:** `Source`, `LineDefined`, `GetUpvalue` and `SetUpvalue`.
+- **`LuaEngine.Traceback(thread, message, level)`:** the traceback `debug.traceback` prints.
+
+Hooks are per thread, as in Lua 5.1: `LuaThread.SetHook(function, mask, count)`, with `LuaHookMask.Call`, `Return`,
+`Line` and `Count`. A thread with no hook runs the interpreter's loop without any hook checks. Setting one switches
+the running loop to the hooked form at the next return from a .NET call. A hook the host sets is inherited by every
+coroutine created after it; one `debug.sethook` sets is not, as in PUC-Rio.
+
+The hook runs with hooks off, and an error it raises comes out of the hooked instruction. That makes a count hook an
+instruction budget, which needs no `debug` library:
+
+```csharp
+var engine = new LuaEngine();
+engine.Open(LuaLibraries.Safe);
+var budget = engine.CreateFunction("budget", static (ref LuaCallContext c) =>
+{
+    c.Error(c.Engine.CreateString("instruction budget spent"), 0);
+    return 0;
+});
+engine.MainThread.SetHook(budget, LuaHookMask.Count, count: 1_000_000);
+var chunk = (LuaLoadResult.Loaded)engine.Load("while true do end", "=sample");
+LuaCallResult r = engine.TryCall(chunk.Function, [], []);
+Console.WriteLine(r.Error.AsString()); // instruction budget spent
+```
+
+A script can catch that error with `pcall`, but the hook fires again on the next million instructions, including the
+ones after the `pcall`. A host that wants the script to stop for good keeps raising the error once the budget is
+spent, or throws a `LuaExitException`, which no `pcall` catches.
+
 ## Random numbers
 
 Each engine has its own generator, `engine.Random`, which `math.random` and `math.randomseed` use. Nothing is shared

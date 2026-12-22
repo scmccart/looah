@@ -282,6 +282,25 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void An_instruction_budget()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        var budget = engine.CreateFunction("budget", static (ref LuaCallContext c) =>
+        {
+            c.Error(c.Engine.CreateString("instruction budget spent"), 0);
+            return 0;
+        });
+        engine.MainThread.SetHook(budget, LuaHookMask.Count, count: 1_000_000);
+        var chunk = (LuaLoadResult.Loaded)engine.Load("while true do end", "=sample");
+        LuaCallResult r = engine.TryCall(chunk.Function, [], []);
+        Console.WriteLine(r.Error.AsString()); // instruction budget spent
+
+        Assert.Equal(["instruction budget spent"], Console.Lines);
+    }
+
+    [Fact]
     public void Give_scripts_a_clock()
     {
         var Console = new Output();
