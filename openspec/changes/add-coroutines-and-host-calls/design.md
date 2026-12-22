@@ -29,10 +29,12 @@ Metamethods, iterators, `pcall` and `xpcall` are frames, so they suspend like an
 ### D3. Yielding host functions
 `ctx.Yield(values, continuation, state)` returns a marker that the function must return. The continuation has the same shape plus the state object, and runs in the host function's frame. Static lambdas and a caller-supplied state avoid allocation.
 - **Misuse:** returning without the marker after calling `Yield` throws `InvalidOperationException`.
+- **As built (D-069):** `ctx.Yield(values, then)` has no state argument, and `then` is `CallThen`'s `LuaContinuation`. Values the function pushed before yielding stay on its frame and carry its state, so nothing boxes and frames need no extra field.
 
 ### D4. Reuse of finished threads
 Threads made by `coroutine.wrap` return to a free list (up to 64) when they end, after their slots are cleared and upvalues closed (D-040). A thread that Lua or the host could still hold is never reused: one from `coroutine.create`, one returned by `coroutine.running`, or one made through the host API.
 - The two 16-value buffers are inline arrays (D-043).
+- **As built (D-069):** the runtime makes `wrap`'s function (`LuaEngine.CreateCoroutineFunction`), so StdLib needs no way to recycle a thread. A thread becomes "visible", and is never reused, when code reads `LuaCallContext.Thread` while it runs, which is what `coroutine.running` does. Threads start with 32 slots and 4 frames, and need no inline buffers.
 
 ### D5. Typed calls
 `function.Invoke<T1, …, TResult>(…)` writes converted arguments straight into rented stack slots (D-027). `LuaConvert<T>` holds the conversion: built-in types are resolved by `typeof(T) ==` checks that the JIT and the AOT compiler fold; others come from a registry on the engine.
