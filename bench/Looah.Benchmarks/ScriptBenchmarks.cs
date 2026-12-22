@@ -51,6 +51,7 @@ public class ScriptBenchmarks
     [GlobalSetup]
     public void Setup()
     {
+        Console.WriteLine($"// looah hook variant: {Interpreter.HookVariant}");
         var source = Read(Script);
         (_looah, _looahBench) = LoadLooah(source);
 

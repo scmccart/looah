@@ -152,7 +152,8 @@ public sealed partial class LuaEngine : IDisposable
 
     internal ShapeTree Shapes { get; }
 
-    internal LuaThread MainThread { get; }
+    /// <summary>The engine's main thread, which runs calls from .NET (for <see cref="LuaThread.SetHook"/>).</summary>
+    public LuaThread MainThread { get; }
 
     /// <summary>The string "n", the count field of <c>arg</c> tables.</summary>
     internal LuaString NameN { get; }
@@ -559,6 +560,15 @@ public sealed partial class LuaEngine : IDisposable
     /// running coroutine yielded (<see cref="LuaThread.Yielding"/>). One flag, so a call instruction tests one field.
     /// </summary>
     internal bool Interrupted;
+
+    /// <summary>
+    /// Counts hook changes on any thread (<see cref="LuaThread.SetHook"/>). A loop chooses its hooked or unhooked form
+    /// when it is entered; a change while it runs makes the loops around it leave and choose again.
+    /// </summary>
+    internal int HookEpoch;
+
+    /// <summary>The event names a hook is called with, made on first use.</summary>
+    internal LuaString[]? HookEventNames;
 
     internal void CollectNow()
     {

@@ -1,0 +1,6 @@
+hook calls a function: return, line 16, call, line 10, return, line 17, call
+cleared inside: line 27, line 28, line 29
+nil		0
+replaced inside: first line 43, second call, second return, second call, second return, second call
+count with a busy hook: 14
+set in a sort comparator: line 69, line 65, line 69, line 71, line 72

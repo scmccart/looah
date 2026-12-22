@@ -7,6 +7,10 @@
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <!-- TEMPORARY (add-debug-and-package-libraries 2.1): LOOAH_HOOKS=single builds design (a), one hooked loop. -->
+  <PropertyGroup Condition="'$(LOOAH_HOOKS)' == 'single'">
+    <DefineConstants>$(DefineConstants);LOOAH_HOOKS_SINGLE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Looah.Frontend/Looah.Frontend.csproj" />
   </ItemGroup>

@@ -91,6 +91,82 @@ public sealed class LuaThread : LuaObject
     /// </summary>
     public LuaCallLevel GetLevel(int level) => LuaCallLevel.At(this, level);
 
+    /// <summary>
+    /// Sets this thread's hook, as <c>lua_sethook</c> and <c>debug.sethook</c> do (manual §3.8, §5.9):
+    /// <paramref name="function"/> is called with the event's name (<c>"call"</c>, <c>"return"</c>,
+    /// <c>"tail return"</c>, <c>"line"</c> or <c>"count"</c>) and, for a line event, the line number. Hooks are off
+    /// while the hook runs. Nil, or an empty mask, removes the hook. May be called while the thread runs, from a
+    /// .NET function a script called or from the hook itself: the change applies when that function returns.
+    /// </summary>
+    /// <param name="function">The hook: a function, or nil to remove it.</param>
+    /// <param name="mask">The events to run it on.</param>
+    /// <param name="count">With <see cref="LuaHookMask.Count"/>, the number of instructions between count events.</param>
+    /// <exception cref="ArgumentException"><paramref name="function"/> is neither a function nor nil.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// <paramref name="mask"/> has <see cref="LuaHookMask.Count"/> and <paramref name="count"/> isn't positive, or has
+    /// bits that name no event.
+    /// </exception>
+    /// <remarks>
+    /// A thread with no hook runs the interpreter's loop without hook tests; setting one makes the running loop leave
+    /// at the next return of a .NET function to a call instruction and continue in the hooked form (D6). A hook set by
+    /// a .NET metamethod takes effect at the next such return.
+    /// </remarks>
+    public void SetHook(LuaValue function, LuaHookMask mask, int count = 0)
+    {
+        if (!function.IsNil && !function.IsFunction)
+        {
+            throw new ArgumentException("A hook must be a function or nil.", nameof(function));
+        }
+
+        if ((mask & ~(LuaHookMask.Call | LuaHookMask.Return | LuaHookMask.Line | LuaHookMask.Count)) != 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(mask), mask, "Unknown hook events.");
+        }
+
+        if ((mask & LuaHookMask.Count) != 0)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        }
+        else
+        {
+            count = 0;
+        }
+
+        if (function.IsNil || mask == LuaHookMask.None)
+        {
+            function = default;
+            mask = LuaHookMask.None;
+            count = 0;
+        }
+
+        HookFunction = function;
+        HookMask = mask;
+        HookCount = count;
+        HookCountdown = count;
+
+        // Loops running now chose their form when they were entered: make them leave and choose again (Interpreter.Run).
+        Engine.HookEpoch++;
+        if (Engine.Interpreting > 0)
+        {
+            Engine.Interrupted = true;
+        }
+    }
+
+    /// <summary>This thread's hook, as <c>lua_gethook</c> and <c>debug.gethook</c> report it.</summary>
+    public LuaHook GetHook() => new(HookFunction, HookMask, HookCount);
+
+    /// <summary>The events the hook runs on; <see cref="LuaHookMask.None"/> while no hook is set.</summary>
+    internal LuaHookMask HookMask;
+
+    /// <summary>The hook function, or nil.</summary>
+    internal LuaValue HookFunction;
+
+    /// <summary>The period of count events, and the instructions left until the next (decremented by the loop).</summary>
+    internal int HookCount, HookCountdown;
+
+    /// <summary>Whether the hook is running on this thread: hooks are off inside it (PUC-Rio's <c>allowhook</c>).</summary>
+    internal bool InHook;
+
     /// <summary>The status <see cref="Status"/> reports.</summary>
     internal LuaThreadStatus State;
 
@@ -137,6 +213,11 @@ public sealed class LuaThread : LuaObject
         PendingThen = null;
         PendingYield = false;
         Yielding = false;
+        HookFunction = default;
+        HookMask = LuaHookMask.None;
+        HookCount = 0;
+        HookCountdown = 0;
+        InHook = false;
         return true;
     }
 

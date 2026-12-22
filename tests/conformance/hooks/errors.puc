@@ -1,0 +1,6 @@
+false	errors.lua:5: hook failed at 12
+false	errors.lua:12: at level 2
+false	table	7
+false	errors.lua:39: second line	41 9 42 43
+false	in return
+false	return, line 58, line 61, line 58, call, call, line 59, line 60, call, return, line 61, line 62, line 63, call
