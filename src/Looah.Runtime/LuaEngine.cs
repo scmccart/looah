@@ -438,6 +438,16 @@ public sealed partial class LuaEngine : IDisposable
     public static int FormatNumber(double value, Span<byte> destination) => NumberFormatter.Format(value, destination);
 
     /// <summary>
+    /// Reads <paramref name="text"/> as a number, as <c>tonumber</c> reads a string (<see cref="LuaString.TryParseNumber"/>),
+    /// without creating a string: a decimal or hexadecimal numeral, <c>inf</c> or <c>nan</c>, with an optional sign and
+    /// white space around it. The text ends at its first zero byte, as in PUC-Rio.
+    /// </summary>
+    /// <param name="text">The bytes to read.</param>
+    /// <param name="value">The number, or 0 if <paramref name="text"/> isn't one.</param>
+    /// <returns>Whether <paramref name="text"/> is a number.</returns>
+    public static bool TryParseNumber(ReadOnlySpan<byte> text, out double value) => Frontend.LuaNumber.TryParseText(text, out value);
+
+    /// <summary>
     /// The text Lua's <c>tostring</c> gives <paramref name="value"/> without a <c>__tostring</c> metamethod: numbers as
     /// <c>%.14g</c>, and objects as their type and an id unique within this engine, such as <c>table: 0x0000002a</c>.
     /// </summary>

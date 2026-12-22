@@ -74,7 +74,7 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
     /// zero byte, as in PUC-Rio.
     /// </summary>
     /// <returns>False, with <paramref name="value"/> 0, if the string isn't a number.</returns>
-    public bool TryParseNumber(out double value) => Frontend.LuaNumber.TryParseText(_bytes, out value);
+    public bool TryParseNumber(out double value) => LuaEngine.TryParseNumber(_bytes, out value);
 
     /// <summary>Whether both strings hold the same bytes.</summary>
     public bool Equals(LuaString? other)
