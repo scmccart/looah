@@ -149,17 +149,28 @@ public readonly struct LuaCallLevel
         return name;
     }
 
-    /// <summary>Sets the local <see cref="GetLocal"/> numbers <paramref name="index"/>, and returns its name, or null if there is none.</summary>
+    /// <summary>
+    /// Sets the local <see cref="GetLocal"/> numbers <paramref name="index"/>, and returns its name, or null if there is
+    /// none or it is a <c>(*temporary)</c>.
+    /// </summary>
+    /// <remarks>
+    /// Temporaries are read-only: they hold what the compiler put there for the instruction in progress, such as the
+    /// table a constructor is filling, and the interpreter relies on their types (engine R3). PUC-Rio writes them, and
+    /// can crash for it; here a script can't (D-074).
+    /// </remarks>
     public string? SetLocal(int index, LuaValue value)
     {
         var slot = Local(index, out var name);
-        if (slot >= 0)
+        if (slot < 0 || ReferenceEquals(name, Temporary))
         {
-            _thread!.Stack[slot] = value;
+            return null;
         }
 
+        _thread!.Stack[slot] = value;
         return name;
     }
+
+    private const string Temporary = "(*temporary)";
 
     // The stack slot of local index and its name (findlocal), or -1.
     private int Local(int index, out string? name)
@@ -194,7 +205,7 @@ public readonly struct LuaCallLevel
                 return -1;
             }
 
-            name = "(*temporary)";
+            name = Temporary;
         }
 
         return ci.Base + index - 1;

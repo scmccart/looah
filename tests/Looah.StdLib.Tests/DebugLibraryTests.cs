@@ -39,6 +39,34 @@ public sealed class DebugLibraryTests
         Assert.Equal("n\t10\n", lua.Run("local n = 1 local function f() return n end print(debug.setupvalue(f, 1, 10), f())"));
     }
 
+    // A constructor's table sits in a temporary while a call inside it runs; overwriting it would hand SETLIST a
+    // non-table, a fault inside looah that pcall must not see as a Lua error. Temporaries can be read, not written.
+    [Fact]
+    public void A_temporary_can_be_read_but_not_written()
+    {
+        var lua = WithDebug();
+        Assert.Equal("(*temporary)\tnil\tok\t3\n", lua.Run("""
+            local seen, wrote
+            local function g()
+              seen = debug.getlocal(2, 1)
+              for i = 1, 10 do wrote = wrote or debug.setlocal(2, i, 'x') end
+              return 3
+            end
+            local ok, t = pcall(function() return {1, 2, g()} end)
+            print(seen, wrote, ok and 'ok' or t, #t)
+            """));
+    }
+
+    [Fact]
+    public void A_traceback_message_is_measured_before_it_is_built()
+    {
+        var lua = new Lua(new LuaEngineOptions { MaxStringLength = 1000 });
+        lua.Engine.Open(LuaLibraries.Debug);
+        lua.Engine.Open(LuaLibraries.String);
+        Assert.Contains("string length overflow", lua.Run(
+            "local s = string.rep('x', 400) print(pcall(debug.traceback, s, s, s))"));
+    }
+
     [Fact]
     public void Level_zero_environment_stays_fixed()
     {

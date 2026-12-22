@@ -305,19 +305,26 @@ internal sealed partial class DebugLibrary : LuaLibrary
             }
         }
 
-        var buffer = new ArrayBufferWriter<byte>();
+        // Measured before anything is built: many parts, each within the limit, can still add up past it.
+        var tail = System.Text.Encoding.UTF8.GetBytes(text);
+        long total = 1 + tail.Length;
+        for (var i = arg; i < count; i++)
+        {
+            total += engine.ToText(c[i]).AsSpan().Length;
+        }
+
+        if (total > engine.Options.MaxStringLength)
+        {
+            c.Error(engine.CreateString("string length overflow"), 0);
+        }
+
+        var buffer = new ArrayBufferWriter<byte>((int)total);
         for (var i = arg; i < count; i++)
         {
             buffer.Write(engine.ToText(c[i]).AsSpan());
         }
 
         buffer.Write("\n"u8);
-        var tail = System.Text.Encoding.UTF8.GetBytes(text);
-        if ((long)buffer.WrittenCount + tail.Length > engine.Options.MaxStringLength)
-        {
-            c.Error(engine.CreateString("string length overflow"), 0);
-        }
-
         buffer.Write(tail);
         return c.Return(engine.CreateString(buffer.WrittenSpan));
     }
