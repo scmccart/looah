@@ -40,11 +40,6 @@ internal enum RunEntry : byte
 /// </remarks>
 internal static class Interpreter
 {
-#if LOOAH_HOOKS_SINGLE
-    internal const string HookVariant = "single";
-#else
-    internal const string HookVariant = "generic";
-#endif
 
     /// <summary>Free slots a .NET function gets above its arguments (LUA_MINSTACK).</summary>
     public const int MinStack = 20;
@@ -129,9 +124,6 @@ internal static class Interpreter
                 engine.Interpreting++;
                 try
                 {
-#if LOOAH_HOOKS_SINGLE
-                    Execute<HooksOn>(thread, stopDepth);
-#else
                     // The loop's form follows the thread's hook as it is now; a change while it runs makes it leave
                     // and come back here (LuaThread.SetHook).
                     if (thread.HookMask == LuaHookMask.None)
@@ -142,7 +134,6 @@ internal static class Interpreter
                     {
                         Execute<HooksOn>(thread, stopDepth);
                     }
-#endif
                 }
                 finally
                 {
