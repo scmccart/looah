@@ -1,0 +1,99 @@
+3.1415926535898	inf	-inf	true
+function	true
+abs	3	3.5	+0	inf	NaN
+ceil	-0	1	-1	1.1529215046068e+18	inf	-0	1
+floor	-1	+0	3	-4	-inf	-0	-1
+sqrt	4	1.4142135623731	-0	inf	NaN
+pow	1024	1.4142135623731	NaN	inf	-inf	inf
+pow	1	1	1	+0	-inf	-0
+exp	1	2.718281828459	0.36787944117144	inf	+0	+0
+log	+0	2	-inf	-inf	inf	NaN
+log10	3	0.30102999566398	-inf	inf	-300
+sin	+0	-0	0.5	0.8414709848079	NaN
+cos	1	-1	0.54030230586814	NaN
+tan	+0	-0	1.5574077246549	1
+asin	+0	-0	1.5707963267949	0.5235987755983	NaN
+acos	+0	1.5707963267949	3.1415926535898	1.0471975511966	NaN
+atan	+0	-0	0.78539816339745	1.5707963267949	-1.5707963267949
+atan2	0.78539816339745	3.1415926535898	-3.1415926535898	-0	3.1415926535898	-3.1415926535898
+atan2	1.5707963267949	-1.5707963267949	0.78539816339745	-2.3561944901923	3.1415926535898	-0
+sinh	+0	-0	1.1752011936438	-1.1752011936438	inf	-inf
+cosh	1	1.5430806348152	1.5430806348152	inf	inf
+tanh	+0	-0	0.46211715726001	1	-1
+deg	180	57.295779513082	-0	inf
+rad	3.1415926535898	0.017453292519943	-0	-inf
+fmod	1	-1	1	-1	1.5	-0
+fmod	+0	-0	1	-1	NaN	NaN
+fmod	+0	1	0.1
+mod	-1	1.5
+frexp	0.5	4
+frexp	-0.75	2
+frexp	0.8	-3
+frexp	+0	+0
+frexp	-0	+0
+frexp	inf	+0
+frexp	-inf	+0
+frexp	NaN	+0
+frexp	0.5	-1073
+frexp	-0.5	-1021
+frexp	0.57526180315594	-1029
+frexp	1	1024
+ldexp	8	4.9406564584125e-324	+0	inf	-inf
+ldexp	-0	3	3	0.25	8
+ldexp	9.8813129168249e-324	9.8813129168249e-324	1.2676506002282e-280	inf
+modf	3	0.7
+modf	-3	-0.7
+modf	-0	-0.5
+modf	5	+0
+modf	-5	-0
+modf	-0	-0
+modf	inf	+0
+modf	-inf	-0
+modf	NaN	NaN
+modf	4.5035996273705e+15	+0
+modf	-1.1529215046068e+18	-0
+modf	+0	1e-310
+max	1	3	-1	inf	-0	+0
+max	NaN	1	10
+min	1	1	-5	-inf	-0	+0
+min	NaN	1	9
+strings	3	2	4	100
+false	bad argument #1 to '?' (number expected, got no value)
+false	bad argument #1 to '?' (number expected, got no value)
+false	bad argument #1 to '?' (number expected, got no value)
+false	bad argument #1 to '?' (number expected, got string)
+false	bad argument #1 to '?' (number expected, got table)
+false	bad argument #2 to '?' (number expected, got no value)
+false	bad argument #2 to '?' (number expected, got no value)
+false	bad argument #2 to '?' (number expected, got nil)
+false	bad argument #2 to '?' (number expected, got no value)
+false	bad argument #2 to '?' (number expected, got no value)
+false	bad argument #1 to '?' (number expected, got nil)
+false	bad argument #1 to '?' (number expected, got no value)
+false	bad argument #3 to '?' (number expected, got string)
+false	bad argument #2 to '?' (number expected, got nil)
+false	bad argument #1 to '?' (number expected, got string)
+false	wrong number of arguments
+false	bad argument #1 to '?' (interval is empty)
+false	bad argument #2 to '?' (interval is empty)
+false	bad argument #1 to '?' (number expected, got string)
+false	bad argument #2 to '?' (number expected, got table)
+false	bad argument #1 to '?' (number expected, got string)
+false	bad argument #1 to '?' (number expected, got no value)
+false	bad argument #1 to '?' (number expected, got string)
+false	bad argument #2 to '?' (number expected, got no value)
+false	bad argument #2 to '?' (number expected, got table)
+false	bad argument #2 to '?' (number expected, got string)
+false	bad argument #2 to '?' (number expected, got no value)
+false	bad argument #2 to '?' (number expected, got no value)
+false	bad argument #2 to '?' (number expected, got no value)
+false	bad argument #2 to '?' (number expected, got string)
+false	functions.lua:125: wrong number of arguments
+false	functions.lua:126: bad argument #1 to 'random' (interval is empty)
+false	functions.lua:127: bad argument #1 to 'floor' (number expected, got no value)
+false	functions.lua:128: bad argument #1 to 'randomseed' (number expected, got no value)
+false	functions.lua:129: bad argument #2 to 'mod' (number expected, got no value)
+false	functions.lua:130: bad argument #2 to 'atan2' (number expected, got string)
+ranges	true	1	2
+reseed	true	true
+string seed	true

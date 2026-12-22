@@ -43,8 +43,21 @@ public sealed record LuaEngineOptions
     /// </summary>
     public long MaxPatternSteps { get; init; } = 100_000_000;
 
+    /// <summary>
+    /// The seed of <see cref="LuaEngine.Random"/>, which <c>math.random</c> draws from until a script calls
+    /// <c>math.randomseed</c>. The default, 0, gives the sequence LuaJIT 2.1 starts with, which is also that of
+    /// <c>math.randomseed(0)</c>. The engine never seeds from a clock or entropy, so a run repeats for a given seed.
+    /// </summary>
+    /// <remarks>Must be finite.</remarks>
+    public double RandomSeed { get; init; }
+
     internal void Validate()
     {
+        if (!double.IsFinite(RandomSeed))
+        {
+            throw new ArgumentOutOfRangeException(nameof(RandomSeed), RandomSeed, "The random seed must be a finite number.");
+        }
+
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxPatternSteps, nameof(MaxPatternSteps));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxCallDepth, 16, nameof(MaxCallDepth));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxStackSlots, 1024, nameof(MaxStackSlots));

@@ -33,7 +33,15 @@ public sealed partial class LuaEngine
         Globals = new LuaTable(Shapes);
         MainThread = new LuaThread(this);
         Current = MainThread;
+        Random = new LuaRandom(Options.RandomSeed);
     }
+
+    /// <summary>
+    /// The engine's random generator, seeded with <see cref="LuaEngineOptions.RandomSeed"/>. <c>math.random</c> and
+    /// <c>math.randomseed</c> use it, and so can the host's own functions, so that a replay draws everything from one
+    /// stream; <see cref="LuaRandom.SaveState"/> saves it with a game.
+    /// </summary>
+    public LuaRandom Random { get; }
 
     /// <summary>The thread running now: the main thread, or the coroutine resumed last.</summary>
     internal LuaThread Current;
