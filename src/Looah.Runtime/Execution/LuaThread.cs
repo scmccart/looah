@@ -27,16 +27,17 @@ public sealed class LuaThread : LuaObject
         State = LuaThreadStatus.Running;
     }
 
-    /// <summary>A coroutine that will run <paramref name="function"/>, suspended until its first resume.</summary>
-    internal LuaThread(LuaEngine engine, LuaFunction function)
+    /// <summary>
+    /// A coroutine that will run <paramref name="function"/>, suspended until its first resume, with the hook of
+    /// <paramref name="creator"/> (<see cref="InheritHook"/>).
+    /// </summary>
+    internal LuaThread(LuaEngine engine, LuaFunction function, LuaThread creator)
     {
         Engine = engine;
         Stack = new LuaValue[CoroutineStack];
         Frames = new CallInfo[CoroutineFrames];
         Depth = -1;
-        Stack[0] = function;
-        Top = 1;
-        State = LuaThreadStatus.Suspended;
+        Restart(function, creator);
     }
 
     /// <inheritdoc/>
@@ -95,12 +96,16 @@ public sealed class LuaThread : LuaObject
     /// Sets this thread's hook, as <c>lua_sethook</c> and <c>debug.sethook</c> do (manual §3.8, §5.9):
     /// <paramref name="function"/> is called with the event's name (<c>"call"</c>, <c>"return"</c>,
     /// <c>"tail return"</c>, <c>"line"</c> or <c>"count"</c>) and, for a line event, the line number. Hooks are off
-    /// while the hook runs. Nil, or an empty mask, removes the hook. May be called while the thread runs, from a
-    /// .NET function a script called or from the hook itself: the change applies when that function returns.
+    /// while the hook runs. Nil, or an empty mask, turns the hook off; <see cref="GetHook"/> still reports a function
+    /// set with an empty mask, and the count as given, as <c>debug.gethook</c> does. May be called while the thread
+    /// runs, from a .NET function a script called or from the hook itself: the change applies when that function
+    /// returns.
     /// </summary>
     /// <param name="function">The hook: a function, or nil to remove it.</param>
     /// <param name="mask">The events to run it on.</param>
-    /// <param name="count">With <see cref="LuaHookMask.Count"/>, the number of instructions between count events.</param>
+    /// <param name="count">
+    /// With <see cref="LuaHookMask.Count"/>, the number of instructions between count events; otherwise unused.
+    /// </param>
     /// <param name="inherited">
     /// Whether coroutines this thread creates get the hook function. They always get the mask and the count, as
     /// <c>lua_newthread</c> copies them, so a host's hook (an instruction budget, say) also runs in every coroutine
@@ -113,9 +118,18 @@ public sealed class LuaThread : LuaObject
     /// bits that name no event.
     /// </exception>
     /// <remarks>
+    /// <para>
     /// A thread with no hook runs the interpreter's loop without hook tests; setting one makes the running loop leave
-    /// at the next return of a .NET function to a call instruction and continue in the hooked form (D6). A hook set by
-    /// a .NET metamethod takes effect at the next such return.
+    /// when the .NET function that set it returns, and continue in the hooked form (D6). That holds for a function a
+    /// call instruction called, one that then continues with <see cref="LuaCallContext.CallThen"/>, and a .NET
+    /// metamethod.
+    /// </para>
+    /// <para>
+    /// Call it on the thread that drives the engine (engine R8): from the host before or between calls, or from a
+    /// .NET function or hook the script runs. It is not a watchdog that another OS thread can use to stop a running
+    /// script: the fields it writes aren't synchronised, and an unhooked loop never reads them. Set a count hook
+    /// before the run instead, which bounds the script's instructions.
+    /// </para>
     /// </remarks>
     public void SetHook(LuaValue function, LuaHookMask mask, int count = 0, bool inherited = true)
     {
@@ -133,33 +147,37 @@ public sealed class LuaThread : LuaObject
         {
             ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
         }
-        else
-        {
-            count = 0;
-        }
 
-        if (function.IsNil || mask == LuaHookMask.None)
+        if (function.IsNil)
         {
-            function = default;
             mask = LuaHookMask.None;
-            count = 0;
         }
 
+        var wasOn = HookMask != LuaHookMask.None;
         HookFunction = function;
         HookMask = mask;
         HookCount = count;
         HookCountdown = count;
         HookInherited = inherited;
+        TracePc = 0;
 
-        // Loops running now chose their form when they were entered: make them leave and choose again (Interpreter.Run).
-        Engine.HookEpoch++;
-        if (Engine.Interpreting > 0)
+        // Loops running now chose their form when they were entered: when that changes, make them leave and choose
+        // again (Interpreter.Run). The hooked form reads the mask, count and function live, so other changes need
+        // nothing; a budget hook that re-arms itself doesn't force a re-entry.
+        if (wasOn != (mask != LuaHookMask.None))
         {
-            Engine.Interrupted = true;
+            Engine.HookEpoch++;
+            if (Engine.Interpreting > 0)
+            {
+                Engine.Interrupted = true;
+            }
         }
     }
 
-    /// <summary>This thread's hook, as <c>lua_gethook</c> and <c>debug.gethook</c> report it.</summary>
+    /// <summary>
+    /// This thread's hook, as <c>debug.gethook</c> reports it: the function, also when set with an empty mask; the
+    /// mask; and the count as it was given.
+    /// </summary>
     public LuaHook GetHook() => new(HookFunction, HookMask, HookCount);
 
     /// <summary>The events the hook runs on; <see cref="LuaHookMask.None"/> while no hook is set.</summary>
@@ -178,10 +196,17 @@ public sealed class LuaThread : LuaObject
     internal bool HookInherited;
 
     /// <summary>
-    /// Gives a new coroutine the hook of <paramref name="creator"/>, the thread creating it, as <c>lua_newthread</c>
-    /// does: the mask and count, with a fresh countdown, and the function unless it is the creator's alone.
+    /// Where a generic for's step left the pc <see cref="LuaHooks.Trace"/> compares with, or 0: set only while a line
+    /// hook is on, and read by the next trace (D-075).
     /// </summary>
-    internal void InheritHook(LuaThread creator)
+    internal int TracePc;
+
+    /// <summary>
+    /// Gives a new coroutine the hook of <paramref name="creator"/>, the thread creating it, as <c>lua_newthread</c>
+    /// does: the mask and count, with a fresh countdown, and the function unless it is the creator's alone. A count
+    /// hook the creator passes on then shares the creator's countdown while the coroutine runs (<see cref="SharesCount"/>).
+    /// </summary>
+    private void InheritHook(LuaThread creator)
     {
         HookMask = creator.HookMask;
         HookCount = creator.HookCount;
@@ -189,6 +214,20 @@ public sealed class LuaThread : LuaObject
         HookInherited = creator.HookInherited;
         HookFunction = creator.HookInherited ? creator.HookFunction : default;
     }
+
+    /// <summary>
+    /// Whether <paramref name="co"/> runs the count hook <paramref name="resumer"/> passes on to its coroutines: then
+    /// the two share one countdown, handed to the coroutine on resume and back on yield or return
+    /// (<see cref="Coroutines.Resume"/>). A hook <c>debug.sethook</c> sets isn't passed on, and keeps PUC-Rio's
+    /// countdown per thread.
+    /// </summary>
+    internal static bool SharesCount(LuaThread co, LuaThread resumer) =>
+        (co.HookMask & LuaHookMask.Count) != 0
+        && co.HookInherited
+        && resumer.HookInherited
+        && co.HookMask == resumer.HookMask
+        && co.HookCount == resumer.HookCount
+        && LuaValue.RawEquals(co.HookFunction, resumer.HookFunction);
 
     /// <summary>The status <see cref="Status"/> reports.</summary>
     internal LuaThreadStatus State;
@@ -236,21 +275,24 @@ public sealed class LuaThread : LuaObject
         PendingThen = null;
         PendingYield = false;
         Yielding = false;
-        HookFunction = default;
-        HookMask = LuaHookMask.None;
-        HookCount = 0;
-        HookCountdown = 0;
-        HookInherited = false;
         InHook = false;
+        TracePc = 0;
+
+        // Kept nothing alive while spare; Restart sets the rest of the hook.
+        HookFunction = default;
         return true;
     }
 
-    /// <summary>Makes a recycled thread a new, unstarted coroutine running <paramref name="function"/>.</summary>
-    internal void Restart(LuaFunction function)
+    /// <summary>
+    /// Makes a new or recycled thread an unstarted coroutine running <paramref name="function"/>, with the hook of
+    /// <paramref name="creator"/>.
+    /// </summary>
+    internal void Restart(LuaFunction function, LuaThread creator)
     {
         Stack[0] = function;
         Top = 1;
         State = LuaThreadStatus.Suspended;
+        InheritHook(creator);
     }
 
     /// <summary>The engine this thread belongs to.</summary>
@@ -322,13 +364,14 @@ public sealed class LuaThread : LuaObject
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void GrowStack(int end)
     {
-        if ((uint)end > (uint)Engine.Options.MaxStackSlots)
+        var limit = Engine.Options.MaxStackSlots + (InHook ? LuaEngine.HookStackReserve : 0);
+        if ((uint)end > (uint)limit)
         {
             LuaErrors.StackOverflow(this);
         }
 
         var size = Math.Max(Stack.Length * 2, end + 16);
-        size = Math.Min(size, Engine.Options.MaxStackSlots + 16);
+        size = Math.Min(size, limit + 16);
         Array.Resize(ref Stack, Math.Max(size, end));
     }
 
@@ -349,10 +392,38 @@ public sealed class LuaThread : LuaObject
 
     /// <summary>
     /// The most frames allowed now: the engine's call depth, plus a reserve while an error handler runs, so a handler
-    /// can run after a stack overflow (design D6). The frames array never grows past it, so <see cref="PushFrame"/>
-    /// only checks the limit when the array is full.
+    /// can run after a stack overflow (design D6), and while a hook runs (<see cref="LuaEngine.HookFrameReserve"/>).
+    /// The frames array never grows past it, so <see cref="PushFrame"/> only checks the limit when the array is full.
     /// </summary>
-    private int FrameLimit => Engine.Options.MaxCallDepth + (HandlerDepth > 0 ? LuaEngine.HandlerReserve : 0);
+    private int FrameLimit => Engine.Options.MaxCallDepth
+        + (HandlerDepth > 0 ? LuaEngine.HandlerReserve : 0)
+        + (InHook ? LuaEngine.HookFrameReserve : 0);
+
+    /// <summary>
+    /// After a hook returned: gives back the frames and stack slots it grew into from its reserve, so code after it
+    /// can't use them unchecked (<see cref="PushFrame"/> and <see cref="EnsureStack"/> test the limit only when the
+    /// arrays are full). Every live frame and slot was made under the normal limits, before the hook ran. Not while an
+    /// error handler runs: it may be the handler of an error in a hook still running below it (CallHandler turns hooks
+    /// back on), and <see cref="TrimFrames"/> gives the frames back when the handler is done.
+    /// </summary>
+    internal void LeaveHookReserve()
+    {
+        if (HandlerDepth > 0)
+        {
+            return;
+        }
+
+        if (Frames.Length > FrameLimit)
+        {
+            Array.Resize(ref Frames, FrameLimit);
+        }
+
+        var slots = Engine.Options.MaxStackSlots + 16;
+        if (Stack.Length > slots)
+        {
+            Array.Resize(ref Stack, slots);
+        }
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void GrowFrames(int depth)

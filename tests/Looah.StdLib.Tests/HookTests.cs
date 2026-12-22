@@ -23,9 +23,10 @@ public sealed class HookTests
     }
 
     [Fact]
-    public void A_hook_call_counts_against_the_nesting_limit()
+    public void A_hook_call_runs_beyond_the_nesting_limit()
     {
-        // deep(n, f) nests n .NET calls, then calls f. The deepest nesting that works leaves no room for a hook call.
+        // deep(n, f) nests n .NET calls, then calls f. At the deepest nesting that works, the hook's call is one more,
+        // which the hook reserve allows (D-075; PUC-Rio's Lua hook would fail there with "C stack overflow").
         var lua = Hooked(new LuaEngineOptions { MaxNesting = 20 });
         LuaFunction deep = null!;
         deep = lua.Engine.CreateFunction("deep", (ref c) =>
@@ -43,7 +44,7 @@ public sealed class HookTests
             return 0;
         });
         lua.Engine.Globals[lua.Engine.CreateString("deep")] = deep;
-        Assert.Equal("1\ttest:4: C stack overflow\n", lua.Run("""
+        Assert.Equal("0\tC stack overflow\n", lua.Run("""
             local function deepest()
               local k = 0
               while pcall(deep, k, function() local x = 1 end) do k = k + 1 end
@@ -218,9 +219,12 @@ public sealed class HookTests
         Assert.Throws<ArgumentOutOfRangeException>(() => thread.SetHook(f, LuaHookMask.Count, 0));
         Assert.Throws<ArgumentOutOfRangeException>(() => thread.SetHook(f, (LuaHookMask)16));
 
+        // As lua_sethook and debug.gethook keep them: the count as given, and the function with an empty mask.
         thread.SetHook(f, LuaHookMask.Call, 5);
-        Assert.Equal(new LuaHook(f, LuaHookMask.Call, 0), thread.GetHook());
-        thread.SetHook(f, LuaHookMask.None);
+        Assert.Equal(new LuaHook(f, LuaHookMask.Call, 5), thread.GetHook());
+        thread.SetHook(f, LuaHookMask.None, -5);
+        Assert.Equal(new LuaHook(f, LuaHookMask.None, -5), thread.GetHook());
+        thread.SetHook(default, LuaHookMask.Line);
         Assert.Equal(default, thread.GetHook());
     }
 
@@ -247,6 +251,162 @@ public sealed class HookTests
         }
 
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    // A budget that ends the run for good the first time it fires: no pcall catches a LuaExitException.
+    private static LuaFunction Exit(Lua lua) => lua.Engine.CreateFunction("budget", (ref _) => throw new LuaExitException(7));
+
+    // A Lua with arm(), which sets the main thread's count hook to Exit, so the script chooses where the budget starts.
+    private static Lua Armed(LuaEngineOptions options)
+    {
+        var lua = new Lua(options);
+        var budget = Exit(lua);
+        lua.Engine.Globals[lua.Engine.CreateString("arm")] = lua.Engine.CreateFunction("arm", (ref c) =>
+        {
+            c.Engine.MainThread.SetHook(budget, LuaHookMask.Count, 1000);
+            return 0;
+        });
+        return lua;
+    }
+
+    [Fact]
+    public void A_host_count_hook_runs_at_the_frame_limit()
+    {
+        // spin's frame is the last that fits. A hook that needed a frame of its own under the limit would never run:
+        // each count event would be a "stack overflow" the pcall catches, and the script would print "escaped".
+        var lua = Armed(new LuaEngineOptions { MaxCallDepth = 300 });
+        var exit = Assert.Throws<LuaExitException>(() => lua.Run("""
+            local max = 0
+            local function probe(d) max = d; probe(d + 1) end
+            pcall(probe, 1)
+            local function spin() for i = 1, 100000 do end end
+            local function at(d)
+              if d < max - 1 then at(d + 1) return end
+              arm()
+              for n = 1, 50 do pcall(spin) end
+              print("escaped")
+            end
+            at(1)
+            """));
+        Assert.Equal(7, exit.Code);
+    }
+
+    [Fact]
+    public void A_host_count_hook_runs_at_the_nesting_limit()
+    {
+        // Recursing through gsub's callback nests .NET calls; at the deepest level that works, the hook's own call is
+        // one more.
+        var lua = Armed(new LuaEngineOptions { MaxNesting = 40 });
+        var exit = Assert.Throws<LuaExitException>(() => lua.Run("""
+            local max = 0
+            local function probe(d) max = d; string.gsub("x", "x", function() probe(d + 1) end) end
+            pcall(probe, 1)
+            local function spin() for i = 1, 100000 do end end
+            local function at(d)
+              if d < max then string.gsub("x", "x", function() at(d + 1) end) return end
+              arm()
+              for n = 1, 50 do pcall(spin) end
+              print("escaped")
+            end
+            at(1)
+            """));
+        Assert.Equal(7, exit.Code);
+    }
+
+    [Fact]
+    public void A_hook_at_the_frame_limit_leaves_the_limit_as_it_was()
+    {
+        // The reserve is the hook's alone: after it, the script's deepest recursion is what it was before.
+        var lua = new Lua(new LuaEngineOptions { MaxCallDepth = 300 });
+        var hook = lua.Engine.CreateFunction("hook", (ref _) => 0);
+        const string Deepest = """
+            local max = 0
+            local function probe(d) max = d; probe(d + 1) end
+            pcall(probe, 1)
+            print(max)
+            """;
+        var plain = lua.Run(Deepest);
+        lua.Engine.MainThread.SetHook(hook, LuaHookMask.Count, 1);
+        Assert.Equal(plain, lua.Run(Deepest));
+        lua.Engine.MainThread.SetHook(default, LuaHookMask.None);
+        Assert.Equal(plain, lua.Run(Deepest));
+    }
+
+    [Theory]
+    [InlineData("coroutine.wrap(function() for i = 1, 900 do end end)()")]
+    [InlineData("coroutine.resume(coroutine.create(function() for i = 1, 900 do end end))")]
+    public void Short_coroutines_share_the_count_of_a_host_count_hook(string start)
+    {
+        // Each coroutine runs fewer instructions than the count. With a countdown of its own, each would die before its
+        // hook fired, and the main thread's countdown would see only the few instructions each start costs it.
+        var lua = new Lua();
+        lua.Engine.MainThread.SetHook(Exit(lua), LuaHookMask.Count, 1000);
+        Assert.Throws<LuaExitException>(() => lua.Run($"n = 0 while true do n = n + 1 {start} end"));
+        Assert.InRange(lua.Engine.Globals[lua.Engine.CreateString("n")].AsNumber(), 1, 2);
+    }
+
+    [Fact]
+    public void A_hook_set_before_continuing_with_call_then_takes_effect()
+    {
+        var lua = new Lua();
+        var budget = lua.Engine.CreateFunction("budget", (ref c) =>
+        {
+            c.Error("instruction budget exhausted");
+            return 0;
+        });
+        lua.Engine.Globals[lua.Engine.CreateString("limited")] = lua.Engine.CreateFunction("limited", (ref c) =>
+        {
+            c.SetHook(budget, LuaHookMask.Count, 1000);
+            return c.CallThen(c[0], [], static (ref LuaCallContext c, bool ok, int n) => n);
+        });
+        Assert.Equal("false\tinstruction budget exhausted\n", lua.Run("""
+            print(pcall(limited, function() while true do end end))
+            """).Replace("test:1: ", "", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("local t = setmetatable({}, { __newindex = arm }) t.limit = 1000")]
+    [InlineData("local t = setmetatable({}, { __index = arm }) local _ = t.limit")]
+    [InlineData("local t = setmetatable({}, { __add = arm }) local _ = t + 1")]
+    [InlineData("local t = setmetatable({}, { __concat = arm }) local _ = t .. 'x'")]
+    [InlineData("local t = setmetatable({}, { __lt = arm }) if t < t then end")]
+    public void A_hook_set_by_a_host_metamethod_takes_effect(string arm)
+    {
+        var lua = new Lua();
+        var budget = lua.Engine.CreateFunction("budget", (ref c) =>
+        {
+            c.Error("instruction budget exhausted");
+            return 0;
+        });
+        lua.Engine.Globals[lua.Engine.CreateString("arm")] = lua.Engine.CreateFunction("arm", (ref c) =>
+        {
+            c.SetHook(budget, LuaHookMask.Count, 1000);
+            return c.Return(false);
+        });
+        var error = Assert.Throws<LuaException>(() => lua.Run(arm + "\nwhile true do end"));
+        Assert.Contains("instruction budget exhausted", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_count_hook_that_re_arms_itself_keeps_counting()
+    {
+        // Re-arming doesn't change the loop's form, so the loop needn't leave; it reads the new count live.
+        var lua = new Lua();
+        var fired = 0;
+        LuaFunction hook = null!;
+        hook = lua.Engine.CreateFunction("hook", (ref c) =>
+        {
+            if (++fired == 5)
+            {
+                throw new LuaExitException(0);
+            }
+
+            c.SetHook(hook, LuaHookMask.Count, 1000);
+            return 0;
+        });
+        lua.Engine.MainThread.SetHook(hook, LuaHookMask.Count, 1000);
+        Assert.Throws<LuaExitException>(() => lua.Run("while true do end"));
+        Assert.Equal(5, fired);
     }
 
     private static Lua Hooked(LuaEngineOptions? options = null)

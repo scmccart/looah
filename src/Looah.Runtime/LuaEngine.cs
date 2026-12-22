@@ -16,6 +16,15 @@ public sealed partial class LuaEngine : IDisposable
     /// <summary>Frames an error handler may use beyond <see cref="LuaEngineOptions.MaxCallDepth"/>, so it can run after a stack overflow.</summary>
     internal const int HandlerReserve = 256;
 
+    /// <summary>
+    /// Nesting levels, frames and stack slots a running hook may use beyond <see cref="LuaEngineOptions.MaxNesting"/>,
+    /// <see cref="LuaEngineOptions.MaxCallDepth"/> and <see cref="LuaEngineOptions.MaxStackSlots"/>, so a script can't
+    /// refuse a host's hook (an instruction budget) by running at a limit (D-075). Bounded: a hook never runs inside
+    /// itself (<see cref="LuaThread.InHook"/>). The slots cover the hook call's own (the limit's slack of 16, the call
+    /// and its arguments, <see cref="Interpreter.MinStack"/>) and a Lua hook's registers.
+    /// </summary>
+    internal const int HookNestingReserve = 4, HookFrameReserve = 8, HookStackReserve = 320;
+
     private readonly LuaTable?[] _typeMetatables = new LuaTable?[8];
     private readonly List<IDisposable> _owned = [];
     private bool _disposed;
@@ -100,9 +109,7 @@ public sealed partial class LuaEngine : IDisposable
     public LuaThread CreateThread(LuaFunction function)
     {
         ArgumentNullException.ThrowIfNull(function);
-        var thread = new LuaThread(this, function);
-        thread.InheritHook(Current);
-        return thread;
+        return new LuaThread(this, function, Current);
     }
 
     /// <summary>
@@ -126,15 +133,11 @@ public sealed partial class LuaEngine : IDisposable
     {
         if (_spareThreads.TryPop(out var thread))
         {
-            thread.Restart(function);
-        }
-        else
-        {
-            thread = new LuaThread(this, function);
+            thread.Restart(function, Current);
+            return thread;
         }
 
-        thread.InheritHook(Current);
-        return thread;
+        return new LuaThread(this, function, Current);
     }
 
     /// <summary>Keeps a dead coroutine's thread for reuse, if nothing outside its wrap function can hold it.</summary>
@@ -387,7 +390,7 @@ public sealed partial class LuaEngine : IDisposable
     /// </summary>
     internal void EnterNested(LuaThread thread)
     {
-        if (!TryEnterNested(thread.HandlerDepth > 0 ? 8 : 0))
+        if (!TryEnterNested((thread.HandlerDepth > 0 ? 8 : 0) + (thread.InHook ? HookNestingReserve : 0)))
         {
             if (thread.HandlerDepth > 0)
             {

@@ -44,6 +44,52 @@ print(h == hook, mask, n)
 
 print(debug.gethook())
 
+-- What sethook stores: the function with an empty mask, and the count as given.
+debug.sethook(hook, "", 0)
+h, mask, n = debug.gethook()
+print(h == hook, mask, n)
+debug.sethook(hook, "c", -5)
+h, mask, n = debug.gethook()
+debug.sethook()
+print(h == hook, mask, n)
+
+-- A test and the jump it takes are one instruction.
+count = 0
+local x
+debug.sethook(hook, "", 1)
+for i = 1, 10 do if i > 5 then x = i end end
+debug.sethook()
+print("conditionals, every 1: " .. count)
+
+count = 0
+debug.sethook(hook, "", 1)
+for i = 1, 10 do
+  local a = i == 3 or i < 2 or i <= 1
+  if not a then x = a end
+  if x == nil then x = 1 end
+end
+debug.sethook()
+print("tests and testsets, every 1: " .. count)
+
+local mt = { __eq = function() return true end, __lt = function() return false end, __le = function() return true end }
+local p, q = setmetatable({}, mt), setmetatable({}, mt)
+count = 0
+debug.sethook(hook, "", 1)
+for i = 1, 5 do
+  if p == q then x = 1 end
+  if p < q then x = 2 end
+  if p <= q then x = 3 end
+end
+debug.sethook()
+print("metamethod comparisons, every 1: " .. count)
+
+count = 0
+local function it(s, c) if c < 5 then return c + 1 end end
+debug.sethook(hook, "", 1)
+for i in it, nil, 0 do x = i end
+debug.sethook()
+print("generic for, every 1: " .. count)
+
 local events = {}
 debug.sethook(function(e, l) events[#events + 1] = e end, "l", 4)
 local x = 1

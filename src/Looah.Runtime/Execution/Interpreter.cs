@@ -40,7 +40,6 @@ internal enum RunEntry : byte
 /// </remarks>
 internal static class Interpreter
 {
-
     /// <summary>Free slots a .NET function gets above its arguments (LUA_MINSTACK).</summary>
     public const int MinStack = 20;
 
@@ -104,7 +103,7 @@ internal static class Interpreter
 
                 // Otherwise pcall's level returned false and the error: its return event, inside the try, so an error
                 // in the hook unwinds like any other.
-                protectedReturn = !resumeHost && (thread.HookMask & LuaHookMask.Return) != 0;
+                protectedReturn = !resumeHost;
             }
 
             try
@@ -112,7 +111,7 @@ internal static class Interpreter
                 if (protectedReturn)
                 {
                     protectedReturn = false;
-                    LuaHooks.Fire(thread, HookEvent.Return);
+                    LuaHooks.ProtectedCallReturn(thread);
                 }
 
                 if (entry != RunEntry.Frame && !Start(thread, stopDepth, ref entry))
@@ -286,7 +285,7 @@ internal static class Interpreter
         if (forIn)
         {
             // A protected iterator (for ... in pcall, f) failed: the loop still takes the status as its control value.
-            CompleteForIn(thread);
+            LuaHooks.CompleteForIn(thread);
         }
 
         return true;
@@ -559,6 +558,16 @@ internal static class Interpreter
         }
     }
 
+    /// <summary>Runs the return hook for the frame at <paramref name="depth"/> (on top), if the thread has one for returns.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void ReturnHook(LuaThread thread, int depth)
+    {
+        if ((thread.HookMask & LuaHookMask.Return) != 0)
+        {
+            LuaHooks.Return(thread, depth);
+        }
+    }
+
     /// <summary>
     /// Calls <paramref name="function"/> with up to three arguments and returns its first result, running a Lua
     /// function in a nested loop. For metamethods called from .NET code, and error handlers.
@@ -777,12 +786,8 @@ internal static class Interpreter
     // Moves the results of the host frame at depth, the last count values pushed, to its function slot, and pops it.
     private static void FinishHost(LuaThread thread, int depth, int count)
     {
-        if ((thread.HookMask & LuaHookMask.Return) != 0)
-        {
-            // Above the results, which are below the top (ScratchSlot).
-            LuaHooks.Return(thread, depth);
-        }
-
+        // Above the results, which are below the top (ScratchSlot).
+        ReturnHook(thread, depth);
         ref var ci = ref thread.Frames[depth];
         var func = ci.Func;
         var argsEnd = ci.Top;
@@ -993,7 +998,7 @@ internal static class Interpreter
             case FrameKind.Boundary:
                 return false;
             case FrameKind.ForIn:
-                CompleteForIn(thread);
+                LuaHooks.CompleteForIn(thread);
                 return true;
             default:
                 return true;
@@ -1210,11 +1215,7 @@ internal static class Interpreter
 
         var value = HandledValue(thread, early, handler ? thread.Stack[func - 1] : default, func);
         StoreStatus(thread, func - 1, results, false, value);
-        if ((thread.HookMask & LuaHookMask.Return) != 0)
-        {
-            LuaHooks.Fire(thread, HookEvent.Return);
-        }
-
+        LuaHooks.ProtectedCallReturn(thread);
         return false;
     }
 
@@ -1258,7 +1259,7 @@ internal static class Interpreter
     }
 
     // A Lua metamethod frame returned: its first result, now at func, completes the caller's instruction.
-    private static void CompleteMeta(LuaThread thread, int func, int aux)
+    internal static void CompleteMeta(LuaThread thread, int func, int aux)
     {
         ref var ci = ref thread.Frames[thread.Depth];
         var closure = Unsafe.As<LuaClosure>(ci.Function);
@@ -1344,7 +1345,7 @@ internal static class Interpreter
     }
 
     // A generic for's iterator returned: continue the loop with its first result, or leave it on nil.
-    private static void CompleteForIn(LuaThread thread)
+    internal static void CompleteForIn(LuaThread thread)
     {
         ref var ci = ref thread.Frames[thread.Depth];
         var closure = Unsafe.As<LuaClosure>(ci.Function);
@@ -1354,7 +1355,7 @@ internal static class Interpreter
         if (!stack[cb].IsNil)
         {
             stack[cb - 1] = stack[cb];
-            ci.Pc = ForInJump(closure.Proto.Code, ci.Pc);
+            ci.Pc = TakeJump(closure.Proto.Code, ci.Pc);
         }
         else
         {
@@ -1363,12 +1364,13 @@ internal static class Interpreter
     }
 
     /// <summary>
-    /// Where a generic for continues: the target of the JMP at <paramref name="pc"/>, which the compiler always puts
-    /// after TFORLOOP. Taken here, as PUC-Rio's OP_TFORLOOP does, so the JMP is never an instruction of its own to
-    /// count or trace (design D6).
+    /// The target of the JMP at <paramref name="pc"/>, which the compiler always puts after TFORLOOP and after each
+    /// test (EQ, LT, LE, TEST, TESTSET). Taken there, as PUC-Rio's opcodes do, so the JMP is never an instruction of its
+    /// own to count or trace (design D6). The tests take it only in the hooked loop, where that shows; the unhooked
+    /// loop runs the JMP, which is the same jump.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int ForInJump(uint[] code, int pc) => pc + 1 + Instruction.GetSBx(code[pc]);
+    internal static int TakeJump(uint[] code, int pc) => pc + 1 + Instruction.GetSBx(code[pc]);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ref LuaValue RK(ref LuaValue regs, LuaValue[] k, int x) =>
@@ -1476,7 +1478,7 @@ internal static class Interpreter
                     }
 
                     th.Stack[@base + a] = value;
-                    goto Reload;
+                    goto AfterSlow;
                 }
 
                 case OpCode.SetGlobal:
@@ -1495,7 +1497,7 @@ internal static class Interpreter
                         goto Enter;
                     }
 
-                    goto Reload;
+                    goto AfterSlow;
                 }
 
                 case OpCode.GetTable:
@@ -1534,7 +1536,7 @@ internal static class Interpreter
                         goto Enter;
                     }
 
-                    goto Reload;
+                    goto AfterSlow;
                 }
 
                 case OpCode.NewTable:
@@ -1655,7 +1657,7 @@ internal static class Interpreter
                     }
 
                     th.Stack[@base + a] = result;
-                    goto Reload;
+                    goto AfterSlow;
                 }
 
                 case OpCode.Not:
@@ -1679,7 +1681,7 @@ internal static class Interpreter
                     }
 
                     th.Stack[@base + a] = result;
-                    goto Reload;
+                    goto AfterSlow;
                 }
 
                 case OpCode.Concat:
@@ -1692,7 +1694,7 @@ internal static class Interpreter
                     }
 
                     th.Stack[@base + a] = th.Stack[@base + b];
-                    goto Reload;
+                    goto AfterSlow;
                 }
 
                 case OpCode.Jmp:
@@ -1728,13 +1730,21 @@ internal static class Interpreter
                         {
                             pc++;
                         }
+                        else if (THooks.Enabled)
+                        {
+                            pc = TakeJump(code, pc);
+                        }
 
-                        goto Reload;
+                        goto AfterSlow;
                     }
 
                     if (result != (a != 0))
                     {
                         pc++;
+                    }
+                    else if (THooks.Enabled)
+                    {
+                        pc = TakeJump(code, pc);
                     }
 
                     break;
@@ -1750,6 +1760,10 @@ internal static class Interpreter
                         {
                             pc++;
                         }
+                        else if (THooks.Enabled)
+                        {
+                            pc = TakeJump(code, pc);
+                        }
 
                         break;
                     }
@@ -1764,8 +1778,12 @@ internal static class Interpreter
                     {
                         pc++;
                     }
+                    else if (THooks.Enabled)
+                    {
+                        pc = TakeJump(code, pc);
+                    }
 
-                    goto Reload;
+                    goto AfterSlow;
                 }
 
                 case OpCode.Le:
@@ -1777,6 +1795,10 @@ internal static class Interpreter
                         if ((rb.NumberUnchecked <= rc.NumberUnchecked) != (a != 0))
                         {
                             pc++;
+                        }
+                        else if (THooks.Enabled)
+                        {
+                            pc = TakeJump(code, pc);
                         }
 
                         break;
@@ -1792,14 +1814,22 @@ internal static class Interpreter
                     {
                         pc++;
                     }
+                    else if (THooks.Enabled)
+                    {
+                        pc = TakeJump(code, pc);
+                    }
 
-                    goto Reload;
+                    goto AfterSlow;
                 }
 
                 case OpCode.Test:
                     if (Unsafe.Add(ref regs, a).IsTruthy != (Instruction.GetC(i) != 0))
                     {
                         pc++;
+                    }
+                    else if (THooks.Enabled)
+                    {
+                        pc = TakeJump(code, pc);
                     }
 
                     break;
@@ -1810,6 +1840,10 @@ internal static class Interpreter
                     if (rb.IsTruthy == (Instruction.GetC(i) != 0))
                     {
                         Unsafe.Add(ref regs, a) = rb;
+                        if (THooks.Enabled)
+                        {
+                            pc = TakeJump(code, pc);
+                        }
                     }
                     else
                     {
@@ -1839,6 +1873,13 @@ internal static class Interpreter
 
                     if (CallOther(th, func, nargs, nresults, a, FrameKind.Call))
                     {
+                        // A Lua frame is on top. If a .NET function set a hook before continuing with CallThen, leave
+                        // so Run chooses the loop's form again; it re-enters at that frame (D-075).
+                        if (th.Engine.Interrupted)
+                        {
+                            return;
+                        }
+
                         goto Enter;
                     }
 
@@ -1912,6 +1953,11 @@ internal static class Interpreter
                     // then returns.
                     if (CallOther(th, func, nargs, -1, a, FrameKind.Call))
                     {
+                        if (th.Engine.Interrupted)
+                        {
+                            return; // as CALL's
+                        }
+
                         goto Enter;
                     }
 
@@ -1942,14 +1988,37 @@ internal static class Interpreter
                         case FrameKind.Boundary:
                             return;
                         case FrameKind.Meta:
-                            CompleteMeta(th, func, aux);
+                            if (THooks.Enabled)
+                            {
+                                LuaHooks.CompleteMeta(th, func, aux);
+                            }
+                            else
+                            {
+                                CompleteMeta(th, func, aux);
+                            }
+
                             goto Enter;
                         case FrameKind.ForIn:
-                            CompleteForIn(th);
+                            if (THooks.Enabled)
+                            {
+                                LuaHooks.CompleteForIn(th);
+                            }
+                            else
+                            {
+                                CompleteForIn(th);
+                            }
+
                             goto Enter;
                         case FrameKind.Continue:
                             if (ContinueAfterReturn(th))
                             {
+                                // The continuation may have set a hook and asked for a call (CallThen): leave so Run
+                                // chooses the loop's form again (D-075).
+                                if (th.Engine.Interrupted)
+                                {
+                                    return;
+                                }
+
                                 goto Enter;
                             }
 
@@ -2025,6 +2094,11 @@ internal static class Interpreter
 
                     if (CallOther(th, cb, 2, nresults, a + 3, FrameKind.ForIn))
                     {
+                        if (th.Engine.Interrupted)
+                        {
+                            return; // as CALL's
+                        }
+
                         goto Enter;
                     }
 
@@ -2038,7 +2112,7 @@ internal static class Interpreter
                     if (!stack[cb].IsNil)
                     {
                         stack[cb - 1] = stack[cb];
-                        pc = ForInJump(code, pc);
+                        pc = TakeJump(code, pc);
                     }
                     else
                     {
@@ -2049,7 +2123,7 @@ internal static class Interpreter
                     {
                         // A collection or a hook change: Run handles it with this loop off the stack, and re-enters
                         // after the step, whose registers are all live. (The call may have moved the frames.)
-                        th.Frames[depth].Pc = pc;
+                        LuaHooks.LeaveForIn(th, depth, pc);
                         return;
                     }
 
@@ -2136,7 +2210,7 @@ internal static class Interpreter
                 }
 
                 th.Stack[@base + a] = result;
-                goto Reload;
+                goto AfterSlow;
             }
 
         // GETTABLE and SELF when the raw lookup isn't the answer: R(A) = R(B)[RK(C)] through metamethods. SELF has
@@ -2151,8 +2225,19 @@ internal static class Interpreter
                 }
 
                 th.Stack[@base + a] = result;
-                goto Reload;
+                goto AfterSlow;
             }
+
+        // A slow path finished without pushing a frame. It may have run a .NET metamethod that set a hook: leave, so
+        // Run chooses the loop's form again, and re-enter at pc (D-075). The metamethod may have moved the frames.
+        AfterSlow:
+            if (th.Engine.Interrupted)
+            {
+                th.Frames[depth].Pc = pc;
+                return;
+            }
+
+            goto Reload;
         }
     }
 }

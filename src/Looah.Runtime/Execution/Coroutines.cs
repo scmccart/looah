@@ -44,6 +44,15 @@ internal static class Coroutines
         var from = engine.Current;
         var hookEpoch = engine.HookEpoch;
         var interrupted = engine.Interrupted;
+
+        // A host's count hook that the coroutine inherited counts down across the resume chain, so coroutines that each
+        // run less than the count can't spread a budget thin (D-075).
+        var sharedCount = LuaThread.SharesCount(co, from);
+        if (sharedCount)
+        {
+            co.HookCountdown = from.HookCountdown;
+        }
+
         from.State = LuaThreadStatus.Normal;
         co.State = LuaThreadStatus.Running;
         co.Resumer = from;
@@ -84,6 +93,11 @@ internal static class Coroutines
                 co.Top = 0;
                 co.ResultBase = 0;
                 co.Fault = null;
+            }
+
+            if (sharedCount && LuaThread.SharesCount(co, from))
+            {
+                from.HookCountdown = co.HookCountdown;
             }
 
             engine.LeaveNested();

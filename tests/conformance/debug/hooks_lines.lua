@@ -106,3 +106,41 @@ while true do
 end
 debug.sethook()
 show("break")
+
+-- A generic for on one line with a Lua iterator: each step jumps back, so each gives the for's line again.
+local function it(s, c) if c < 3 then return c + 1 end end
+debug.sethook(hook, "l")
+for i in it, nil, 0 do local x = i end
+debug.sethook()
+show("one-line generic for, Lua iterator")
+
+debug.sethook(hook, "l")
+for i in it, nil, 0 do
+  local x = i
+end
+debug.sethook()
+show("generic for, Lua iterator")
+
+-- Conditionals: the jump a test takes is part of the test, and gives no line of its own.
+debug.sethook(hook, "l")
+for i = 1, 4 do
+  if i > 2 then
+    s = i
+  elseif i == 1 then
+    s = -i
+  end
+  s = i and s or 0
+end
+debug.sethook()
+show("conditionals")
+
+local cmp = setmetatable({}, { __lt = function(a, b) return true end, __le = function(a, b) return false end })
+debug.sethook(hook, "l")
+if cmp < cmp then
+  s = 1
+end
+if cmp <= cmp then
+  s = 2
+end
+debug.sethook()
+show("metamethod comparisons")
