@@ -13,7 +13,7 @@ The host composes a state out of explicit choices. A new state has no libraries 
 ```csharp
 // Output, Open and LuaLibraries.Safe are as add-base-library built them; the clock and io are still illustrative.
 var engine = new LuaEngine(new LuaEngineOptions { Output = gameLog, Time = gameClock });
-engine.Open(LuaLibraries.Safe);                          // base, coroutine and string now; table and math as M2 adds them
+engine.Open(LuaLibraries.Safe);                          // base, coroutine, string, table and math
 engine.Open(LuaLibraries.Io(new ModFolder(modRoot)));    // explicit opt-in, with its port
 ```
 
@@ -35,7 +35,7 @@ engine.Open(LuaLibraries.Io(new ModFolder(modRoot)));    // explicit opt-in, wit
 - **R6. A file port MUST confine paths to its root by resolving them first.** `..`, absolute paths, links and platform oddities (`C:`, `\\?\`, device names) are test cases, not afterthoughts.
 - **R7. Expected IO failures MUST become Lua's `nil, message, code`**, as the 5.1 manual describes, not .NET exceptions.
 - **R8. Random numbers MUST be per engine and seedable by the host**, so one mod can't disturb another's sequence and replays work.
-- **R9. `Looah.StdLib` MUST use only the public API of `Looah.Runtime`**, with no `InternalsVisibleTo`. If a library function can't be written that way, neither can a host's own library: extend the public API through a design.
+- **R9. `Looah.StdLib` MUST use only the public API of `Looah.Runtime`**, with no `InternalsVisibleTo` from the runtime. If a library function can't be written that way, neither can a host's own library: extend the public API through a design. The library MAY expose its own internals to its own test project (`Looah.StdLib.Tests`) and nothing else, for test hooks such as `sort`'s probe; that reaches no runtime internals (D-072).
 - **R10. Module lookup order is fixed:** host overrides, then build-time compiled modules, then the host's loaders (D-036).
 
 ## Anti-patterns
@@ -49,7 +49,7 @@ engine.Open(LuaLibraries.Io(new ModFolder(modRoot)));    // explicit opt-in, wit
 - [ ] Nothing new is reachable from a default state (R1), and a test proves it.
 - [ ] No banned API outside `Host/` (R2, R5).
 - [ ] Path handling has escape-attempt tests (R6).
-- [ ] No new `InternalsVisibleTo` for the library (R9).
+- [ ] No new `InternalsVisibleTo` from the runtime to the library, and the library's own only to its tests (R9).
 
 ## References
 

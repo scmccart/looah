@@ -31,6 +31,7 @@ The same algorithm: median of three on the first, middle and last elements, part
 - **Alternative:** `Span.Sort` with a comparer (faster for large arrays, but a different tie order, and it throws on an inconsistent comparer instead of raising Lua's message).
 - **Safety:** every index is checked against `1..n` before use, so a comparator that changes the table, or answers inconsistently, gives a wrong order or the Lua error, never an out-of-range access. Recursion is on the smaller part only, so .NET depth is at most log2(n).
 - **Fast path:** without a comparator, when every element is a number or every element is a string, comparisons skip the metamethod path. A metatable found on any element sends the whole sort to the general path, so results never differ.
+  - *As built (D-072):* the check is made per comparison instead of by a pre-scan. Two numbers or two strings are compared inline, and any other pair goes through `LuaCallContext.LessThan`, which compares numbers and strings the same way before it looks at a metatable. Each comparison gets the same answer as on the general path, and nothing scans the array first.
 
 ### D3. A comparator that errors or yields
 - **Errors** propagate unchanged, with the comparator's position. The table then holds the same elements in some order, because each step of the algorithm is a swap.
@@ -39,6 +40,7 @@ The same algorithm: median of three on the first, middle and last elements, part
 
 ### D4. `concat` builds once
 `concat` measures first: it checks every element is a string or a number and sums the lengths in `long` (raising, as Ubuntu's `lua5.1` 5.1.5 words it, `invalid value (table) at index 2 in table for 'concat'`), then raises "string length overflow" past `MaxStringLength`, then writes into one buffer. Numbers are formatted as `%.14g` once each, into the string library's scratch buffer if present or a stack buffer.
+- *As built (D-072):* numbers are formatted with the engine's `tostring` text, once for measuring and once for writing. The table library keeps its own scratch buffer per engine, since the string library's buffer is private to its own installation.
 
 ### D5. The engine owns the generator, `LuaEngine.Random`
 A `LuaRandom` per engine, created from `LuaEngineOptions.RandomSeed` (a `double`, default 0). `math.random` and `math.randomseed` use it; so can a host's own functions, so that everything in a replay draws from one stream. `LuaRandom` has `Seed(double)`, `NextDouble()` in [0, 1), and `SaveState`/`RestoreState` over a fixed-size span of bytes for save games.
@@ -56,6 +58,7 @@ A `LuaRandom` per engine, created from `LuaEngineOptions.RandomSeed` (a `double`
 - Lua errors with PUC-Rio's text: argument errors (`bad argument #1 to 'insert' (table expected, got nil)`), "wrong number of arguments to 'insert'", "'setn' is obsolete", "invalid value (…) at index n in table for 'concat'", "invalid order function for sorting", "interval is empty", comparison errors from `sort` ("attempt to compare string with number").
 - Containment: "string length overflow" from `concat`. `sort` and `concat` over a huge table are bounded by the table, which `add-official-test-suite`'s memory budget bounds.
 - Host misuse: a non-finite `RandomSeed` throws `ArgumentOutOfRangeException` from option validation; `RestoreState` with the wrong length throws `ArgumentException`.
+  - *As built (D-072):* `RestoreState` also throws `ArgumentException`, and leaves the generator unchanged, for a state no generator can be in, such as 32 zero bytes.
 
 ### D8. NativeAOT, trimming and allocation
 Static lambdas and plain classes; no reflection. `sort`'s comparator call uses rented stack slots (D-027). The warm paths named in the goals allocate nothing, by test; `concat` allocates its one result.

@@ -7,7 +7,7 @@ What the build and tests check today, and what relies on review. When a rule gai
 | Rule | Check |
 | --- | --- |
 | Dependency rule; pure-core R2, R4 (packages), R8 | `LayerTests`: each project's references and packages must equal an exact list |
-| host-ports R9 | `LayerTests`: no `InternalsVisibleTo` from the runtime to the standard library |
+| host-ports R9 | `LayerTests`: no `InternalsVisibleTo` from the runtime to the standard library, and the library's own only to `Looah.StdLib.Tests` |
 | pure-core R1 (IO, clock, randomness, environment); host-ports R2, R5 | `src/BannedSymbols.txt`, an error everywhere except `src/Looah.StdLib/Host/` |
 | engine R6, R7 | `src/BannedSymbols.DynamicCode.txt`, an error everywhere except `Looah.IlTier`; trim and AOT analyzers (`IsAotCompatible`) |
 | types-and-errors R2, for a switch expression with no `_` arm | CS8509 as an error |
@@ -36,6 +36,8 @@ What the build and tests check today, and what relies on review. When a rule gai
 | engine R3, R5, R10, for coroutines | `CoroutineTests`: yields inside every metamethod and iterator kind change nothing else, yields across .NET fail, nested resumes stop at "C stack overflow", warm resume and yield allocate nothing; `CoroutineMemoryTests`: dropped coroutines are collected, 100,000 suspended ones stay under 2 KB each; `ThreadReuseTests`: a pooled thread is never one code can hold, and carries nothing over (D-069) |
 | engine R5 and testing R5, for the string library | `AllocationTests` in `Looah.StdLib.Tests`: zero bytes for warm `byte`, `len`, `sub`, plain `find`, `find` and `match` without captures, and short `format` results |
 | engine R3, R4, for the string library | `PatternContainmentTests`: an exponential pattern fails with "pattern too complex", 100,000 backtracking items on a 256 KB thread don't crash, and a nested `gsub` works; `StringLibraryTests`: `rep`, `gsub` and `format` fail at `MaxStringLength` before building their result |
+| engine R5 and testing R5, for the table and math libraries | `TableAllocationTests` and `MathAllocationTests` in `Looah.StdLib.Tests`: zero bytes for warm `insert`, `remove`, `getn`, `maxn`, `sort` of numbers and strings and with a Lua comparator, `foreach`, `foreachi`, a short numeric `concat`, and every `math` function, `random` and `randomseed` form |
+| engine R3, R9, for the table and math libraries | `SortSafetyTests`: an erroring, inconsistent or table-changing comparator keeps the elements and the engine usable; `TableLibraryTests`: a yield inside a comparator or `foreach` fails at the .NET boundary; `SortDifferentialTests`: the inline path orders 10,000 random arrays as the general one does; `RandomTests`: engines' generators are independent, and save and restore repeat a sequence |
 | engine R5, for frame workloads | `FrameWorkloadTests`: each of the spike's frame scripts stays within its bytes-per-frame budget, and a host-to-Lua call allocates nothing (D-041, D-070) |
 
 Suppressing one of these in code needs a comment that names the rule and an entry under "Exceptions in force" in the [README](README.md).

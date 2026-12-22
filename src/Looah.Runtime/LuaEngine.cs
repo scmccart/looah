@@ -33,7 +33,15 @@ public sealed partial class LuaEngine
         Globals = new LuaTable(Shapes);
         MainThread = new LuaThread(this);
         Current = MainThread;
+        Random = new LuaRandom(Options.RandomSeed);
     }
+
+    /// <summary>
+    /// The engine's random generator, seeded with <see cref="LuaEngineOptions.RandomSeed"/>. <c>math.random</c> and
+    /// <c>math.randomseed</c> use it, and so can the host's own functions, so that a replay draws everything from one
+    /// stream; <see cref="LuaRandom.SaveState"/> saves it with a game.
+    /// </summary>
+    public LuaRandom Random { get; }
 
     /// <summary>The thread running now: the main thread, or the coroutine resumed last.</summary>
     internal LuaThread Current;
@@ -370,6 +378,17 @@ public sealed partial class LuaEngine
     /// numbers and so on). Raw: <c>__metatable</c> isn't consulted.
     /// </summary>
     public LuaTable? GetMetatable(LuaValue value) => LuaOps.GetMetatable(this, value);
+
+    /// <summary>The most bytes <see cref="FormatNumber"/> writes.</summary>
+    public const int MaxNumberLength = NumberFormatter.MaxLength;
+
+    /// <summary>
+    /// Writes <paramref name="value"/> as <c>tostring</c> does (<c>%.14g</c>) into <paramref name="destination"/>,
+    /// without creating a string, and returns the byte count.
+    /// </summary>
+    /// <param name="value">The number.</param>
+    /// <param name="destination">At least <see cref="MaxNumberLength"/> bytes.</param>
+    public static int FormatNumber(double value, Span<byte> destination) => NumberFormatter.Format(value, destination);
 
     /// <summary>
     /// The text Lua's <c>tostring</c> gives <paramref name="value"/> without a <c>__tostring</c> metamethod: numbers as

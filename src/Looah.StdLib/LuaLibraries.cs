@@ -36,9 +36,21 @@ public static class LuaLibraries
     public static LuaLibrary String { get; } = new StringLibrary();
 
     /// <summary>
+    /// The <c>table</c> table (§5.5): <c>concat</c>, <c>insert</c>, <c>maxn</c>, <c>remove</c> and <c>sort</c>, and 5.1's
+    /// <c>foreach</c>, <c>foreachi</c>, <c>getn</c> and <c>setn</c>. <c>sort</c> orders ties as PUC-Rio 5.1.5 does.
+    /// </summary>
+    public static LuaLibrary Table { get; } = new TableLibrary();
+
+    /// <summary>
+    /// The <c>math</c> table (§5.6). <c>math.random</c> draws from the engine's own generator, seeded by
+    /// <c>LuaEngineOptions.RandomSeed</c>, so a seed fixes every draw (replays, lockstep).
+    /// </summary>
+    public static LuaLibrary Math { get; } = new MathLibrary();
+
+    /// <summary>
     /// Every library that reaches nothing outside the engine: no files, processes, environment, clock or engine
     /// internals. Safe for untrusted scripts, whose only output is through the host's <see cref="LuaEngineOptions.Output"/>.
     /// </summary>
     /// <remarks>A new array each time, so a caller can't change what others get.</remarks>
-    public static LuaLibrary[] Safe => [Base, Coroutine, String];
+    public static LuaLibrary[] Safe => [Base, Coroutine, String, Table, Math];
 }

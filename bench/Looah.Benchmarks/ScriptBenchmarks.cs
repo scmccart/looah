@@ -10,8 +10,7 @@ namespace Looah.Benchmarks;
 /// </summary>
 /// <remarks>
 /// Gate (design, risks): no script more than 10% slower than the spike, or the cause is explained and logged. The
-/// scripts need only <c>math.sqrt</c> and <c>math.pi</c> from the standard library, supplied to looah here until the
-/// math library lands.
+/// scripts need only <c>math.sqrt</c> and <c>math.pi</c> from the standard library, which every engine opens.
 /// </remarks>
 [MemoryDiagnoser]
 public class ScriptBenchmarks
@@ -44,10 +43,6 @@ public class ScriptBenchmarks
     {
         var engine = new LuaEngine();
         engine.Open(LuaLibraries.Safe);
-        var math = engine.CreateTable();
-        math[engine.CreateString("sqrt")] = engine.CreateFunction("sqrt", static (ref LuaCallContext c) => c.Return(Math.Sqrt(c.CheckNumber(0))));
-        math[engine.CreateString("pi")] = Math.PI;
-        engine.Globals[engine.CreateString("math")] = math;
         var loaded = (LuaLoadResult.Loaded)engine.Load(source, "=bench");
         engine.Call(loaded.Function);
         return (engine, engine.Globals[engine.CreateString("bench")]);

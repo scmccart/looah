@@ -54,6 +54,18 @@ public class LayerTests
         Assert.DoesNotContain(sources, f => File.ReadAllText(f).Contains("InternalsVisibleTo(\"Looah.StdLib"));
     }
 
+    [Fact]
+    public void Standard_library_internals_are_visible_only_to_its_tests()
+    {
+        // host-ports R9 (D-072): test hooks for the library's own tests, and nothing else.
+        Assert.All(Included("Looah.StdLib", "InternalsVisibleTo"), name => Assert.Equal("Looah.StdLib.Tests", name));
+        // Hand-written sources only: obj/ holds the attribute the project file generates.
+        var root = Path.Combine(Src, "Looah.StdLib");
+        var sources = Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories)
+            .Where(f => Path.GetRelativePath(root, f).Split(Path.DirectorySeparatorChar)[0] is not ("obj" or "bin"));
+        Assert.DoesNotContain(sources, f => File.ReadAllText(f).Contains("InternalsVisibleTo(", StringComparison.Ordinal));
+    }
+
     private static IEnumerable<string> Included(string project, string item) =>
         XDocument.Load(Path.Combine(Src, project, project + ".csproj")).Descendants(item).Select(e => (string)e.Attribute("Include")!);
 }

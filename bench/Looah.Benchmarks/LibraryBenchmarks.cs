@@ -3,18 +3,19 @@ using BenchmarkDotNet.Attributes;
 namespace Looah.Benchmarks;
 
 /// <summary>
-/// The string library's workloads (add-string-library 5.3): <c>gsub</c> over 64 KB, a <c>gmatch</c> tokenizer,
-/// <c>format</c> of numbers, and method calls against calls through the string table. looah is the baseline, against
-/// MoonSharp, NLua and Lua-CSharp; the spike has no string library. An op is one call of the script's <c>bench()</c>.
+/// The standard library's workloads, which the spike can't run, so looah is the baseline, against MoonSharp, NLua and
+/// Lua-CSharp. An op is one call of the script's <c>bench()</c>.
+/// <list type="bullet">
+/// <item><c>str_*</c> (add-string-library 5.3): <c>gsub</c> over 64 KB, a <c>gmatch</c> tokenizer, <c>format</c> of
+/// numbers, and method calls against calls through the string table.</item>
+/// <item><c>tbl_*</c> (add-table-and-math-libraries 4.2): <c>sort</c> of numbers, strings and records with a Lua
+/// comparator; <c>insert</c>, <c>remove</c> and <c>concat</c>.</item>
+/// </list>
 /// </summary>
-/// <remarks>
-/// Open question 1 of the design: patterns are compiled only if the pattern workloads are more than 1.5 times slower
-/// than NLua.
-/// </remarks>
 [MemoryDiagnoser]
-public class StringBenchmarks
+public class LibraryBenchmarks
 {
-    public static string[] Names { get; } = ["str_gsub", "str_gmatch", "str_format", "str_method"];
+    public static string[] Names { get; } = ["str_gsub", "str_gmatch", "str_format", "str_method", "tbl_sort", "tbl_build"];
 
     private LuaEngine _looah = null!;
     private LuaValue _looahBench;
@@ -69,7 +70,7 @@ public class StringBenchmarks
     {
         foreach (var name in Names)
         {
-            var b = new StringBenchmarks { Script = name };
+            var b = new LibraryBenchmarks { Script = name };
             b.Setup();
             Console.WriteLine($"{name,-10} looah={b.Looah():R} moon={b.MoonSharp():R} nlua={b.NLua():R} luacs={b.LuaCSharp():R}");
             b.Cleanup();

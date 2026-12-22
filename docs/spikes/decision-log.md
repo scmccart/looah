@@ -527,7 +527,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Step counts:** the largest single call takes 66 steps in the conformance scripts and 33 in `PatternTests`. 100,000 `a?` items take 100,001 steps. The deliberately expensive raised-budget test takes 12,582,911. Synthetic `gsub`, log-parser, template and scan workloads over 64 KB take 77k–147k.
   - **Differential fuzzing:** about 140,000 random `find`, `match`, `gsub` and `gmatch` cases, error messages included, gave the same results as lua5.1 (not committed).
   - **Tests:** `PatternTests`, `PatternContainmentTests`, `PatternAllocationTests`, `FormatPropertyTests`, and `AllocationTests` (zero bytes for warm `byte`, `len`, `sub`, `upper`, short `rep`, plain and capture-less `find`/`match`, and short `format` results); `tests/conformance/string/*.lua`.
-- **Benchmarks:** `StringBenchmarks`, a full default job, run on an AMD Ryzen 7 8745HS with .NET 10.0.16. Each figure is looah's time ÷ the other engine's.
+- **Benchmarks:** `StringBenchmarks` (since renamed `LibraryBenchmarks`), a full default job, run on an AMD Ryzen 7 8745HS with .NET 10.0.16. Each figure is looah's time ÷ the other engine's.
 
   | Script | looah | NLua | Lua-CSharp | MoonSharp | looah allocates |
   |---|---|---|---|---|---|
@@ -541,3 +541,44 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Open question 3, settled:** copying a 64 KB result out of the scratch buffer is one `memcpy` of a few microseconds, under 1% of `str_gsub`. So no direct-write string API is added.
   - **Why `str_method` is the slowest against NLua:** each call through the string metatable runs a .NET host call, and `upper` allocates a long string.
 - **Revisit if:** the official suite's `pm.lua` or `strings.lua` (add-official-test-suite) needs more steps; a host reports an honest pattern refused; or the benchmarks (add-string-library 5.3) show the matcher needs compiling or a literal-prefix fast path.
+
+### D-072 The table and math libraries as built: LuaJIT's generator, per-comparison fast sort, and platform math kept
+- **Decided:**
+  - **The generator is LuaJIT 2.1's, exactly** (add-table-and-math-libraries open question 1).
+    - `LuaRandom` is L'Ecuyer's four-component Tausworthe generator, written from the paper, with LuaJIT's mapping from a seed and to a double. `lib_math.c` was read only for the seed constants and their order.
+    - 1,000 values plus range draws were recorded from `luajit` 2.1.1761786044 for no seed and for 0, 1, 42, −1.5, 2^53, 0.25 and −1e300. All eight blocks match bit for bit (`RandomSequenceTests`, fixture recorded by `tools/record-luajit-random.sh`). The xoshiro256** fallback isn't needed.
+  - **`RandomSeed` defaults to 0** (open question 2): LuaJIT's unseeded state is `randomseed(0)`'s, since the "none" and "0" blocks are identical.
+  - **Every NaN seeds as x86-64's 0/0** (`0xFFF8…`). LuaJIT seeds from the NaN's bits, and ARM64's 0/0 is `0x7FF8…`, so without this the sequence would depend on the platform.
+  - **`RestoreState` refuses an impossible state** (one whose component would stick at zero, e.g. 32 zero bytes) with `ArgumentException` and leaves the generator unchanged. That is an addition to the design's D7.
+  - **Transcendental functions stay `System.Math`** (open question 3). No portable implementation is added now.
+    - **Exact on every platform:** abs, ceil, floor, sqrt, fmod, ldexp, frexp, modf, min, max, deg, rad and random. `nbody` and `spectral` use only `sqrt`, so they are bit-identical everywhere already, and the task's "benchmark them with both" would measure nothing. A microbenchmark replaced it.
+    - **Can differ in the last bit between C libraries:** sin, cos, tan, their inverses, the hyperbolic functions, exp, log, log10 and pow. pow backs `^` too, and the front end folds constant `^` with `Math.Pow`, so compiled output can depend on the compiling machine.
+    - **How often:** a throwaway managed fdlibm-style prototype (under 1 ulp, not correctly rounded) against glibc over 2 million inputs differed in the last bit for 3.1% of sin and cos inputs, 9.7% of exp and 0.19% of log, never by more than 1 ulp. Lockstep across platforms would desync on `System.Math`.
+    - **Cost**, a full BenchmarkDotNet job per call (Ryzen 7 8745HS, .NET 10.0.16): sin 6.9 → 8.1 ns (1.17×), cos 6.8 → 7.2 ns (1.06×), exp 3.7 → 4.0 ns (1.06×), log 2.8 → 4.2 ns (1.50×). A correctly rounded version (CORE-MATH-like) was not built; about 2× glibc is an estimate from its published figures, not a measurement.
+    - **Why not now:** the cost is small, but nothing in M2 needs it and it must cover `^` and the front end's folding through one helper every tier uses (engine R2). It becomes an opt-in engine option (e.g. a portable-math mode) when a lockstep host asks, or with the IL tier, whose folding must agree.
+  - **`sort`'s fast path is per comparison, not a pre-scan** (D2 as built). Two numbers or two strings compare inline; any other pair goes to the new public `LuaCallContext.LessThan`, which compares numbers and strings the same way before it looks at a metatable. Every comparison gets the general path's answer, and there is no scan.
+  - **`LuaCallContext.LessThan(a, b)`** is new public runtime API, as `Index` was for `gsub` (D-071): `sort` must compare with `__lt` without reaching runtime internals (host-ports R9).
+  - **host-ports R9 now lets `Looah.StdLib` expose its internals to `Looah.StdLib.Tests`, and to nothing else** (the user's decision, for test coverage). The rule's point is that the library reaches no runtime internals, since a host's own library can't either, and a test hook doesn't change that. `LayerTests` checks that the runtime still exposes nothing to the library and that the library's only `InternalsVisibleTo` is its tests.
+    - The hook is `SortProbe`: with one, `sort` wraps its order in a counting `Counted<TOrder>` struct, and `GeneralOnly` swaps the inline order for one that sends every pair through `LessThan`. Without a probe the orders run bare, so production sorts pay nothing for it.
+    - `SortDifferentialTests` compares the inline path, the general path and a Lua comparator on 10,000 random arrays: the same order, error and comparison count on all three.
+  - **`insert` below zero moves only the keys present.** PUC-Rio shifts one key at a time, so `table.insert(t, -2^31, v)` takes about 2 billion steps (about 20 s) inside one host call, which nothing can interrupt. looah collects the integer keys in `pos..0`, clears and moves them, with PUC-Rio's result (recorded in `table/functions.lua`) at the table's size in cost.
+  - **`concat` formats each number twice, on the stack,** once to measure and once to write, so it can refuse a bad value or an oversized result before building anything (D4). It uses the new public `LuaEngine.FormatNumber` (tostring's `%.14g` into a span, with `MaxNumberLength`), so neither pass creates a string or touches the string cache; the first version went through `ToText` twice.
+  - **Left for later** (from review): `sort`'s inline number and string comparison repeats `LuaOps.LessThan`'s fast part. The general fix splits `LuaOps.LessThan` into an inlined fast part and a cold rest, which the interpreter's `LT` shares, and needs a before-and-after benchmark (engine R14). A `LuaTable.RawSet(int, …)` fast path and an array-part move for `insert`/`remove` are runtime changes that would help `tbl_build`.
+  - **The table library has its own `StringState` per engine:** the string library's is private to its installation.
+- **Divergences:**
+  - **From PUC-Rio:**
+    - `random`'s sequence is LuaJIT's rather than the C library's `rand()`, and `randomseed` keeps the seed's fraction (5.1 truncates it to an integer).
+    - `sort` with an inconsistent comparator that would run past the range raises "invalid order function for sorting", where 5.1.5 can complete and write outside the range (`table.sort({5,5,5,1,5,5}, function(a, b) return a <= b end)` loses `t[5]` and writes `t[7]`). LuaJIT 2.1 raises here, as looah does, so the design's "both references agree" holds only for consistent comparators.
+  - **From LuaJIT:** `randomseed()` without an argument raises "number expected, got no value", where LuaJIT seeds from entropy. `random` raises "interval is empty" and truncates non-integer bounds, as 5.1 does, while LuaJIT does neither. With integer bounds within 32 bits, the values are identical.
+- **5.1.5 details found by recording:** `atan2`, `fmod`/`mod`, `ldexp` and `pow` check their second argument first, because gcc evaluates the C call's arguments right to left. `math.mod` is the same function as `math.fmod`.
+- **Benchmarks:** `LibraryBenchmarks`, a full default job (BenchmarkDotNet 0.15.8, AMD Ryzen 7 8745HS, Ubuntu 26.04, .NET 10.0.16). Each figure is looah's time ÷ the other engine's.
+
+  | Script | looah | NLua | Lua-CSharp | MoonSharp | looah allocates |
+  |---|---|---|---|---|---|
+  | `tbl_sort` | 62.8 ms | 0.90 | 0.81 | 0.14 | 9.4 MB, the script's 100,000 strings and 20,000 records; `sort` itself allocates nothing |
+  | `tbl_build` | 12.7 ms | 1.27 | 0.77 | 0.009 | 2.8 MB, the script's tables and the joined strings |
+
+  Before `concat` formatted numbers on the stack, `tbl_build` took 15.8 ms and allocated 4.9 MB (1.57 × NLua). The string scripts, re-run in the same job, are within 3% of D-071's figures. `ScriptBenchmarks` now opens `LuaLibraries.Math` (through `Safe`) instead of a hand-made `math` table, and `check` shows every engine agreeing on every script.
+  - **Where looah is slower:** than NLua on `tbl_build`. Each `insert`, `remove` and `concat` is a .NET host call, as `str_method`'s calls are (D-071).
+- **Proof:** the whole suite passes (1,419 tests), the corpus runs `language/strings.lua`, `language/lua51.lua` and `tables/traversal.lua`, and the NativeAOT harness prints what the JIT prints, with no warnings.
+- **Revisit if:** a lockstep host needs portable math; the official suite's `sort.lua` or `math.lua` (add-official-test-suite) disagrees; or `tbl_build` matters enough to make host calls cheaper.
