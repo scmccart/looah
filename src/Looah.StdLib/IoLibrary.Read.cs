@@ -8,23 +8,30 @@ namespace Looah;
 internal sealed partial class IoLibrary
 {
     // file:read(...) and io.read(...): a value per format until one fails, which gives nil and ends the reading.
-    private static int Read(ref LuaCallContext c, IoState state, IoFile file, int first)
+    private static int Read(ref LuaCallContext c, IoState state, IoFile file, int first) =>
+        Read(ref c, state, file, c.Arguments[Math.Min(first, c.ArgumentCount)..], first);
+
+    // The reading of formats, from read's arguments or those a lines iterator keeps; the format at k is argument
+    // number + k in messages. The formats are LuaJIT 2.1's (add-luajit-extensions D4): the '*' is optional, only the
+    // first letter counts, and "L" keeps the line's newline. A failure to read is nil, the message and the code, or
+    // with raise (a lines iterator) an error.
+    private static int Read(ref LuaCallContext c, IoState state, IoFile file, ReadOnlySpan<LuaValue> formats, int number, bool raise = false)
     {
         try
         {
-            if (c.ArgumentCount <= first)
+            if (formats.IsEmpty)
             {
-                return file.Readable ? c.Return(ReadLine(state, file) is { } line ? line : LuaValue.Nil) : BadFile(ref c);
+                return file.Readable ? c.Return(ReadLine(state, file, keepNewline: false) is { } line ? line : LuaValue.Nil) : BadFile(ref c);
             }
 
-            for (var i = first; i < c.ArgumentCount; i++)
+            for (var i = 0; i < formats.Length; i++)
             {
-                var format = c[i];
+                var format = formats[i];
                 LuaValue result;
-                if (format.IsNumber)
+                if (format.TryGetNumber(out var size))
                 {
                     // lua_tointeger, then size_t: negative counts, NaN and huge values all read to the end.
-                    var count = unchecked((ulong)c.CheckInteger(i));
+                    var count = unchecked((ulong)(size is >= -9223372036854775808.0 and < 9223372036854775808.0 ? (long)size : long.MinValue));
                     if (!file.Readable)
                     {
                         return BadFile(ref c);
@@ -34,15 +41,16 @@ internal sealed partial class IoLibrary
                 }
                 else
                 {
-                    if (!format.TryGetString(out var text) || text.Length == 0 || text[0] != (byte)'*')
+                    if (!format.TryGetString(out var text))
                     {
-                        c.ArgumentError(i, "invalid option");
+                        c.ArgumentError(number + i, "invalid option");
                     }
 
-                    var kind = text.Length > 1 ? text[1] : 0;
-                    if (kind is not ((byte)'n' or (byte)'l' or (byte)'a'))
+                    var at = text.Length > 0 && text[0] == (byte)'*' ? 1 : 0;
+                    var kind = text.Length > at ? text[at] : 0;
+                    if (kind is not ((byte)'n' or (byte)'l' or (byte)'L' or (byte)'a'))
                     {
-                        c.ArgumentError(i, "invalid format");
+                        c.ArgumentError(number + i, "invalid format");
                     }
 
                     if (!file.Readable && kind != (byte)'n')
@@ -53,8 +61,8 @@ internal sealed partial class IoLibrary
                     // glibc's fscanf fails on a file not open for reading without setting its error, so *n gives nil.
                     result = kind switch
                     {
-                        (byte)'n' => file.Readable && ReadNumber(state, file, out var number) ? number : LuaValue.Nil,
-                        (byte)'l' => ReadLine(state, file) is { } line ? line : LuaValue.Nil,
+                        (byte)'n' => file.Readable && ReadNumber(state, file, out var value) ? value : LuaValue.Nil,
+                        (byte)'l' or (byte)'L' => ReadLine(state, file, keepNewline: kind == (byte)'L') is { } line ? line : LuaValue.Nil,
                         _ => ReadCount(state, file, ulong.MaxValue, all: true),
                     };
                 }
@@ -62,11 +70,16 @@ internal sealed partial class IoLibrary
                 c.Push(result);
                 if (result.IsNil)
                 {
-                    return i - first + 1;
+                    return i + 1;
                 }
             }
 
-            return c.ArgumentCount - first;
+            return formats.Length;
+        }
+        catch (IOException e) when (raise)
+        {
+            c.Error(LuaIoResult.FromException(e).Message!);
+            return 0;
         }
         catch (IOException e)
         {
@@ -76,19 +89,22 @@ internal sealed partial class IoLibrary
 
     private static int BadFile(ref LuaCallContext c) => Fail(ref c, LuaIoResult.Failure(LuaIoResult.BadFile));
 
-    /// <summary>A line without its newline, or null at the end of the file with nothing read.</summary>
+    /// <summary>
+    /// A line without its newline (or with it, <paramref name="keepNewline"/>, LuaJIT 2.1's <c>"L"</c>), or null at the
+    /// end of the file with nothing read.
+    /// </summary>
     /// <remarks>
     /// Bytes are kept as they are, zero bytes included; PUC-Rio's <c>fgets</c> and <c>strlen</c> drop what follows a
     /// zero byte in each chunk, which 5.2 fixed.
     /// </remarks>
-    private static LuaString? ReadLine(IoState state, IoFile file)
+    private static LuaString? ReadLine(IoState state, IoFile file, bool keepNewline)
     {
         using var gathered = state.Text.Begin();
         while (file.Fill())
         {
             var span = file.Buffered;
             var newline = span.IndexOf((byte)'\n');
-            var take = newline < 0 ? span : span[..newline];
+            var take = newline < 0 ? span : span[..(keepNewline ? newline + 1 : newline)];
             if (newline >= 0 && gathered.Length == 0)
             {
                 var line = state.Engine.CreateString(take);
