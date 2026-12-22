@@ -27,7 +27,7 @@ internal sealed partial class OsTimeLibrary : OsPiece
             c.Return((double)(state.Clock.GetTimestamp() - state.Opened) / state.Clock.TimestampFrequency));
         Set("date", (ref LuaCallContext c) => Date(ref c, state));
         Set("difftime", Difftime);
-        Set("setlocale", SetLocale);
+        Set("setlocale", (ref LuaCallContext c) => SetLocale(ref c, state));
         Set("time", (ref LuaCallContext c) => Time(ref c, state));
     }
 
@@ -41,6 +41,9 @@ internal sealed partial class OsTimeLibrary : OsPiece
         public OsTimeZone Zone { get; } = new(clock);
 
         public StringState Text { get; } = new(engine);
+
+        /// <summary>The one locale's name, which <c>setlocale</c> returns.</summary>
+        public LuaString CLocale { get; } = engine.CreateString("C");
 
         public LuaString[] Fields { get; } =
             [.. new[] { "sec", "min", "hour", "day", "month", "year", "wday", "yday", "isdst" }.Select(engine.CreateString)];
@@ -80,7 +83,9 @@ internal sealed partial class OsTimeLibrary : OsPiece
         var value = c.Index(table, state.Fields[field]);
         if (value.TryGetNumber(out var number) || (value.TryGetString(out var s) && s.TryParseNumber(out number)))
         {
-            return ToCInt(number);
+            // (int)(ptrdiff_t)d on x86-64: NaN, infinities and anything out of 64-bit range become the smallest 64-bit
+            // value, whose low 32 bits are 0.
+            return unchecked((int)CText.ToLong(number));
         }
 
         if (@default < 0)
@@ -91,25 +96,11 @@ internal sealed partial class OsTimeLibrary : OsPiece
         return @default;
     }
 
-    // (int)(ptrdiff_t)d on x86-64: NaN, infinities and anything out of 64-bit range become the smallest 64-bit value,
-    // whose low 32 bits are 0.
-    private static int ToCInt(double d) => unchecked((int)ToTime(d));
-
-    // (time_t)d on x86-64.
-    private static long ToTime(double d) =>
-        d is >= -9223372036854775808.0 and < 9223372036854775808.0 ? (long)d : long.MinValue;
-
     private static int Date(ref LuaCallContext c, State state)
     {
-        var format = c[0].IsNil ? "%c"u8 : c.CheckString(0).AsSpan();
-        var t = c[1].IsNil ? state.Now() : ToTime(c.CheckNumber(1));
-
-        // The format is a C string: it ends at the first zero byte.
-        var zero = format.IndexOf((byte)0);
-        if (zero >= 0)
-        {
-            format = format[..zero];
-        }
+        // The format is a C string: it ends at the first zero byte. The time is (time_t) of the number.
+        var format = CText.UpToZero(c[0].IsNil ? "%c"u8 : c.CheckString(0).AsSpan());
+        var t = c[1].IsNil ? state.Now() : c.CheckInteger(1);
 
         OsDate date;
         bool converted;
@@ -150,30 +141,20 @@ internal sealed partial class OsTimeLibrary : OsPiece
     private static int Difftime(ref LuaCallContext c)
     {
         // Both arguments go to one C call, which gcc evaluates right to left, so the second is checked first.
-        var b = ToTime(c.OptionalNumber(1, 0));
-        var a = ToTime(c.CheckNumber(0));
+        var b = c[1].IsNil ? 0 : c.CheckInteger(1);
+        var a = c.CheckInteger(0);
         // Exact where the difference fits 64 bits, as glibc's difftime is; else in doubles.
         var difference = unchecked(a - b);
         return c.Return(((a ^ b) & (a ^ difference)) < 0 ? (double)a - b : difference);
     }
 
-    private static readonly string[] Categories = ["all", "collate", "ctype", "monetary", "numeric", "time"];
-
     // Only the C locale exists: "C", "POSIX" (glibc's other name for it) and "" (the environment's locale, which is C
     // here) select it, a query returns it, and any other name fails as a locale the C library lacks.
-    private static int SetLocale(ref LuaCallContext c)
+    private static int SetLocale(ref LuaCallContext c, State state)
     {
         var locale = c[0].IsNil ? null : c.CheckString(0);
-        if (!c[1].IsNil)
-        {
-            var category = c.CheckString(1).ToString();
-            if (Array.IndexOf(Categories, category) < 0)
-            {
-                c.ArgumentError(1, $"invalid option '{category}'");
-            }
-        }
-
+        CText.CheckOption(ref c, 1, "all", "all", "collate", "ctype", "monetary", "numeric", "time");
         var accepted = locale is null || locale.Length == 0 || locale.AsSpan().SequenceEqual("C"u8) || locale.AsSpan().SequenceEqual("POSIX"u8);
-        return c.Return(accepted ? c.Engine.CreateString("C") : LuaValue.Nil);
+        return c.Return(accepted ? state.CLocale : LuaValue.Nil);
     }
 }

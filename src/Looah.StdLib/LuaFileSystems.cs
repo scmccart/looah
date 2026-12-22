@@ -19,7 +19,7 @@ public static class LuaFileSystems
 
         public LuaIoResult Open(string path, LuaFileMode mode, out Stream? stream)
         {
-            if (mode != LuaFileMode.Read)
+            if (mode.CanWrite)
             {
                 stream = null;
                 return Refused;

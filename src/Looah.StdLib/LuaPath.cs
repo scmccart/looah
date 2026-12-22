@@ -33,17 +33,9 @@ public static class LuaPath
     public static bool TryNormalize(ReadOnlySpan<byte> path, [NotNullWhen(true)] out string? normalized)
     {
         normalized = null;
-        if (path.IsEmpty || !Utf8.IsValid(path) || path[0] is (byte)'/' or (byte)'\\')
+        if (path.IsEmpty || !Utf8.IsValid(path) || path[0] is (byte)'/' or (byte)'\\' || path.ContainsAnyInRange((byte)0, (byte)31))
         {
             return false;
-        }
-
-        foreach (var b in path)
-        {
-            if (b < 32)
-            {
-                return false;
-            }
         }
 
         var text = Encoding.UTF8.GetString(path);

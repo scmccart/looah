@@ -1,14 +1,5 @@
 namespace Looah;
 
-/// <summary>What kind of file a handle is: one the script opened, or one of the three standard files.</summary>
-internal enum IoFileKind
-{
-    Regular,
-    StandardInput,
-    StandardOutput,
-    StandardError,
-}
-
 /// <summary>
 /// One <c>io</c> file handle, the object inside the userdata a script holds (add-host-libraries D4). Reads go through a
 /// 4 KB buffer of its own, so nothing is allocated per byte (D9); writes go straight to the stream or the output.
@@ -28,36 +19,34 @@ internal sealed class IoFile
     private int _start;
     private int _end;
 
-    /// <summary>A file opened from the file system, which takes <paramref name="stream"/>.</summary>
-    public IoFile(Stream stream, bool readable, bool writable, bool append, string? temporaryPath)
+    /// <summary>A file opened from the file system as <paramref name="mode"/>, which takes <paramref name="stream"/>.</summary>
+    public IoFile(Stream stream, LuaFileMode mode, string? temporaryPath)
     {
-        Kind = IoFileKind.Regular;
         _stream = stream;
-        Readable = readable;
-        Writable = writable;
-        Append = append;
+        Readable = mode.CanRead;
+        Writable = mode.CanWrite;
+        Append = mode.Appends;
         TemporaryPath = temporaryPath;
     }
 
     /// <summary>The standard input, reading <paramref name="input"/> (the host's), or empty without one.</summary>
     public IoFile(Stream? input)
     {
-        Kind = IoFileKind.StandardInput;
+        IsStandard = true;
         _stream = input;
         Readable = true;
     }
 
     /// <summary>The standard output or error, writing to <paramref name="output"/>, or discarding without one.</summary>
-    public IoFile(IoFileKind kind, ILuaOutput? output)
+    public IoFile(ILuaOutput? output)
     {
-        Kind = kind;
+        IsStandard = true;
         _output = output;
         Writable = true;
     }
 
-    public IoFileKind Kind { get; }
-
-    public bool IsStandard => Kind != IoFileKind.Regular;
+    /// <summary>One of the three standard files, which the host owns and a script can't close.</summary>
+    public bool IsStandard { get; }
 
     public bool Closed { get; private set; }
 
@@ -160,25 +149,26 @@ internal sealed class IoFile
 
     public void Flush()
     {
-        if (Kind == IoFileKind.Regular)
+        if (!IsStandard)
         {
             _stream?.Flush();
         }
     }
 
     /// <summary>
-    /// Marks the handle closed and, for a file from the file system, flushes and disposes its stream. The handle is
-    /// closed even if flushing throws.
+    /// Marks the handle closed, and flushes and disposes its stream. Only a file from the file system is closed: a
+    /// standard file's stream is the host's (<see cref="IoState.Close"/>). The handle is closed even if flushing throws.
     /// </summary>
     /// <exception cref="IOException">The stream failed to flush or close.</exception>
     public void Close()
     {
+        System.Diagnostics.Debug.Assert(!IsStandard, "Standard files are never closed.");
         Closed = true;
         var stream = _stream;
         _stream = null;
         _buffer = null;
         _start = _end = 0;
-        if (Kind != IoFileKind.Regular || stream is null)
+        if (stream is null)
         {
             return;
         }

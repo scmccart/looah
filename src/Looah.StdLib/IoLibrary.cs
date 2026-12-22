@@ -31,7 +31,7 @@ internal sealed partial class IoLibrary : LuaLibrary
         var io = engine.CreateTable(0, 16);
         void Set(string name, LuaHostFunction body) => io[engine.CreateString(name)] = engine.CreateFunction(name, body);
         Set("close", (ref LuaCallContext c) => Close(ref c, state));
-        Set("flush", (ref LuaCallContext c) => Flush(ref c, state, DefaultFile(ref c, state, output: true)));
+        Set("flush", (ref LuaCallContext c) => Flush(ref c, DefaultFile(ref c, state, output: true)));
         Set("input", (ref LuaCallContext c) => SetDefault(ref c, state, output: false));
         Set("lines", (ref LuaCallContext c) => Lines(ref c, state));
         Set("open", (ref LuaCallContext c) => Open(ref c, state));
@@ -70,12 +70,7 @@ internal sealed partial class IoLibrary : LuaLibrary
     // io.close([file]): with no argument at all, the default output (5.1's lua_isnone; nil is a bad argument).
     private static int Close(ref LuaCallContext c, IoState state)
     {
-        var file = c.ArgumentCount == 0 ? (IoFile)state.DefaultOutput.Value : CheckFile(ref c, state, 0);
-        if (file.Closed)
-        {
-            c.Error("attempt to use a closed file");
-        }
-
+        var file = c.ArgumentCount == 0 ? EnsureOpen(ref c, state.DefaultOutputFile) : CheckOpenFile(ref c, state, 0);
         if (file.IsStandard)
         {
             return c.Return(LuaValue.Nil, state.CannotCloseStandard);
@@ -87,7 +82,7 @@ internal sealed partial class IoLibrary : LuaLibrary
         }
         catch (IOException e)
         {
-            return Fail(ref c, IoState.FromException(e));
+            return Fail(ref c, LuaIoResult.FromException(e));
         }
 
         return c.Return(true);
@@ -106,42 +101,41 @@ internal sealed partial class IoLibrary : LuaLibrary
         var argument = c[0];
         if (!argument.IsNil)
         {
+            LuaUserdata handle;
             if (argument.IsString || argument.IsNumber)
             {
-                var name = c.CheckString(0);
-                var mode = new IoMode(output ? LuaFileMode.Write : LuaFileMode.Read, Exclusive: false);
-                var result = state.Open(name.AsSpan(), mode, out var handle);
-                if (!result.Succeeded)
-                {
-                    c.ArgumentError(0, $"{name}: {result.Message}");
-                }
-
-                SetDefault(state, output, handle!);
+                handle = OpenOrRaise(ref c, state, 0, output ? LuaFileMode.Write : LuaFileMode.Read);
             }
             else
             {
-                if (CheckFile(ref c, state, 0).Closed)
-                {
-                    c.Error("attempt to use a closed file");
-                }
+                CheckOpenFile(ref c, state, 0);
+                handle = argument.AsUserdata();
+            }
 
-                SetDefault(state, output, argument.AsUserdata());
+            if (output)
+            {
+                state.DefaultOutput = handle;
+            }
+            else
+            {
+                state.DefaultInput = handle;
             }
         }
 
         return c.Return(output ? state.DefaultOutput : state.DefaultInput);
     }
 
-    private static void SetDefault(IoState state, bool output, LuaUserdata handle)
+    // The file named by argument index, opened as mode, or "name: message" raised as a bad argument (io.input, io.lines).
+    private static LuaUserdata OpenOrRaise(ref LuaCallContext c, IoState state, int index, LuaFileMode mode)
     {
-        if (output)
+        var name = c.CheckString(index);
+        var result = state.Open(name.AsSpan(), new IoMode(mode, Exclusive: false), out var handle);
+        if (!result.Succeeded)
         {
-            state.DefaultOutput = handle;
+            c.ArgumentError(index, $"{name}: {result.Message}");
         }
-        else
-        {
-            state.DefaultInput = handle;
-        }
+
+        return handle!;
     }
 
     // io.lines([filename]): a named file is closed at its end; without one, the default input, left open.
@@ -155,28 +149,17 @@ internal sealed partial class IoLibrary : LuaLibrary
                 c.TypeError(0, "FILE*");
             }
 
-            if (((IoFile)state.DefaultInput.Value).Closed)
-            {
-                c.Error("attempt to use a closed file");
-            }
-
+            EnsureOpen(ref c, state.DefaultInputFile);
             return c.Return(LineIterator(state, state.DefaultInput, close: false));
         }
 
-        var name = c.CheckString(0);
-        var result = state.Open(name.AsSpan(), new IoMode(LuaFileMode.Read, Exclusive: false), out var handle);
-        if (!result.Succeeded)
-        {
-            c.ArgumentError(0, $"{name}: {result.Message}");
-        }
-
-        return c.Return(LineIterator(state, handle!, close: true));
+        return c.Return(LineIterator(state, OpenOrRaise(ref c, state, 0, LuaFileMode.Read), close: true));
     }
 
     // The default input or output, which may have been closed (5.1's getiofile).
     private static IoFile DefaultFile(ref LuaCallContext c, IoState state, bool output)
     {
-        var file = (IoFile)(output ? state.DefaultOutput : state.DefaultInput).Value;
+        var file = output ? state.DefaultOutputFile : state.DefaultInputFile;
         if (file.Closed)
         {
             c.Error(output ? "standard output file is closed" : "standard input file is closed");
@@ -198,9 +181,11 @@ internal sealed partial class IoLibrary : LuaLibrary
     }
 
     // An open handle, as 5.1's tofile.
-    private static IoFile CheckOpenFile(ref LuaCallContext c, IoState state, int index)
+    private static IoFile CheckOpenFile(ref LuaCallContext c, IoState state, int index) =>
+        EnsureOpen(ref c, CheckFile(ref c, state, index));
+
+    private static IoFile EnsureOpen(ref LuaCallContext c, IoFile file)
     {
-        var file = CheckFile(ref c, state, index);
         if (file.Closed)
         {
             c.Error("attempt to use a closed file");
@@ -219,11 +204,6 @@ internal sealed partial class IoLibrary : LuaLibrary
     }
 
     // ... and with one: nil, "path: message" and the code.
-    private static int Fail(ref LuaCallContext c, IoState state, LuaString path, LuaIoResult result)
-    {
-        c.Push(LuaValue.Nil);
-        c.Push(state.PathMessage(path.AsSpan(), result.Message!));
-        c.Push(result.Code);
-        return 3;
-    }
+    private static int Fail(ref LuaCallContext c, IoState state, LuaString path, LuaIoResult result) =>
+        IoResults.PushFailure(ref c, state.Text, path.AsSpan(), result);
 }

@@ -8,7 +8,7 @@ internal sealed partial class IoLibrary
         var meta = state.Metatable;
         void Set(string name, LuaHostFunction body) => meta[engine.CreateString(name)] = engine.CreateFunction(name, body);
         Set("close", (ref LuaCallContext c) => Close(ref c, state));
-        Set("flush", (ref LuaCallContext c) => Flush(ref c, state, CheckOpenFile(ref c, state, 0)));
+        Set("flush", (ref LuaCallContext c) => Flush(ref c, CheckOpenFile(ref c, state, 0)));
         Set("lines", (ref LuaCallContext c) =>
         {
             CheckOpenFile(ref c, state, 0);
@@ -21,19 +21,7 @@ internal sealed partial class IoLibrary
         Set("__gc", (ref LuaCallContext c) =>
         {
             // Nothing runs __gc yet (D-031); called by hand, it closes the file as 5.1's does, and returns nothing.
-            var file = CheckFile(ref c, state, 0);
-            if (!file.Closed && !file.IsStandard)
-            {
-                try
-                {
-                    state.Close(file);
-                }
-                catch (IOException)
-                {
-                    // As 5.1's io_gc, which ignores fclose's result.
-                }
-            }
-
+            state.CloseQuietly(CheckFile(ref c, state, 0));
             return 0;
         });
         Set("__tostring", (ref LuaCallContext c) => ToText(ref c, state));
@@ -59,16 +47,15 @@ internal sealed partial class IoLibrary
         return c.Return(c.Engine.CreateString(text[..length]));
     }
 
-    private static int Flush(ref LuaCallContext c, IoState state, IoFile file)
+    private static int Flush(ref LuaCallContext c, IoFile file)
     {
-        _ = state;
         try
         {
             file.Flush();
         }
         catch (IOException e)
         {
-            return Fail(ref c, IoState.FromException(e));
+            return Fail(ref c, LuaIoResult.FromException(e));
         }
 
         return c.Return(true);
@@ -118,10 +105,11 @@ internal sealed partial class IoLibrary
         try
         {
             var at = file.PrepareWrite();
-            if (state.Options.MaxBytesWritten is { } quota && bytes.Length > 0)
+            if (state.Options.MaxBytesWritten is { } quota)
             {
-                // Compared without adding first: a seek near 2^63 would overflow the sum and slip under the quota.
-                var hole = at >= 0 ? Math.Max(0L, at - file.Length) : 0L;
+                // Compared without adding first: a seek near 2^63 would overflow the sum and slip under the quota. An
+                // append writes at the end, so it leaves no hole, and the length (an fstat) isn't needed.
+                var hole = at >= 0 && !file.Append ? Math.Max(0L, at - file.Length) : 0L;
                 var left = quota - state.Written;
                 if (bytes.Length > left || hole > left - bytes.Length)
                 {
@@ -135,7 +123,7 @@ internal sealed partial class IoLibrary
         }
         catch (IOException e)
         {
-            return IoState.FromException(e);
+            return LuaIoResult.FromException(e);
         }
 
         return LuaIoResult.Success;
@@ -145,7 +133,7 @@ internal sealed partial class IoLibrary
     private static int Seek(ref LuaCallContext c, IoState state)
     {
         var file = CheckOpenFile(ref c, state, 0);
-        var whence = Option(ref c, 1, "cur", "set", "cur", "end");
+        var whence = CText.CheckOption(ref c, 1, "cur", "set", "cur", "end");
         var offset = c[2].IsNil ? 0 : c.CheckInteger(2);
         if (!file.CanSeek)
         {
@@ -160,27 +148,19 @@ internal sealed partial class IoLibrary
                 1 => file.Position,
                 _ => file.Length,
             };
-            long target;
-            try
-            {
-                target = checked(origin + offset);
-            }
-            catch (OverflowException)
-            {
-                target = -1;
-            }
-
-            if (target < 0)
+            // origin is never negative, so the target is before the start or past 2^63 exactly when these hold.
+            if (offset < -origin || offset > long.MaxValue - origin)
             {
                 return Fail(ref c, LuaIoResult.Failure(LuaIoResult.InvalidArgument));
             }
 
+            var target = origin + offset;
             file.Seek(target);
             return c.Return(target);
         }
         catch (IOException e)
         {
-            return Fail(ref c, IoState.FromException(e));
+            return Fail(ref c, LuaIoResult.FromException(e));
         }
     }
 
@@ -188,29 +168,13 @@ internal sealed partial class IoLibrary
     private static int SetBuffering(ref LuaCallContext c, IoState state)
     {
         CheckOpenFile(ref c, state, 0);
-        Option(ref c, 1, null, "no", "full", "line");
+        CText.CheckOption(ref c, 1, null, "no", "full", "line");
         if (!c[2].IsNil)
         {
             c.CheckInteger(2);
         }
 
         return c.Return(true);
-    }
-
-    // luaL_checkoption: the index of the argument among the names, or "invalid option 'x'".
-    private static int Option(ref LuaCallContext c, int index, string? @default, string first, string second, string third)
-    {
-        var text = @default is not null && c[index].IsNil ? @default : c.CheckString(index).ToString();
-        return text == first ? 0
-            : text == second ? 1
-            : text == third ? 2
-            : Invalid(ref c, index, text);
-
-        static int Invalid(ref LuaCallContext c, int index, string text)
-        {
-            c.ArgumentError(index, $"invalid option '{text}'");
-            return -1;
-        }
     }
 
     // The function file:lines and io.lines return: a line per call, then nothing; a file io.lines opened by name is
@@ -237,7 +201,7 @@ internal sealed partial class IoLibrary
             }
             catch (IOException e)
             {
-                c.Error(IoState.FromException(e).Message!);
+                c.Error(LuaIoResult.FromException(e).Message!);
                 return 0;
             }
 
@@ -246,16 +210,9 @@ internal sealed partial class IoLibrary
                 return c.Return(line);
             }
 
-            if (close && !file.IsStandard)
+            if (close)
             {
-                try
-                {
-                    state.Close(file);
-                }
-                catch (IOException)
-                {
-                    // 5.1's aux_close result is dropped here too.
-                }
+                state.CloseQuietly(file); // 5.1's aux_close result is dropped here too
             }
 
             return 0;

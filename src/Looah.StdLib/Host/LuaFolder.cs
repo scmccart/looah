@@ -72,17 +72,13 @@ public sealed class LuaFolder : ILuaFileSystem
             return LuaIoResult.Failure(LuaIoResult.IsADirectory);
         }
 
-        var (fileMode, access) = mode switch
+        if (mode is < LuaFileMode.Read or > LuaFileMode.AppendUpdate)
         {
-            LuaFileMode.Read => (FileMode.Open, FileAccess.Read),
-            LuaFileMode.Write => (FileMode.Create, FileAccess.Write),
-            LuaFileMode.Append => (FileMode.OpenOrCreate, FileAccess.Write),
-            LuaFileMode.ReadUpdate => (FileMode.Open, FileAccess.ReadWrite),
-            LuaFileMode.WriteUpdate => (FileMode.Create, FileAccess.ReadWrite),
-            LuaFileMode.AppendUpdate => (FileMode.OpenOrCreate, FileAccess.ReadWrite),
-            _ => throw new ArgumentOutOfRangeException(nameof(mode)),
-        };
+            throw new ArgumentOutOfRangeException(nameof(mode));
+        }
 
+        var fileMode = mode.Truncates ? FileMode.Create : mode.Creates ? FileMode.OpenOrCreate : FileMode.Open;
+        var access = !mode.CanWrite ? FileAccess.Read : mode.CanRead ? FileAccess.ReadWrite : FileAccess.Write;
         try
         {
             var file = new FileStream(real, fileMode, access, FileShare.ReadWrite | FileShare.Delete);
@@ -94,7 +90,7 @@ public sealed class LuaFolder : ILuaFileSystem
             stream = file;
             return LuaIoResult.Success;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (IsIoFailure(e))
         {
             return Explain(e, real);
         }
@@ -113,7 +109,14 @@ public sealed class LuaFolder : ILuaFileSystem
         {
             if (IsLink(entry))
             {
-                RemoveLink(entry);
+                if (IsDirectoryLink(entry))
+                {
+                    Directory.Delete(entry);
+                }
+                else
+                {
+                    File.Delete(entry);
+                }
             }
             else if (Directory.Exists(entry))
             {
@@ -130,7 +133,7 @@ public sealed class LuaFolder : ILuaFileSystem
 
             return LuaIoResult.Success;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (IsIoFailure(e))
         {
             return Explain(e, entry);
         }
@@ -160,7 +163,14 @@ public sealed class LuaFolder : ILuaFileSystem
         {
             if (IsLink(fromEntry))
             {
-                MoveLink(fromEntry, toEntry);
+                if (IsDirectoryLink(fromEntry))
+                {
+                    Directory.Move(fromEntry, toEntry);
+                }
+                else
+                {
+                    File.Move(fromEntry, toEntry, overwrite: true);
+                }
             }
             else if (Directory.Exists(fromEntry))
             {
@@ -187,7 +197,7 @@ public sealed class LuaFolder : ILuaFileSystem
 
             return LuaIoResult.Success;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (IsIoFailure(e))
         {
             return Explain(e, toEntry);
         }
@@ -207,7 +217,7 @@ public sealed class LuaFolder : ILuaFileSystem
         {
             Directory.CreateDirectory(folder);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (IsIoFailure(e))
         {
             return Explain(e, folder);
         }
@@ -221,7 +231,7 @@ public sealed class LuaFolder : ILuaFileSystem
                 path = TemporaryFolder + "/" + name;
                 return LuaIoResult.Success;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (IsIoFailure(e))
             {
                 var result = Explain(e, folder);
                 if (result.Code != LuaIoResult.Exists)
@@ -234,18 +244,15 @@ public sealed class LuaFolder : ILuaFileSystem
 
     /// <summary>The POSIX error number for an exception from <c>System.IO</c>, on this platform.</summary>
     /// <remarks>
-    /// The exception's type first; then its <see cref="Exception.HResult"/>, which .NET sets to the <c>errno</c> on
-    /// Unix and to <c>0x8007xxxx</c> with the Win32 error on Windows. Anything else is <see cref="LuaIoResult.IoError"/>.
+    /// As <see cref="LuaIoResult.FromException"/>, except that an <see cref="Exception.HResult"/> below 0x1000, which .NET
+    /// sets to the <c>errno</c> on Unix, is read as this platform numbers it (<see cref="FromErrno"/>).
     /// </remarks>
-    internal static int ErrorNumber(Exception exception) => exception switch
-    {
-        FileNotFoundException or DirectoryNotFoundException => LuaIoResult.NotFound,
-        PathTooLongException => LuaIoResult.NameTooLong,
-        UnauthorizedAccessException => LuaIoResult.AccessDenied,
-        IOException { HResult: > 0 and < 0x1000 } e => FromErrno(e.HResult),
-        IOException e when ((uint)e.HResult & 0xFFFF0000u) == 0x80070000u => FromWin32(e.HResult & 0xFFFF),
-        _ => LuaIoResult.IoError,
-    };
+    internal static int ErrorNumber(Exception exception) =>
+        exception is IOException { HResult: > 0 and < 0x1000 } and not (FileNotFoundException or DirectoryNotFoundException or PathTooLongException)
+            ? FromErrno(exception.HResult)
+            : LuaIoResult.FromException(exception).Code;
+
+    private static bool IsIoFailure(Exception e) => e is IOException or UnauthorizedAccessException;
 
     // The errno .NET reports on Unix, as Linux numbers it. macOS and the BSDs number the codes above 34 differently.
     internal static int FromErrno(int errno)
@@ -273,23 +280,6 @@ public sealed class LuaFolder : ILuaFileSystem
         };
     }
 
-    // The Win32 error in a Windows HRESULT, as the C runtime maps it to errno.
-    internal static int FromWin32(int error) => error switch
-    {
-        2 or 3 or 15 or 53 or 161 => LuaIoResult.NotFound, // file, path, drive, network path, bad path name
-        5 or 32 or 33 => LuaIoResult.AccessDenied, // access denied, sharing and lock violations
-        80 or 183 => LuaIoResult.Exists,
-        19 => LuaIoResult.ReadOnly, // write-protected
-        39 or 112 => LuaIoResult.NoSpace, // handle disk full, disk full
-        4 => LuaIoResult.TooManyOpenFiles,
-        87 or 123 => LuaIoResult.InvalidArgument, // invalid parameter, invalid name
-        145 => LuaIoResult.NotEmpty,
-        206 => LuaIoResult.NameTooLong,
-        267 => LuaIoResult.NotADirectory, // the directory name is invalid
-        1921 => LuaIoResult.TooManyLinks, // the name can't be resolved
-        _ => LuaIoResult.IoError,
-    };
-
     private static bool IsLink(string path)
     {
         try
@@ -302,30 +292,9 @@ public sealed class LuaFolder : ILuaFileSystem
         }
     }
 
-    // A link to a directory is a directory entry on Windows and a file on Unix.
-    private static void RemoveLink(string link)
-    {
-        if (OperatingSystem.IsWindows() && new FileInfo(link).Attributes.HasFlag(FileAttributes.Directory))
-        {
-            Directory.Delete(link);
-        }
-        else
-        {
-            File.Delete(link);
-        }
-    }
-
-    private static void MoveLink(string from, string to)
-    {
-        if (OperatingSystem.IsWindows() && new FileInfo(from).Attributes.HasFlag(FileAttributes.Directory))
-        {
-            Directory.Move(from, to);
-        }
-        else
-        {
-            File.Move(from, to, overwrite: true);
-        }
-    }
+    // A link to a directory is a directory entry on Windows, removed and moved as one, and a file on Unix.
+    private static bool IsDirectoryLink(string link) =>
+        OperatingSystem.IsWindows() && new FileInfo(link).Attributes.HasFlag(FileAttributes.Directory);
 
     // Resolves path (relative, with '/' separators) from start, a real directory path, as the operating system would:
     // component by component, following every link, with '..' taken physically.
@@ -358,7 +327,7 @@ public sealed class LuaFolder : ILuaFileSystem
             {
                 target = null;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (Exception e) when (IsIoFailure(e))
             {
                 real = next;
                 return LuaIoResult.Failure(ErrorNumber(e));

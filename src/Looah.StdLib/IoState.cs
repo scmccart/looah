@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace Looah;
 
 /// <summary>
@@ -10,9 +8,6 @@ namespace Looah;
 /// </summary>
 internal sealed class IoState : IDisposable
 {
-    private const int InitialScratch = 4096;
-    private const int ShrinkAbove = 1 << 20;
-
     private readonly List<IoFile> _open = [];
 
     /// <summary>Whether the engine has disposed this state; it then opens nothing more (D6).</summary>
@@ -29,10 +24,11 @@ internal sealed class IoState : IDisposable
         ClosedText = engine.CreateString("file (closed)");
         CannotCloseStandard = engine.CreateString("cannot close standard file");
         Stdin = Wrap(new IoFile(options.Input));
-        Stdout = Wrap(new IoFile(IoFileKind.StandardOutput, engine.Options.Output));
-        Stderr = Wrap(new IoFile(IoFileKind.StandardError, options.ErrorOutput));
+        Stdout = Wrap(new IoFile(engine.Options.Output));
+        Stderr = Wrap(new IoFile(options.ErrorOutput));
         DefaultInput = Stdin;
         DefaultOutput = Stdout;
+        Text = new StringState(engine);
     }
 
     public LuaEngine Engine { get; }
@@ -62,14 +58,18 @@ internal sealed class IoState : IDisposable
 
     public LuaUserdata DefaultOutput { get; set; }
 
+    public IoFile DefaultInputFile => (IoFile)DefaultInput.Value;
+
+    public IoFile DefaultOutputFile => (IoFile)DefaultOutput.Value;
+
     /// <summary>The bytes written to the file system so far, holes included, against <see cref="LuaIoOptions.MaxBytesWritten"/>.</summary>
     public long Written { get; set; }
 
     /// <summary>How many files the script has open now, standard files aside.</summary>
     public int OpenCount => _open.Count;
 
-    /// <summary>The scratch buffer for reads longer than what one buffer holds. Index it afresh after <see cref="Grow"/>.</summary>
-    public byte[] Scratch { get; private set; } = new byte[InitialScratch];
+    /// <summary>Scratch space for reads longer than one buffer and for messages, capped by the string limit.</summary>
+    public StringState Text { get; }
 
     /// <summary>The file inside <paramref name="value"/> if it is one of this engine's handles, else null.</summary>
     public IoFile? AsFile(LuaValue value) =>
@@ -87,14 +87,10 @@ internal sealed class IoState : IDisposable
             return LuaPath.Refused;
         }
 
-        if (Disposed)
+        var admitted = Admit();
+        if (!admitted.Succeeded)
         {
-            return LuaIoResult.Failure(LuaIoResult.BadFile); // the engine is disposed: nothing would close the file
-        }
-
-        if (_open.Count >= Options.MaxOpenFiles)
-        {
-            return LuaIoResult.Failure(LuaIoResult.TooManyOpenFiles);
+            return admitted;
         }
 
         if (mode.Exclusive && mode.Mode is not (LuaFileMode.Read or LuaFileMode.ReadUpdate))
@@ -124,11 +120,11 @@ internal sealed class IoState : IDisposable
             catch (IOException e)
             {
                 stream.Dispose();
-                return FromException(e);
+                return LuaIoResult.FromException(e);
             }
         }
 
-        handle = Register(new IoFile(stream!, mode.Readable, mode.Writable, mode.Append, temporaryPath: null));
+        handle = Register(new IoFile(stream!, mode.Mode, temporaryPath: null));
         return LuaIoResult.Success;
     }
 
@@ -136,14 +132,10 @@ internal sealed class IoState : IDisposable
     public LuaIoResult OpenTemporary(out LuaUserdata? handle)
     {
         handle = null;
-        if (Disposed)
+        var admitted = Admit();
+        if (!admitted.Succeeded)
         {
-            return LuaIoResult.Failure(LuaIoResult.BadFile);
-        }
-
-        if (_open.Count >= Options.MaxOpenFiles)
-        {
-            return LuaIoResult.Failure(LuaIoResult.TooManyOpenFiles);
+            return admitted;
         }
 
         var created = Files.CreateTemporary(out var path);
@@ -159,8 +151,29 @@ internal sealed class IoState : IDisposable
             return result;
         }
 
-        handle = Register(new IoFile(stream!, readable: true, writable: true, append: false, path));
+        handle = Register(new IoFile(stream!, LuaFileMode.WriteUpdate, path));
         return LuaIoResult.Success;
+    }
+
+    /// <summary>
+    /// Closes <paramref name="file"/> if it is open and not a standard file, ignoring a failure, as 5.1's <c>io_gc</c>
+    /// and the end of <c>io.lines</c> drop <c>fclose</c>'s result.
+    /// </summary>
+    public void CloseQuietly(IoFile file)
+    {
+        if (file.Closed || file.IsStandard)
+        {
+            return;
+        }
+
+        try
+        {
+            Close(file);
+        }
+        catch (IOException)
+        {
+            // dropped, as in 5.1
+        }
     }
 
     /// <summary>
@@ -192,51 +205,6 @@ internal sealed class IoState : IDisposable
             }
         }
     }
-
-    /// <summary>
-    /// Makes room in <see cref="Scratch"/> for <paramref name="needed"/> bytes, refusing ("string length overflow") a
-    /// result longer than the engine's string limit before the buffer grows past it.
-    /// </summary>
-    public void Grow(long needed)
-    {
-        if (needed > Engine.Options.MaxStringLength)
-        {
-            throw new LuaException("string length overflow");
-        }
-
-        if (needed > Scratch.Length)
-        {
-            var grown = new byte[Math.Max(needed, Math.Min((long)Scratch.Length * 2, Array.MaxLength))];
-            Scratch.CopyTo(grown, 0);
-            Scratch = grown;
-        }
-    }
-
-    /// <summary>A large read doesn't pin its buffer for the engine's life.</summary>
-    public void ReleaseScratch()
-    {
-        if (Scratch.Length > ShrinkAbove)
-        {
-            Scratch = new byte[InitialScratch];
-        }
-    }
-
-    /// <summary>"path: message", with the path's bytes as the script wrote them.</summary>
-    public LuaString PathMessage(ReadOnlySpan<byte> path, string message)
-    {
-        var length = path.Length + 2 + Encoding.UTF8.GetByteCount(message);
-        Grow(length);
-        var bytes = Scratch.AsSpan(0, length);
-        path.CopyTo(bytes);
-        bytes[path.Length] = (byte)':';
-        bytes[path.Length + 1] = (byte)' ';
-        Encoding.UTF8.GetBytes(message, bytes[(path.Length + 2)..]);
-        return Engine.CreateString(bytes);
-    }
-
-    /// <summary>The result for a stream's <see cref="IOException"/>: its POSIX code if it carries one, else EIO.</summary>
-    public static LuaIoResult FromException(IOException e) =>
-        LuaIoResult.Failure(e.HResult is >= 1 and <= 133 ? e.HResult : LuaIoResult.IoError);
 
     /// <summary>Flushes and closes every file still open, then forgets them (D6); the first failure is rethrown at the end.</summary>
     public void Dispose()
@@ -272,7 +240,7 @@ internal sealed class IoState : IDisposable
         catch (IOException e)
         {
             stream = null;
-            return FromException(e);
+            return LuaIoResult.FromException(e);
         }
 
         if (!result.Succeeded)
@@ -288,6 +256,13 @@ internal sealed class IoState : IDisposable
         return result;
     }
 
+    // Whether one more file may open: none once the engine is disposed, as nothing would close it, and no more than the
+    // open-file limit.
+    private LuaIoResult Admit() =>
+        Disposed ? LuaIoResult.Failure(LuaIoResult.BadFile)
+        : _open.Count >= Options.MaxOpenFiles ? LuaIoResult.Failure(LuaIoResult.TooManyOpenFiles)
+        : LuaIoResult.Success;
+
     private LuaUserdata Register(IoFile file)
     {
         file.Slot = _open.Count;
@@ -301,12 +276,6 @@ internal sealed class IoState : IDisposable
 /// <summary>A C <c>fopen</c> mode as glibc reads it (add-host-libraries D4).</summary>
 internal readonly record struct IoMode(LuaFileMode Mode, bool Exclusive)
 {
-    public bool Readable => Mode is not (LuaFileMode.Write or LuaFileMode.Append);
-
-    public bool Writable => Mode is not LuaFileMode.Read;
-
-    public bool Append => Mode is LuaFileMode.Append or LuaFileMode.AppendUpdate;
-
     /// <summary>
     /// Reads <paramref name="text"/> as glibc's <c>fopen</c> does, which is what PUC-Rio 5.1.5 does on Linux (it passes
     /// the mode through unchecked): up to the first NUL, the first character is <c>r</c>, <c>w</c> or <c>a</c>; of the
@@ -316,11 +285,7 @@ internal readonly record struct IoMode(LuaFileMode Mode, bool Exclusive)
     public static bool TryParse(ReadOnlySpan<byte> text, out IoMode mode)
     {
         mode = default;
-        var nul = text.IndexOf((byte)0);
-        if (nul >= 0)
-        {
-            text = text[..nul];
-        }
+        text = CText.UpToZero(text);
 
         if (text.IsEmpty || text[0] is not ((byte)'r' or (byte)'w' or (byte)'a'))
         {

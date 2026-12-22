@@ -98,14 +98,7 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             return LuaIoResult.Failure(LuaIoResult.IsADirectory);
         }
 
-        var exists = _files.TryGetValue(path, out var content);
-        if (!exists && mode is LuaFileMode.Read or LuaFileMode.ReadUpdate)
-        {
-            var parent = ParentResult(path);
-            return parent.Succeeded ? LuaIoResult.Failure(LuaIoResult.NotFound) : parent;
-        }
-
-        if (!exists)
+        if (!_files.TryGetValue(path, out var content))
         {
             var parent = ParentResult(path);
             if (!parent.Succeeded)
@@ -113,21 +106,23 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
                 return parent;
             }
 
+            if (!mode.Creates)
+            {
+                return LuaIoResult.Failure(LuaIoResult.NotFound);
+            }
+
             content = new Content([]);
             _files[path] = content;
         }
 
-        if (mode is LuaFileMode.Write or LuaFileMode.WriteUpdate)
+        if (mode.Truncates)
         {
-            _used -= content!.Length;
+            _used -= content.Length;
             content.Bytes = [];
             content.Length = 0;
         }
 
-        var readable = mode is not (LuaFileMode.Write or LuaFileMode.Append);
-        var writable = mode is not LuaFileMode.Read;
-        var append = mode is LuaFileMode.Append or LuaFileMode.AppendUpdate;
-        stream = new ContentStream(this, content!, readable, writable, append, startAtEnd: mode == LuaFileMode.Append);
+        stream = new ContentStream(this, content, mode.CanRead, mode.CanWrite, mode.Appends, startAtEnd: mode == LuaFileMode.Append);
         return LuaIoResult.Success;
     }
 

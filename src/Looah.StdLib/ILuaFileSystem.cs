@@ -26,8 +26,9 @@ public interface ILuaFileSystem
     /// A directory at <paramref name="path"/> is <see cref="LuaIoResult.IsADirectory"/> in every mode. Once open, a
     /// failure the script should see as a result (a full disk, a quota) is an <see cref="IOException"/> from the stream
     /// whose <see cref="Exception.HResult"/> is the POSIX error number, such as
-    /// <c>new IOException(LuaIoResult.Describe(LuaIoResult.NoSpace), LuaIoResult.NoSpace)</c>; the io library reports
-    /// any other <see cref="IOException"/> as <see cref="LuaIoResult.IoError"/>.
+    /// <c>new IOException(LuaIoResult.Describe(LuaIoResult.NoSpace), LuaIoResult.NoSpace)</c>; the io library reads any
+    /// other <see cref="IOException"/> as <see cref="LuaIoResult.FromException"/> does, so a Windows HRESULT keeps its
+    /// meaning, and anything it doesn't recognise is <see cref="LuaIoResult.IoError"/>.
     /// </remarks>
     LuaIoResult Open(string path, LuaFileMode mode, out Stream? stream);
 
@@ -61,6 +62,28 @@ public enum LuaFileMode
 
     /// <summary><c>a+</c>: created if missing, for reading anywhere, from its start, and writing at its end.</summary>
     AppendUpdate,
+}
+
+/// <summary>What each <see cref="LuaFileMode"/> allows, as C's <c>fopen</c> reads its mode, for the io library and ports alike.</summary>
+public static class LuaFileModes
+{
+    extension(LuaFileMode mode)
+    {
+        /// <summary>Whether the mode allows reading: all but <c>w</c> and <c>a</c>.</summary>
+        public bool CanRead => mode is not (LuaFileMode.Write or LuaFileMode.Append);
+
+        /// <summary>Whether the mode allows writing: all but <c>r</c>.</summary>
+        public bool CanWrite => mode is not LuaFileMode.Read;
+
+        /// <summary>Whether every write goes to the end: <c>a</c> and <c>a+</c>.</summary>
+        public bool Appends => mode is LuaFileMode.Append or LuaFileMode.AppendUpdate;
+
+        /// <summary>Whether a missing file is created: all but <c>r</c> and <c>r+</c>.</summary>
+        public bool Creates => mode is not (LuaFileMode.Read or LuaFileMode.ReadUpdate);
+
+        /// <summary>Whether an existing file is emptied: <c>w</c> and <c>w+</c>.</summary>
+        public bool Truncates => mode is LuaFileMode.Write or LuaFileMode.WriteUpdate;
+    }
 }
 
 /// <summary>The environment variables a script may read with <c>os.getenv</c> (add-host-libraries D1).</summary>

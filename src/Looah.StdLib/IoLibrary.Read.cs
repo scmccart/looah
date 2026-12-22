@@ -24,8 +24,7 @@ internal sealed partial class IoLibrary
                 if (format.IsNumber)
                 {
                     // lua_tointeger, then size_t: negative counts, NaN and huge values all read to the end.
-                    var n = format.AsNumber();
-                    var count = unchecked((ulong)(n is >= -9223372036854775808.0 and < 9223372036854775808.0 ? (long)n : long.MinValue));
+                    var count = unchecked((ulong)c.CheckInteger(i));
                     if (!file.Readable)
                     {
                         return BadFile(ref c);
@@ -71,7 +70,7 @@ internal sealed partial class IoLibrary
         }
         catch (IOException e)
         {
-            return Fail(ref c, IoState.FromException(e));
+            return Fail(ref c, LuaIoResult.FromException(e));
         }
     }
 
@@ -84,41 +83,29 @@ internal sealed partial class IoLibrary
     /// </remarks>
     private static LuaString? ReadLine(IoState state, IoFile file)
     {
-        var length = 0;
-        try
+        using var gathered = state.Text.Begin();
+        while (file.Fill())
         {
-            while (file.Fill())
+            var span = file.Buffered;
+            var newline = span.IndexOf((byte)'\n');
+            var take = newline < 0 ? span : span[..newline];
+            if (newline >= 0 && gathered.Length == 0)
             {
-                var span = file.Buffered;
-                var newline = span.IndexOf((byte)'\n');
-                var take = newline < 0 ? span : span[..newline];
-                if (newline >= 0 && length == 0)
-                {
-                    var line = state.Engine.CreateString(take);
-                    file.Consume(newline + 1);
-                    return line;
-                }
-
-                state.Grow((long)length + take.Length);
-                take.CopyTo(state.Scratch.AsSpan(length));
-                length += take.Length;
-                file.Consume(newline < 0 ? span.Length : newline + 1);
-                if (newline >= 0)
-                {
-                    break;
-                }
+                var line = state.Engine.CreateString(take);
+                file.Consume(newline + 1);
+                return line;
             }
 
-            // Length 0 here is the end of the file: an empty line returned inside the loop.
-            return length == 0 ? null : state.Engine.CreateString(state.Scratch.AsSpan(0, length));
-        }
-        finally
-        {
-            if (length > 0)
+            gathered.Append(take);
+            file.Consume(newline < 0 ? span.Length : newline + 1);
+            if (newline >= 0)
             {
-                state.ReleaseScratch();
+                break;
             }
         }
+
+        // Length 0 here is the end of the file: an empty line returned inside the loop.
+        return gathered.Length == 0 ? null : gathered.ToLuaString();
     }
 
     /// <summary>
@@ -127,36 +114,35 @@ internal sealed partial class IoLibrary
     /// </summary>
     private static LuaValue ReadCount(IoState state, IoFile file, ulong count, bool all)
     {
-        var length = 0;
-        try
+        using var gathered = state.Text.Begin();
+        if (all && file.CanSeek)
         {
-            while (count > 0 && file.Fill())
+            // The rest of a file whose length is known goes into one buffer of that size, not one that doubles to it;
+            // a file that grows meanwhile still reads to its end.
+            var remaining = file.Length - file.Position;
+            if (remaining > 0)
             {
-                var span = file.Buffered;
-                var take = (int)Math.Min(count, (ulong)span.Length);
-                if (length == 0 && (ulong)take == count)
-                {
-                    var whole = state.Engine.CreateString(span[..take]);
-                    file.Consume(take);
-                    return whole;
-                }
+                gathered.Reserve(remaining);
+            }
+        }
 
-                state.Grow((long)length + take);
-                span[..take].CopyTo(state.Scratch.AsSpan(length));
-                length += take;
+        while (count > 0 && file.Fill())
+        {
+            var span = file.Buffered;
+            var take = (int)Math.Min(count, (ulong)span.Length);
+            if (gathered.Length == 0 && (ulong)take == count)
+            {
+                var whole = state.Engine.CreateString(span[..take]);
                 file.Consume(take);
-                count -= (ulong)take;
+                return whole;
             }
 
-            return length > 0 ? state.Engine.CreateString(state.Scratch.AsSpan(0, length)) : all ? LuaString.Empty : LuaValue.Nil;
+            gathered.Append(span[..take]);
+            file.Consume(take);
+            count -= (ulong)take;
         }
-        finally
-        {
-            if (length > 0)
-            {
-                state.ReleaseScratch();
-            }
-        }
+
+        return gathered.Length > 0 ? gathered.ToLuaString() : all ? LuaString.Empty : LuaValue.Nil;
     }
 
     /// <summary>
@@ -169,8 +155,7 @@ internal sealed partial class IoLibrary
     private static bool ReadNumber(IoState state, IoFile file, out double value)
     {
         value = 0;
-        var scan = new NumberScan(state, file);
-        try
+        using (var scan = new NumberScan(state.Text.Begin(), file))
         {
             while (scan.Peek() is ' ' or '\t' or '\n' or '\v' or '\f' or '\r')
             {
@@ -273,28 +258,23 @@ internal sealed partial class IoLibrary
 
             return scan.Convert(out value);
         }
-        finally
-        {
-            scan.Release();
-        }
     }
 
-    // The bytes *n has taken, gathered in the scratch buffer.
-    private ref struct NumberScan(IoState state, IoFile file)
+    // The bytes *n has taken, gathered in the scratch buffer, which Dispose gives back.
+    private readonly ref struct NumberScan(StringBuilderScope taken, IoFile file)
     {
-        private int _length;
+        private readonly StringBuilderScope _taken = taken;
 
-        public readonly int Peek() => file.Peek();
+        public int Peek() => file.Peek();
 
         public void Take()
         {
-            state.Grow(_length + 1L);
-            state.Scratch[_length++] = (byte)file.Peek();
+            _taken.Append((byte)file.Peek());
             file.Consume(1);
         }
 
         // A byte that ends inf or nan wrongly: read, and not given back.
-        public readonly void Lose()
+        public void Lose()
         {
             if (file.Peek() >= 0)
             {
@@ -336,15 +316,8 @@ internal sealed partial class IoLibrary
             return count;
         }
 
-        public readonly bool Convert(out double value) =>
-            state.Engine.CreateString(state.Scratch.AsSpan(0, _length)).TryParseNumber(out value);
+        public bool Convert(out double value) => LuaEngine.TryParseNumber(_taken.Written, out value);
 
-        public readonly void Release()
-        {
-            if (_length > 0)
-            {
-                state.ReleaseScratch();
-            }
-        }
+        public void Dispose() => _taken.Dispose();
     }
 }

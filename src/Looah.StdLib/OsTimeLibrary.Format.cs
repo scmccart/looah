@@ -190,10 +190,28 @@ internal sealed partial class OsTimeLibrary
             }
 
             case (byte)'Z':
+            {
                 var name = state.Zone.Abbreviation(d);
-                name.CopyTo(o[at..]);
-                at += name.Length;
+                if (name.IsEmpty)
+                {
+                    // A zone without a name: its offset, as tzdata writes numeric names (+03, -0330).
+                    var minutes = Math.Abs(d.Offset) / 60;
+                    o[at++] = d.Offset < 0 ? (byte)'-' : (byte)'+';
+                    Number(o, ref at, minutes / 60, 2, (byte)'0');
+                    if (minutes % 60 != 0)
+                    {
+                        Number(o, ref at, minutes % 60, 2, (byte)'0');
+                    }
+                }
+                else
+                {
+                    name.CopyTo(o[at..]);
+                    at += name.Length;
+                }
+
                 break;
+            }
+
             case (byte)'%':
                 o[at++] = (byte)'%';
                 break;

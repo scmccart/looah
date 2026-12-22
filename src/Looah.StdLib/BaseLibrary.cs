@@ -480,27 +480,20 @@ internal sealed class BaseLibrary : LuaLibrary
         _ => throw new System.Diagnostics.UnreachableException(),
     };
 
-    private static readonly string[] GcOptions = ["stop", "restart", "collect", "count", "step", "setpause", "setstepmul"];
-
     private static int CollectGarbage(ref LuaCallContext c)
     {
-        var option = OptionalString(ref c, 0, "collect");
-        if (Array.IndexOf(GcOptions, option) < 0)
-        {
-            c.ArgumentError(0, $"invalid option '{option}'");
-        }
-
+        var option = CText.CheckOption(ref c, 0, "collect", "stop", "restart", "collect", "count", "step", "setpause", "setstepmul");
         c.OptionalInt(1, 0); // checked for every option, as lbaselib does; no option uses it
 
         switch (option)
         {
-            case "collect":
+            case 2: // collect
                 c.Engine.Collect();
                 return c.Return(0);
-            case "step":
+            case 4: // step
                 c.Engine.Collect();
                 return c.Return(true);
-            case "count":
+            case 3: // count
                 return c.Return(GC.GetTotalMemory(forceFullCollection: false) / 1024.0);
             default:
                 // Tuning options are accepted and have no effect: .NET's collector has no such settings.

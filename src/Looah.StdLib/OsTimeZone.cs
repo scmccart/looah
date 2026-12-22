@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text;
 
 namespace Looah;
@@ -26,10 +25,10 @@ internal sealed class OsTimeZone(TimeProvider clock)
     private byte[]? _standardName;
     private byte[]? _daylightName;
 
-    public TimeZoneInfo Zone => clock.LocalTimeZone;
+    private TimeZoneInfo Zone => clock.LocalTimeZone;
 
-    /// <summary>The zone's offset east of UTC, in whole seconds, and whether it is daylight time, at <paramref name="seconds"/>.</summary>
-    public void Probe(TimeZoneInfo zone, long seconds, out int offset, out bool daylight)
+    // The zone's offset east of UTC, in whole seconds, and whether it is daylight time, at seconds.
+    private static void Probe(TimeZoneInfo zone, long seconds, out int offset, out bool daylight)
     {
         if (seconds < First)
         {
@@ -86,37 +85,7 @@ internal sealed class OsTimeZone(TimeProvider clock)
     {
         var zone = Zone;
         var wall = OsCalendar.Linear(year1900, month, day, hour, minute, second);
-
-        // Find t whose local time is wall: start where the last call's offset puts it, and follow the zone's offset
-        // until it agrees with itself. In a repeated hour both readings agree, so the start decides, as in glibc.
-        var t = wall - _lastOffset;
-        var previous = long.MinValue;
-        var found = false;
-        for (var probe = 0; probe < 6; probe++)
-        {
-            Probe(zone, t, out var offset, out _);
-            var next = wall - offset;
-            if (next == t)
-            {
-                found = true;
-                break;
-            }
-
-            if (next == previous)
-            {
-                // Oscillating between two times: wall is in a gap the clocks skip. Take the one whose isdst differs
-                // from the one asked for; without one, the one in daylight time; else the later.
-                t = InGap(zone, t, next, daylight);
-                found = true;
-                daylight = -1;
-                break;
-            }
-
-            previous = t;
-            t = next;
-        }
-
-        if (!found)
+        if (Solve(zone, wall, ref daylight) is not { } t)
         {
             return null;
         }
@@ -139,13 +108,45 @@ internal sealed class OsTimeZone(TimeProvider clock)
         return t;
     }
 
-    private long InGap(TimeZoneInfo zone, long a, long b, int daylight)
+    // Finds t whose local time is wall: start where the last call's offset puts it, and follow the zone's offset until
+    // it agrees with itself. In a repeated hour both readings agree, so the start decides, as in glibc. Null if it
+    // doesn't settle; in a gap the clocks skip, daylight becomes -1, as the gap already chose.
+    private long? Solve(TimeZoneInfo zone, long wall, ref int daylight)
+    {
+        var t = wall - _lastOffset;
+        var previous = long.MinValue;
+        for (var probe = 0; probe < 6; probe++)
+        {
+            Probe(zone, t, out var offset, out _);
+            var next = wall - offset;
+            if (next == t)
+            {
+                return t;
+            }
+
+            if (next == previous)
+            {
+                // Oscillating between two times: wall is in a gap the clocks skip. Take the one whose isdst differs
+                // from the one asked for; without one, the one in daylight time; else the later.
+                var chosen = InGap(zone, t, next, daylight);
+                daylight = -1;
+                return chosen;
+            }
+
+            previous = t;
+            t = next;
+        }
+
+        return null;
+    }
+
+    private static long InGap(TimeZoneInfo zone, long a, long b, int daylight)
     {
         Probe(zone, a, out _, out var aDaylight);
         Probe(zone, b, out _, out var bDaylight);
         if (aDaylight != bDaylight)
         {
-            var wantDaylight = daylight < 0 || daylight == 0;
+            var wantDaylight = daylight <= 0;
             return aDaylight == wantDaylight ? a : b;
         }
 
@@ -178,7 +179,8 @@ internal sealed class OsTimeZone(TimeProvider clock)
     /// <c>%Z</c>: <c>GMT</c> for <c>gmtime</c>, else the zone's abbreviation. <see cref="TimeZoneInfo"/> holds no
     /// abbreviations, only names, so a name without spaces (a custom zone's, or .NET's without ICU) is used as it is;
     /// a UTC zone is <c>UTC</c>; a name of words gives its initials (<c>Eastern Daylight Time</c> is <c>EDT</c>); and
-    /// anything else the offset, as tzdata writes numeric abbreviations (<c>+03</c>, <c>-0330</c>).
+    /// anything else empty: the caller writes the offset, as tzdata writes numeric abbreviations (<c>+03</c>,
+    /// <c>-0330</c>).
     /// </summary>
     public ReadOnlySpan<byte> Abbreviation(in OsDate date)
     {
@@ -195,29 +197,15 @@ internal sealed class OsTimeZone(TimeProvider clock)
             _daylightName = null;
         }
 
+        // Empty for a numeric name, which is the date's offset, so only that it is numeric is kept.
         ref var cached = ref (date.IsDaylight ? ref _daylightName : ref _standardName);
-        if (cached is not null)
-        {
-            return cached;
-        }
-
-        var name = Abbreviate(zone, date.IsDaylight, out var numeric);
-        if (!numeric)
-        {
-            cached = name;
-            return name;
-        }
-
-        // The offset varies with the date, as tzdata's numeric names do, so it isn't cached.
-        var minutes = Math.Abs(date.Offset) / 60;
-        return Encoding.ASCII.GetBytes(minutes % 60 == 0
-            ? string.Create(CultureInfo.InvariantCulture, $"{(date.Offset < 0 ? '-' : '+')}{minutes / 60:00}")
-            : string.Create(CultureInfo.InvariantCulture, $"{(date.Offset < 0 ? '-' : '+')}{minutes / 60:00}{minutes % 60:00}"));
+        cached ??= Abbreviate(zone, date.IsDaylight);
+        return cached;
     }
 
-    private static byte[] Abbreviate(TimeZoneInfo zone, bool daylight, out bool numeric)
+    // The abbreviation, or empty where it is numeric; never empty otherwise.
+    private static byte[] Abbreviate(TimeZoneInfo zone, bool daylight)
     {
-        numeric = false;
         var name = daylight ? zone.DaylightName : zone.StandardName;
         if (name.Length is > 0 and <= 10 && !name.Any(char.IsWhiteSpace) && name.All(char.IsAscii))
         {
@@ -246,7 +234,6 @@ internal sealed class OsTimeZone(TimeProvider clock)
             return Encoding.ASCII.GetBytes(initials.ToString());
         }
 
-        numeric = true;
         return [];
     }
 }

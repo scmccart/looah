@@ -82,6 +82,45 @@ public readonly struct LuaIoResult
         return new LuaIoResult(code, message);
     }
 
+    /// <summary>
+    /// The failure an exception from a stream or from <c>System.IO</c> stands for: not found, a name too long or access
+    /// denied by the exception's type; then a POSIX error number from 1 to 133 in its <see cref="Exception.HResult"/>, as
+    /// a port's stream throws it (<see cref="ILuaFileSystem.Open"/>) and .NET sets it on Linux; then a Windows
+    /// <c>0x8007xxxx</c> HRESULT, read as the C runtime maps its Win32 error to <c>errno</c>. Anything else is
+    /// <see cref="IoError"/>.
+    /// </summary>
+    /// <remarks>Only the exception is inspected, so it means the same on every platform and file system.</remarks>
+    public static LuaIoResult FromException(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        return Failure(exception switch
+        {
+            FileNotFoundException or DirectoryNotFoundException => NotFound,
+            PathTooLongException => NameTooLong,
+            UnauthorizedAccessException => AccessDenied,
+            IOException { HResult: >= 1 and <= 133 } e => e.HResult,
+            IOException e when ((uint)e.HResult & 0xFFFF0000u) == 0x80070000u => FromWin32(e.HResult & 0xFFFF),
+            _ => IoError,
+        });
+    }
+
+    // The Win32 error in a Windows HRESULT, as the C runtime maps it to errno.
+    private static int FromWin32(int error) => error switch
+    {
+        2 or 3 or 15 or 53 or 161 => NotFound, // file, path, drive, network path, bad path name
+        5 or 32 or 33 => AccessDenied, // access denied, sharing and lock violations
+        80 or 183 => Exists,
+        19 => ReadOnly, // write-protected
+        39 or 112 => NoSpace, // handle disk full, disk full
+        4 => TooManyOpenFiles,
+        87 or 123 => InvalidArgument, // invalid parameter, invalid name
+        145 => NotEmpty,
+        206 => NameTooLong,
+        267 => NotADirectory, // the directory name is invalid
+        1921 => TooManyLinks, // the name can't be resolved
+        _ => IoError,
+    };
+
     /// <summary>glibc's <c>strerror</c> text for <paramref name="code"/>, as Lua 5.1 shows it on Linux.</summary>
     public static string Describe(int code) => code switch
     {

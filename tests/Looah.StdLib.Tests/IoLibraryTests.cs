@@ -94,6 +94,15 @@ public sealed class IoLibraryTests
     }
 
     [Fact]
+    public void The_message_names_the_path_up_to_its_zero_byte()
+    {
+        // As liolib's pushresult formats it with %s, and as os.remove does: PUC-Rio 5.1.5 prints
+        // "nil	ab: No such file or directory	2" for io.open("ab\0cd"); here the policy refuses the path.
+        var (lua, _) = Open();
+        Assert.Equal("nil\tab: path not allowed\t13\n", lua.Run("""print(io.open("ab\0cd"))"""));
+    }
+
+    [Fact]
     public void Harmless_dots_and_backslashes_name_files_under_the_root()
     {
         var (lua, files) = Open();
@@ -334,6 +343,30 @@ public sealed class IoLibraryTests
 
         var other = Open(new FailingFileSystem(new IOException("odd")));
         Assert.Equal("nil\tInput/output error\t5\n", other.Run("print(io.open('a.txt', 'w'):write('x'))"));
+
+        // A FileStream on Windows throws the HRESULT: a full disk is ENOSPC there too.
+        var windows = Open(new FailingFileSystem(new IOException("disk full", unchecked((int)0x80070070))));
+        Assert.Equal("nil\tNo space left on device\t28\n", windows.Run("print(io.open('a.txt', 'w'):write('x'))"));
+    }
+
+    [Theory]
+    [InlineData(28, 28)] // a port's POSIX number, as is
+    [InlineData(133, 133)]
+    [InlineData(134, 5)]
+    [InlineData(0, 5)]
+    [InlineData(unchecked((int)0x80070070), 28)] // ERROR_DISK_FULL
+    [InlineData(unchecked((int)0x80070027), 28)] // ERROR_HANDLE_DISK_FULL
+    [InlineData(unchecked((int)0x80070020), 13)] // ERROR_SHARING_VIOLATION
+    [InlineData(unchecked((int)0x80131620), 5)] // COR_E_IO
+    public void An_exception_maps_to_one_POSIX_number(int hresult, int code)
+    {
+        var result = LuaIoResult.FromException(new IOException("", hresult));
+        Assert.Equal(code, result.Code);
+        Assert.Equal(LuaIoResult.Describe(code), result.Message);
+        Assert.Equal(2, LuaIoResult.FromException(new FileNotFoundException()).Code);
+        Assert.Equal(13, LuaIoResult.FromException(new UnauthorizedAccessException()).Code);
+        Assert.Equal(36, LuaIoResult.FromException(new PathTooLongException()).Code);
+        Assert.Equal(5, LuaIoResult.FromException(new InvalidOperationException()).Code);
     }
 
     [Fact]

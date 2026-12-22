@@ -11,7 +11,8 @@ internal abstract class OsPiece : LuaLibrary
     public override void Install(LuaEngine engine)
     {
         var name = engine.CreateString("os");
-        var os = engine.Globals[name].IsTable ? engine.Globals[name].AsTable() : engine.CreateTable();
+        var existing = engine.Globals[name];
+        var os = existing.IsTable ? existing.AsTable() : engine.CreateTable();
         engine.Globals[name] = os;
         AddTo(engine, os);
     }
@@ -21,39 +22,13 @@ internal abstract class OsPiece : LuaLibrary
 
     /// <summary>
     /// loslib's <c>os_pushresult</c> (host-ports R7): <c>true</c>, or <c>nil, "path: message", code</c> with the path
-    /// as the script wrote it, up to a zero byte as C's <c>%s</c> reads it.
+    /// as the script wrote it, up to a zero byte as C's <c>%s</c> reads it, built in <paramref name="text"/>.
     /// </summary>
-    protected static int PushResult(ref LuaCallContext c, LuaIoResult result, LuaString path)
-    {
-        if (result.Succeeded)
-        {
-            return c.Return(true);
-        }
-
-        var name = path.AsSpan();
-        var zero = name.IndexOf((byte)0);
-        if (zero >= 0)
-        {
-            name = name[..zero];
-        }
-
-        var message = System.Text.Encoding.UTF8.GetBytes(": " + result.Message);
-        var text = new byte[name.Length + message.Length];
-        name.CopyTo(text);
-        message.CopyTo(text.AsSpan(name.Length));
-        c.Push(LuaValue.Nil);
-        c.Push(c.Engine.CreateString(text));
-        c.Push(result.Code);
-        return 3;
-    }
+    protected static int PushResult(ref LuaCallContext c, StringState text, LuaIoResult result, LuaString path) =>
+        result.Succeeded ? c.Return(true) : IoResults.PushFailure(ref c, text, path.AsSpan(), result);
 
     /// <summary>A Lua string as the C string a port would get from it: up to its first zero byte, as UTF-8.</summary>
-    protected static string CString(LuaString s)
-    {
-        var bytes = s.AsSpan();
-        var zero = bytes.IndexOf((byte)0);
-        return System.Text.Encoding.UTF8.GetString(zero >= 0 ? bytes[..zero] : bytes);
-    }
+    protected static string CString(LuaString s) => System.Text.Encoding.UTF8.GetString(CText.UpToZero(s.AsSpan()));
 }
 
 /// <summary>
@@ -74,13 +49,14 @@ internal sealed class OsFilesLibrary : OsPiece
     protected override void AddTo(LuaEngine engine, LuaTable os)
     {
         var files = _files;
+        var text = new StringState(engine); // one per engine, for the failure messages
         void Set(string name, LuaHostFunction body) => os[engine.CreateString(name)] = engine.CreateFunction(name, body);
 
         Set("remove", (ref LuaCallContext c) =>
         {
             var path = c.CheckString(0);
             var result = LuaPath.TryNormalize(path.AsSpan(), out var normalized) ? files.Remove(normalized) : LuaPath.Refused;
-            return PushResult(ref c, result, path);
+            return PushResult(ref c, text, result, path);
         });
         Set("rename", (ref LuaCallContext c) =>
         {
@@ -91,7 +67,7 @@ internal sealed class OsFilesLibrary : OsPiece
             var result = LuaPath.TryNormalize(from.AsSpan(), out var source) && LuaPath.TryNormalize(to.AsSpan(), out var target)
                 ? files.Rename(source, target)
                 : LuaPath.Refused;
-            return PushResult(ref c, result, from);
+            return PushResult(ref c, text, result, from);
         });
         Set("tmpname", (ref LuaCallContext c) =>
         {
