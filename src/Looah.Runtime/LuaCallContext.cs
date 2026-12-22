@@ -210,10 +210,98 @@ public ref struct LuaCallContext
     public readonly void Error(string message) => LuaErrors.FromHost(_thread, message);
 
     /// <summary>Calls a Lua value from this function, passing results and errors through both ways.</summary>
+    /// <remarks>
+    /// This runs a nested interpreter loop, which counts against <see cref="LuaEngineOptions.MaxNesting"/>.
+    /// <see cref="CallThen"/> calls without one.
+    /// </remarks>
     /// <returns>The number of results, copied into <paramref name="results"/> as far as it holds them.</returns>
     public readonly int Call(LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results) =>
         Engine.Call(function, arguments, results);
+
+    /// <summary>
+    /// What a function returns after <see cref="CallThen"/> or <see cref="CallProtectedThen"/>: <c>return
+    /// context.CallThen(f, args, then);</c>. Not a result count.
+    /// </summary>
+    public const int Continue = int.MinValue;
+
+    /// <summary>
+    /// Asks for <paramref name="function"/> to be called with <paramref name="arguments"/> once this function returns
+    /// <see cref="Continue"/>, and for <paramref name="then"/> to run in this function's place with the results. The
+    /// interpreter makes the call in its own loop, so no .NET call nests and a Lua callee meets the ordinary depth
+    /// limit (add-base-library D2, engine R3). An error in the call passes through this function as usual.
+    /// </summary>
+    /// <remarks>
+    /// Values pushed before this call stay where they are. When <paramref name="then"/> runs, the call's results are
+    /// the last <c>count</c> values pushed, above them; it returns a result count, as a host function does, or asks for
+    /// another call. Use a static lambda: a delegate that captures allocates.
+    /// </remarks>
+    /// <returns><see cref="Continue"/>, which this function must return.</returns>
+    public readonly int CallThen(LuaValue function, ReadOnlySpan<LuaValue> arguments, LuaContinuation then) =>
+        Request(function, arguments, then, protect: false, handler: default);
+
+    /// <summary>
+    /// As <see cref="CallThen"/>, but an error in the call stops there: <paramref name="then"/> runs with
+    /// <c>succeeded</c> false and the error value as the one result. With <paramref name="handler"/>, the handler
+    /// runs first, with the error and while the failed calls are still on the stack, and its result is the value, as
+    /// <c>xpcall</c>'s.
+    /// </summary>
+    /// <returns><see cref="Continue"/>, which this function must return.</returns>
+    public readonly int CallProtectedThen(LuaValue function, ReadOnlySpan<LuaValue> arguments, LuaContinuation then, LuaValue handler = default) =>
+        Request(function, arguments, then, protect: true, handler);
+
+    private readonly int Request(LuaValue function, ReadOnlySpan<LuaValue> arguments, LuaContinuation then, bool protect, LuaValue handler)
+    {
+        ArgumentNullException.ThrowIfNull(then);
+        var thread = _thread;
+        if (thread.PendingThen is not null)
+        {
+            throw new InvalidOperationException("A call is already pending: return LuaCallContext.Continue after CallThen.");
+        }
+
+        var hasHandler = !handler.IsNil;
+        var top = thread.Top;
+        var func = top + (hasHandler ? 1 : 0);
+        if ((long)func + 1 + arguments.Length > thread.Engine.Options.MaxStackSlots)
+        {
+            LuaErrors.FromHost(thread, "stack overflow");
+        }
+
+        thread.EnsureStack(func + 1 + arguments.Length + Interpreter.MinStack);
+        var stack = thread.Stack;
+        if (hasHandler)
+        {
+            stack[top] = handler;
+        }
+
+        stack[func] = function;
+        arguments.CopyTo(stack.AsSpan(func + 1));
+        thread.Top = func + 1 + arguments.Length;
+        thread.PendingThen = then;
+        thread.PendingFunc = func;
+        thread.PendingArgs = arguments.Length;
+        thread.PendingProtected = protect;
+        thread.PendingHandler = hasHandler;
+        return Continue;
+    }
+
+    /// <summary>The last <paramref name="count"/> values pushed: in a continuation, the results of the call.</summary>
+    public readonly ReadOnlySpan<LuaValue> Pushed(int count)
+    {
+        var top = _thread.Top;
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, top - _args);
+        return _thread.Stack.AsSpan(top - count, count);
+    }
 }
+
+/// <summary>
+/// The rest of a .NET function, after a call it asked for with <see cref="LuaCallContext.CallThen"/>.
+/// </summary>
+/// <param name="context">The same call as before: its arguments, and the values pushed so far.</param>
+/// <param name="succeeded">False only for a protected call that failed.</param>
+/// <param name="count">How many results the call left, as the last values pushed: the error value alone, if it failed.</param>
+/// <returns>The number of results, which are the last values pushed, or <see cref="LuaCallContext.Continue"/>.</returns>
+public delegate int LuaContinuation(ref LuaCallContext context, bool succeeded, int count);
 
 /// <summary>A <see cref="LuaHostFunction"/> as a Lua value, with the name it reports in messages.</summary>
 internal sealed class HostFunction : LuaFunction

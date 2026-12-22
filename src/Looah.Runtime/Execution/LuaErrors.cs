@@ -73,7 +73,7 @@ internal static class LuaErrors
                 return "";
             }
 
-            if (ci.Protected)
+            if (ci.HasProtectedCallLevel)
             {
                 if (level == 0)
                 {
@@ -310,7 +310,7 @@ internal static class LuaErrors
         for (var d = thread.Depth; d >= 0; d--)
         {
             ref var ci = ref thread.Frames[d];
-            total += 1 + (ci.Function is LuaClosure ? ci.TailCalls : 0) + (ci.Protected ? 1 : 0);
+            total += 1 + (ci.Function is LuaClosure ? ci.TailCalls : 0) + (ci.HasProtectedCallLevel ? 1 : 0);
         }
 
         long index = -Math.Min(level, total);
@@ -341,7 +341,7 @@ internal static class LuaErrors
                 }
             }
 
-            if (ci.Protected && Wanted(1) > 0)
+            if (ci.HasProtectedCallLevel && Wanted(1) > 0)
             {
                 // pcall or xpcall, which looah runs as a flag on the frame it protects.
                 sb.Append("\n\t").Append(ProtectedCallLine(thread, d));
