@@ -11,10 +11,10 @@ Mods are untrusted, and hosts differ: a game's files may live in an archive, its
 The host composes a state out of explicit choices. A new state has no libraries at all; a library that can reach outside the script needs its port to be opened.
 
 ```csharp
-// Illustrative: M1 and M2 designs settle the names.
+// Output, Open and LuaLibraries.Safe are as add-base-library built them; the clock and io are still illustrative.
 var engine = new LuaEngine(new LuaEngineOptions { Output = gameLog, Time = gameClock });
-engine.Open(LuaLibrary.Base, LuaLibrary.String, LuaLibrary.Table, LuaLibrary.Math);  // safe set
-engine.Open(LuaLibrary.Io(new ModFolder(modRoot)));                                    // explicit opt-in, with its port
+engine.Open(LuaLibraries.Safe);                          // base now; string, table and math as M2 adds them
+engine.Open(LuaLibraries.Io(new ModFolder(modRoot)));    // explicit opt-in, with its port
 ```
 
 | Capability | Used by | Without a port |

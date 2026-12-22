@@ -1,0 +1,16 @@
+assign	70	2970
+clear	35	35
+next	35	true
+float	a	b	2
+big	big
+half	half	half
+negzero	zero
+negzero_key	1	1
+migrate	510	125305
+migrate_lookup	125250
+insert	11	0	10
+remove	10	0	9
+ipairs	6
+keys	1	2	3	4	nil
+keys_left	3
+churn	200	50200

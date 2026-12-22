@@ -35,9 +35,10 @@ These functions need operations that a plain host function doesn't have:
 
 "Call, then continue" is part of D-026's continuation mechanism, brought forward because `pcall` must not recurse in .NET. The next change adds yielding to it.
 - **Alternative:** build `pcall` into the interpreter, as the spike did. That breaks host-ports R9, and hosts couldn't write their own protected wrappers.
+- **As built (D-064):** `pcall` and `xpcall` stay D-057's frame-flag protected calls, exposed as the public `LuaEngine.CreateProtectedCall`, so R9 holds without a host frame per protected call. "Call, then continue" (`CallThen`, `CallProtectedThen`) serves `print`, `tostring`, `load` and hosts' own wrappers. A collection a script asks for runs after the interpreter loop leaves the .NET stack (D-065).
 
 ### D3. `setfenv` stays inside the sandbox
-Levels reach only Lua functions on the current thread, and `setfenv` refuses host functions with PUC-Rio's message. `getfenv` of a host function returns the global table. A host that wants neither can remove them; both are in the safe set, because a script can reach nothing with them that it doesn't already have.
+Levels reach only Lua functions on the current thread, and `setfenv` refuses host functions with PUC-Rio's message. `getfenv` of a host function returns the global table. ~~Both are in the safe set, because a script can reach nothing with them that it doesn't already have.~~ **Revised (D-066):** that holds only while every function shares the globals. Both live in `LuaLibraries.Environments`, outside the safe set, because a host that loads code with an environment of its own would otherwise hand it to any script that can reach that code or is called by it. `setfenv(0, t)` is refused: an engine's globals are fixed.
 
 ### D4. Output port
 `ILuaOutput { void Write(ReadOnlySpan<byte> text); }`, set through `LuaEngineOptions.Output`. `print` calls it once per line. A console adapter goes in `src/Looah.StdLib/Host/`. The default is null and discards.

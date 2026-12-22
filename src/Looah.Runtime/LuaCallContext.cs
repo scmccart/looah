@@ -138,12 +138,28 @@ public ref struct LuaCallContext
     public readonly double OptionalNumber(int index, double @default) =>
         this[index].IsNil ? @default : CheckNumber(index);
 
-    /// <summary>Argument <paramref name="index"/> as an integer, truncating as Lua 5.1's <c>luaL_checkinteger</c> does.</summary>
+    /// <summary>
+    /// Argument <paramref name="index"/> as an integer, truncating as PUC-Rio's <c>luaL_checkinteger</c> does on x86-64:
+    /// NaN, infinities and anything out of range become the smallest 64-bit value.
+    /// </summary>
     public readonly long CheckInteger(int index)
     {
         var number = CheckNumber(index);
-        return double.IsNaN(number) ? 0 : (long)number;
+        return number is >= -9223372036854775808.0 and < 9223372036854775808.0 ? (long)number : long.MinValue;
     }
+
+    /// <summary>
+    /// The number at <paramref name="index"/> as a C <c>int</c>, as PUC-Rio's <c>luaL_checkint</c> on x86-64 gives
+    /// it: truncated to 64 bits (NaN, infinities and anything out of range become the smallest 64-bit value), then
+    /// to its low 32 bits. So <c>2^32 + 1</c> is 1 and <c>1/0</c> is 0, which the library's range checks then reject.
+    /// </summary>
+    public readonly int CheckInt(int index) => unchecked((int)CheckInteger(index));
+
+    /// <summary>
+    /// Argument <paramref name="index"/> as <see cref="CheckInt"/> gives it, or <paramref name="default"/> if it is nil
+    /// or absent (<c>luaL_optint</c>).
+    /// </summary>
+    public readonly int OptionalInt(int index, int @default) => this[index].IsNil ? @default : CheckInt(index);
 
     /// <summary>Argument <paramref name="index"/> as a string, converting numbers.</summary>
     /// <exception cref="LuaException">"bad argument #n to 'name' (string expected, got T)".</exception>
@@ -209,11 +225,163 @@ public ref struct LuaCallContext
     [DoesNotReturn]
     public readonly void Error(string message) => LuaErrors.FromHost(_thread, message);
 
+    /// <summary>
+    /// Raises <paramref name="message"/> as a Lua error, prefixed by the position <paramref name="level"/> names, as
+    /// <c>error(message, level)</c> does: 1 is the function that called this one, 0 adds nothing. The message keeps its
+    /// bytes, UTF-8 or not.
+    /// </summary>
+    [DoesNotReturn]
+    public readonly void Error(LuaString message, int level = 1)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        throw new LuaException(level > 0 ? LuaErrors.AtLevel(_thread, level, message) : message);
+    }
+
     /// <summary>Calls a Lua value from this function, passing results and errors through both ways.</summary>
+    /// <remarks>
+    /// This runs a nested interpreter loop, which counts against <see cref="LuaEngineOptions.MaxNesting"/>.
+    /// <see cref="CallThen"/> calls without one.
+    /// </remarks>
     /// <returns>The number of results, copied into <paramref name="results"/> as far as it holds them.</returns>
     public readonly int Call(LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results) =>
         Engine.Call(function, arguments, results);
+
+    /// <summary>
+    /// What a function returns after <see cref="CallThen"/> or <see cref="CallProtectedThen"/>: <c>return
+    /// context.CallThen(f, args, then);</c>. Not a result count.
+    /// </summary>
+    public const int Continue = int.MinValue;
+
+    /// <summary>
+    /// Asks for <paramref name="function"/> to be called with <paramref name="arguments"/> once this function returns
+    /// <see cref="Continue"/>, and for <paramref name="then"/> to run in this function's place with the results. The
+    /// interpreter makes the call in its own loop, so no .NET call nests and a Lua callee meets the ordinary depth
+    /// limit (add-base-library D2, engine R3). An error in the call passes through this function as usual.
+    /// </summary>
+    /// <remarks>
+    /// Values pushed before this call stay where they are. When <paramref name="then"/> runs, the call's results are
+    /// the last <c>count</c> values pushed, above them; it returns a result count, as a host function does, or asks for
+    /// another call. Use a static lambda: a delegate that captures allocates.
+    /// </remarks>
+    /// <returns><see cref="Continue"/>, which this function must return.</returns>
+    public readonly int CallThen(LuaValue function, ReadOnlySpan<LuaValue> arguments, LuaContinuation then) =>
+        Request(function, arguments, then, protect: false, handler: default);
+
+    /// <summary>
+    /// As <see cref="CallThen"/>, but an error in the call stops there: <paramref name="then"/> runs with
+    /// <c>succeeded</c> false and the error value as the one result. With <paramref name="handler"/>, the handler
+    /// runs first, with the error and while the failed calls are still on the stack, and its result is the value, as
+    /// <c>xpcall</c>'s.
+    /// </summary>
+    /// <returns><see cref="Continue"/>, which this function must return.</returns>
+    public readonly int CallProtectedThen(LuaValue function, ReadOnlySpan<LuaValue> arguments, LuaContinuation then, LuaValue handler = default) =>
+        Request(function, arguments, then, protect: true, handler);
+
+    private readonly int Request(LuaValue function, ReadOnlySpan<LuaValue> arguments, LuaContinuation then, bool protect, LuaValue handler)
+    {
+        ArgumentNullException.ThrowIfNull(then);
+        var thread = _thread;
+        if (thread.PendingThen is not null)
+        {
+            throw new InvalidOperationException("A call is already pending: return LuaCallContext.Continue after CallThen.");
+        }
+
+        var hasHandler = !handler.IsNil;
+        var top = thread.Top;
+        var func = top + (hasHandler ? 1 : 0);
+        if ((long)func + 1 + arguments.Length > thread.Engine.Options.MaxStackSlots)
+        {
+            LuaErrors.FromHost(thread, "stack overflow");
+        }
+
+        thread.EnsureStack(func + 1 + arguments.Length + Interpreter.MinStack);
+        var stack = thread.Stack;
+        if (hasHandler)
+        {
+            stack[top] = handler;
+        }
+
+        stack[func] = function;
+        arguments.CopyTo(stack.AsSpan(func + 1));
+        thread.Top = func + 1 + arguments.Length;
+        thread.PendingThen = then;
+        thread.PendingFunc = func;
+        thread.PendingArgs = arguments.Length;
+        thread.PendingProtected = protect;
+        thread.PendingHandler = hasHandler;
+        return Continue;
+    }
+
+    /// <summary>How many values this function has pushed (above its arguments).</summary>
+    public readonly int PushedCount => _thread.Top - _args - ArgumentCount;
+
+    /// <summary>Removes the last <paramref name="count"/> values pushed.</summary>
+    public readonly void Pop(int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, PushedCount);
+        var top = _thread.Top - count;
+        _thread.ClearSlots(top, _thread.Top);
+        _thread.Top = top;
+    }
+
+    /// <summary>
+    /// The function running at <paramref name="level"/> of this thread's calls: level 0 is this function, 1 its caller
+    /// (lua_getstack). Levels count tail calls, and the <c>pcall</c> below each protected call, as Lua 5.1's do.
+    /// </summary>
+    public readonly LuaCallLevel GetLevel(int level)
+    {
+        var depth = LuaErrors.FrameAtLevel(_thread, level);
+        return depth switch
+        {
+            LuaErrors.NoLevel => default,
+            LuaErrors.TailCallLevel => new LuaCallLevel(null, isTailCall: true),
+            LuaErrors.ProtectedCallLevel => new LuaCallLevel(null, isTailCall: false),
+            _ => new LuaCallLevel(_thread.Frames[depth].Function, isTailCall: false),
+        };
+    }
+
+    /// <summary>The last <paramref name="count"/> values pushed: in a continuation, the results of the call.</summary>
+    public readonly ReadOnlySpan<LuaValue> Pushed(int count)
+    {
+        var top = _thread.Top;
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, top - _args);
+        return _thread.Stack.AsSpan(top - count, count);
+    }
 }
+
+/// <summary>A level of a thread's calls, from <see cref="LuaCallContext.GetLevel"/>.</summary>
+public readonly struct LuaCallLevel
+{
+    internal LuaCallLevel(LuaFunction? function, bool isTailCall)
+    {
+        Exists = true;
+        Function = function;
+        IsTailCall = isTailCall;
+    }
+
+    /// <summary>Whether the level is on the stack; false past the bottom.</summary>
+    public bool Exists { get; }
+
+    /// <summary>
+    /// The function running there. Null for a tail call, and for a <c>pcall</c> or <c>xpcall</c>, which the
+    /// interpreter runs as a flag on the frame it protects (D-057).
+    /// </summary>
+    public LuaFunction? Function { get; }
+
+    /// <summary>Whether the level is a call that a tail call replaced.</summary>
+    public bool IsTailCall { get; }
+}
+
+/// <summary>
+/// The rest of a .NET function, after a call it asked for with <see cref="LuaCallContext.CallThen"/>.
+/// </summary>
+/// <param name="context">The same call as before: its arguments, and the values pushed so far.</param>
+/// <param name="succeeded">False only for a protected call that failed.</param>
+/// <param name="count">How many results the call left, as the last values pushed: the error value alone, if it failed.</param>
+/// <returns>The number of results, which are the last values pushed, or <see cref="LuaCallContext.Continue"/>.</returns>
+public delegate int LuaContinuation(ref LuaCallContext context, bool succeeded, int count);
 
 /// <summary>A <see cref="LuaHostFunction"/> as a Lua value, with the name it reports in messages.</summary>
 internal sealed class HostFunction : LuaFunction

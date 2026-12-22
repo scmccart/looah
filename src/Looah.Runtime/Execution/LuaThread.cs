@@ -53,6 +53,21 @@ public sealed class LuaThread : LuaObject
     /// </summary>
     internal Exception? Fault;
 
+    /// <summary>
+    /// The call a running .NET function asked for with <see cref="LuaCallContext.CallThen"/>, which the interpreter
+    /// starts when the function returns <see cref="LuaCallContext.Continue"/>; null otherwise.
+    /// </summary>
+    internal LuaContinuation? PendingThen;
+
+    /// <summary>The slot of the function <see cref="PendingThen"/> waits on.</summary>
+    internal int PendingFunc;
+
+    /// <summary>The number of arguments above <see cref="PendingFunc"/>.</summary>
+    internal int PendingArgs;
+
+    /// <summary>Whether the pending call is protected, and whether its handler is in the slot below its function.</summary>
+    internal bool PendingProtected, PendingHandler;
+
     /// <inheritdoc/>
     public override string ToString() => "thread: " + LuaObjectText.Address(this);
 
@@ -259,6 +274,12 @@ internal enum FrameKind : byte
 
     /// <summary>A .NET function's frame, for tracebacks and error positions; it never runs the loop.</summary>
     Host,
+
+    /// <summary>
+    /// A call a .NET function asked for with <see cref="LuaCallContext.CallThen"/>: all results stay at the function's
+    /// slot, and the .NET function's frame below continues with them (add-base-library D2).
+    /// </summary>
+    Continue,
 }
 
 /// <summary>One active function call (design D1). Everything needed to continue the function is here.</summary>
@@ -298,4 +319,13 @@ internal struct CallInfo
 
     /// <summary>Whether an error unwinds to this frame (a protected call), rather than through it.</summary>
     public bool Protected;
+
+    /// <summary>For a .NET function's frame waiting on a call it asked for: what runs when that call finishes.</summary>
+    public LuaContinuation? Continuation;
+
+    /// <summary>
+    /// Whether levels and tracebacks count a <c>pcall</c> below this frame (D-057). A call protected by a .NET
+    /// function's continuation has that function's own frame instead.
+    /// </summary>
+    public readonly bool HasProtectedCallLevel => Protected && Kind != FrameKind.Continue;
 }

@@ -1,0 +1,128 @@
+using System.Text;
+
+namespace Looah.Conformance.Tests;
+
+/// <summary>
+/// A way of running Lua. Every conformance script runs on each one (testing R2); M4 adds the IL and build-time tiers.
+/// </summary>
+public sealed record Tier(string Name, Func<LuaEngineOptions, LuaEngine> Create)
+{
+    public static IReadOnlyList<Tier> All { get; } = [new("interpreter", options => new LuaEngine(options))];
+
+    public override string ToString() => Name;
+}
+
+/// <summary>Runs a conformance script and checks its output against the recorded PUC-Rio output.</summary>
+/// <remarks>The NativeAOT harness compiles this file too, so it must not use xunit.</remarks>
+public static class Conformance
+{
+    /// <summary>The libraries every script runs with: those written so far.</summary>
+    public static LuaLibrary[] Libraries { get; } = [.. LuaLibraries.Safe, LuaLibraries.Environments];
+
+    /// <summary>The names of <see cref="Libraries"/>. A script that needs another, by its "-- needs:" line, is skipped.</summary>
+    public static IReadOnlySet<string> Available { get; } = Libraries.Select(library => library.Name).ToHashSet();
+
+    public static string Root => Path.Combine(AppContext.BaseDirectory, "conformance");
+
+    /// <summary>Every script, as a path relative to <see cref="Root"/> with '/' separators.</summary>
+    public static IEnumerable<string> Scripts() =>
+        Directory.EnumerateFiles(Root, "*.lua", SearchOption.AllDirectories)
+            .Select(path => Path.GetRelativePath(Root, path).Replace('\\', '/'))
+            .Order(StringComparer.Ordinal);
+
+    /// <summary>Why a script can't run yet, or null if it can.</summary>
+    public static string? SkipReason(string script)
+    {
+        var first = File.ReadLines(Path.Combine(Root, script)).FirstOrDefault() ?? "";
+        const string prefix = "-- needs:";
+        if (!first.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var missing = first[prefix.Length..].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Where(library => !Available.Contains(library))
+            .ToArray();
+        return missing.Length == 0 ? null : $"needs the {string.Join(", ", missing)} library, not written yet";
+    }
+
+    /// <summary>
+    /// Runs <paramref name="script"/> on <paramref name="tier"/> as the stand-alone interpreter would, from the script's
+    /// directory: what it prints, then the first line of an uncaught error.
+    /// </summary>
+    public static byte[] Run(Tier tier, string script)
+    {
+        var output = new MemoryStream();
+        var engine = tier.Create(new LuaEngineOptions { Output = new StreamOutput(output) });
+        engine.Open(Libraries);
+        var path = Path.Combine(Root, script);
+        try
+        {
+            switch (engine.Load(File.ReadAllBytes(path), "@" + Path.GetFileName(path)))
+            {
+                case LuaLoadResult.Loaded loaded:
+                    engine.Call(loaded.Function);
+                    break;
+                case LuaLoadResult.Rejected rejected:
+                    Append(output, "lua5.1: " + rejected.Message + "\n");
+                    break;
+            }
+        }
+        catch (LuaException e) when (e.InnerException is null)
+        {
+            // lua.c 5.1's report: nothing for nil, the message for a string or number, else a placeholder.
+            if (!e.Value.IsNil)
+            {
+                var message = e.Value.IsString || e.Value.IsNumber
+                    ? engine.ToText(e.Value).AsSpan()
+                    : "(error object is not a string)"u8;
+                var newline = message.IndexOf((byte)'\n');
+                Append(output, "lua5.1: ");
+                output.Write(newline < 0 ? message : message[..newline]);
+                Append(output, "\n");
+            }
+        }
+
+        return output.ToArray();
+    }
+
+    /// <summary>Runs a script and compares its output with the recorded output: null if the bytes match, else the differing lines.</summary>
+    public static string? Check(Tier tier, string script) =>
+        Difference(File.ReadAllBytes(Path.ChangeExtension(Path.Combine(Root, script), ".puc")), Run(tier, script));
+
+    /// <summary>Compares the output byte for byte: null if the same, else the differing lines.</summary>
+    public static string? Difference(byte[] expected, byte[] actual)
+    {
+        if (expected.AsSpan().SequenceEqual(actual))
+        {
+            return null;
+        }
+
+        var e = Lines(expected);
+        var a = Lines(actual);
+        var report = new StringBuilder();
+        var shown = 0;
+        for (var i = 0; i < Math.Max(e.Length, a.Length) && shown < 30; i++)
+        {
+            var el = i < e.Length ? e[i] : "<missing>";
+            var al = i < a.Length ? a[i] : "<missing>";
+            if (el != al)
+            {
+                report.Append($"line {i + 1}:\n  expected: {el}\n  actual:   {al}\n");
+                shown++;
+            }
+        }
+
+        if (shown == 0)
+        {
+            report.Append($"the lines match but the bytes differ ({expected.Length} expected, {actual.Length} actual)");
+        }
+
+        return report.ToString();
+    }
+
+    private static string[] Lines(byte[] bytes) => Encoding.Latin1.GetString(bytes).Split('\n');
+
+
+    private static void Append(MemoryStream stream, string text) => stream.Write(Encoding.UTF8.GetBytes(text));
+}

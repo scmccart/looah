@@ -1,11 +1,36 @@
 # Embedding looah
 
 A short guide for hosts: creating an engine, running scripts, exposing .NET functions and handling errors. Every
-C# sample here is compiled and run by `EmbeddingSampleTests` in `tests/Looah.Runtime.Tests`, so they stay current.
+C# sample here is compiled and run by `EmbeddingSampleTests` in `tests/Looah.StdLib.Tests`, so they stay current.
 
-A new engine is empty: it has no standard library yet, and nothing that reaches outside it (`io`, `os`, `debug` and
-loading of precompiled code stay off unless the host opts in, once those libraries exist). The base library arrives in
-the next change.
+A new engine is empty: no globals, no standard library, and nothing that reaches outside it. The host opens the
+libraries a script should have. Loading precompiled code is always refused, and `io`, `os` and `debug` will stay off
+unless the host opens them, once those libraries exist.
+
+## Open the standard library
+
+`LuaLibraries.Safe` is every library that reaches nothing outside the engine; today that is the basic functions
+(`LuaLibraries.Base`: `print`, `pcall`, `pairs`, `tostring` and the rest of §5.1, without `loadfile` and `dofile`).
+`print` writes to the host's `ILuaOutput`, and without one its text is discarded.
+
+```csharp
+var log = new MemoryStream(); // or Console.OpenStandardOutput()
+var engine = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(log) });
+engine.Open(LuaLibraries.Safe);
+var chunk = (LuaLoadResult.Loaded)engine.Load("print('hello', 6 * 7, nil)", "=sample");
+engine.Call(chunk.Function);
+Console.Write(Encoding.UTF8.GetString(log.ToArray())); // hello	42	nil
+```
+
+A game usually implements `ILuaOutput` itself, to send each line to its log: `Write` gets one line of bytes, newline
+included. A host's own library derives from `LuaLibrary` and is opened the same way.
+
+`getfenv` and `setfenv` are a separate library, `LuaLibraries.Environments`, outside the safe set. They reach the
+environment of any Lua function a script can get hold of, and of the functions that called it. Open them when
+everything shares the globals, not when the host loads code with an environment of its own that scripts must not see.
+
+`collectgarbage()` runs a full, blocking .NET collection, which a script can ask for in a loop.
+`LuaEngineOptions.AllowCollect = false` makes it do nothing.
 
 ## Run a script
 
@@ -80,6 +105,20 @@ The function is named in messages as the calling code named it, as in PUC-Rio Lu
 
 A host function can call back into Lua with `c.Call`. Errors pass through in both directions: a Lua error raised
 inside the callback unwinds through the host function to the nearest `pcall`.
+
+`c.Call` runs the callee in a nested interpreter loop, which counts against `MaxNesting`. A function that calls Lua
+and then carries on, as the base library's `print` does with `tostring`, can instead return `c.CallThen(...)`: the
+interpreter makes the call on its own frames and then runs the continuation with the results pushed. `CallProtectedThen`
+does the same as a protected call. Neither nests, and neither allocates.
+
+```csharp
+var engine = new LuaEngine();
+engine.Globals[engine.CreateString("twice")] = engine.CreateFunction("twice", static (ref LuaCallContext c) =>
+    c.CallThen(c[0], [c[1]], static (ref LuaCallContext c, bool succeeded, int count) =>
+        c.Return(count > 0 ? c.Pushed(count)[0].AsNumber() * 2 : 0)));
+var chunk = (LuaLoadResult.Loaded)engine.Load("return twice(function(x) return x + 1 end, 20)", "=sample");
+Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 42
+```
 
 ## Handle errors
 

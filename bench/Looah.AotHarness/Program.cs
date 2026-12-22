@@ -1,4 +1,5 @@
 using Looah;
+using Looah.Conformance.Tests;
 using Looah.Runtime.Tests.Interpreter;
 
 // The interpreter under NativeAOT (engine R6): the PUC-Rio fixtures, the bench scripts' results, and the containment
@@ -19,6 +20,27 @@ foreach (var name in new[] { "execution", "calls", "metatables", "errors", "trac
     if (!same)
     {
         Console.WriteLine(actual);
+    }
+}
+
+foreach (var script in Conformance.Scripts())
+{
+    foreach (var tier in Tier.All)
+    {
+        var label = $"{tier.Name} {script}";
+        if (Conformance.SkipReason(script) is { } reason)
+        {
+            Console.WriteLine($"{label,-36} skipped: {reason}");
+            continue;
+        }
+
+        var difference = Conformance.Check(tier, script);
+        failed += difference is null ? 0 : 1;
+        Console.WriteLine($"{label,-36} {(difference is null ? "matches PUC-Rio" : "DIFFERS from PUC-Rio")}");
+        if (difference is not null)
+        {
+            Console.WriteLine(difference);
+        }
     }
 }
 

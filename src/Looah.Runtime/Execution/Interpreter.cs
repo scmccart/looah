@@ -33,16 +33,23 @@ internal static class Interpreter
     /// its caller (or returns, if the boundary frame was the protected one). An error with no such frame leaves the
     /// frames in place, gets its traceback, and propagates to whoever entered the engine, who cleans up.
     /// </summary>
-    public static void Run(LuaThread thread, int stopDepth)
+    /// <param name="thread">The thread.</param>
+    /// <param name="stopDepth">The depth below the boundary frame.</param>
+    /// <param name="startPending">
+    /// Whether the boundary frame is a .NET function's that asked for a call (<see cref="CallAt"/>): the call starts
+    /// here, so it runs in this loop and errors in it unwind here.
+    /// </param>
+    public static void Run(LuaThread thread, int stopDepth, bool startPending = false)
     {
         LuaException? pending = null;
+        var resumeHost = false;
         while (true)
         {
             if (pending is not null)
             {
                 // Outside the catch block: a throw from inside one would nest exception dispatch on the .NET stack,
                 // once per level of .NET-Lua nesting (D-025).
-                if (!Unwind(thread, stopDepth, pending))
+                if (!Unwind(thread, stopDepth, pending, out resumeHost))
                 {
                     // Leaving this loop: frames below it may hold the xpcall whose handler must see these frames, which
                     // the .NET code between here and there drops on the way out. The traceback is made by the
@@ -60,7 +67,46 @@ internal static class Interpreter
 
             try
             {
-                Execute(thread, stopDepth);
+                if (startPending)
+                {
+                    startPending = false;
+                    if (!RunHost(thread, stopDepth + 1))
+                    {
+                        return;
+                    }
+                }
+                else if (resumeHost)
+                {
+                    // A call protected by a host function's continuation failed: continue the function with the error.
+                    resumeHost = false;
+                    if (!ResumeHost(thread, succeeded: false, out var kind) && !AfterHost(thread, kind))
+                    {
+                        return;
+                    }
+                }
+
+                var engine = thread.Engine;
+                engine.Interpreting++;
+                try
+                {
+                    Execute(thread, stopDepth);
+                }
+                finally
+                {
+                    engine.Interpreting--;
+                }
+
+                if (engine.CollectRequested)
+                {
+                    // Execute left early for a collection (or finished with one asked for): run it now that the loop's
+                    // locals are off the stack, then continue where it left off.
+                    engine.CollectNow();
+                    if (thread.Depth > stopDepth)
+                    {
+                        continue;
+                    }
+                }
+
                 return;
             }
             catch (LuaException e)
@@ -70,11 +116,13 @@ internal static class Interpreter
         }
     }
 
+
     // Finds the innermost protected frame above stopDepth. If there is one, calls its handler (if any) with the frames
     // still in place, closes the frame's upvalues, stores false and the error where the protected call's results go,
     // and drops the frames above its caller. Returns false if there is none.
-    private static bool Unwind(LuaThread thread, int stopDepth, LuaException error)
+    private static bool Unwind(LuaThread thread, int stopDepth, LuaException error, out bool resumeHost)
     {
+        resumeHost = false;
         var d = thread.Depth;
         while (d > stopDepth && !thread.Frames[d].Protected)
         {
@@ -92,7 +140,19 @@ internal static class Interpreter
         var wanted = ci.Results;
         var hasHandler = ci.Aux != 0;
         var forIn = ci.Kind == FrameKind.ForIn;
+        var continued = ci.Kind == FrameKind.Continue;
         var value = HandledValue(thread, error, hasHandler ? thread.Stack[func - 1] : default, func);
+
+        if (continued)
+        {
+            // A call a host function protected with CallProtectedThen: its continuation gets the error value as the
+            // one result, at the call's slot (Run continues it).
+            thread.DropFrames(d - 1, func);
+            thread.Stack[func] = value;
+            thread.Top = func + 1;
+            resumeHost = true;
+            return true;
+        }
 
         thread.DropFrames(d - 1, func - 1);
         StoreStatus(thread, func - 1, wanted, false, value);
@@ -387,8 +447,19 @@ internal static class Interpreter
                 return;
             }
 
-            // pcall and xpcall too: called from .NET they run as ordinary functions (ProtectedCallBody).
-            CallHost(thread, Unsafe.As<HostFunction>(function), func, nargs, results, protect: false, kind: FrameKind.Boundary);
+            // pcall and xpcall too: called from .NET they run as ordinary functions (ProtectedCallBody). A call the
+            // function asks for runs in a loop of its own, where errors in it unwind.
+            var host = Unsafe.As<HostFunction>(function);
+            var hostDepth = PushHostFrame(thread, host, func, nargs, results, protect: false, handler: false, FrameKind.Boundary);
+            var context = new LuaCallContext(thread, func, nargs, host);
+            var count = Invoke(thread, host.Body, ref context);
+            if (count != LuaCallContext.Continue)
+            {
+                FinishHost(thread, hostDepth, count);
+                return;
+            }
+
+            Run(thread, hostDepth - 1, startPending: true);
         }
         catch (Exception e) when (MarkFault(thread, e))
         {
@@ -446,7 +517,26 @@ internal static class Interpreter
     /// <paramref name="kind"/> is <see cref="FrameKind.Host"/> for a call from a Lua instruction, which names the
     /// function in messages, and <see cref="FrameKind.Boundary"/> for a call from .NET, which doesn't.
     /// </remarks>
-    public static void CallHost(LuaThread thread, HostFunction function, int func, int nargs, int results, bool protect, bool handler = false, FrameKind kind = FrameKind.Host)
+    /// <returns>
+    /// True if the function asked for a call to a Lua function (<see cref="LuaCallContext.CallThen"/>), whose frame is
+    /// now running: the caller must enter the loop, which finishes this call when that one returns. False if the call
+    /// is finished, with its results in place.
+    /// </returns>
+    public static bool CallHost(LuaThread thread, HostFunction function, int func, int nargs, int results, bool protect, bool handler = false, FrameKind kind = FrameKind.Host)
+    {
+        var depth = PushHostFrame(thread, function, func, nargs, results, protect, handler, kind);
+        var context = new LuaCallContext(thread, func, nargs, function);
+        var count = Invoke(thread, function.Body, ref context);
+        if (count != LuaCallContext.Continue)
+        {
+            FinishHost(thread, depth, count);
+            return false;
+        }
+
+        return RunHost(thread, depth);
+    }
+
+    private static int PushHostFrame(LuaThread thread, HostFunction function, int func, int nargs, int results, bool protect, bool handler, FrameKind kind)
     {
         var depth = thread.PushFrame();
         ref var ci = ref thread.Frames[depth];
@@ -460,18 +550,25 @@ internal static class Interpreter
         ci.Aux = handler ? 1 : 0;
         ci.Kind = kind;
         ci.Protected = protect;
+        ci.Continuation = null;
 
         var argsEnd = func + 1 + nargs;
         thread.Top = argsEnd;
         thread.EnsureStack(argsEnd + MinStack);
-        var context = new LuaCallContext(thread, func, nargs, function);
+        return depth;
+    }
+
+    // Runs a host function's body or continuation. Its exceptions, other than Lua errors and failures of the process,
+    // become Lua errors whose value is the exception as userdata (types-and-errors R6, D-028).
+    private static int Invoke(LuaThread thread, LuaHostFunction body, ref LuaCallContext context)
+    {
         int count;
         Exception? hostError = null;
         try
         {
-            count = function.Body(ref context);
+            count = body(ref context);
         }
-        catch (Exception e) when (e is not LuaException && IsHostError(thread, e))
+        catch (Exception e) when (DropPending(thread) && e is not LuaException && IsHostError(thread, e))
         {
             hostError = e;
             count = 0;
@@ -482,17 +579,232 @@ internal static class Interpreter
             throw new LuaException(new LuaValue(new LuaUserdata(hostError)), hostError);
         }
 
+        return CheckPending(thread, count);
+    }
+
+    // An exception filter: a function that asked for a call and then failed doesn't get it. Always true, and a filter
+    // rather than a catch, so no rethrow nests exception dispatch (D-025).
+    private static bool DropPending(LuaThread thread)
+    {
+        thread.PendingThen = null;
+        return true;
+    }
+
+    private static int Invoke(LuaThread thread, LuaContinuation then, ref LuaCallContext context, bool succeeded, int count)
+    {
+        int result;
+        Exception? hostError = null;
+        try
+        {
+            result = then(ref context, succeeded, count);
+        }
+        catch (Exception e) when (DropPending(thread) && e is not LuaException && IsHostError(thread, e))
+        {
+            hostError = e;
+            result = 0;
+        }
+
+        if (hostError is not null)
+        {
+            throw new LuaException(new LuaValue(new LuaUserdata(hostError)), hostError);
+        }
+
+        return CheckPending(thread, result);
+    }
+
+    // A function that asked for a call must return Continue, and one that returns Continue must have asked.
+    private static int CheckPending(LuaThread thread, int count)
+    {
+        if ((count == LuaCallContext.Continue) != (thread.PendingThen is not null))
+        {
+            thread.PendingThen = null;
+            throw new InvalidOperationException(count == LuaCallContext.Continue
+                ? "A host function returned LuaCallContext.Continue without asking for a call."
+                : "A host function asked for a call with CallThen but didn't return LuaCallContext.Continue.");
+        }
+
+        return count;
+    }
+
+    // Moves the results of the host frame at depth, the last count values pushed, to its function slot, and pops it.
+    private static void FinishHost(LuaThread thread, int depth, int count)
+    {
+        ref var ci = ref thread.Frames[depth];
+        var func = ci.Func;
+        var argsEnd = ci.Top;
+        var results = ci.Results;
         var top = thread.Top;
         if ((uint)count > (uint)(top - argsEnd) && (uint)count > (uint)(top - func - 1))
         {
-            throw new InvalidOperationException($"'{function.Name}' returned {count} results but pushed fewer.");
+            throw new InvalidOperationException($"'{Unsafe.As<HostFunction>(ci.Function).Name}' returned {count} results but pushed fewer.");
         }
 
+        var protectedCall = ci.HasProtectedCallLevel;
+        ci.Continuation = null;
         thread.Depth = depth - 1;
-        var end = protect
+        var end = protectedCall
             ? ReturnProtected(thread, top - count, count, func, results)
             : MoveResults(thread, top - count, count, func, results);
         thread.ClearSlots(end, top);
+    }
+
+    // The host frame on top asked for a call (the thread's pending call). Starts it, and runs host frames from there
+    // without nesting: a host callee runs now, and a finished frame whose caller is waiting continues that caller.
+    // Returns true when a Lua frame was pushed, or false once the frame at depth has finished.
+    private static bool RunHost(LuaThread thread, int depth)
+    {
+        while (true)
+        {
+            // Start the pending call above the frame on top.
+            var then = thread.PendingThen!;
+            var func = thread.PendingFunc;
+            var nargs = thread.PendingArgs;
+            var protect = thread.PendingProtected;
+            var handler = thread.PendingHandler;
+            thread.PendingThen = null;
+            ref var waiting = ref thread.Frames[thread.Depth];
+            waiting.Continuation = then;
+            // A host frame has no pc: this is where the call's results will start, complemented when an xpcall-style
+            // handler waits in the slot below, which ContinueHost then drops.
+            waiting.Pc = handler ? ~func : func;
+            int count;
+            var function = protect ? TryResolve(thread, func, ref nargs, handler) : ResolveCallable(thread, func, ref nargs, register: -1);
+            if (function is null)
+            {
+                // A protected call that failed before it started (calling nil): its error is the outcome.
+                count = ContinueHost(thread, succeeded: false);
+            }
+            else if (function is LuaClosure closure)
+            {
+                var d = EnterLua(thread, closure, func, nargs, -1, FrameKind.Continue);
+                ref var ci = ref thread.Frames[d];
+                ci.Protected = protect;
+                ci.Aux = handler ? 1 : 0;
+                return true;
+            }
+            else
+            {
+                var host = Unsafe.As<HostFunction>(function);
+                PushHostFrame(thread, host, func, nargs, -1, protect, handler, FrameKind.Continue);
+                var context = new LuaCallContext(thread, func, nargs, host);
+                count = Invoke(thread, host.Body, ref context);
+            }
+
+            // Finish frames until one asks for another call, or the frame at depth is done. Every frame above depth
+            // is a call some frame below asked for, so finishing one continues the one below.
+            while (count != LuaCallContext.Continue)
+            {
+                var finishing = thread.Depth;
+                FinishHost(thread, finishing, count);
+                if (finishing == depth)
+                {
+                    return false;
+                }
+
+                count = ContinueHost(thread, succeeded: true);
+            }
+        }
+    }
+
+    // ResolveCallable for a call a host function protected: on an error (a value with no __call), leaves the error
+    // value (after the handler, if any) as the call's one result and returns null.
+    private static LuaFunction? TryResolve(LuaThread thread, int func, ref int nargs, bool handler)
+    {
+        LuaException error;
+        try
+        {
+            return ResolveCallable(thread, func, ref nargs, register: -1);
+        }
+        catch (LuaException e)
+        {
+            error = e;
+        }
+
+        var value = HandledValue(thread, error, handler ? thread.Stack[func - 1] : default, func);
+        thread.ClearSlots(func, thread.Top);
+        thread.Stack[func] = value;
+        thread.Top = func + 1;
+        return null;
+    }
+
+    // Runs the continuation of the host frame on top, whose call finished: its results (or the error value, if it
+    // failed) are the values from that call's slot to the top.
+    private static int ContinueHost(LuaThread thread, bool succeeded)
+    {
+        ref var ci = ref thread.Frames[thread.Depth];
+        var host = Unsafe.As<HostFunction>(ci.Function);
+        var then = ci.Continuation!;
+        ci.Continuation = null;
+        var results = ci.Pc;
+        if (results < 0)
+        {
+            // CallProtectedThen's handler sits below the results: drop it, so the continuation sees only what it
+            // pushed and then the results, as the request promised.
+            results = ~results;
+            var stack = thread.Stack;
+            var top = thread.Top;
+            Array.Copy(stack, results, stack, results - 1, top - results);
+            stack[top - 1] = default;
+            thread.Top = top - 1;
+            results--;
+        }
+
+        var count = thread.Top - results;
+        var context = new LuaCallContext(thread, ci.Func, ci.Top - ci.Func - 1, host);
+        return Invoke(thread, then, ref context, succeeded, count);
+    }
+
+    /// <summary>
+    /// Continues the host frame on top, whose requested call just finished (returned, or failed and stopped at it),
+    /// and the frames waiting below it. Returns true if a Lua frame was pushed; otherwise the bottom frame of the
+    /// chain finished, and <paramref name="kind"/> says what its caller does next.
+    /// </summary>
+    private static bool ResumeHost(LuaThread thread, bool succeeded, out FrameKind kind)
+    {
+        while (true)
+        {
+            var depth = thread.Depth;
+            kind = thread.Frames[depth].Kind;
+            var count = ContinueHost(thread, succeeded);
+            succeeded = true;
+            if (count == LuaCallContext.Continue)
+            {
+                if (RunHost(thread, depth))
+                {
+                    return true;
+                }
+            }
+            else
+            {
+                FinishHost(thread, depth, count);
+            }
+
+            if (kind != FrameKind.Continue)
+            {
+                return false;
+            }
+        }
+    }
+
+    // A Lua function a host function asked for returned: continues the host function. Returns false if the loop must
+    // return.
+    private static bool ContinueAfterReturn(LuaThread thread) =>
+        ResumeHost(thread, succeeded: true, out var kind) || AfterHost(thread, kind);
+
+    // After ResumeHost finished a chain: what the loop does next. Returns false if the loop must return (the
+    // finished frame was the bottom frame of an entry from .NET).
+    private static bool AfterHost(LuaThread thread, FrameKind kind)
+    {
+        switch (kind)
+        {
+            case FrameKind.Boundary:
+                return false;
+            case FrameKind.ForIn:
+                CompleteForIn(thread);
+                return true;
+            default:
+                return true;
+        }
     }
 
     // Exceptions from host code that become Lua errors. Out-of-memory and other failures of the process aren't, and nor
@@ -561,8 +873,8 @@ internal static class Interpreter
         var host = Unsafe.As<HostFunction>(function);
         if (host.Kind == HostFunctionKind.Plain)
         {
-            CallHost(thread, host, func, nargs, results, protect: false);
-            return false;
+            // A host iterator keeps the ForIn kind, so a continuation that finishes it still completes the loop step.
+            return CallHost(thread, host, func, nargs, results, protect: false, kind: kind == FrameKind.ForIn ? FrameKind.ForIn : FrameKind.Host);
         }
 
         return StartProtected(thread, host, func, nargs, results, kind, register);
@@ -686,10 +998,9 @@ internal static class Interpreter
             }
 
             // A host iterator keeps the ForIn kind, so an error in it still completes the loop step (Unwind).
-            CallHost(
+            return CallHost(
                 thread, Unsafe.As<HostFunction>(function), func, nargs, results, protect: true, handler,
                 kind == FrameKind.ForIn ? FrameKind.ForIn : FrameKind.Host);
-            return false;
         }
         catch (LuaException e) when (thread.Depth == depth)
         {
@@ -712,7 +1023,7 @@ internal static class Interpreter
         var kind = ci.Kind;
         var calleeTop = ci.Top;
         int end;
-        if (!ci.Protected)
+        if (!ci.HasProtectedCallLevel)
         {
             end = MoveResults(thread, first, count, func, wanted);
         }
@@ -799,6 +1110,31 @@ internal static class Interpreter
             default:
                 throw new System.Diagnostics.UnreachableException($"A metamethod frame returned to {Instruction.GetOp(i)}.");
         }
+    }
+
+    // NEWTABLE and CLOSURE build their object here, not in Execute, and store it straight into the register: the JIT
+    // spills a new object to an untracked temporary in a method as large as Execute, which kept the last one alive for
+    // as long as Execute ran, past collectgarbage() and through weak tables (D-065).
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void NewTable(LuaThread thread, ref LuaValue register, uint i) =>
+        register = new LuaTable(
+            thread.Engine.Shapes,
+            Instruction.FloatingByteToInt(Instruction.GetB(i)),
+            Instruction.FloatingByteToInt(Instruction.GetC(i)));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void NewClosure(LuaThread thread, LuaClosure parent, int @base, ref LuaValue register, int index)
+    {
+        var proto = parent.Proto.Protos[index];
+        var descriptors = proto.Upvalues;
+        var upvalues = descriptors.Length == 0 ? [] : new Upvalue[descriptors.Length];
+        for (var j = 0; j < descriptors.Length; j++)
+        {
+            var desc = descriptors[j];
+            upvalues[j] = desc.InStack ? thread.FindUpvalue(@base + desc.Index) : parent.Upvalues[desc.Index];
+        }
+
+        register = new LuaClosure(proto, parent.Env, upvalues);
     }
 
     // A generic for's iterator returned: continue the loop with its first result, or leave it on nil.
@@ -969,10 +1305,7 @@ internal static class Interpreter
                 }
 
                 case OpCode.NewTable:
-                    Unsafe.Add(ref regs, a) = new LuaTable(
-                        th.Engine.Shapes,
-                        Instruction.FloatingByteToInt(Instruction.GetB(i)),
-                        Instruction.FloatingByteToInt(Instruction.GetC(i)));
+                    NewTable(th, ref Unsafe.Add(ref regs, a), i);
                     break;
 
                 case OpCode.Self:
@@ -1271,6 +1604,15 @@ internal static class Interpreter
                         goto Enter;
                     }
 
+                    if (th.Engine.CollectRequested)
+                    {
+                        // Run collects with this loop off the stack, then re-enters at ci.Pc (D-065). Every register
+                        // from a call's base up is a temporary, so above its results they are dead, as PUC-Rio's
+                        // collector, which marks only up to the C function's top, treats them.
+                        th.ClearSlots(nresults >= 0 ? func + nresults : th.Top, ci.Top);
+                        return;
+                    }
+
                     goto Reload;
                 }
 
@@ -1330,6 +1672,12 @@ internal static class Interpreter
                         goto Enter;
                     }
 
+                    if (th.Engine.CollectRequested)
+                    {
+                        th.ClearSlots(th.Top, ci.Top);
+                        return;
+                    }
+
                     goto Reload;
                 }
 
@@ -1349,6 +1697,13 @@ internal static class Interpreter
                         case FrameKind.ForIn:
                             CompleteForIn(th);
                             goto Enter;
+                        case FrameKind.Continue:
+                            if (ContinueAfterReturn(th))
+                            {
+                                goto Enter;
+                            }
+
+                            return;
                         default:
                             goto Enter;
                     }
@@ -1463,19 +1818,8 @@ internal static class Interpreter
                     break;
 
                 case OpCode.Closure:
-                {
-                    var proto = cl.Proto.Protos[Instruction.GetBx(i)];
-                    var descriptors = proto.Upvalues;
-                    var upvalues = descriptors.Length == 0 ? [] : new Upvalue[descriptors.Length];
-                    for (var j = 0; j < descriptors.Length; j++)
-                    {
-                        var desc = descriptors[j];
-                        upvalues[j] = desc.InStack ? th.FindUpvalue(@base + desc.Index) : cl.Upvalues[desc.Index];
-                    }
-
-                    Unsafe.Add(ref regs, a) = new LuaClosure(proto, cl.Env, upvalues);
+                    NewClosure(th, cl, @base, ref Unsafe.Add(ref regs, a), Instruction.GetBx(i));
                     break;
-                }
 
                 case OpCode.VarArg:
                 {

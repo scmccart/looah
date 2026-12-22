@@ -1,0 +1,2 @@
+before
+lua5.1: errors.lua:4: attempt to index local 't' (a nil value)

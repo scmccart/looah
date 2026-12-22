@@ -29,6 +29,10 @@ What the build and tests check today, and what relies on review. When a rule gai
 | engine R6, for the interpreter | CI's `aot` job: `Looah.AotHarness` published as NativeAOT with warnings as errors; its output (the PUC-Rio fixtures, bench results, containment on 256 KB) must equal the JIT's |
 | engine R10 | `DeadSlotTests`: tables left only in a returned, tail-called, unwound or host-called frame's slots are collected; the control case shows a live register keeps them |
 | types-and-errors R4–R6, for the runtime | `FixtureTests` (messages), `EngineTests` (any value as an error, host exceptions as inner, internal faults and out-of-memory pass `pcall`) |
+| engine R1, R2; testing R1, R2, for the language and the base library | `ConformanceTests`: every script in `tests/conformance` on every tier in `Tier.All`, byte for byte against PUC-Rio 5.1.5's output (`tools/record-conformance.sh`); a script that needs a library not yet written is skipped with that reason. CI's `aot` job runs the same corpus under NativeAOT |
+| host-ports R1 | `ReachabilityTests`: everything reachable from the safe set's globals, through tables, metatables, the types' metatables and environments, equals a reviewed list; `LibraryTests`: a new engine has no globals, and file loaders are absent |
+| engine R5 and testing R5, for the base library | `AllocationTests` in `Looah.StdLib.Tests`: zero bytes for warm `pcall`, `xpcall`, `select`, `next`, `pairs`, `ipairs`, `rawget`, `unpack`, `tostring` and `assert` |
+| engine R10, for collections a script asks for | `CollectionTests`: what a script dropped, including what the loop last touched, is collected by a collection it asks for (D-065) |
 
 Suppressing one of these in code needs a comment that names the rule and an entry under "Exceptions in force" in the [README](README.md).
 
@@ -36,9 +40,9 @@ Suppressing one of these in code needs a comment that names the rule and an entr
 
 | Rule | Check | When |
 | --- | --- | --- |
-| engine R1, R2, R13; testing R1, R2 | the official Lua 5.1 suite, and the conformance corpus run on every tier | M2 for the suite; each tier as it lands |
+| engine R1, R2, R13; testing R1, R2 | the official Lua 5.1 suite; each new tier joins `Tier.All` | M2 for the suite; each tier as it lands |
 | engine R4, for memory | memory attack tests (huge tables and strings under a budget) | M2 |
-| host-ports R1, R6 | tests of a default state's globals, and path-escape tests | M2 |
+| host-ports R6 | path-escape tests | M2 |
 | pure-core R5, R7; testing R6 | generator caching and determinism tests | M3 |
 
 ## Review only

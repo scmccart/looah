@@ -1,0 +1,25 @@
+
+nil
+1	nil	a	false	2.5
+tab	inside	nl
+inside
+Lua 5.1	true	true
+T1	T2
+<number>	<string>	<nil>
+5
+true
+false	'tostring' must return a string to 'print'
+false	'tostring' must return a string to 'print'
+false	print.lua:22: broken
+a	a
+true
+false	attempt to call a nil value
+
+true
+0	0	boolean
+number
+false	bad argument #1 to '?' (invalid option 'bogus')
+false	bad argument #1 to '?' (invalid option '1')
+0	0
+number	number
+nil

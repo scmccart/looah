@@ -26,6 +26,45 @@ internal static class LuaErrors
     public static void FromHost(LuaThread thread, string message) =>
         throw new LuaException(new LuaValue(thread.Engine.Strings.Get(WhereLevel(thread, 1) + message)));
 
+    /// <summary>
+    /// <paramref name="message"/> prefixed by the position <paramref name="level"/> names (luaL_where), as bytes: a
+    /// message that isn't UTF-8 keeps its bytes.
+    /// </summary>
+    public static LuaString AtLevel(LuaThread thread, int level, LuaString message)
+    {
+        var d = FrameAtLevel(thread, level);
+        if (d < 0 || thread.Frames[d].Function is not LuaClosure closure)
+        {
+            return message;
+        }
+
+        var line = closure.Proto.LineAt(thread.Frames[d].Pc);
+        if (line <= 0)
+        {
+            return message;
+        }
+
+        // "chunk:line: " written as bytes, so neither the chunk name nor the message goes through UTF-16.
+        Span<byte> digits = stackalloc byte[11];
+        line.TryFormat(digits, out var digitCount, provider: System.Globalization.CultureInfo.InvariantCulture);
+        var chunk = closure.Proto.ChunkId;
+        var prefix = chunk.Length + 1 + digitCount + 2;
+        var length = (long)prefix + message.Length;
+        if (length > thread.Engine.Options.MaxStringLength)
+        {
+            LuaThrow.StringLengthOverflow();
+        }
+
+        var bytes = length <= 256 ? stackalloc byte[256] : new byte[length];
+        chunk.CopyTo(bytes);
+        bytes[chunk.Length] = (byte)':';
+        digits[..digitCount].CopyTo(bytes[(chunk.Length + 1)..]);
+        bytes[prefix - 2] = (byte)':';
+        bytes[prefix - 1] = (byte)' ';
+        message.AsSpan().CopyTo(bytes[prefix..]);
+        return thread.Engine.Strings.Get(bytes[..(int)length]);
+    }
+
     /// <summary>An error with <paramref name="message"/> prefixed by the position of the Lua frame at <paramref name="depth"/>.</summary>
     public static LuaException Create(LuaThread thread, string message, int depth) =>
         new(new LuaValue(thread.Engine.Strings.Get(Where(thread, depth) + message)));
@@ -57,35 +96,57 @@ internal static class LuaErrors
     /// a flag on the protected frame rather than as a frame of its own. A level that is .NET, a tail call or past the
     /// bottom gives nothing.
     /// </summary>
-    public static string WhereLevel(LuaThread thread, int level)
+    public static string WhereLevel(LuaThread thread, int level) => Where(thread, FrameAtLevel(thread, level));
+
+    /// <summary>
+    /// The frame at <paramref name="level"/>, counted as <see cref="WhereLevel"/> counts (lua_getstack): its depth, or
+    /// <see cref="NoLevel"/> past the bottom, <see cref="TailCallLevel"/> for a level a tail call replaced, or
+    /// <see cref="ProtectedCallLevel"/> for the <c>pcall</c> below a protected frame (D-057).
+    /// </summary>
+    public static int FrameAtLevel(LuaThread thread, int level)
     {
+        if (level < 0)
+        {
+            return NoLevel;
+        }
+
         for (var d = thread.Depth; d >= 0; d--)
         {
             if (level == 0)
             {
-                return Where(thread, d);
+                return d;
             }
 
             ref var ci = ref thread.Frames[d];
-            level -= 1 + ci.TailCalls;
-            if (level < 0)
+            var tailCalls = ci.Function is LuaClosure ? ci.TailCalls : 0;
+            if (level <= tailCalls)
             {
-                return "";
+                return TailCallLevel;
             }
 
-            if (ci.Protected)
+            level -= 1 + tailCalls;
+            if (ci.HasProtectedCallLevel)
             {
                 if (level == 0)
                 {
-                    return "";
+                    return ProtectedCallLevel;
                 }
 
                 level--;
             }
         }
 
-        return "";
+        return NoLevel;
     }
+
+    /// <summary>A level past the bottom of the stack.</summary>
+    public const int NoLevel = -1;
+
+    /// <summary>A level a tail call replaced: it has no function.</summary>
+    public const int TailCallLevel = -2;
+
+    /// <summary>The <c>pcall</c> or <c>xpcall</c> below a protected frame, which has no frame of its own.</summary>
+    public const int ProtectedCallLevel = -3;
 
     /// <summary>"stack overflow", from too many frames or stack slots.</summary>
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
@@ -310,7 +371,7 @@ internal static class LuaErrors
         for (var d = thread.Depth; d >= 0; d--)
         {
             ref var ci = ref thread.Frames[d];
-            total += 1 + (ci.Function is LuaClosure ? ci.TailCalls : 0) + (ci.Protected ? 1 : 0);
+            total += 1 + (ci.Function is LuaClosure ? ci.TailCalls : 0) + (ci.HasProtectedCallLevel ? 1 : 0);
         }
 
         long index = -Math.Min(level, total);
@@ -341,7 +402,7 @@ internal static class LuaErrors
                 }
             }
 
-            if (ci.Protected && Wanted(1) > 0)
+            if (ci.HasProtectedCallLevel && Wanted(1) > 0)
             {
                 // pcall or xpcall, which looah runs as a flag on the frame it protects.
                 sb.Append("\n\t").Append(ProtectedCallLine(thread, d));

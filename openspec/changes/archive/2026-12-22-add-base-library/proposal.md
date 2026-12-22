@@ -33,4 +33,4 @@ None.
 
 - Milestone: M1. Depends on `add-interpreter`.
 - Code: `src/Looah.StdLib`, new `tests/Looah.StdLib.Tests` and `tests/Looah.Conformance.Tests`, and small additions to `Looah.Runtime`'s public API where a function needs them.
-- Public API: `engine.Open(…)`, `LuaLibrary`, the output option.
+- Public API: `engine.Open(…)`, `LuaLibrary`, the output option. As built: `LuaLibraries.Base`, `Safe` and `Environments` (D-066), `StreamOutput`, `LuaEngineOptions.AllowCollect`, `LuaCallContext.CallThen`/`CallProtectedThen`/`Continue`, and `LuaEngine.CreateProtectedCall`, `GetMetatable`, `ToText`, `GetEnvironment`, `TrySetEnvironment` and `Collect`.

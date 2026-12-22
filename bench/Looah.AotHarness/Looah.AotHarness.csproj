@@ -15,8 +15,12 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Looah.Runtime\Looah.Runtime.csproj" />
+    <ProjectReference Include="..\..\src\Looah.StdLib\Looah.StdLib.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The conformance corpus and its runner, as the conformance tests run them (add-base-library 4.2). -->
+    <Compile Include="..\..\tests\Looah.Conformance.Tests\Conformance.cs" Link="Conformance.cs" />
+    <None Include="..\..\tests\conformance\**\*.lua;..\..\tests\conformance\**\*.puc" Link="conformance\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The test functions the fixtures use (print, pcall, error, ...), shared with the runtime tests. -->
     <Compile Include="..\..\tests\Looah.Runtime.Tests\Interpreter\TestLua.cs" Link="TestLua.cs" />
     <None Include="..\..\tests\Looah.Runtime.Tests\Fixtures\Interpreter\*" LinkBase="Fixtures" CopyToOutputDirectory="PreserveNewest" />
