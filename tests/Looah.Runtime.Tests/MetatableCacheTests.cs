@@ -3,8 +3,6 @@ namespace Looah.Runtime.Tests;
 /// <summary>The metamethod cache on tables used as metatables (add-tables design D4, D-023).</summary>
 public class MetatableCacheTests
 {
-    private static LuaValue S(string s) => LuaString.FromString(s);
-
     public static TheoryData<bool> Shapes => Tables.Shapes;
 
     [Theory, MemberData(nameof(Shapes))]

@@ -13,6 +13,14 @@ internal static class Tables
 
     public static LuaValue S(string s) => LuaString.FromString(s);
 
+    /// <summary>A metatable whose <c>__mode</c> is <paramref name="mode"/>.</summary>
+    public static LuaTable Mode(string mode)
+    {
+        var mt = new LuaTable();
+        mt[S("__mode")] = S(mode);
+        return mt;
+    }
+
     /// <summary>A constructor such as <c>{1, 2, nil, 4}</c>: presized, then every item stored, nils included.</summary>
     public static LuaTable List(bool shapes, params LuaValue[] items)
     {
@@ -31,8 +39,6 @@ internal static class Tables
 /// <summary>The lua-tables spec: keys, removal, length, traversal and host access.</summary>
 public class TableTests
 {
-    private static LuaValue S(string s) => Tables.S(s);
-
     [Theory, MemberData(nameof(Tables.Shapes), MemberType = typeof(Tables))]
     public void Nil_and_NaN_keys_raise_on_write_and_read_as_nil(bool shapes)
     {
@@ -535,9 +541,7 @@ public class TableTests
         Assert.Equal(shapes, t.IsShaped);
         Assert.Equal(3, t[S("b")].AsNumber());
 
-        var mode = new LuaTable();
-        mode[S("__mode")] = S("k");
-        t.Metatable = mode;
+        t.Metatable = Mode("k");
         t.Presize(200, 20);
         Assert.Equal(1, t[1].AsNumber());
         Assert.Equal(3, t.Count());

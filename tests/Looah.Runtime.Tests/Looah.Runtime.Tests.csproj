@@ -5,4 +5,8 @@
   <ItemGroup>
     <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Table helpers (S, New, Mode) for every test file. -->
+    <Using Include="Looah.Runtime.Tests.Tables" Static="true" />
+  </ItemGroup>
 </Project>

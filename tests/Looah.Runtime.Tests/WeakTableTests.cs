@@ -5,15 +5,6 @@ namespace Looah.Runtime.Tests;
 /// <summary>The weak-tables spec (add-tables design D5, D-024).</summary>
 public class WeakTableTests
 {
-    private static LuaValue S(string s) => LuaString.FromString(s);
-
-    private static LuaTable Mode(string mode)
-    {
-        var mt = new LuaTable();
-        mt[S("__mode")] = S(mode);
-        return mt;
-    }
-
     private static LuaTable Weak(string mode) => new() { Metatable = Mode(mode) };
 
     private static void Collect()

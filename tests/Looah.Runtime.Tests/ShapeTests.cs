@@ -5,8 +5,6 @@ namespace Looah.Runtime.Tests;
 /// <summary>Shared record layouts and their limits (add-tables design D2, D-038).</summary>
 public class ShapeTests
 {
-    private static LuaValue S(string s) => LuaString.FromString(s);
-
     [Fact]
     public void Tables_adding_the_same_keys_share_a_shape()
     {

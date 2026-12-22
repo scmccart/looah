@@ -19,24 +19,22 @@ namespace Looah;
 /// </remarks>
 internal sealed class WeakStore
 {
-    private readonly bool _weakKeys;
-    private readonly bool _weakValues;
     private Entry[] _entries = new Entry[8];
     private int _used;
 
     public WeakStore(bool weakKeys, bool weakValues)
     {
-        _weakKeys = weakKeys;
-        _weakValues = weakValues;
+        WeakKeys = weakKeys;
+        WeakValues = weakValues;
     }
 
     ~WeakStore() => FreeAll(_entries);
 
     /// <summary>Whether object keys are held weakly.</summary>
-    public bool WeakKeys => _weakKeys;
+    public bool WeakKeys { get; }
 
     /// <summary>Whether object values are held weakly.</summary>
-    public bool WeakValues => _weakValues;
+    public bool WeakValues { get; }
 
     /// <summary>Frees every handle now, when the table stops using this store. The store must not be used again.</summary>
     public void Release()
@@ -50,25 +48,6 @@ internal sealed class WeakStore
     /// <summary>Handles allocated and not yet freed by any store (tests, debug builds only).</summary>
     internal static int LiveHandles;
 #endif
-
-    /// <summary>Live entries (tests).</summary>
-    public int Count
-    {
-        get
-        {
-            var count = 0;
-            foreach (ref var e in _entries.AsSpan())
-            {
-                if (e.Used && !e.Removed && IsAlive(ref e))
-                {
-                    count++;
-                }
-            }
-
-            GC.KeepAlive(this);
-            return count;
-        }
-    }
 
     public LuaValue Get(LuaValue key)
     {
@@ -157,7 +136,7 @@ internal sealed class WeakStore
 
         ref var entry = ref _entries[j];
         entry = new Entry { Used = true, Hash = hash };
-        if (_weakKeys && IsObject(key))
+        if (WeakKeys && IsObject(key))
         {
             entry.KeyHandle = Allocate(key.AsObject()!, null);
             entry.WeakKey = true;
@@ -259,9 +238,14 @@ internal sealed class WeakStore
     {
         foreach (ref var e in entries.AsSpan())
         {
-            Free(ref e.KeyHandle);
-            Free(ref e.ValueHandle);
+            FreeEntry(ref e);
         }
+    }
+
+    private static void FreeEntry(ref Entry e)
+    {
+        Free(ref e.KeyHandle);
+        Free(ref e.ValueHandle);
     }
 
     private static void ReleaseValue(ref Entry e)
@@ -303,7 +287,7 @@ internal sealed class WeakStore
         {
             e.Value = value;   // strings and scalars are never weak
         }
-        else if (_weakValues)
+        else if (WeakValues)
         {
             e.ValueHandle = Allocate(value.AsObject()!, null);
             e.WeakValue = true;
@@ -350,8 +334,7 @@ internal sealed class WeakStore
 
             if (e.Removed || !IsAlive(ref e))
             {
-                Free(ref e.KeyHandle);
-                Free(ref e.ValueHandle);
+                FreeEntry(ref e);
                 continue;
             }
 

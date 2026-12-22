@@ -335,3 +335,9 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Alternatives:** a random seed per process (loses deterministic order everywhere); capping chain length with an error (an honest program could hit it by bad luck, however rarely).
 - **Evidence:** none yet; the security review of `add-values-and-strings` raised it.
 - **Revisit if:** the spike lands, or containment tests in M2 need it sooner.
+
+### D-056 Hot paths pass `LuaValue` by value, not `in`
+- **Decided:** table lookups and the helpers under them take `LuaValue` by value. A 16-byte struct with two fields is passed in two registers and promoted by the JIT; taking `in` (its address) makes the JIT keep it on the stack, and the mixed-width reads and writes then stall store forwarding. The interpreter's helpers follow the same rule: `in` or `ref` only for a frame slot that is written through.
+- **Alternatives:** `in` everywhere, which looks cheaper and isn't (measured below).
+- **Evidence:** with the key passed `in`, 1,000 lookups of fractional number keys took 15.0 µs against the spike's 7.2 µs; by value, 5.5 µs. String keys went to 4.9 µs, against 9.9 µs (ShortRun probe on the machine in "How the results were measured"; the full `TableBenchmarks` numbers are under D-021).
+- **Revisit if:** a JIT release promotes address-exposed structs.

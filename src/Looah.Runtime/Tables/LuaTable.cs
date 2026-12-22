@@ -25,8 +25,6 @@ namespace Looah;
 /// </remarks>
 public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, LuaValue>>
 {
-    private const ulong HashMultiplier = 0x9E37_79B9_7F4A_7C15UL;
-
     private LuaValue[] _array = [];
 
     // Shaped storage: non-null exactly while the table is shaped.
@@ -95,7 +93,8 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         {
             _metatable = value;
             bool weakKeys = false, weakValues = false;
-            if (value?.RawGet(MetaCache.Names[(int)MetaMethod.Mode]) is { IsString: true } mode)
+            // Through the metatable's cache, so setmetatable(obj, Class) per object reads __mode once.
+            if (value?.GetMetamethod(MetaMethod.Mode) is { IsString: true } mode)
             {
                 var text = mode.AsString().AsSpan();
                 weakKeys = text.Contains((byte)'k');
@@ -357,7 +356,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         }
 
         // Other values hash by LuaValue's hash (identity for objects); a multiply spreads it over the low bits.
-        return (int)((ulong)(uint)key.GetHashCode() * HashMultiplier >> 32);
+        return (int)((ulong)(uint)key.GetHashCode() * LuaString.Multiplier >> 32);
     }
 
     // A number's bits, both halves folded, then spread by a multiply. Adding 0.0 turns -0 into 0, so they hash alike;
@@ -366,7 +365,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     private static int NumberHash(double d)
     {
         var bits = BitConverter.DoubleToUInt64Bits(d + 0.0);
-        return (int)((ulong)(uint)(bits ^ (bits >> 32)) * HashMultiplier >> 32);
+        return (int)((ulong)(uint)(bits ^ (bits >> 32)) * LuaString.Multiplier >> 32);
     }
 
     // Traversal position: 0 .. array length - 1 for the array part, then the hash part's slots or nodes.
@@ -542,18 +541,8 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     private bool TryGrowArray(int key)
     {
         Span<int> nums = stackalloc int[32];
-        nums.Clear();
-        var total = 1;
         nums[CeilLog2(key)]++;
-        for (var i = 0; i < _array.Length; i++)
-        {
-            if (!_array[i].IsNil)
-            {
-                nums[CeilLog2(i + 1)]++;
-                total++;
-            }
-        }
-
+        var total = 1 + CountArrayPart(nums);
         var size = ComputeArraySize(nums, total, out _);
         if (size < key)
         {
@@ -678,11 +667,16 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             return -1;
         }
 
+        if (key.IsNil)
+        {
+            return -1;   // empty nodes have nil keys, which a nil key would otherwise match
+        }
+
         i = Hash(key) & mask;
         do
         {
             ref var node = ref nodes[i];
-            if (LuaValue.RawEquals(node.Key, key) && !node.Key.IsNil)
+            if (LuaValue.RawEquals(node.Key, key))
             {
                 return i;
             }
@@ -697,63 +691,52 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     // Chained scatter with Brent's variation: a colliding key that isn't in its main position moves to the free slot.
     private void Insert(LuaValue key, LuaValue value)
     {
-        while (true)
+        var nodes = _nodes;
+        if (nodes.Length == 0)
         {
-            var nodes = _nodes;
-            if (nodes.Length == 0)
-            {
-                Rehash(key);
-                if (TrySetInArray(key, value))
-                {
-                    return;
-                }
-
-                continue;
-            }
-
-            var mask = nodes.Length - 1;
-            var main = Hash(key) & mask;
-            // A dead node (key kept, value nil) in the main position is reused, as Lua 5.1 does.
-            if (!nodes[main].Value.IsNil)
-            {
-                var free = FreePosition();
-                if (free < 0)
-                {
-                    Rehash(key);
-                    if (TrySetInArray(key, value))
-                    {
-                        return;
-                    }
-
-                    continue;
-                }
-
-                var other = Hash(nodes[main].Key) & mask;
-                if (other != main)
-                {
-                    // The colliding node is out of its main position: move it to the free slot.
-                    while (nodes[other].Next != main)
-                    {
-                        other = nodes[other].Next;
-                    }
-
-                    nodes[other].Next = free;
-                    nodes[free] = nodes[main];
-                    nodes[main].Next = -1;
-                }
-                else
-                {
-                    // The colliding node is in its main position: the new key takes the free slot.
-                    nodes[free].Next = nodes[main].Next;
-                    nodes[main].Next = free;
-                    main = free;
-                }
-            }
-
-            nodes[main].Key = key;
-            nodes[main].Value = value;
+            // Rehash makes room for this key, so the second attempt goes no deeper.
+            Rehash(key);
+            Reinsert(key, value);
             return;
         }
+
+        var mask = nodes.Length - 1;
+        var main = Hash(key) & mask;
+        // A dead node (key kept, value nil) in the main position is reused, as Lua 5.1 does.
+        if (!nodes[main].Value.IsNil)
+        {
+            var free = FreePosition();
+            if (free < 0)
+            {
+                Rehash(key);
+                Reinsert(key, value);
+                return;
+            }
+
+            var other = Hash(nodes[main].Key) & mask;
+            if (other != main)
+            {
+                // The colliding node is out of its main position: move it to the free slot.
+                while (nodes[other].Next != main)
+                {
+                    other = nodes[other].Next;
+                }
+
+                nodes[other].Next = free;
+                nodes[free] = nodes[main];
+                nodes[main].Next = -1;
+            }
+            else
+            {
+                // The colliding node is in its main position: the new key takes the free slot.
+                nodes[free].Next = nodes[main].Next;
+                nodes[main].Next = free;
+                main = free;
+            }
+        }
+
+        nodes[main].Key = key;
+        nodes[main].Value = value;
     }
 
     private bool TrySetInArray(LuaValue key, LuaValue value)
@@ -782,22 +765,27 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     }
 
     // Counts the keys, plus the one being inserted, and resizes both parts by Lua 5.1's rule.
-    private void Rehash(LuaValue extra)
+    // Adds the array part's items to Lua's histogram of integer keys by power-of-two range; returns how many there are.
+    private int CountArrayPart(Span<int> nums)
     {
-        Span<int> nums = stackalloc int[32];
-        nums.Clear();
-        var totalIntegerKeys = 0;
-        var total = 0;
+        var count = 0;
         for (var i = 0; i < _array.Length; i++)
         {
             if (!_array[i].IsNil)
             {
                 nums[CeilLog2(i + 1)]++;
-                totalIntegerKeys++;
-                total++;
+                count++;
             }
         }
 
+        return count;
+    }
+
+    private void Rehash(LuaValue extra)
+    {
+        Span<int> nums = stackalloc int[32];   // zeroed: this assembly doesn't skip locals init
+        var totalIntegerKeys = CountArrayPart(nums);
+        var total = totalIntegerKeys;
         foreach (ref var node in _nodes.AsSpan())
         {
             if (node.Value.IsNil)
@@ -949,16 +937,12 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     public struct Enumerator : IEnumerator<KeyValuePair<LuaValue, LuaValue>>
     {
         private readonly LuaTable _table;
-        private int _position;
-        private LuaValue _key;
 
-        internal Enumerator(LuaTable table)
-        {
-            _table = table;
-            _position = 0;
-            _key = default;
-            Current = default;
-        }
+        // The traversal position (TryGetAt), or -1 once a weak table's traversal has ended. A weak table continues
+        // from Current's key instead, since its store is traversed by key.
+        private int _position;
+
+        internal Enumerator(LuaTable table) => _table = table;
 
         /// <inheritdoc/>
         public KeyValuePair<LuaValue, LuaValue> Current { get; private set; }
@@ -968,16 +952,16 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         /// <inheritdoc/>
         public bool MoveNext()
         {
-            LuaValue key, value;
-            bool found;
             if (_position < 0)
             {
-                return false;   // a weak table's traversal has ended
+                return false;
             }
 
+            LuaValue key, value;
+            bool found;
             if (_table._weak is { } weak)
             {
-                key = _key;
+                key = Current.Key;
                 found = weak.Next(ref key, out value);
                 if (!found)
                 {
@@ -989,7 +973,6 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
                 found = _table.TryGetAt(ref _position, out key, out value);
             }
 
-            _key = key;
             Current = new(key, value);
             return found;
         }
@@ -998,7 +981,6 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         public void Reset()
         {
             _position = 0;
-            _key = default;
             Current = default;
         }
 

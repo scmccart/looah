@@ -93,7 +93,7 @@ public class TableBenchmarks
         {
             _shapes = shapes ? new ShapeTree() : null;
             _names = Names.Select(LuaString.FromString).ToArray();
-            var index = LuaString.FromString("__index");
+            var index = MetaCache.Names[(int)MetaMethod.Index];
             var baseClass = new LuaTable(_shapes);
             baseClass[_method] = 1.5;
             var baseMeta = new LuaTable(_shapes);

@@ -21,7 +21,7 @@ internal sealed class ShapeTree
     /// <summary>The default for <see cref="MaxShapes"/>.</summary>
     public const int DefaultMaxShapes = 4096;
 
-    private int _count;
+    private int _count = 1;   // the root
     private int _recountedAt = -1;
 
     /// <summary>Creates a tree with an empty root.</summary>
@@ -39,7 +39,7 @@ internal sealed class ShapeTree
     public int MaxShapes { get; }
 
     /// <summary>Shapes created and not yet found dead by a recount; at most <see cref="MaxShapes"/>.</summary>
-    public int Count => _count + 1;
+    public int Count => _count;
 
     /// <summary>The shape <paramref name="from"/> plus <paramref name="key"/>, or null if a limit says to use nodes.</summary>
     public Shape? Extend(Shape from, LuaString key)
@@ -54,7 +54,7 @@ internal sealed class ShapeTree
             return null;
         }
 
-        if (_count + 1 >= MaxShapes)
+        if (_count >= MaxShapes)
         {
             // Only a collection can free shapes, so recount at most once per collection: at the cap, a script adding
             // new keys doesn't walk the tree on every write.
@@ -65,8 +65,8 @@ internal sealed class ShapeTree
             }
 
             _recountedAt = collections;
-            _count = Root.CountLiveBelow();
-            if (_count + 1 >= MaxShapes)
+            _count = 1 + Root.CountLiveBelow();
+            if (_count >= MaxShapes)
             {
                 return null;
             }
@@ -85,22 +85,23 @@ internal sealed class ShapeTree
 /// </summary>
 internal sealed class Shape
 {
-    // Held so that a live shape keeps the chain from the root alive, and its layout stays shared.
-    private readonly Shape? _parent;
     private Dictionary<LuaString, WeakReference<Shape>>? _transitions;
 
     internal Shape(ShapeTree tree, Shape? parent, LuaString[] keys)
     {
         Tree = tree;
-        _parent = parent;
+        Parent = parent;
         Keys = keys;
     }
 
     /// <summary>The tree this shape belongs to.</summary>
     public ShapeTree Tree { get; }
 
-    /// <summary>The shape this one extends by one key, or null for the root.</summary>
-    public Shape? Parent => _parent;
+    /// <summary>
+    /// The shape this one extends by one key, or null for the root. Held so that a live shape keeps the chain from the
+    /// root alive, and its layout stays shared.
+    /// </summary>
+    public Shape? Parent { get; }
 
     /// <summary>The keys, by slot.</summary>
     public LuaString[] Keys { get; }
@@ -141,7 +142,7 @@ internal sealed class Shape
     // per-shape limit there would let 64 record types turn shapes off for everything after them.
     internal bool HasRoomForTransition()
     {
-        var limit = _parent is null ? Tree.MaxShapes : ShapeTree.MaxTransitions;
+        var limit = Parent is null ? Tree.MaxShapes : ShapeTree.MaxTransitions;
         if (_transitions is null || _transitions.Count < limit)
         {
             return true;
@@ -185,25 +186,12 @@ internal sealed class Shape
         return count;
     }
 
+    // Callers have checked that there are transitions. Removing during enumeration is allowed for Dictionary.
     private void RemoveDeadTransitions()
     {
-        if (_transitions is null)
-        {
-            return;
-        }
-
-        List<LuaString>? dead = null;
-        foreach (var (key, weak) in _transitions)
+        foreach (var (key, weak) in _transitions!)
         {
             if (!weak.TryGetTarget(out _))
-            {
-                (dead ??= []).Add(key);
-            }
-        }
-
-        if (dead is not null)
-        {
-            foreach (var key in dead)
             {
                 _transitions.Remove(key);
             }
