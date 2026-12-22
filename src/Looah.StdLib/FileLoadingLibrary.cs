@@ -26,10 +26,21 @@ internal sealed class FileLoadingLibrary : LuaLibrary
     {
         engine.Globals[engine.CreateString("loadfile")] = engine.CreateFunction("loadfile", (ref LuaCallContext c) =>
         {
-            var failure = Read(ref c, out var source, out var chunkName);
+            // loadfile([name [, mode [, env]]]): LuaJIT 2.1's mode and environment (add-luajit-extensions D4). Its
+            // arguments are checked in order before the file is read.
+            if (!c[0].IsNil)
+            {
+                c.CheckString(0);
+            }
+
+            var mode = c[1].IsNil ? null : c.CheckString(1).ToString();
+            var environment = c[2].IsTable ? c[2].AsTable() : null;
+            LuaLoadResult? result = null;
+            var failure = Read(ref c, out var source, out var chunkName)
+                ?? ChunkFiles.Load(c.Engine, source, chunkName, fromFile: !c[0].IsNil, mode, environment, out result);
             return failure is not null
                 ? c.Return(LuaValue.Nil, c.Engine.CreateString(failure))
-                : ChunkFiles.Return(ref c, ChunkFiles.Load(c.Engine, source, chunkName, fromFile: !c[0].IsNil));
+                : ChunkFiles.Return(ref c, result!);
         });
         engine.Globals[engine.CreateString("dofile")] = engine.CreateFunction("dofile", (ref LuaCallContext c) =>
         {

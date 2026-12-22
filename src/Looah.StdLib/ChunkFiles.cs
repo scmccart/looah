@@ -12,6 +12,9 @@ internal static class ChunkFiles
     /// <summary>The message for a source longer than <see cref="LuaEngineOptions.MaxStringLength"/>, as <c>load</c>'s (D-066).</summary>
     public const string TooBig = "memory allocation error: block too big";
 
+    /// <summary>LuaJIT 2.1's message for a chunk its load mode refuses (add-luajit-extensions D4).</summary>
+    public const string WrongMode = "attempt to load chunk with wrong mode";
+
     /// <summary>
     /// Reads <paramref name="stream"/> to its end, but no more than <paramref name="limit"/> + 1 bytes: enough for the
     /// caller to refuse a source over the limit, never the whole of a huge file. A failure to read throws.
@@ -36,7 +39,23 @@ internal static class ChunkFiles
     /// input), a byte 1B after that line starts the chunk, so it is refused as binary, as <c>load</c> refuses it
     /// (D-062).
     /// </summary>
-    public static LuaLoadResult Load(LuaEngine engine, ReadOnlyMemory<byte> source, string chunkName, bool fromFile)
+    public static LuaLoadResult Load(LuaEngine engine, ReadOnlyMemory<byte> source, string chunkName, bool fromFile) =>
+        engine.Load(SkipHeader(source, fromFile), chunkName);
+
+    /// <summary>
+    /// <see cref="Load(LuaEngine, ReadOnlyMemory{byte}, string, bool)"/> with LuaJIT 2.1's <c>loadfile</c> mode and
+    /// environment (add-luajit-extensions D4): null, or the message for a chunk the mode refuses.
+    /// </summary>
+    public static string? Load(
+        LuaEngine engine, ReadOnlyMemory<byte> source, string chunkName, bool fromFile, string? mode, LuaTable? environment, out LuaLoadResult? result)
+    {
+        source = SkipHeader(source, fromFile);
+        var refused = RefusedByMode(mode, source.Span, chunkName);
+        result = refused is null ? engine.Load(source, chunkName, environment) : null;
+        return refused;
+    }
+
+    private static ReadOnlyMemory<byte> SkipHeader(ReadOnlyMemory<byte> source, bool fromFile)
     {
         var span = source.Span;
         if (!span.IsEmpty && span[0] == (byte)'#')
@@ -47,7 +66,39 @@ internal static class ChunkFiles
                 : source[newline..];
         }
 
-        return engine.Load(source, chunkName);
+        return source;
+    }
+
+    /// <summary>
+    /// LuaJIT 2.1's mode check (add-luajit-extensions D4) of a chunk starting with <paramref name="start"/>: null if
+    /// the chunk may load, else the message. A chunk starting with byte 1B is binary, anything else text. With no mode
+    /// (the default, <c>"bt"</c>) a binary chunk is left to the engine, which refuses it with D-062's message. A mode
+    /// given without the chunk's letter gives LuaJIT's "wrong mode"; one that allows binary gives LuaJIT's message for
+    /// bytecode it can't load, since looah loads none.
+    /// </summary>
+    public static string? RefusedByMode(string? mode, ReadOnlySpan<byte> start, string chunkName)
+    {
+        if (mode is null)
+        {
+            return null;
+        }
+
+        var binary = !start.IsEmpty && start[0] == 0x1B;
+        if (!mode.Contains(binary ? 'b' : 't', StringComparison.Ordinal))
+        {
+            return WrongMode;
+        }
+
+        if (!binary)
+        {
+            return null;
+        }
+
+        // LuaJIT names the chunk without its '=' or '@', and a chunk named after its own bytes "(binary)".
+        var name = chunkName.Length > 0 && chunkName[0] is '=' or '@' ? chunkName[1..]
+            : chunkName.Length > 0 && chunkName[0] == '\x1B' ? "(binary)"
+            : chunkName;
+        return name + ": cannot load incompatible bytecode";
     }
 
     /// <summary>The function <paramref name="result"/> loaded, or false and the compiler's message.</summary>

@@ -4,3 +4,13 @@ false	nil
 false	nil
 2
 string	boolean
+false	assertion failed!
+false	message
+false	12
+true
+false	bad argument #1 to '?' (value expected)
+1	2	3
+4
+true
+assert.lua:17: positioned
+assert.lua:19: 7
