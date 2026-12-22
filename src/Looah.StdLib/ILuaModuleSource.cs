@@ -7,7 +7,7 @@ namespace Looah;
 /// </summary>
 /// <remarks>
 /// The loader builds each candidate from a <c>package.path</c> template and passes it through
-/// <see cref="LuaPath.TryNormalize"/> before asking, so the path <see cref="TryRead"/> gets is always
+/// <see cref="LuaPath.TryNormalize(ReadOnlySpan{byte}, out string?)"/> before asking, so the path <see cref="TryRead"/> gets is always
 /// relative, with <c>/</c> separators and no <c>..</c>. Candidates the policy refuses are never asked for. A miss is
 /// <see langword="false"/>, not an exception; an exception that escapes becomes a Lua error (D-061).
 /// </remarks>

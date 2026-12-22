@@ -33,3 +33,47 @@ internal static class FileSystemHelpers
         Write(stream, text);
     }
 }
+
+/// <summary>Opens every file, as a stream whose every operation throws the given exception.</summary>
+internal sealed class FailingFileSystem(Exception failure) : ILuaFileSystem
+{
+    public LuaIoResult Open(string path, LuaFileMode mode, out Stream? stream)
+    {
+        stream = new FailingStream(failure);
+        return LuaIoResult.Success;
+    }
+
+    public LuaIoResult Remove(string path) => LuaIoResult.Success;
+
+    public LuaIoResult Rename(string from, string to) => LuaIoResult.Success;
+
+    public LuaIoResult CreateTemporary(out string path)
+    {
+        path = "t";
+        return LuaIoResult.Success;
+    }
+}
+
+/// <summary>A stream whose reads, writes and flushes throw the given exception.</summary>
+internal sealed class FailingStream(Exception failure) : Stream
+{
+    public override bool CanRead => true;
+
+    public override bool CanSeek => true;
+
+    public override bool CanWrite => true;
+
+    public override long Length => 0;
+
+    public override long Position { get => 0; set => throw failure; }
+
+    public override void Flush() => throw failure;
+
+    public override int Read(byte[] buffer, int offset, int count) => throw failure;
+
+    public override long Seek(long offset, SeekOrigin origin) => 0;
+
+    public override void SetLength(long value) => throw failure;
+
+    public override void Write(byte[] buffer, int offset, int count) => throw failure;
+}

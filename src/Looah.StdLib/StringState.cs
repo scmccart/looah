@@ -99,6 +99,9 @@ internal readonly ref struct StringBuilderScope(StringState state, int start)
 
     public void Append(byte b) => state.Append(start, b);
 
+    /// <summary>Appends <paramref name="text"/> as UTF-8, with no copy of its own.</summary>
+    public void Append(string text) => System.Text.Encoding.UTF8.GetBytes(text, Extend(System.Text.Encoding.UTF8.GetByteCount(text)));
+
     /// <summary>Adds <paramref name="count"/> bytes for the caller to fill. Valid until the next append.</summary>
     public Span<byte> Extend(int count) => state.Extend(start, count);
 

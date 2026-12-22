@@ -84,7 +84,7 @@ public sealed class ModuleSourceTests
     [InlineData("a/b.lua ", null)]
     public void The_file_system_source_passes_every_path_through_the_policy(string asked, string? opened)
     {
-        var files = new RecordingFileSystem(new LuaMemoryFileSystem());
+        var files = new OpenRecordingFileSystem(new LuaMemoryFileSystem());
         LuaModuleSources.FromFileSystem(files).TryRead(asked, int.MaxValue, out _);
         Assert.Equal(opened is null ? [] : [opened], files.Opened);
         Assert.All(files.Modes, mode => Assert.Equal(LuaFileMode.Read, mode));
@@ -159,8 +159,11 @@ internal sealed class HugeStream(long length) : Stream
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }
 
-/// <summary>A file system that records the paths and modes it is asked to open, then passes them on.</summary>
-internal sealed class RecordingFileSystem(ILuaFileSystem inner) : ILuaFileSystem
+/// <summary>
+/// A file system that records the paths and modes it is asked to open, then passes them on. (IoLibraryTests has a
+/// fuller recorder of its own, of every call and the streams handed out.)
+/// </summary>
+internal sealed class OpenRecordingFileSystem(ILuaFileSystem inner) : ILuaFileSystem
 {
     public List<string> Opened { get; } = [];
 

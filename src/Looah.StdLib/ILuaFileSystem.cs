@@ -6,7 +6,7 @@ namespace Looah;
 /// reaches no file.
 /// </summary>
 /// <remarks>
-/// Every path given to these methods has passed <see cref="LuaPath.TryNormalize"/>: relative, with <c>/</c> separators,
+/// Every path given to these methods has passed <see cref="LuaPath.TryNormalize(ReadOnlySpan{byte}, out string?)"/>: relative, with <c>/</c> separators,
 /// no <c>.</c>, <c>..</c> or empty segments, and nothing a Windows or POSIX system would read as a drive, device or
 /// stream. An implementation maps it under its root. Expected failures are results, not exceptions (host-ports R7);
 /// any exception that escapes becomes a Lua error (D-061).

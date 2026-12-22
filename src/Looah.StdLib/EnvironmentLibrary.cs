@@ -8,6 +8,9 @@ namespace Looah;
 /// </summary>
 internal sealed class EnvironmentLibrary : LuaLibrary
 {
+    /// <summary>setfenv's refusal, which <c>debug.setfenv</c> shares.</summary>
+    public const string SetFenvRefused = "'setfenv' cannot change environment of given object";
+
     public override string Name => "fenv";
 
     public override void Install(LuaEngine engine)
@@ -32,7 +35,7 @@ internal sealed class EnvironmentLibrary : LuaLibrary
         var function = FunctionArgument(ref c, defaultLevel: 0);
         if (function is null || !c.Engine.TrySetEnvironment(function, env))
         {
-            c.Error("'setfenv' cannot change environment of given object");
+            c.Error(SetFenvRefused);
         }
 
         return c.Return(function!);

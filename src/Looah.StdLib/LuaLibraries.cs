@@ -91,7 +91,7 @@ public static class LuaLibraries
     /// <summary>
     /// <c>require</c>, <c>module</c> and the <c>package</c> table (§5.3), finding modules in <c>package.preload</c>,
     /// then <paramref name="options"/>' overrides, then <paramref name="source"/> through <c>package.path</c>
-    /// (<c>?.lua;?/init.lua</c>), whose candidates pass <see cref="LuaPath.TryNormalize"/>. Without a source, only
+    /// (<c>?.lua;?/init.lua</c>), whose candidates pass <see cref="LuaPath.TryNormalize(ReadOnlySpan{byte}, out string?)"/>. Without a source, only
     /// <c>preload</c> and the overrides find modules. Not in <see cref="Safe"/>: <c>module</c> sets the environment of
     /// the Lua function that calls it (add-debug-and-package-libraries D3). Native libraries never load:
     /// <c>package.loadlib</c> and the C loaders fail, as a PUC-Rio built without <c>dlopen</c>.

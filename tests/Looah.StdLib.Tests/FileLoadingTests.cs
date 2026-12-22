@@ -66,7 +66,7 @@ public sealed class FileLoadingTests
     [InlineData("nul")]
     public void A_path_the_policy_refuses_never_reaches_the_port(string path)
     {
-        var files = new RecordingFileSystem(Files(("x.lua", "return 1")));
+        var files = new OpenRecordingFileSystem(Files(("x.lua", "return 1")));
         var lua = WithFiles(files);
         Assert.Equal($"nil\tcannot open {path}: path not allowed\n", lua.Run($"print(loadfile([[{path}]]))"));
         Assert.Empty(files.Opened);
@@ -75,7 +75,7 @@ public sealed class FileLoadingTests
     [Fact]
     public void The_port_is_asked_for_the_normalised_path_to_read()
     {
-        var files = new RecordingFileSystem(Files(("mods/a.lua", "return 1")));
+        var files = new OpenRecordingFileSystem(Files(("mods/a.lua", "return 1")));
         var lua = WithFiles(files);
         Assert.Equal("1\n", lua.Run("print(dofile('./mods\\\\x/../a.lua'))"));
         Assert.Equal(["mods/a.lua"], files.Opened);
@@ -111,7 +111,7 @@ public sealed class FileLoadingTests
     [Fact]
     public void A_read_failure_is_a_message()
     {
-        var lua = WithFiles(new FailingReads());
+        var lua = WithFiles(new FailingFileSystem(new IOException("bad sector", LuaIoResult.IoError)));
         Assert.Equal("nil\tcannot read x.lua: Input/output error\n", lua.Run("print(loadfile('x.lua'))"));
     }
 
@@ -126,32 +126,5 @@ public sealed class FileLoadingTests
     public void A_null_port_is_refused()
     {
         Assert.Throws<ArgumentNullException>(() => LuaLibraries.FileLoading(null!));
-    }
-
-    // A file system whose files open but fail on the first read.
-    private sealed class FailingReads : ILuaFileSystem
-    {
-        public LuaIoResult Open(string path, LuaFileMode mode, out Stream? stream)
-        {
-            stream = new FailingStream();
-            return LuaIoResult.Success;
-        }
-
-        public LuaIoResult Remove(string path) => LuaIoResult.Failure(LuaIoResult.ReadOnly);
-
-        public LuaIoResult Rename(string from, string to) => LuaIoResult.Failure(LuaIoResult.ReadOnly);
-
-        public LuaIoResult CreateTemporary(out string path)
-        {
-            path = "";
-            return LuaIoResult.Failure(LuaIoResult.ReadOnly);
-        }
-    }
-
-    private sealed class FailingStream : MemoryStream
-    {
-        public override int Read(Span<byte> buffer) => throw new IOException("bad sector", LuaIoResult.IoError);
-
-        public override int Read(byte[] buffer, int offset, int count) => throw new IOException("bad sector", LuaIoResult.IoError);
     }
 }

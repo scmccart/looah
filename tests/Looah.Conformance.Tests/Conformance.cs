@@ -20,12 +20,6 @@ public static class Conformance
     public static LuaLibrary[] Libraries { get; } = [.. LuaLibraries.Safe, LuaLibraries.Environments];
 
     /// <summary>
-    /// The names of <see cref="Libraries"/> and <see cref="HostLibraries"/>. A script that needs another, by its
-    /// "-- needs:" line, is skipped.
-    /// </summary>
-    public static IReadOnlySet<string> Available => AvailableNames;
-
-    /// <summary>
     /// Libraries opened only for the scripts whose "-- needs:" line names them, so every other script runs without
     /// them, as a host that didn't opt in would.
     /// </summary>
@@ -34,8 +28,11 @@ public static class Conformance
         ["debug"] = LuaLibraries.Debug,
     };
 
-    // After OptIn, which static initializers need first.
-    private static readonly HashSet<string> AvailableNames =
+    /// <summary>
+    /// The names of <see cref="Libraries"/>, <see cref="HostLibraries"/> and <see cref="OptIn"/>. A script that needs
+    /// another, by its "-- needs:" line, is skipped. (Declared after OptIn: static initialisers run in order.)
+    /// </summary>
+    public static IReadOnlySet<string> Available { get; } =
         Libraries.Select(library => library.Name).Append("io").Append("os").Append("package").Append("loadfile")
             .Concat(OptIn.Keys).ToHashSet();
 
