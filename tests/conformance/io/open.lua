@@ -1,10 +1,13 @@
 -- io.open: modes as glibc's fopen reads them, failures as nil, message and code, handles, io.type, tostring, close
 -- and the closed-file errors. The path policy, directories and the open-file limit are in IoLibraryTests: PUC-Rio
--- has no policy, and its limit is the process's.
+-- has no policy, and its limit is the process's. Modes are quoted by quote(), as 5.1's %q writes them, not by %q, whose
+-- escapes LuaJIT changes (add-luajit-extensions 1.3).
 
 local function try(f, ...)
   print(pcall(f, ...))
 end
+local escapes = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\\n", ["\r"] = "\\r", ["\0"] = "\\000" }
+local function quote(s) return '"' .. s:gsub('[%z"\\\n\r]', escapes) .. '"' end
 
 -- Every mode on a missing file: read modes fail, write and append modes create it.
 local modes = { "r", "w", "a", "r+", "w+", "a+", "rb", "wb", "ab", "r+b", "rb+", "w+b", "wb+", "a+b", "ab+",
@@ -13,7 +16,7 @@ local modes = { "r", "w", "a", "r+", "w+", "a+", "rb", "wb", "ab", "r+b", "rb+",
 for i, m in ipairs(modes) do
   local name = "m" .. i .. ".txt"
   local f, message, code = io.open(name, m)
-  print(string.format("%q", m), io.type(f), message, code)
+  print(quote(m), io.type(f), message, code)
   if f then
     print("", f:write("x"), f:close())
   end

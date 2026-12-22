@@ -1,5 +1,6 @@
 -- needs: debug
 -- The thread forms: getinfo, getlocal, setlocal and traceback on suspended, normal, unstarted and dead coroutines.
+-- getinfo shows only 5.1's fields: LuaJIT adds "u"'s nparams and isvararg (add-luajit-extensions 1.3).
 -- Prints its arguments, with tables and functions shown by type, since their addresses vary.
 local function out(...)
   local t = {}
@@ -12,7 +13,7 @@ end
 local function show(t)
   if t == nil then print("nil") return end
   local keys = {}
-  for k in pairs(t) do keys[#keys + 1] = k end
+  for k in pairs(t) do if k ~= "nparams" and k ~= "isvararg" then keys[#keys + 1] = k end end
   table.sort(keys)
   local out = {}
   for _, k in ipairs(keys) do

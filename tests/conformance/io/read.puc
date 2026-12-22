@@ -149,13 +149,13 @@ nil	Bad file descriptor	9
 nil	Bad file descriptor	9
 nil	Bad file descriptor	9
 nil
-false	read.lua:106: bad argument #1 to 'read' (invalid format)
-false	read.lua:111: bad argument #1 to 'read' (invalid option)
-false	read.lua:112: bad argument #1 to 'read' (invalid format)
-false	read.lua:113: bad argument #1 to 'read' (invalid format)
+false	read.lua:109: bad argument #1 to 'read' (invalid format)
 false	read.lua:114: bad argument #1 to 'read' (invalid option)
-false	read.lua:115: bad argument #1 to 'read' (invalid option)
-false	read.lua:116: bad argument #1 to 'read' (invalid option)
-false	read.lua:117: bad argument #2 to 'read' (invalid format)
+false	read.lua:115: bad argument #1 to 'read' (invalid format)
+false	read.lua:116: bad argument #1 to 'read' (invalid format)
+false	read.lua:117: bad argument #1 to 'read' (invalid option)
+false	read.lua:118: bad argument #1 to 'read' (invalid option)
+false	read.lua:119: bad argument #1 to 'read' (invalid option)
+false	read.lua:120: bad argument #2 to 'read' (invalid format)
 b
-false	read.lua:119: bad argument #1 to 'read' (invalid format)
+false	read.lua:122: bad argument #1 to 'read' (invalid format)

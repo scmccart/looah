@@ -1,0 +1,11 @@
+-- LuaJIT 2.1.1795877850
+true	"a\13\0b\
+"
+true	"quote \" backslash \\ tab \9 bell \7 byte È end"
+true	named
+true	nil
+true	true
+true	"nil"
+true	"named"
+true	0x1p+0
+true	0x1.000p+0

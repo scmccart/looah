@@ -1,5 +1,6 @@
 -- load, loadstring, getfenv, setfenv. Binary chunks are refused, unlike PUC-Rio (safe by default), so
--- LibraryTests checks them instead.
+-- LibraryTests checks them instead. load of a string, and loadstring's argument errors, are in luajit/base/load.lua,
+-- since LuaJIT's load takes a string and loadstring is load (add-luajit-extensions 1.3).
 local function try(...) print(pcall(...)) end
 
 print(loadstring("return 1 + 1")())
@@ -9,8 +10,6 @@ print(loadstring("x = ", "=custom"))
 print(loadstring("x = ", "chunk"))
 print(loadstring("error('in chunk')", "=named") and pcall(loadstring("error('in chunk')", "=named")))
 print(pcall(loadstring("error('in chunk')")))
-try(loadstring)
-try(loadstring, {})
 
 local pieces = { "return ", "1 ", "+ ", "41" }
 local i = 0
@@ -31,7 +30,6 @@ print(load(function() i = i + 1; return i == 1 and "return " or i == 2 and 7 or 
 i = 0
 print(load(function() i = i + 1; if i == 1 then return "return 'num'" end; return "" end)())
 try(load)
-try(load, "string")
 
 local env = { print = print, x = "from env" }
 x = "from globals"

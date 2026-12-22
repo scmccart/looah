@@ -1,4 +1,6 @@
 -- file:lines and io.lines: lines without their newlines, the end, closing a named file at its end, and the errors.
+-- How many values file:lines's iterator returns at the end is in luajit/io/lines.lua: LuaJIT's iterator reads with
+-- io.read's formats and returns its nil (add-luajit-extensions 1.3).
 
 local function make(name, s)
   local f = assert(io.open(name, "wb"))
@@ -29,7 +31,7 @@ for line in f:lines() do io.write("<", line, ">") end
 print()
 print(io.type(f), f:read(), f:read("*a"))
 local again = f:lines()
-print(select("#", again()))
+print((again()))
 f:seek("set", 4)
 print(again())
 f:close()

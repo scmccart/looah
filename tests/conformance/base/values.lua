@@ -1,4 +1,5 @@
--- type, tostring, tonumber, rawequal, rawget, rawset, assert, and their argument errors.
+-- type, tostring, tonumber, rawequal, rawget, rawset, assert, and their argument errors. assert with a message that
+-- isn't a string or number is in luajit/base/assert.lua, since LuaJIT raises it as it is (add-luajit-extensions 1.3).
 local function try(...) print(pcall(...)) end
 
 print(type(nil), type(true), type(1), type("s"), type({}), type(print), type(type))
@@ -40,6 +41,4 @@ print(select('#', assert(true, nil, nil)))
 try(assert, false)
 try(assert, nil, "custom message")
 try(assert, false, 42)
-try(assert, false, {})
 try(assert)
-print(pcall(assert, 1 == 2, nil))

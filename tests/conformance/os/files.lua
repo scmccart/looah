@@ -3,7 +3,8 @@
 -- directory the recorder runs each script in, which the runner gives as an empty in-memory file system. Files are
 -- made with os.tmpname, so the script needs no io. os.tmpname's name isn't printed: PUC-Rio's is an absolute /tmp
 -- path, looah's the port's relative one (a divergence by design, D5). os.execute shows only the status of a command
--- that exits 0; the runner has no shell.
+-- that exits 0; the runner has no shell. os.exit(true) is in luajit/os/exit.lua: LuaJIT exits with it, where 5.1
+-- wants a number (add-luajit-extensions 1.3).
 local function show(...)
   local t = {}
   for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end
@@ -45,7 +46,7 @@ show(pcall(os.rename, "a", {}))
 show(pcall(os.getenv))
 show(pcall(os.getenv, {}))
 show(pcall(os.execute, {}))
-show(pcall(os.exit, true))
+show(pcall(os.exit, {}))
 show(pcall(os.exit, "x"))
 
 -- exit ends the script, inside protected calls too; nothing after it runs.
