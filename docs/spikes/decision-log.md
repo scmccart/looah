@@ -669,7 +669,16 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **How it works:** a thread with no hook runs `HooksOff`, whose hook tests fold away. `SetHook` makes the running loop leave and re-enter in the other form. A test checks that a thread whose hook is cleared returns to the unhooked loop and allocates nothing.
 - **Open question 2, a host instruction budget: in M2, through the public hook API.** The host calls `LuaThread.SetHook(function, LuaHookMask.Count, count)` and needs no `debug` library. `docs/embedding.md` shows the sample, and it runs as a test.
   - **Inheritance:** a hook the host sets (`inherited: true`, the default) is inherited by every coroutine created after it, recycled `wrap` threads included, so a script can't escape a budget by running in a coroutine. One `debug.sethook` sets is not inherited, as in PUC-Rio.
+  - **One countdown across coroutines:** a coroutine that inherited the resumer's count hook (same function, mask and count, both `inherited`) takes the resumer's countdown when resumed and hands it back when it yields, returns or fails. This happens in `Coroutines.Resume` only, so the loop is unchanged. Without it each coroutine started a fresh countdown, and `while true do coroutine.wrap(function() for i = 1, 999000 do end end)() end` under a 1,000,000 budget ran about 1.6·10^11 instructions before the hook first fired. PUC resets the count per thread (`lua_newthread`); looah keeps that for `debug.sethook` hooks, which aren't passed on.
+  - **A hook runs at the limits:** while a hook runs it may use a small reserve beyond `MaxNesting` (4 levels), `MaxCallDepth` (8 frames) and `MaxStackSlots` (320 slots), `LuaEngine.HookNestingReserve` and the rest. Without it, a script that recursed to the deepest frame or nesting level that fits and then spun inside `pcall` made every count event a catchable "stack overflow", and the host's budget never ran. The reserve stays bounded, because a hook never runs inside itself (`InHook`). After a hook returns, the frames and slots it grew into are given back, so the script's own limits are as they were. An error leaving the hook gives the frames back when its frames are dropped, and may leave up to 320 stack slots of slack. PUC needs no reserve for a C hook, which runs with no `CallInfo`. A Lua hook there fails with "C stack overflow" at the C-call limit; in looah it gets the reserve too.
+  - **When a change takes effect:** a hook set by a .NET function takes effect when that function returns, also when it continues with `CallThen` and when it is a metamethod. The loop tests `Interrupted` after a host call or metamethod returns. In the unhooked form those are the paths off the plain Lua-to-Lua path: `CallOther` pushing a frame, a continuation finishing, and the slow paths of the table, arithmetic, comparison, length and concatenation opcodes (the `AfterSlow` label). Only a change between no hook and some hook makes the loops leave: the hooked form reads the mask, count and function live, so a budget hook that re-arms itself costs no re-entry.
+  - **Threads:** `SetHook` must be called on the thread that drives the engine (engine R8), before or between calls, or from a .NET function or hook the script runs. It is not a watchdog that another OS thread can use: its fields aren't synchronised, and the unhooked loop never reads them. A host that wants a time limit sets a count hook before the run and checks its clock there.
   - **`xpcall`'s handler runs with hooks on:** otherwise a handler that loops forever would escape the budget.
+- **Hook events, against PUC-Rio 5.1.5:**
+  - **A test and its jump are one instruction.** The JMP after EQ, LT, LE, TEST and TESTSET (and after a comparison metamethod) is taken inside the test, as PUC's opcodes take it, so it isn't counted or traced. Only the hooked loop does this; the unhooked loop still runs the JMP, which is the same jump. A count of 1 over `for i = 1, 10 do if i > 5 then x = i end end` gives PUC's 33; it gave 38.
+  - **A generic `for` with a Lua iterator** gives a line event for the loop's line on every step, as PUC's does. The step stores the jump target as the frame's pc, which hid the jump back from the line test; `LuaThread.TracePc` keeps TFORLOOP's pc for the next trace, as PUC's `savedpc`.
+  - **`debug.gethook`** reports the function after `sethook(f, "", 0)` and the count as given (`sethook(f, "c", -5)` gives -5), as PUC's does. `LuaThread.GetHook` reports them the same way.
+  - **A tail call's "call" event** comes after the frame was replaced, so during it level 2 is the callee and the replaced function is gone. In PUC the hook runs inside `luaD_precall`, before `OP_TAILCALL` moves the frame down, so level 3 is still the function being replaced. Kept: replacing the frame first is what keeps tail calls from growing the stack (D-042).
 - **Open question 3, a safe `require`: not now.** `Package` stays out of `Safe`, because every loader but `preload` needs a module source from the host anyway. A `Require` without `module` and `seeall` can be split out if a host asks for it.
 - **Debug, where 5.1 was silent or looah differs:**
   - **The entry level:** the main thread has one .NET level below its bottom frame, standing for the host, as PUC's `pmain` C frame does. From a main chunk, `getinfo(2)` is a C record and `getinfo(3)` is nil, as in PUC. `getfenv(2)` there gives the globals, and `setfenv(2, t)` fails with "cannot change environment"; PUC succeeds there.
@@ -680,7 +689,8 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Environments:** only Lua functions have environments that can be changed. `debug.getfenv` of a thread or a userdata is nil, and `debug.setfenv` on a .NET function fails. PUC gives the globals and succeeds.
   - **`getinfo` refuses a `>` option given with a level:** in PUC that form reads an arbitrary stack value; the probe crashed `lua5.1`.
   - **`debug.setlocal` can't write an unnamed temporary** and returns nil. PUC allows it, but a script could then overwrite a register the interpreter is about to use as a table (`SETLIST`), and the fault escaped `pcall`. A temporary can still be read.
-  - **`debug.traceback` totals its message's length** against `MaxStringLength` before it builds the string.
+  - **`debug.traceback` with a message** is refused with "string length overflow" the moment it would pass `MaxStringLength`, as the string library's results are (`StringState`).
+  - **`debug.traceback` from a coroutine** reads the thread through `LuaCallContext.Traceback`, which leaves a `wrap` thread reusable (design D4).
 - **Package and file loading, where 5.1 was silent or looah differs:**
   - **Fixtures:** `<script>.files/` beside a conformance script holds its files, and `<script>.stdin` its standard input. The recorder and the runner both honour them, and neither is a script.
   - **Overrides** are source bytes by module name, compiled with chunk name `=name`. A syntax error reads `error loading module 'ai' from override:` and then the diagnostic, following the file form's wording.
@@ -689,20 +699,23 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Raw writes:** `module` and the `findtable` walk write raw, where 5.1 honours `__newindex`. That differs only if the globals or a script's table has `__newindex`. Reads honour `__index`.
   - **`loadfile()` with no standard input** returns nil and "cannot open stdin: No such file or directory".
   - **Yielding:** `dofile` and `require` may yield, as in LuaJIT; PUC 5.1 raises the C-call boundary error.
+  - **One file loader:** `loadfile`, `dofile` and `require`'s Lua loader share `ChunkFiles`: one read capped at `MaxStringLength` + 1 bytes, `luaL_loadfile`'s `#` first-line skip and its binary check. A module file starting with `#!` now loads, as in PUC; it failed with a syntax error.
   - **Size limits:**
     - A file or module longer than `MaxStringLength` fails with "memory allocation error: block too big". `ILuaModuleSource.TryRead` takes a `maxLength`, so a source never reads a whole oversized file (a public API change).
     - `require`'s "not found" message and each `package.path` candidate are capped by the same limit before they grow.
+    - Every message `require` and `module` build is too, through the library's `StringState`: one that would pass the limit (a module name and a "not found" list each near it) is "string length overflow" rather than a string over the limit.
   - **`seeall` refuses a module whose metatable is protected** (`__metatable` set), where PUC replaces it. Otherwise a module could have a protected metatable taken over.
   - **Directories:** opening one reads as `cannot read d: Is a directory`, and a refused `loadfile` path as `cannot open ../x.lua: path not allowed`.
 - **New public API:**
   - **Runtime:**
-    - `LuaCallLevel` gains `What`, `Source`, `ShortSource`, `CurrentLine`, `LineDefined`, `LastLineDefined`, `UpvalueCount`, `Name`, `NameWhat`, `GetLocal` and `SetLocal`.
+    - `LuaCallLevel` gains `What`, `Source`, `ShortSource`, `CurrentLine`, `LineDefined`, `LastLineDefined`, `UpvalueCount`, `Name`, `NameWhat`, `GetName` (both names for the cost of one), `GetLocal` and `SetLocal`.
     - `LuaThread.GetLevel`.
     - `LuaFunction` gains `What`, `Source`, `LineDefined`, `InstructionLines`, `UpvalueCount`, `GetUpvalue` and `SetUpvalue`.
-    - `LuaEngine.Traceback(thread, message, level)` and `LuaEngine.MainThread`.
+    - `LuaEngine.Traceback(thread, message, level)`, `LuaCallContext.Traceback(message, level)` and `LuaEngine.MainThread`.
     - Hooks: `LuaThread.SetHook(function, mask, count, inherited)`, `GetHook()`, the same two on `LuaCallContext`, `LuaHookMask` and `LuaHook`.
   - **StdLib:**
     - `ILuaModuleSource`, `LuaModuleSources.FromFileSystem` and `FromDictionary` (bytes or strings), and `LuaPackageOptions.Overrides`.
+    - `LuaPath.TryNormalize(string, out string?)`, beside the byte form.
     - `LuaLibraries.Package(source, options)`, `LuaLibraries.FileLoading(files, io)` and `LuaLibraries.Debug`.
 - **Proof:**
   - The whole suite passes.
@@ -712,4 +725,9 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - a dedicated-core machine puts the single loop within 2% (simpler code);
   - M3's scheduler wants budgets per script rather than per thread;
   - a host asks for `require` without `module`;
-  - a script needs `pcall`'s function from `getinfo`.
+  - a script needs `pcall`'s function from `getinfo`;
+  - a host needs a watchdog from another OS thread: a volatile `LuaEngine.RequestInterrupt()` tested at backward jumps in both forms, benchmarked against the 2% bar;
+  - the libraries' open order starts to bite: an engine-owned `loaded` table that every library's `Install` fills, so `Package` needn't be opened last (left out here: it reaches into every library);
+  - a profiler host calls `getinfo` per event: Lua-string `Source` and `ShortSource` on `LuaFunction` and `LuaCallLevel`, made once per proto, would make `'S'` allocate nothing;
+  - the loop is benchmarked again for its own sake: a combined `EnterLua<THooks>` for the push-and-call-hook pairs, the hook fields as one struct, separate flags for each reason `Interrupted` is set (collection, yield, hook change), and the `Interrupted` read in the host-iterator step. Each touches the unhooked loop, so each needs a `ScriptBenchmarks` run;
+  - M4 brings build-time compiled modules: `TryCompiledModule` is their seam, a stub until then.

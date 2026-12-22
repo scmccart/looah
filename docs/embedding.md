@@ -430,11 +430,18 @@ The same information is host API. A host's own debugger or error reporter doesn'
 
 Hooks are per thread, as in Lua 5.1: `LuaThread.SetHook(function, mask, count)`, with `LuaHookMask.Call`, `Return`,
 `Line` and `Count`. A thread with no hook runs the interpreter's loop without any hook checks. Setting one switches
-the running loop to the hooked form at the next return from a .NET call. A hook the host sets is inherited by every
-coroutine created after it; one `debug.sethook` sets is not, as in PUC-Rio.
+the running loop to the hooked form when the .NET function that set it returns, also when it continues with `CallThen`
+or is a metamethod. A hook the host sets is inherited by every coroutine created after it; one `debug.sethook` sets
+is not, as in PUC-Rio. A coroutine that inherited the host's count hook shares its countdown, so a script can't reset
+its budget by starting coroutines.
 
-The hook runs with hooks off, and an error it raises comes out of the hooked instruction. That makes a count hook an
-instruction budget, which needs no `debug` library:
+Call `SetHook` on the thread that runs the engine: before or between calls, or from a .NET function or hook the script
+calls. It is not a watchdog for another OS thread, which it doesn't synchronise with. For a time limit, set a count
+hook and check your clock inside it.
+
+The hook runs with hooks off, and an error it raises comes out of the hooked instruction. It still runs when the script
+is at its call depth, nesting or stack limit: a hook gets a small reserve beyond them, given back when it returns. That
+makes a count hook an instruction budget, which needs no `debug` library:
 
 ```csharp
 var engine = new LuaEngine();
