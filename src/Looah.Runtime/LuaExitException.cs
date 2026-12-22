@@ -13,8 +13,25 @@ public sealed class LuaExitException : Exception
 {
     /// <summary>An exit with <paramref name="code"/>.</summary>
     public LuaExitException(int code)
-        : base($"The script exited with code {code}.") => Code = code;
+        : this(code, close: false)
+    {
+    }
+
+    /// <summary>An exit with <paramref name="code"/>, asking the host to close the engine if <paramref name="close"/>.</summary>
+    public LuaExitException(int code, bool close)
+        : base($"The script exited with code {code}.")
+    {
+        Code = code;
+        Close = close;
+    }
 
     /// <summary>The code the script passed to <c>os.exit</c>.</summary>
     public int Code { get; }
+
+    /// <summary>
+    /// Whether the script asked for the state to be closed (LuaJIT 2.1's <c>os.exit(code, true)</c>,
+    /// add-luajit-extensions D4). The library never disposes the engine itself: a host that honours it disposes
+    /// the <see cref="LuaEngine"/> once the exception reaches it.
+    /// </summary>
+    public bool Close { get; }
 }

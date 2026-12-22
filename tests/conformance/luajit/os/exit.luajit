@@ -1,2 +1,4 @@
 -- LuaJIT 2.1.1795877850
 before exit
+false	bad argument #1 to '?' (number expected, got table)
+false	bad argument #1 to '?' (number expected, got string)

@@ -237,6 +237,26 @@ public sealed class OsLibraryTests
         Assert.Equal("ok\n", lua.Run("print('ok')"));
     }
 
+    [Theory]
+    [InlineData("os.exit(true)", 0, false)]
+    [InlineData("os.exit(false)", 1, false)]
+    [InlineData("os.exit(false, true)", 1, true)]
+    [InlineData("os.exit(3, 'yes')", 3, true)]
+    [InlineData("os.exit(nil, true)", 0, true)]
+    [InlineData("os.exit(0, false)", 0, false)]
+    [InlineData("os.exit(2, nil)", 2, false)]
+    public void Exit_takes_LuaJIT_s_boolean_status_and_close(string source, int code, bool close)
+    {
+        // add-luajit-extensions D4: the port receives the status, and close reaches the host in the exception.
+        var process = new RecordingProcess();
+        var lua = With(LuaLibraries.OsProcess(process));
+        var e = Assert.Throws<LuaExitException>(() => lua.Run(source));
+        Assert.Equal(code, e.Code);
+        Assert.Equal(close, e.Close);
+        Assert.Equal([code], process.Exits);
+        Assert.Equal("ok\n", lua.Run("print('ok')")); // the library never disposes the engine
+    }
+
     [Fact]
     public void Exit_passes_coroutines_and_xpcall()
     {
