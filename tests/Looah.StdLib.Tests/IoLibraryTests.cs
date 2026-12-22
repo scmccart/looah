@@ -393,6 +393,22 @@ public sealed class IoLibraryTests
     }
 
     [Fact]
+    public void A_long_path_in_a_failure_does_not_pin_its_scratch_buffer()
+    {
+        // The message is built in the engine's scratch space, which shrinks back once a result past 1 MiB is done.
+        var engine = new LuaEngine(new LuaEngineOptions { MaxStringLength = 8 << 20 });
+        var text = new StringState(engine);
+        var path = new byte[4 << 20];
+        path.AsSpan().Fill((byte)'a');
+        var fail = engine.CreateFunction("fail", (ref LuaCallContext c) =>
+            IoResults.PushFailure(ref c, text, path, LuaIoResult.Failure(LuaIoResult.NotFound)));
+        var message = engine.Call(fail);
+        Assert.True(message.IsNil);
+        Assert.Equal(4096, text.Scratch.Length);
+        Assert.Equal(0, text.Used);
+    }
+
+    [Fact]
     public void Exclusive_creation_refuses_a_file_it_cannot_read()
     {
         // lua5.1 on a mode 0200 file: nil, "wo: File exists", 17, and the file keeps its bytes.
