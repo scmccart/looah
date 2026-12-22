@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/Looah.Runtime/Looah.Runtime.csproj" />
+  </ItemGroup>
+</Project>

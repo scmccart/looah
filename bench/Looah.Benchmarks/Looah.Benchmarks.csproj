@@ -12,6 +12,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Looah.Frontend\Looah.Frontend.csproj" />
+    <ProjectReference Include="..\..\src\Looah.Runtime\Looah.Runtime.csproj" />
     <!-- The spike's span lexer, the baseline for D-037. Remove with spikes/ once M1 has replaced them. -->
     <ProjectReference Include="..\..\spikes\mini-vm\src\MiniVm.Frontend\MiniVm.Frontend.csproj" SetTargetFramework="TargetFramework=net10.0" />
   </ItemGroup>

@@ -12,5 +12,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/Looah.Architecture.Tests/Looah.Architecture.Tests.csproj" />
     <Project Path="tests/Looah.Frontend.Tests/Looah.Frontend.Tests.csproj" />
+    <Project Path="tests/Looah.Runtime.Tests/Looah.Runtime.Tests.csproj" />
   </Folder>
 </Solution>

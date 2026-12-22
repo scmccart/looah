@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Runtime.ExceptionServices;
 
-namespace Looah.Frontend.Tests;
+namespace Looah.Tests;
 
 /// <summary>
 /// Runs work on a thread of its own, with a chosen stack size or culture, so the setting can't leak into other tests

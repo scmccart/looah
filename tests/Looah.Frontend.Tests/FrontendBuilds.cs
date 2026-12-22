@@ -9,6 +9,9 @@ namespace Looah.Frontend.Tests;
 /// <summary>Reads a whole span as a number, as <see cref="LuaNumber.TryParse"/> does.</summary>
 public delegate bool NumberParser(ReadOnlySpan<byte> text, out double value);
 
+/// <summary>Formats a number as <see cref="LuaNumber.Format"/> does.</summary>
+public delegate int NumberFormatter(double value, Span<byte> destination);
+
 /// <summary>
 /// One build of the front end, seen through what both builds can answer: a compiled chunk's listing or its error
 /// message, and number parsing (pure-core R4: the builds must agree).
@@ -18,17 +21,31 @@ public sealed class FrontendBuild
     private readonly Func<byte[], string, string> _describe;
     private readonly Func<byte[], string, byte[]?> _renderError;
 
-    internal FrontendBuild(string name, Func<byte[], string, string> describe, Func<byte[], string, byte[]?> renderError, NumberParser parser)
+    internal FrontendBuild(
+        string name,
+        Func<byte[], string, string> describe,
+        Func<byte[], string, byte[]?> renderError,
+        NumberParser parser,
+        NumberParser textParser,
+        NumberFormatter formatter)
     {
         Name = name;
         _describe = describe;
         _renderError = renderError;
         TryParseNumber = parser;
+        TryParseText = textParser;
+        Format = formatter;
     }
 
     public string Name { get; }
 
     public NumberParser TryParseNumber { get; }
+
+    /// <summary><see cref="LuaNumber.TryParseText"/>: Lua's <c>tonumber</c>.</summary>
+    public NumberParser TryParseText { get; }
+
+    /// <summary><see cref="LuaNumber.Format"/>: Lua's <c>tostring</c> of a number.</summary>
+    public NumberFormatter Format { get; }
 
     /// <summary>The listing of the compiled chunk, or <c>error: </c> and the message.</summary>
     public string Describe(byte[] source, string chunkName) => _describe(source, chunkName);
@@ -65,7 +82,9 @@ public static class FrontendBuilds
         Net10,
         DescribeDirect,
         (source, chunkName) => LuaCompiler.Compile(source, chunkName) is CompileResult.Rejected r ? r.Error.Render() : null,
-        LuaNumber.TryParse);
+        LuaNumber.TryParse,
+        LuaNumber.TryParseText,
+        LuaNumber.Format);
 
     internal static string DescribeDirect(byte[] source, string chunkName) =>
         LuaCompiler.Compile(source, chunkName) switch
@@ -83,6 +102,8 @@ public static class FrontendBuilds
         var compile = Method(assembly, "Looah.Frontend.LuaCompiler", "Compile");
         var format = Method(assembly, "Looah.Frontend.Ir.ProtoListing", "Format");
         var parse = Method(assembly, "Looah.Frontend.LuaNumber", "TryParse").CreateDelegate<NumberParser>();
+        var parseText = Method(assembly, "Looah.Frontend.LuaNumber", "TryParseText").CreateDelegate<NumberParser>();
+        var formatNumber = Method(assembly, "Looah.Frontend.LuaNumber", "Format").CreateDelegate<NumberFormatter>();
         string Describe(byte[] source, string chunkName)
         {
             var result = compile.Invoke(null, [new ReadOnlyMemory<byte>(source), chunkName])!;
@@ -107,7 +128,7 @@ public static class FrontendBuilds
             return (byte[])error.GetType().GetMethod("Render", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(error, null)!;
         }
 
-        return new FrontendBuild(NetStandard, Describe, RenderError, parse);
+        return new FrontendBuild(NetStandard, Describe, RenderError, parse, parseText, formatNumber);
     }
 
     private static MethodInfo Method(Assembly assembly, string type, string name) =>
