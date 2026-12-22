@@ -1,3 +1,4 @@
+using Looah.Frontend.Diagnostics;
 using Looah.Frontend.Ir;
 using Looah.Frontend.Syntax;
 
@@ -12,6 +13,7 @@ internal sealed class CodeGenerator
 {
     private readonly string _chunkName;
     private FuncState _fs = null!;
+    private int _depth;
 
     private CodeGenerator(string chunkName) => _chunkName = chunkName;
 
@@ -46,6 +48,13 @@ internal sealed class CodeGenerator
 
     private void Statement(Stmt statement)
     {
+        Enter();
+        StatementAt(statement);
+        _depth--;
+    }
+
+    private void StatementAt(Stmt statement)
+    {
         switch (statement)
         {
             case LocalStmt s: Local(s); break;
@@ -72,18 +81,18 @@ internal sealed class CodeGenerator
     }
 
     // The tree's nesting is capped by the parser, but a small thread can still run out of stack compiling it (D-067).
-    private void EnsureStack()
+    // Statements and expressions nest through these two, so they count the depth. The line is the last one generated,
+    // close to the nesting that ran out.
+    private void Enter()
     {
-        if (!StackGuard.HasRoom())
+        if (++_depth > StackGuard.UncheckedLevels && !StackGuard.HasRoom())
         {
-            throw new Diagnostics.CompileError(new Diagnostics.LuaDiagnostic.Fixed(
-                Diagnostics.LuaDiagnosticKind.TooManySyntaxLevels, _chunkName, _fs.Line, 0, null));
+            throw new CompileError(new LuaDiagnostic.Fixed(LuaDiagnosticKind.TooManySyntaxLevels, _chunkName, _fs.Line, 0, null));
         }
     }
 
     private void Block(Block block)
     {
-        EnsureStack();
         EnterBlock(block.HasUpval, isBreakable: false);
         Statements(block.Statements);
         _fs.Line = block.LastLine;
@@ -472,7 +481,14 @@ internal sealed class CodeGenerator
 
     private ExpDesc Expression(Expr expr)
     {
-        EnsureStack();
+        Enter();
+        var e = ExpressionAt(expr);
+        _depth--;
+        return e;
+    }
+
+    private ExpDesc ExpressionAt(Expr expr)
+    {
         switch (expr)
         {
             case NilExpr: return ExpDesc.Of(ExpKind.Nil);

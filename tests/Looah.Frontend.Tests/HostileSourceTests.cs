@@ -3,9 +3,9 @@ using System.Text;
 namespace Looah.Frontend.Tests;
 
 /// <summary>
-/// Hostile source compiles or is rejected without exhausting the stack, on a thread with a 256 KB stack: long chains
-/// are lists (design D2), nesting stops at PUC-Rio's syntax-level limit or when the stack runs low (D-067), and oversized functions are diagnostics
-/// (the <c>syntax-errors</c> requirement "Hostile source cannot crash the host").
+/// Hostile source compiles or is rejected without exhausting the stack, on threads of 256 KB and 128 KB: long chains
+/// are lists (design D2), nesting stops at PUC-Rio's syntax-level limit or when the stack runs low (D-067), and
+/// oversized functions are diagnostics (the <c>syntax-errors</c> requirement "Hostile source cannot crash the host").
 /// </summary>
 public class HostileSourceTests
 {
@@ -13,6 +13,10 @@ public class HostileSourceTests
 
     /// <summary>The default for a new .NET thread on Windows; Linux and macOS give more.</summary>
     private const int UsualStack = 1024 * 1024;
+
+    /// <summary>Smaller than the stack .NET keeps in reserve on 64-bit (D-067).</summary>
+    private const int TinyStack = 128 * 1024;
+
     private const int Links = 100_000;
 
     /// <summary>Nesting one level under the limit, which PUC-Rio accepts (the corpus covers one level over).</summary>
@@ -23,7 +27,8 @@ public class HostileSourceTests
         "add-chain", "and-chain", "or-chain", "compare-chain", "concat-chain", "pow-chain", "call-chain", "field-chain",
         "index-chain", "method-chain", "string-call-chain", "statements", "assignments", "elseif-chain", "table-items",
         "named-items", "returns", "arguments", "deep-parens", "deep-functions", "deep-blocks", "deep-tables",
-        "deep-calls", "deep-index", "deep-unary", "deep-if", "deep-loops", "deep-closures", "deep-mixed",
+        "deep-calls", "deep-index", "deep-unary", "deep-if", "deep-loops", "deep-repeat", "deep-local-functions",
+        "deep-closures", "deep-mixed",
         "too-deep-parens", "too-deep-unary", "too-deep-concat", "too-deep-pow", "too-deep-functions",
         "too-long-and-chain", "too-many-returns", "too-many-loop-locals",
     ];
@@ -50,16 +55,32 @@ public class HostileSourceTests
     {
         foreach (var frontEnd in FrontendBuilds.All)
         {
-            var message = Compile(frontEnd, name, SmallStack);
-            if (Rejected.TryGetValue(name, out var expected))
+            // The long chains are loops, so only nesting is worth the slow second run on the tiny stack.
+            foreach (var stackSize in name.Contains("deep-") ? (int[])[SmallStack, TinyStack] : [SmallStack])
             {
-                Assert.NotNull(message);
-                Assert.StartsWith("hostile:1: " + expected, message, StringComparison.Ordinal);
+                var message = Compile(frontEnd, Encoding.ASCII.GetBytes(Source(name)), stackSize);
+                if (message is null)
+                {
+                    Assert.False(Rejected.ContainsKey(name), "compiled, but PUC-Rio rejects it");
+                }
+                else if (!message.StartsWith("hostile:1: chunk has too many syntax levels", StringComparison.Ordinal))
+                {
+                    Assert.True(Rejected.TryGetValue(name, out var expected), message);
+                    Assert.StartsWith("hostile:1: " + expected, message, StringComparison.Ordinal);
+                }
             }
-            else if (message is not null)
-            {
-                Assert.StartsWith("hostile:1: chunk has too many syntax levels", message, StringComparison.Ordinal);
-            }
+        }
+    }
+
+    /// <summary>A thread smaller than .NET's reserve still compiles shallow code (D-067).</summary>
+    [Fact]
+    public void Shallow_code_compiles_on_a_tiny_stack()
+    {
+        var source = "local t = { f(1), g { h(2) } }\nfor i = 1, 3 do if t[i] then return (t[i] + 1) * 2 end end\n"u8.ToArray();
+        foreach (var frontEnd in FrontendBuilds.All)
+        {
+            var message = Compile(frontEnd, source, TinyStack);
+            Assert.True(message is null, message);
         }
     }
 
@@ -69,7 +90,7 @@ public class HostileSourceTests
     {
         foreach (var frontEnd in FrontendBuilds.All)
         {
-            var message = Compile(frontEnd, name, UsualStack);
+            var message = Compile(frontEnd, Encoding.ASCII.GetBytes(Source(name)), UsualStack);
             if (Rejected.TryGetValue(name, out var expected))
             {
                 Assert.NotNull(message);
@@ -82,9 +103,8 @@ public class HostileSourceTests
         }
     }
 
-    private static string? Compile(FrontendBuild frontEnd, string name, int stackSize)
+    private static string? Compile(FrontendBuild frontEnd, byte[] source, int stackSize)
     {
-        var source = Encoding.ASCII.GetBytes(Source(name));
         var error = TestThread.Run(() => frontEnd.RenderError(source, "=hostile"), stackSize);
         return error is null ? null : Encoding.Latin1.GetString(error);
     }
@@ -130,6 +150,8 @@ public class HostileSourceTests
         "deep-unary" => "x = " + Repeat("- ", DeepestAccepted) + "a",
         "deep-if" => Repeat("if a then ", DeepestAccepted) + Repeat(" end", DeepestAccepted),
         "deep-loops" => Repeat("while a do repeat ", DeepestAccepted / 2) + Repeat(" until a end", DeepestAccepted / 2),
+        "deep-repeat" => Repeat("repeat ", DeepestAccepted) + Repeat(" until a", DeepestAccepted),
+        "deep-local-functions" => Repeat("local function f() ", DeepestAccepted / 2) + Repeat(" end", DeepestAccepted / 2),
         "too-many-loop-locals" => Repeat("for i = 1, 2 do ", 65) + Repeat(" end", 65),   // four locals per loop
         "deep-closures" => Repeat("local x = 1; f(function() ", DeepestAccepted / 2) + "return x" + Repeat(" end)", DeepestAccepted / 2),
         "deep-mixed" => "x = " + Repeat("{ f(a[(- ", DeepestAccepted / 5) + "1" + Repeat(")]) }", DeepestAccepted / 5),

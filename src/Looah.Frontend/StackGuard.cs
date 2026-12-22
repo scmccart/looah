@@ -9,6 +9,12 @@ namespace Looah.Frontend;
 /// </summary>
 internal static class StackGuard
 {
+    /// <summary>
+    /// Levels taken without asking. .NET answers "no room" while 128 KB of stack remains on 64-bit, so asking at every
+    /// level would reject even <c>return 1</c> on a thread that small. A few levels fit easily in that reserve.
+    /// </summary>
+    public const int UncheckedLevels = 16;
+
     public static bool HasRoom()
     {
 #if NET
