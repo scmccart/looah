@@ -188,10 +188,13 @@ public sealed class ConformanceEnvironment : ILuaEnvironment
     public string? Get(string name) => name == "LOOAH_CONFORMANCE" ? "1" : null;
 }
 
-/// <summary>A process with no shell, whose <c>exit</c> returns so the script unwinds to the runner.</summary>
+/// <summary>
+/// A process that reports a shell, as the recorder's has (<c>os.execute()</c> prints 1), runs nothing and succeeds,
+/// and whose <c>exit</c> returns so the script unwinds to the runner.
+/// </summary>
 public sealed class ConformanceProcess : ILuaProcess
 {
-    public int Execute(string? command) => 0;
+    public int Execute(string? command) => command is null ? 1 : 0;
 
     public void Exit(int code)
     {
