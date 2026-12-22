@@ -776,7 +776,7 @@ internal sealed class Parser
 
     private void EnterLevel()
     {
-        if (++_level > MaxCCalls - CCallsBase)
+        if (++_level > MaxCCalls - CCallsBase || !StackGuard.HasRoom())
         {
             _lx.ErrorWithoutToken(LuaDiagnosticKind.TooManySyntaxLevels);
         }

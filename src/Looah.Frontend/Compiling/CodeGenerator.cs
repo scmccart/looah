@@ -71,8 +71,19 @@ internal sealed class CodeGenerator
         }
     }
 
+    // The tree's nesting is capped by the parser, but a small thread can still run out of stack compiling it (D-067).
+    private void EnsureStack()
+    {
+        if (!StackGuard.HasRoom())
+        {
+            throw new Diagnostics.CompileError(new Diagnostics.LuaDiagnostic.Fixed(
+                Diagnostics.LuaDiagnosticKind.TooManySyntaxLevels, _chunkName, _fs.Line, 0, null));
+        }
+    }
+
     private void Block(Block block)
     {
+        EnsureStack();
         EnterBlock(block.HasUpval, isBreakable: false);
         Statements(block.Statements);
         _fs.Line = block.LastLine;
@@ -461,6 +472,7 @@ internal sealed class CodeGenerator
 
     private ExpDesc Expression(Expr expr)
     {
+        EnsureStack();
         switch (expr)
         {
             case NilExpr: return ExpDesc.Of(ExpKind.Nil);

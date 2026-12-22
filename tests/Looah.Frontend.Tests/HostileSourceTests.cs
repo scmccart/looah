@@ -4,12 +4,15 @@ namespace Looah.Frontend.Tests;
 
 /// <summary>
 /// Hostile source compiles or is rejected without exhausting the stack, on a thread with a 256 KB stack: long chains
-/// are lists (design D2), nesting stops at PUC-Rio's syntax-level limit, and oversized functions are diagnostics
+/// are lists (design D2), nesting stops at PUC-Rio's syntax-level limit or when the stack runs low (D-067), and oversized functions are diagnostics
 /// (the <c>syntax-errors</c> requirement "Hostile source cannot crash the host").
 /// </summary>
 public class HostileSourceTests
 {
-    private const int StackSize = 256 * 1024;
+    private const int SmallStack = 256 * 1024;
+
+    /// <summary>The default for a new .NET thread on Windows; Linux and macOS give more.</summary>
+    private const int UsualStack = 1024 * 1024;
     private const int Links = 100_000;
 
     /// <summary>Nesting one level under the limit, which PUC-Rio accepts (the corpus covers one level over).</summary>
@@ -38,14 +41,35 @@ public class HostileSourceTests
         ["too-many-loop-locals"] = "main function has more than 200 local variables",
     };
 
+    /// <summary>
+    /// On a small stack every case compiles or is rejected. The deepest nesting PUC-Rio accepts may run out of stack
+    /// first, and is then rejected as too many syntax levels instead of crashing (D-067).
+    /// </summary>
     [Theory, MemberData(nameof(Cases))]
     public void Compiles_or_rejects_on_a_small_stack(string name)
     {
-        var source = Encoding.ASCII.GetBytes(Source(name));
         foreach (var frontEnd in FrontendBuilds.All)
         {
-            var error = TestThread.Run(() => frontEnd.RenderError(source, "=hostile"), StackSize);
-            var message = error is null ? null : Encoding.Latin1.GetString(error);
+            var message = Compile(frontEnd, name, SmallStack);
+            if (Rejected.TryGetValue(name, out var expected))
+            {
+                Assert.NotNull(message);
+                Assert.StartsWith("hostile:1: " + expected, message, StringComparison.Ordinal);
+            }
+            else if (message is not null)
+            {
+                Assert.StartsWith("hostile:1: chunk has too many syntax levels", message, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    /// <summary>On a thread of the usual size, what PUC-Rio accepts compiles and what it rejects is rejected.</summary>
+    [Theory, MemberData(nameof(Cases))]
+    public void Matches_PUC_Rio_on_a_usual_stack(string name)
+    {
+        foreach (var frontEnd in FrontendBuilds.All)
+        {
+            var message = Compile(frontEnd, name, UsualStack);
             if (Rejected.TryGetValue(name, out var expected))
             {
                 Assert.NotNull(message);
@@ -56,6 +80,13 @@ public class HostileSourceTests
                 Assert.True(message is null, message);
             }
         }
+    }
+
+    private static string? Compile(FrontendBuild frontEnd, string name, int stackSize)
+    {
+        var source = Encoding.ASCII.GetBytes(Source(name));
+        var error = TestThread.Run(() => frontEnd.RenderError(source, "=hostile"), stackSize);
+        return error is null ? null : Encoding.Latin1.GetString(error);
     }
 
     [Theory, MemberData(nameof(Cases))]
