@@ -20,5 +20,5 @@
 
 - [x] 4.1 Write the reachability test: walk everything a script can reach from the safe set and compare with a reviewed list; verify it fails when a function is added
 - [x] 4.2 Run the whole corpus under the JIT, and under NativeAOT through the harness; verify every script matches
-- [ ] 4.3 Benchmark `pcall_ok` and `pcall_error` against the spike and the competitors; verify the 20% gate and record the results
+- [x] 4.3 Benchmark `pcall_ok` and `pcall_error` against the spike and the competitors; verify the 20% gate and record the results
 - [x] 4.4 Update `docs/embedding.md`, the illustrative names in `host-ports.md`, and the enforcement table; verify samples run as tests
