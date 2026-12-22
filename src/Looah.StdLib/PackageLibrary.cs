@@ -14,7 +14,8 @@ internal sealed class PackageLibrary : LuaLibrary
 {
     // The libraries 5.1's luaL_register records in package.loaded as it opens them; those already open when package is
     // installed are recorded the same way.
-    private static readonly string[] StandardNames = ["_G", "coroutine", "string", "table", "math", "io", "os", "debug"];
+    // LuaJIT records bit the same way (add-luajit-extensions D4).
+    private static readonly string[] StandardNames = ["_G", "coroutine", "string", "table", "math", "io", "os", "debug", "bit"];
 
     private readonly ILuaModuleSource? _source;
     private readonly Dictionary<string, ReadOnlyMemory<byte>> _overrides;
@@ -49,7 +50,14 @@ internal sealed class PackageLibrary : LuaLibrary
         loaders[4] = engine.CreateFunction("loader", (ref LuaCallContext c) => NativeLoader(ref c, state, allInOne: true));
 
         package[state.LoadersKey] = loaders;
-        package[state.PreloadKey] = engine.CreateTable();
+        var preload = engine.CreateTable();
+        package[state.PreloadKey] = preload;
+
+        // table.new and table.clear, if the table library opened first; else it adds them itself (TableLibrary.Install).
+        if (engine.Globals.RawGet(engine.CreateString("table")).TryGetTable(out var table))
+        {
+            TableLibrary.AddPreload(engine, preload, table);
+        }
         package[engine.CreateString("loaded")] = state.Loaded;
         package[state.PathKey] = engine.CreateString("?.lua;?/init.lua"); // no LUA_PATH: that would be the environment (host-ports R2)
         package[state.CPathKey] = LuaString.Empty;

@@ -17,6 +17,7 @@ opens them, each over a port it supplies (see [Give scripts files, a clock or th
 - **`LuaLibraries.String`:** the `string` table, and the string metatable that makes `s:upper()` work.
 - **`LuaLibraries.Table`:** the `table` table, with 5.1's `foreach`, `foreachi`, `getn` and `setn`.
 - **`LuaLibraries.Math`:** the `math` table, whose `random` draws from the engine's own generator (see below).
+- **`LuaLibraries.Bit`:** LuaJIT's `bit` table, operations on signed 32-bit integers.
 
 `print` writes to the host's `ILuaOutput`, and without one its text is discarded.
 

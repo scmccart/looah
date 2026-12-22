@@ -31,11 +31,120 @@ internal sealed partial class TableLibrary : LuaLibrary
         Set("getn", static (ref LuaCallContext c) => c.Return(c.CheckTable(0).Length));
         Set("insert", Insert);
         Set("maxn", Maxn);
+        Set("move", Move);
         Set("remove", Remove);
         Set("setn", SetN);
         Set("sort", _probe is null ? Sort : SortWith(_probe));
 
         engine.Globals[engine.CreateString("table")] = t;
+
+        // table.new and table.clear are reached through require (add-luajit-extensions D4). With package already open
+        // they go in its preload now; otherwise the package library adds them when it opens (PackageLibrary.Install).
+        if (engine.Globals.RawGet(engine.CreateString("package")).TryGetTable(out var package)
+            && package.RawGet(engine.CreateString("preload")).TryGetTable(out var preload))
+        {
+            AddPreload(engine, preload, t);
+        }
+    }
+
+    // The largest sizes table.new presizes to. LuaJIT refuses only an array part over 2^27 + 1 slots or a hash part over
+    // 2^26; looah checks those limits for the same "table overflow", but presizes no further than these, so one call
+    // can't make the host allocate gigabytes at once (engine R4). Past them the table grows as any other does.
+    internal const int MaxPresizedArray = 1 << 20;
+    internal const int MaxPresizedHash = 1 << 16;
+
+    /// <summary>
+    /// Registers <c>table.new</c> and <c>table.clear</c> in <paramref name="preload"/>. As in LuaJIT, the loader also
+    /// sets the field in <paramref name="table"/>, the table library's table, and returns the function.
+    /// </summary>
+    internal static void AddPreload(LuaEngine engine, LuaTable preload, LuaTable table)
+    {
+        void Add(string name, LuaHostFunction body)
+        {
+            var key = engine.CreateString(name);
+            preload[engine.CreateString("table." + name)] = engine.CreateFunction("table." + name, (ref LuaCallContext c) =>
+            {
+                var function = c.Engine.CreateFunction(name, body);
+                table[key] = function;
+                return c.Return(function);
+            });
+        }
+
+        Add("new", New);
+        Add("clear", static (ref LuaCallContext c) =>
+        {
+            c.CheckTable(0).Clear();
+            return 0;
+        });
+    }
+
+    // table.new(narray, nhash): both required, as lj_lib_checkint reads them.
+    private static int New(ref LuaCallContext c)
+    {
+        var narray = CInt(c.CheckNumber(0));
+        var nhash = CInt(c.CheckNumber(1));
+
+        // lua_createtable's limits, on the sizes as unsigned: an array part of narray + 1 slots (none for 0, and -1
+        // wraps to none) and a hash part of the next power of two.
+        var arraySlots = narray == 0 ? 0u : (uint)narray + 1;
+        if (arraySlots > (1u << 27) + 1 || (uint)nhash > 1u << 26)
+        {
+            c.Error("table overflow");
+        }
+
+        var array = arraySlots == 0 ? 0 : (int)Math.Min(arraySlots - 1, MaxPresizedArray);
+        return c.Return(c.Engine.CreateTable(array, (int)Math.Min((uint)nhash, MaxPresizedHash)));
+    }
+
+    // C's (int32_t) cast of a double as x86-64 performs it: truncation, and the smallest value for NaN, infinities and
+    // anything out of range.
+    private static int CInt(double d) => d is > -2147483649.0 and < 2147483648.0 ? (int)d : int.MinValue;
+
+    // table.move(a1, f, e, t [, a2]) as LuaJIT 2.1 runs it (recorded in luajit/move.lua): raw reads and writes, with the
+    // positions kept as numbers and each key truncated to a 32-bit integer when it is used, so non-integer positions
+    // behave as LuaJIT's do. The copy runs backwards when the ranges overlap with t inside f..e in the same table.
+    // Strings convert to numbers. Returns a2. LuaJIT's is a Lua function of five parameters, so a missing argument is
+    // reported as nil, not as "no value".
+    private static int Move(ref LuaCallContext c)
+    {
+        RequirePresent(ref c, 0, "table");
+        var a1 = c.CheckTable(0);
+        RequirePresent(ref c, 1, "number");
+        var f = c.CheckNumber(1);
+        RequirePresent(ref c, 2, "number");
+        var e = c.CheckNumber(2);
+        RequirePresent(ref c, 3, "number");
+        var t = c.CheckNumber(3);
+        var a2 = c[4].IsNil ? a1 : c.CheckTable(4);
+        if (e >= f)
+        {
+            var d = t - f;
+            if (t > e || t <= f || a2 != a1)
+            {
+                for (var i = f; i <= e; i++)
+                {
+                    a2[CInt(i + d)] = a1.RawGet(CInt(i));
+                }
+            }
+            else
+            {
+                for (var i = e; i >= f; i--)
+                {
+                    a2[CInt(i + d)] = a1.RawGet(CInt(i));
+                }
+            }
+        }
+
+        return c.Return(a2);
+    }
+
+    // Raises "T expected, got nil" for an argument that wasn't passed (Move).
+    private static void RequirePresent(ref LuaCallContext c, int index, string expected)
+    {
+        if (index >= c.ArgumentCount)
+        {
+            c.ArgumentError(index, expected + " expected, got nil");
+        }
     }
 
     // Per engine, like the string library's: concat builds its result in it (D4). Nothing is static (engine R9). Made

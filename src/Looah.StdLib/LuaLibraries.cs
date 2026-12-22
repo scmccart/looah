@@ -26,7 +26,10 @@ public static class LuaLibraries
     /// </summary>
     public static LuaLibrary Environments { get; } = new EnvironmentLibrary();
 
-    /// <summary>The <c>coroutine</c> table (§5.2): <c>create</c>, <c>resume</c>, <c>running</c>, <c>status</c>, <c>wrap</c> and <c>yield</c>.</summary>
+    /// <summary>
+    /// The <c>coroutine</c> table (§5.2): <c>create</c>, <c>resume</c>, <c>running</c>, <c>status</c>, <c>wrap</c> and
+    /// <c>yield</c>, and LuaJIT 2.1's <c>isyieldable</c>.
+    /// </summary>
     public static LuaLibrary Coroutine { get; } = new CoroutineLibrary();
 
     /// <summary>
@@ -38,6 +41,8 @@ public static class LuaLibraries
     /// <summary>
     /// The <c>table</c> table (§5.5): <c>concat</c>, <c>insert</c>, <c>maxn</c>, <c>remove</c> and <c>sort</c>, and 5.1's
     /// <c>foreach</c>, <c>foreachi</c>, <c>getn</c> and <c>setn</c>. <c>sort</c> orders ties as PUC-Rio 5.1.5 does.
+    /// LuaJIT 2.1's <c>move</c> is there too; its <c>table.new</c> and <c>table.clear</c> are reached through
+    /// <c>require</c> when <see cref="Package"/> is open, whichever of the two opens first.
     /// </summary>
     public static LuaLibrary Table { get; } = new TableLibrary();
 
@@ -118,5 +123,12 @@ public static class LuaLibraries
     /// internals. Safe for untrusted scripts, whose only output is through the host's <see cref="LuaEngineOptions.Output"/>.
     /// </summary>
     /// <remarks>A new array each time, so a caller can't change what others get.</remarks>
-    public static LuaLibrary[] Safe => [Base, Coroutine, String, Table, Math];
+    public static LuaLibrary[] Safe => [Base, Coroutine, String, Table, Math, Bit];
+
+    /// <summary>
+    /// LuaJIT 2.1's <c>bit</c> table: <c>tobit</c>, <c>tohex</c>, <c>bnot</c>, <c>band</c>, <c>bor</c>, <c>bxor</c>,
+    /// <c>lshift</c>, <c>rshift</c>, <c>arshift</c>, <c>rol</c>, <c>ror</c> and <c>bswap</c>, on signed 32-bit integers.
+    /// With <see cref="Package"/> opened after it, <c>require "bit"</c> returns it, as for the other standard libraries.
+    /// </summary>
+    public static LuaLibrary Bit { get; } = new BitLibrary();
 }
