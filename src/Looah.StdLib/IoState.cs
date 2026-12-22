@@ -95,12 +95,14 @@ internal sealed class IoState : IDisposable
 
         if (mode.Exclusive && mode.Mode is not (LuaFileMode.Read or LuaFileMode.ReadUpdate))
         {
-            // glibc's "x": O_EXCL, so an existing file is refused. The port has no such mode, so look first.
+            // glibc's "x": O_EXCL, so an existing file is refused. The port has no such mode, so look first, by reading.
+            // Only "nothing there" lets the open go on: a file that can't be read (write-only, locked) still exists,
+            // and opening it to write would empty it. A path the policy or the port's link checks refuse stays refused.
             var probe = OpenPort(normalized, LuaFileMode.Read, out var existing);
             existing?.Dispose();
-            if (probe.Succeeded)
+            if (probe.Code is not (LuaIoResult.NotFound or LuaIoResult.NotADirectory))
             {
-                return LuaIoResult.Failure(LuaIoResult.Exists);
+                return probe.Message == LuaPath.NotAllowed ? probe : LuaIoResult.Failure(LuaIoResult.Exists);
             }
         }
 

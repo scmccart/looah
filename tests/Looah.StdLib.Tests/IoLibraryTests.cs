@@ -393,6 +393,23 @@ public sealed class IoLibraryTests
     }
 
     [Fact]
+    public void Exclusive_creation_refuses_a_file_it_cannot_read()
+    {
+        // lua5.1 on a mode 0200 file: nil, "wo: File exists", 17, and the file keeps its bytes.
+        var inner = new LuaMemoryFileSystem();
+        inner.AddFile("wo", "8 bytes!"u8);
+        inner.AddFile("file", "x"u8);
+        var lua = Open(new WriteOnlyFileSystem(inner));
+        Assert.Equal("nil\two: File exists\t17\nnil\tmissing/x: No such file or directory\t2\nnil\tfile/x: Not a directory\t20\nfile\n", lua.Run("""
+            print(io.open("wo", "wx"))
+            print(io.open("missing/x", "wx"))
+            print(io.open("file/x", "wx"))
+            print(io.type(io.open("new", "wx")))
+            """));
+        Assert.Equal("8 bytes!"u8.ToArray(), inner.GetFile("wo"));
+    }
+
+    [Fact]
     public void A_file_too_large_is_a_result_and_disposing_drops_it()
     {
         // .NET's FileStream reports Linux's EFBIG (a write past the largest file, say after seek("set", 2^45)) as
@@ -535,6 +552,27 @@ public sealed class IoLibraryTests
             Disposed = true;
             base.Dispose(disposing);
         }
+    }
+
+    // Every existing file is write-only: opening one to read is "Permission denied", as for a mode 0200 file.
+    private sealed class WriteOnlyFileSystem(LuaMemoryFileSystem inner) : ILuaFileSystem
+    {
+        public LuaIoResult Open(string path, LuaFileMode mode, out Stream? stream)
+        {
+            if (mode.CanRead && inner.GetFile(path) is not null)
+            {
+                stream = null;
+                return LuaIoResult.Failure(LuaIoResult.AccessDenied);
+            }
+
+            return inner.Open(path, mode, out stream);
+        }
+
+        public LuaIoResult Remove(string path) => inner.Remove(path);
+
+        public LuaIoResult Rename(string from, string to) => inner.Rename(from, to);
+
+        public LuaIoResult CreateTemporary(out string path) => inner.CreateTemporary(out path);
     }
 
     // Opens every file, as a stream whose every operation throws the given exception.
