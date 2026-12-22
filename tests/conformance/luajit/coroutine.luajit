@@ -1,0 +1,18 @@
+-- LuaJIT 2.1.1795877850
+main	false	false	1
+main pcall	true	false
+body	true
+function	true
+pcall	true	true
+pcall function	true	true
+xpcall	true	true
+index	true
+newindex	true
+add	true
+call	true
+iterator	true
+gsub	false
+sort	false
+nested	true
+resumed from gsub	true
+after	false

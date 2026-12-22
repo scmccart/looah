@@ -11,10 +11,13 @@ internal sealed class CoroutineLibrary : LuaLibrary
 
     public override void Install(LuaEngine engine)
     {
-        var co = engine.CreateTable(0, 6);
+        var co = engine.CreateTable(0, 7);
         void Set(string name, LuaHostFunction body) => co[engine.CreateString(name)] = engine.CreateFunction(name, body);
 
         Set("create", static (ref LuaCallContext c) => c.Return(c.Engine.CreateThread(Function(ref c))));
+
+        // LuaJIT 2.1 (from 5.3): true exactly where yield would suspend (add-luajit-extensions D4). Arguments are ignored.
+        Set("isyieldable", static (ref LuaCallContext c) => c.Return(c.IsYieldable));
         Set("resume", Resume);
         Set("running", static (ref LuaCallContext c) => c.Thread.IsMain ? c.Return(LuaValue.Nil) : c.Return(c.Thread));
         Set("status", Status);

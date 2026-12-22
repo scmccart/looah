@@ -42,7 +42,7 @@ internal sealed class MathLibrary : LuaLibrary
             var exponent = c.CheckInt(1);
             return c.Return(Math.ScaleB(c.CheckNumber(0), exponent));
         });
-        Set("log", static (ref LuaCallContext c) => c.Return(Math.Log(c.CheckNumber(0))));
+        Set("log", Log);
         Set("log10", static (ref LuaCallContext c) => c.Return(Math.Log10(c.CheckNumber(0))));
         Set("max", Max);
         Set("min", Min);
@@ -72,6 +72,21 @@ internal sealed class MathLibrary : LuaLibrary
         // take the name from the call site, so math.mod(true) still says 'mod'.
         m[engine.CreateString("mod")] = m[engine.CreateString("fmod")];
         engine.Globals[engine.CreateString("math")] = m;
+    }
+
+    // LuaJIT 2.1's math.log(x [, base]) (add-luajit-extensions D4). Any second argument, nil included, is the base, and x
+    // is checked first. The result is log2(x) times the reciprocal of log2(base), as LuaJIT computes it, not
+    // log(x) / log(base): the two differ in the last bit for some bases (recorded in luajit/math.lua).
+    private static int Log(ref LuaCallContext c)
+    {
+        var x = c.CheckNumber(0);
+        if (c.ArgumentCount < 2)
+        {
+            return c.Return(Math.Log(x));
+        }
+
+        var b = c.CheckNumber(1);
+        return c.Return(Math.Log2(x) * (1.0 / Math.Log2(b)));
     }
 
     // C's fmod: the remainder with the dividend's sign, which is what C#'s % on doubles computes.
