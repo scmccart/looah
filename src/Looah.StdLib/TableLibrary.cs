@@ -53,9 +53,14 @@ internal sealed partial class TableLibrary : LuaLibrary
             case 3:
                 pos = c.CheckInt(1);
                 end = Math.Max(end, pos);
-                for (var i = end; i > pos; i--)
+                for (var i = end; i > Math.Max(pos, 0); i--)
                 {
                     t[i] = t.RawGet(i - 1);
+                }
+
+                if (pos < 0)
+                {
+                    ShiftBelowOne(t, pos);
                 }
 
                 break;
@@ -66,6 +71,43 @@ internal sealed partial class TableLibrary : LuaLibrary
 
         t[pos] = c[c.ArgumentCount - 1];
         return 0;
+    }
+
+    // The rest of insert's shift, for a position below zero: t[i] = t[i - 1] for i from 0 down to pos + 1, as PUC-Rio
+    // does one key at a time. A position such as -2^31 would make that two billion steps inside one host call, which
+    // nothing can interrupt, so only the keys present move: those in pos..-1 go up by one, and the rest of pos+1..0
+    // becomes nil. The result is the same; the cost is the table's size. Rare, so the list may allocate.
+    private static void ShiftBelowOne(LuaTable t, int pos)
+    {
+        var moving = new List<(int Key, LuaValue Value)>();
+        var clearing = new List<int>();
+        LuaValue key = default;
+        while (t.Next(ref key, out var value))
+        {
+            if (key.TryGetNumber(out var d) && d >= pos && d <= 0 && d == Math.Floor(d))
+            {
+                var k = (int)d;
+                if (k > pos)
+                {
+                    clearing.Add(k);
+                }
+
+                if (k < 0)
+                {
+                    moving.Add((k, value));
+                }
+            }
+        }
+
+        foreach (var k in clearing)
+        {
+            t[k] = LuaValue.Nil;
+        }
+
+        foreach (var (k, value) in moving)
+        {
+            t[k + 1] = value;
+        }
     }
 
     // D1: a position outside 1..#t removes nothing and returns nothing.

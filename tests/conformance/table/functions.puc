@@ -4,6 +4,8 @@
 {5,3,1,7} #4
 {nil,5,3,1} #4	7
 {nil,5,3,1} #4	7	nil	nil
+nil s 7 u nil nil w nil y z 5 3	f	1
+7	y	nil	5	3
 {1,2,x} #3
 {x,1,2} #3
 {1,2} #2
@@ -54,7 +56,7 @@ false	bad argument #1 to '?' (table expected, got no value)
 false	bad argument #2 to '?' (function expected, got no value)
 false	bad argument #2 to '?' (function expected, got number)
 false	bad argument #1 to '?' (table expected, got number)
-false	functions.lua:103: inner
+false	functions.lua:112: inner
 
 visit	1	a
 visit	2	b
@@ -84,6 +86,6 @@ nil	1
 true
 0
 2
-false	functions.lua:138: wrong number of arguments to 'insert'
-false	functions.lua:139: 'setn' is obsolete
-false	functions.lua:140: bad argument #1 to 'insert' (table expected, got no value)
+false	functions.lua:147: wrong number of arguments to 'insert'
+false	functions.lua:148: 'setn' is obsolete
+false	functions.lua:149: bad argument #1 to 'insert' (table expected, got no value)

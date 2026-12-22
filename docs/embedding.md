@@ -256,7 +256,8 @@ An engine is not thread-safe: use it from one thread at a time. `CheckedMode` de
 
 Each engine has its own generator, `engine.Random`, which `math.random` and `math.randomseed` use. Nothing is shared
 between engines, so one engine's draws never move another's. The sequence is LuaJIT 2.1's: the same seed gives the
-same values as `math.randomseed(seed)` there, and an engine starts as if seeded with `LuaEngineOptions.RandomSeed`
+same `math.random()` values as `math.randomseed(seed)` there, and the same `math.random(m, n)` values for integer
+bounds within 32 bits (other bounds are truncated to integers, as Lua 5.1 does), and an engine starts as if seeded with `LuaEngineOptions.RandomSeed`
 (0 by default, which is also LuaJIT's unseeded state). It is not PUC-Rio's, which uses the C library's `rand()`.
 
 A game that replays or runs in lockstep seeds the engine and saves the generator with its own state:

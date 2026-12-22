@@ -117,4 +117,15 @@ public sealed class TableLibraryTests
     {
         Assert.Equal("9\t3\n", WithTable().Run("local t = {5, 3, 1} table.insert(t, 10, 9) print(t[10], #t)"));
     }
+
+    // PUC-Rio shifts one key at a time from 0 down to -2^31 + 1: two billion steps in one call, which a host can't
+    // interrupt. looah moves only the keys present, with the same result as lua5.1 gives at -100 (the corpus checks
+    // small positions). A regression shows as a test taking tens of seconds.
+    [Fact]
+    public void Insert_at_a_hugely_negative_position_costs_the_tables_size()
+    {
+        Assert.Equal(
+            "7\tnil\ty\tnil\tnil\t5\t3\n",
+            WithTable().Run("local t = {5, 3, [-2] = 'y'} table.insert(t, -2^31, 7) print(t[-2^31], t[-2], t[-1], t[0], t[1], t[2], t[3])"));
+    }
 }

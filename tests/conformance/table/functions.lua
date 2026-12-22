@@ -32,6 +32,15 @@ print(show(t), t[0])
 t = {5, 3, 1}
 table.insert(t, -2, 7)
 print(show(t), t[-2], t[-1], t[0])
+-- Below zero, keys present move up one and gaps follow them.
+t = {5, 3, [0] = "z", [-1] = "y", [-3] = "w", [-6] = "u", [-7] = "s", [-2.5] = "f", x = 1}
+table.insert(t, -6, 7)
+local below = {}
+for i = -8, 3 do below[#below + 1] = tostring(t[i]) end
+print(table.concat(below, " "), t[-2.5], t.x)
+t = {5, 3, [-1] = "y"}
+table.insert(t, -1, 7)
+print(t[-1], t[0], t[1], t[2], t[3])
 t = {1, 2}
 table.insert(t, "3", "x")
 print(show(t))

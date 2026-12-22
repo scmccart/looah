@@ -87,6 +87,18 @@ public sealed class RandomTests
         Assert.Contains(values, v => v != values[0]);
     }
 
+    // 0/0 is 0xFFF8... on x86-64 and 0x7FF8... on ARM64; every NaN seeds as x86-64's, so the sequence is the same.
+    [Fact]
+    public void Every_nan_seeds_alike()
+    {
+        var x64 = new LuaRandom(BitConverter.UInt64BitsToDouble(0xFFF8_0000_0000_0000));
+        var arm = new LuaRandom(BitConverter.UInt64BitsToDouble(0x7FF8_0000_0000_0000));
+        var payload = new LuaRandom(BitConverter.UInt64BitsToDouble(0x7FF0_0000_0000_0001));
+        var expected = Draw(x64, 100);
+        Assert.Equal(expected, Draw(arm, 100));
+        Assert.Equal(expected, Draw(payload, 100));
+    }
+
     [Fact]
     public void Save_and_restore_repeat_a_sequence()
     {
