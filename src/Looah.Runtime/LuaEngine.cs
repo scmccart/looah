@@ -325,8 +325,7 @@ public sealed partial class LuaEngine
     /// </summary>
     internal void EnterNested(LuaThread thread)
     {
-        if (_nesting >= Options.MaxNesting + (thread.HandlerDepth > 0 ? 8 : 0)
-            || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!TryEnterNested(thread.HandlerDepth > 0 ? 8 : 0))
         {
             if (thread.HandlerDepth > 0)
             {
@@ -335,14 +334,15 @@ public sealed partial class LuaEngine
 
             LuaErrors.CStackOverflow(thread);
         }
-
-        _nesting++;
     }
 
-    /// <summary>As <see cref="EnterNested"/>, for a resume, which reports "C stack overflow" rather than raising it.</summary>
-    internal bool TryEnterNested()
+    /// <summary>
+    /// As <see cref="EnterNested"/>, returning false rather than raising (a resume reports "C stack overflow" as its
+    /// result). <paramref name="allowance"/> is the extra depth an error handler gets.
+    /// </summary>
+    internal bool TryEnterNested(int allowance = 0)
     {
-        if (_nesting >= Options.MaxNesting || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (_nesting >= Options.MaxNesting + allowance || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
             return false;
         }

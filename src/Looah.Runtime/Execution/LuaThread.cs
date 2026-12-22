@@ -187,7 +187,8 @@ public sealed class LuaThread : LuaObject
 
     /// <summary>
     /// Whether the pending request is a yield (<see cref="LuaCallContext.Yield"/>) rather than a call: the values
-    /// yielded are the <see cref="PendingArgs"/> values from <see cref="PendingFunc"/>.
+    /// yielded are the <see cref="PendingArgs"/> values from <see cref="PendingFunc"/>. Meaningful only while
+    /// <see cref="PendingThen"/> is set: every request writes it.
     /// </summary>
     internal bool PendingYield;
 

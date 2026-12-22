@@ -121,28 +121,32 @@ internal static class Interpreter
     /// Starts a coroutine: calls the function in its slot 0 with the <paramref name="nargs"/> values above it, and runs
     /// it until it returns, leaving its results from slot 0, or yields.
     /// </summary>
-    public static void StartThread(LuaThread co, int nargs)
+    public static void StartThread(LuaThread co, int nargs) => CallBoundary(co, 0, nargs, -1);
+
+    // Calls the value at func in a boundary frame and runs it in a loop of its own, until it returns or yields. pcall
+    // and xpcall too: called from .NET they run as ordinary functions (ProtectedCallBody), and a call a .NET function
+    // asks for runs in that loop, where errors in it unwind.
+    private static void CallBoundary(LuaThread thread, int func, int nargs, int results)
     {
-        var function = ResolveCallable(co, 0, ref nargs, register: -1);
+        var function = ResolveCallable(thread, func, ref nargs, register: -1);
         if (function is LuaClosure closure)
         {
-            EnterLua(co, closure, 0, nargs, -1, FrameKind.Boundary);
-            Run(co, -1);
+            var depth = EnterLua(thread, closure, func, nargs, results, FrameKind.Boundary);
+            Run(thread, depth - 1);
             return;
         }
 
-        // A .NET function (design D2). pcall and xpcall run as ordinary functions here (ProtectedCallBody).
         var host = Unsafe.As<HostFunction>(function);
-        var depth = PushHostFrame(co, host, 0, nargs, -1, protect: false, handler: false, FrameKind.Boundary);
-        var context = new LuaCallContext(co, 0, nargs, host);
-        var count = Invoke(co, host.Body, ref context);
+        var hostDepth = PushHostFrame(thread, host, func, nargs, results, protect: false, handler: false, FrameKind.Boundary);
+        var context = new LuaCallContext(thread, func, nargs, host);
+        var count = Invoke(thread, host.Body, ref context);
         if (count != LuaCallContext.Continue)
         {
-            FinishHost(co, depth, count);
+            FinishHost(thread, hostDepth, count);
             return;
         }
 
-        Run(co, -1, RunEntry.Pending);
+        Run(thread, hostDepth - 1, RunEntry.Pending);
     }
 
     /// <summary>
@@ -526,27 +530,7 @@ internal static class Interpreter
         thread.NativeCalls++;
         try
         {
-            var function = ResolveCallable(thread, func, ref nargs, register: -1);
-            if (function is LuaClosure closure)
-            {
-                var depth = EnterLua(thread, closure, func, nargs, results, FrameKind.Boundary);
-                Run(thread, depth - 1);
-                return;
-            }
-
-            // pcall and xpcall too: called from .NET they run as ordinary functions (ProtectedCallBody). A call the
-            // function asks for runs in a loop of its own, where errors in it unwind.
-            var host = Unsafe.As<HostFunction>(function);
-            var hostDepth = PushHostFrame(thread, host, func, nargs, results, protect: false, handler: false, FrameKind.Boundary);
-            var context = new LuaCallContext(thread, func, nargs, host);
-            var count = Invoke(thread, host.Body, ref context);
-            if (count != LuaCallContext.Continue)
-            {
-                FinishHost(thread, hostDepth, count);
-                return;
-            }
-
-            Run(thread, hostDepth - 1, RunEntry.Pending);
+            CallBoundary(thread, func, nargs, results);
         }
         catch (Exception e) when (MarkFault(thread, e))
         {
@@ -675,7 +659,6 @@ internal static class Interpreter
     private static bool DropPending(LuaThread thread)
     {
         thread.PendingThen = null;
-        thread.PendingYield = false;
         return true;
     }
 
@@ -707,7 +690,6 @@ internal static class Interpreter
         if ((count == LuaCallContext.Continue) != (thread.PendingThen is not null))
         {
             thread.PendingThen = null;
-            thread.PendingYield = false;
             throw new InvalidOperationException(count == LuaCallContext.Continue
                 ? "A host function returned LuaCallContext.Continue without asking for a call."
                 : "A host function asked for a call with CallThen but didn't return LuaCallContext.Continue.");
@@ -809,7 +791,6 @@ internal static class Interpreter
     {
         var then = thread.PendingThen!;
         thread.PendingThen = null;
-        thread.PendingYield = false;
         if (thread.IsMain || thread.NativeCalls > 0)
         {
             throw new LuaException(new LuaValue(thread.Engine.Strings.Get("attempt to yield across a .NET call boundary")));
@@ -1901,7 +1882,7 @@ internal static class Interpreter
                         goto Enter;
                     }
 
-                    if (th.Engine.Interrupted && th.Yielding)
+                    if (th.Yielding)
                     {
                         // A host iterator yielded: the resume completes this step (CompleteForIn). A collection waits
                         // for the next call, so the step's test still runs here.

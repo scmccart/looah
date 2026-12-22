@@ -95,16 +95,24 @@ public ref struct LuaCallContext
     public readonly int Return(ReadOnlySpan<LuaValue> values)
     {
         var thread = _thread;
+        var top = Reserve(thread, values.Length);
+        values.CopyTo(thread.Stack.AsSpan(top));
+        thread.Top = top + values.Length;
+        return values.Length;
+    }
+
+    // Grows the stack for count values above its top, plus extra spare slots, or raises "stack overflow" past the
+    // engine's limit. Returns the top.
+    private static int Reserve(LuaThread thread, int count, int extra = 0)
+    {
         var top = thread.Top;
-        if ((long)top + values.Length > thread.Engine.Options.MaxStackSlots)
+        if ((long)top + count > thread.Engine.Options.MaxStackSlots)
         {
             LuaErrors.FromHost(thread, "stack overflow");
         }
 
-        thread.EnsureStack(top + values.Length);
-        values.CopyTo(thread.Stack.AsSpan(top));
-        thread.Top = top + values.Length;
-        return values.Length;
+        thread.EnsureStack(top + count + extra);
+        return top;
     }
 
     /// <summary>
@@ -119,13 +127,7 @@ public ref struct LuaCallContext
     {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         var thread = _thread;
-        var top = thread.Top;
-        if ((long)top + count > thread.Engine.Options.MaxStackSlots)
-        {
-            LuaErrors.FromHost(thread, "stack overflow");
-        }
-
-        thread.EnsureStack(top + count);
+        var top = Reserve(thread, count);
         var slots = thread.Stack.AsSpan(top, count);
         LuaThread.Clear(slots);
         thread.Top = top + count;
@@ -298,14 +300,8 @@ public ref struct LuaCallContext
         }
 
         var hasHandler = !handler.IsNil;
-        var top = thread.Top;
+        var top = Reserve(thread, (hasHandler ? 1 : 0) + 1 + arguments.Length, Interpreter.MinStack);
         var func = top + (hasHandler ? 1 : 0);
-        if ((long)func + 1 + arguments.Length > thread.Engine.Options.MaxStackSlots)
-        {
-            LuaErrors.FromHost(thread, "stack overflow");
-        }
-
-        thread.EnsureStack(func + 1 + arguments.Length + Interpreter.MinStack);
         var stack = thread.Stack;
         if (hasHandler)
         {
@@ -345,13 +341,7 @@ public ref struct LuaCallContext
             throw new InvalidOperationException("A call or yield is already pending: return LuaCallContext.Continue.");
         }
 
-        var top = thread.Top;
-        if ((long)top + values.Length > thread.Engine.Options.MaxStackSlots)
-        {
-            LuaErrors.FromHost(thread, "stack overflow");
-        }
-
-        thread.EnsureStack(top + values.Length + Interpreter.MinStack);
+        var top = Reserve(thread, values.Length, Interpreter.MinStack);
         values.CopyTo(thread.Stack.AsSpan(top));
         thread.Top = top + values.Length;
         thread.PendingThen = then;
@@ -378,22 +368,21 @@ public ref struct LuaCallContext
         }
 
         var result = Coroutines.Resume(coroutine, arguments);
-        if (result.Count > 0)
+        try
         {
-            var thread = _thread;
-            var top = thread.Top;
-            if ((long)top + result.Count > thread.Engine.Options.MaxStackSlots)
+            if (result.Count > 0)
             {
-                Coroutines.ReleaseResults(coroutine);
-                LuaErrors.FromHost(thread, "stack overflow");
+                var thread = _thread;
+                var top = Reserve(thread, result.Count, Interpreter.MinStack);
+                coroutine.Stack.AsSpan(coroutine.ResultBase, result.Count).CopyTo(thread.Stack.AsSpan(top));
+                thread.Top = top + result.Count;
             }
-
-            thread.EnsureStack(top + result.Count + Interpreter.MinStack);
-            coroutine.Stack.AsSpan(coroutine.ResultBase, result.Count).CopyTo(thread.Stack.AsSpan(top));
-            thread.Top = top + result.Count;
+        }
+        finally
+        {
+            Coroutines.ReleaseResults(coroutine);
         }
 
-        Coroutines.ReleaseResults(coroutine);
         return result;
     }
 

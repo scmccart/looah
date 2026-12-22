@@ -387,8 +387,8 @@ public sealed partial class LuaEngine
         return function.AsObject() switch
         {
             HostFunction host => "'" + host.Name + "'",
-            LuaClosure { Proto: var p } when p.IsMain => "main chunk " + Encoding.UTF8.GetString(p.ChunkId),
-            LuaClosure { Proto: var p } => $"function <{Encoding.UTF8.GetString(p.ChunkId)}:{p.LineDefined}>",
+            LuaClosure { Proto: var p } when p.IsMain => "main chunk " + LuaString.Utf8.GetString(p.ChunkId),
+            LuaClosure { Proto: var p } => $"function <{LuaString.Utf8.GetString(p.ChunkId)}:{p.LineDefined}>",
             _ => "a " + function.TypeName + " value",
         };
     }

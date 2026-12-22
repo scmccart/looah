@@ -13,21 +13,19 @@ internal sealed class WrappedCoroutine
 
     public int Call(ref LuaCallContext c)
     {
+        // As lbaselib's auxwrap: a string (or number) error gets the position of this function's caller.
         var thread = _thread;
         var engine = c.Engine;
-        LuaResumeResult result;
         if (thread is null)
         {
-            result = new LuaResumeResult(new LuaValue(engine.Strings.Get("cannot resume dead coroutine")), null);
+            c.Error(engine.Strings.Get("cannot resume dead coroutine"), 1);
         }
-        else
+
+        var result = c.Resume(thread, c.Arguments);
+        if (thread.State == LuaThreadStatus.Dead)
         {
-            result = c.Resume(thread, c.Arguments);
-            if (thread.State == LuaThreadStatus.Dead)
-            {
-                _thread = null;
-                engine.ReturnThread(thread);
-            }
+            _thread = null;
+            engine.ReturnThread(thread);
         }
 
         if (result.Succeeded)
@@ -35,7 +33,6 @@ internal sealed class WrappedCoroutine
             return result.Count;
         }
 
-        // As lbaselib's auxwrap: a string (or number) error gets the position of this function's caller.
         var error = result.Error;
         if (error.IsString || error.IsNumber)
         {

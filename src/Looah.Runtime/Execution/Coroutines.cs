@@ -47,7 +47,7 @@ internal static class Coroutines
         co.Resumer = from;
         engine.Current = co;
         LuaException? error = null;
-        var faulted = true;
+        var failed = true;
         try
         {
             if (co.Yielding)
@@ -60,12 +60,11 @@ internal static class Coroutines
                 Interpreter.StartThread(co, arguments.Length);
             }
 
-            faulted = false;
+            failed = false;
         }
         catch (LuaException e)
         {
             error = e;
-            faulted = false;
         }
         catch (Exception e) when (Interpreter.MarkFault(from, e))
         {
@@ -75,9 +74,9 @@ internal static class Coroutines
         }
         finally
         {
-            if (faulted)
+            if (failed)
             {
-                // The fault ends the coroutine too; drop what it held, as an error would.
+                // An error or a fault ends the coroutine: drop its frames, close its upvalues, and keep nothing alive.
                 co.Yielding = false;
                 co.DropFrames(-1, 0);
                 co.Top = 0;
@@ -97,11 +96,6 @@ internal static class Coroutines
 
         if (error is not null)
         {
-            // The error ends the coroutine: drop its frames, close its upvalues, and keep nothing alive.
-            co.DropFrames(-1, 0);
-            co.Top = 0;
-            co.ResultBase = 0;
-            co.Fault = null;
             return new LuaResumeResult(error.Value, error);
         }
 
