@@ -1,0 +1,70 @@
+2	hell0 w0rld	2
+2	hell[o] w[o]rld	2
+2	hello hello world world	2
+2	hello hello world	1
+2	hello world	0
+2	hello world	0
+2	<hello> <world>	2
+2	world hello	1
+2	aabbcc	3
+2	%%%	3
+2	xxx	3
+2	6	0
+2	-a-b-c-	4
+2	-a-b-c-	4
+2	-a-b-c-	4
+2	-	1
+2		0
+2	>abc	1
+2	abc<	1
+2	baa	1
+2	aabc	1
+2	1h2e3l4l5o6	6
+2	he45o	2
+2	xaxbxcx	4
+2	hell0 w0rld	2
+2	x = 2.25.2.25	2
+2	12x45	1
+2	W (W) W	3
+2	f[]d	1
+2	a-b-c	2
+2	a-c	1
+2	trim	1
+2	hell0 w0rld	2
+2	Ann is 30	2
+2	Ann is $missing	2
+2	a B c	3
+2	abc	3
+2	<he|llo	6
+2	ABC	3
+2	aBc	3
+2	abC	3
+2	HELLO WORLD	2
+2	hello world	2
+2	hello world	2
+2	Hello World	2
+2	979899	3
+2	1a2b3c4	4
+2	111	3
+2	aa,bb	2
+2	12aa	2
+2
+2	a.b. c.d.	2
+2	xa<b>y	1
+false	invalid replacement value (a table)
+false	invalid replacement value (a boolean)
+false	invalid replacement value (a table)
+false	invalid replacement value (a function)
+false	invalid capture index
+false	invalid capture index
+false	invalid capture index
+false	unfinished capture
+false	bad argument #3 to '?' (string/function/table expected)
+false	bad argument #3 to '?' (string/function/table expected)
+false	bad argument #3 to '?' (string/function/table expected)
+false	bad argument #4 to '?' (number expected, got string)
+false	bad argument #2 to '?' (string expected, got table)
+false	bad argument #1 to '?' (string expected, got nil)
+false	gsub.lua:91: boom
+true
+false	gsub.lua:94: invalid replacement value (a table)

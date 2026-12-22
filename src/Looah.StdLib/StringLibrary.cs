@@ -20,8 +20,8 @@ internal sealed partial class StringLibrary : LuaLibrary
         Set("char", Char);
         Set("find", (ref LuaCallContext c) => Find(ref c, state));
         Set("format", (ref LuaCallContext c) => Format(ref c, state));
-        Set("gfind", (ref LuaCallContext c) => GMatch(ref c, state));
         Set("gmatch", (ref LuaCallContext c) => GMatch(ref c, state));
+        s[engine.CreateString("gfind")] = s[engine.CreateString("gmatch")]; // one function, as in PUC-Rio 5.1.5
         Set("gsub", (ref LuaCallContext c) => GSub(ref c, state));
         Set("len", static (ref LuaCallContext c) => c.Return(c.CheckString(0).Length));
         Set("lower", static (ref LuaCallContext c) => MapCase(ref c, upper: false));

@@ -1,0 +1,64 @@
+false	malformed pattern (missing ']')
+false	malformed pattern (missing ']')
+false	malformed pattern (missing ']')
+false	malformed pattern (missing ']')
+false	malformed pattern (missing ']')
+false	malformed pattern (missing ']')
+false	malformed pattern (missing ']')
+false	malformed pattern (missing ']')
+false	malformed pattern (ends with '%')
+false	malformed pattern (ends with '%')
+false	malformed pattern (ends with '%')
+false	unbalanced pattern
+false	unbalanced pattern
+false	missing '[' after '%f' in pattern
+false	missing '[' after '%f' in pattern
+false	missing '[' after '%f' in pattern
+false	malformed pattern (missing ']')
+false	unfinished capture
+false	unfinished capture
+false	unfinished capture
+true	nil
+true	nil
+false	invalid pattern capture
+false	invalid pattern capture
+false	invalid pattern capture
+false	invalid capture index
+false	invalid capture index
+false	invalid capture index
+false	invalid capture index
+false	invalid capture index
+true	x	1
+false	unfinished capture
+false	invalid capture index
+false	invalid capture index
+false	invalid pattern capture
+false	malformed pattern (ends with '%')
+false	pattern-errors.lua:45: malformed pattern (missing ']')
+false	pattern-errors.lua:46: malformed pattern (ends with '%')
+false	pattern-errors.lua:47: unfinished capture
+false	pattern-errors.lua:48: invalid capture index
+true	1	1	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a	a
+false	too many captures
+false	too many captures
+true	1	0	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1	1
+false	too many captures
+32
+true	nil
+false	malformed pattern (missing ']')
+true	nil
+true	nil
+true	nil
+true	nil
+true	nil
+true	nil
+true		0
+true	nil
+true	nil
+false	bad argument #1 to '?' (string expected, got no value)
+false	bad argument #2 to '?' (string expected, got no value)
+false	bad argument #2 to '?' (string expected, got table)
+false	bad argument #3 to '?' (number expected, got string)
+false	bad argument #1 to '?' (string expected, got table)
+false	bad argument #2 to '?' (string expected, got nil)
+false	bad argument #3 to '?' (number expected, got table)
