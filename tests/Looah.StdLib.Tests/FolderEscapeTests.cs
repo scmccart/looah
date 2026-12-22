@@ -48,7 +48,16 @@ public sealed class FolderEscapeTests : IDisposable
         mklink.StandardOutput.ReadToEnd();
         mklink.WaitForExit();
         Assert.Equal(0, mklink.ExitCode);
-        RefusesEverythingThrough("out");
+        try
+        {
+            RefusesEverythingThrough("out");
+        }
+        finally
+        {
+            // A recursive Directory.Delete treats a junction as a volume mount point and fails with "The parameter is
+            // incorrect"; deleting the junction alone removes the link and leaves its target.
+            Directory.Delete(junction);
+        }
     }
 
     [Fact]
