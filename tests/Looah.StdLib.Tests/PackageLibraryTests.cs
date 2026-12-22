@@ -213,8 +213,57 @@ public sealed class PackageLibraryTests
         Assert.Equal("false\t'module' not called from a Lua function\n", lua.Run("print(pcall(module, 'm'))"));
     }
 
+    // Security fix: candidates and the "no file" text grew with package.path and the name, with no limit, before the
+    // final string met it: here 25 MB of candidates, or 9 MB of message, from strings under 10 KB.
+    [Theory]
+    [InlineData("package.path = string.rep('?', 5000) print(pcall(require, string.rep('a', 5000)))")]
+    [InlineData("package.path = string.rep('x?;', 3000) print(pcall(require, string.rep('a', 3000)))")]
+    [InlineData("package.cpath = string.rep('?', 5000) print(pcall(package.loaders[3], string.rep('a', 5000)))")]
+    [InlineData("package.cpath = string.rep('x?;', 3000) print(pcall(package.loaders[4], string.rep('a', 3000) .. '.b'))")]
+    public void A_path_that_would_build_too_long_a_string_is_refused_before_it_grows(string script)
+    {
+        var lua = WithPackage(Modules(("x.lua", "")), engine: new LuaEngineOptions { MaxStringLength = 10_000 });
+        lua.Run("print(1)");
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Equal("false\tstring length overflow\n", lua.Run(script));
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 1_000_000);
+    }
+
+    [Fact]
+    public void A_path_just_within_the_limit_still_works()
+    {
+        var lua = WithPackage(engine: new LuaEngineOptions { MaxStringLength = 10_000 });
+        Assert.StartsWith("false\tmodule 'mod' not found:", lua.Run("package.path = string.rep('x?;', 100) print(pcall(require, 'mod'))"));
+    }
+
+    // Security fix: seeall rewrote the __index of a protected metatable (PUC-Rio's ll_seeall does).
+    [Fact]
+    public void Seeall_refuses_a_protected_metatable()
+    {
+        var lua = WithPackage();
+        var engine = lua.Engine;
+        var mt = engine.CreateTable();
+        mt[engine.CreateString("__metatable")] = false; // any non-nil value protects it, as for setmetatable
+        var t = engine.CreateTable();
+        t.Metatable = mt;
+        engine.Globals[engine.CreateString("hosted")] = t;
+        Assert.Equal("false\tcannot change a protected metatable\n", lua.Run("print(pcall(package.seeall, hosted))"));
+        Assert.True(mt.RawGet(engine.CreateString("__index")).IsNil);
+        Assert.Equal("true\n", lua.Run("local u = setmetatable({}, {}) package.seeall(u) print(getmetatable(u).__index == _G)"));
+    }
+
+    // Security fix: an over-long module file was read whole before the loader's limit applied.
+    [Fact]
+    public void An_over_long_module_file_fails_require_without_being_read_whole()
+    {
+        var files = new HugeFiles(1L << 40);
+        var lua = WithPackage(LuaModuleSources.FromFileSystem(files), engine: new LuaEngineOptions { MaxStringLength = 1000 });
+        Assert.Equal("false\tmemory allocation error: block too big\n", lua.Run("print(pcall(require, 'huge'))"));
+        Assert.Equal(1001, files.Stream!.Delivered);
+    }
+
     private sealed class ThrowingSource : ILuaModuleSource
     {
-        public bool TryRead(string path, out ReadOnlyMemory<byte> source) => throw new IOException("disk on fire");
+        public bool TryRead(string path, int maxLength, out ReadOnlyMemory<byte> source) => throw new IOException("disk on fire");
     }
 }

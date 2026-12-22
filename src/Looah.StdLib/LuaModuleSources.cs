@@ -11,7 +11,8 @@ public static class LuaModuleSources
     /// is called directly, and is opened for reading only.
     /// </summary>
     /// <remarks>
-    /// A missing file, a directory or any other failure to open is a miss. A failure while reading the opened file
+    /// It reads in chunks and stops one byte past the loader's limit, so an over-long file is refused without being read
+    /// whole. A missing file, a directory or any other failure to open is a miss. A failure while reading the opened file
     /// throws, and becomes a Lua error (D-061).
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="files"/> is null.</exception>
@@ -56,7 +57,7 @@ public static class LuaModuleSources
 
     private sealed class DictionarySource(Dictionary<string, ReadOnlyMemory<byte>> modules) : ILuaModuleSource
     {
-        public bool TryRead(string path, out ReadOnlyMemory<byte> source)
+        public bool TryRead(string path, int maxLength, out ReadOnlyMemory<byte> source)
         {
             ArgumentNullException.ThrowIfNull(path);
             if (LuaPath.TryNormalize(Encoding.UTF8.GetBytes(path), out var normalized) && modules.TryGetValue(normalized, out source))
@@ -71,7 +72,7 @@ public static class LuaModuleSources
 
     private sealed class FileSystemSource(ILuaFileSystem files) : ILuaModuleSource
     {
-        public bool TryRead(string path, out ReadOnlyMemory<byte> source)
+        public bool TryRead(string path, int maxLength, out ReadOnlyMemory<byte> source)
         {
             ArgumentNullException.ThrowIfNull(path);
             source = default;
@@ -82,10 +83,18 @@ public static class LuaModuleSources
                 return false;
             }
 
+            // In chunks, stopping one byte past maxLength: enough for the loader to refuse it, never the whole file.
+            var stop = Math.Min((long)Math.Max(maxLength, 0) + 1, Array.MaxLength);
             using (stream)
             {
                 var buffer = new MemoryStream();
-                stream.CopyTo(buffer);
+                var chunk = new byte[(int)Math.Min(16 * 1024, stop)];
+                int read;
+                while (buffer.Length < stop && (read = stream.Read(chunk, 0, (int)Math.Min(chunk.Length, stop - buffer.Length))) > 0)
+                {
+                    buffer.Write(chunk, 0, read);
+                }
+
                 source = buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
                 return true;
             }

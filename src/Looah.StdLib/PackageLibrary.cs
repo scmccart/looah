@@ -198,19 +198,22 @@ internal sealed class PackageLibrary : LuaLibrary
 
         var path = PathTemplates(ref c, state, state.PathKey);
         var file = Slashed(name.AsSpan());
+        var limit = c.Engine.Options.MaxStringLength;
         var tried = new ArrayBufferWriter<byte>();
-        foreach (var candidate in Candidates(path, file))
+        var candidate = new ArrayBufferWriter<byte>();
+        var rest = CText.UpToZero(path.AsSpan());
+        while (NextTemplate(ref rest, out var template))
         {
-            if (state.Source is { } source && LuaPath.TryNormalize(candidate, out var normalized) && source.TryRead(normalized, out var module))
+            Expand(template, file, candidate, limit);
+            var bytes = candidate.WrittenSpan;
+            if (state.Source is { } source && LuaPath.TryNormalize(bytes, out var normalized) && source.TryRead(normalized, limit, out var module))
             {
-                var label = Encoding.UTF8.GetString(candidate); // valid UTF-8: the policy refuses anything else
+                var label = Encoding.UTF8.GetString(bytes); // valid UTF-8: the policy refuses anything else
                 return Compiled(ref c, name, "file '" + label + "'", c.Engine.Load(Capped(ref c, module), "@" + label));
             }
 
             // A candidate the policy refuses is listed like a missing one: for the script, no such file exists.
-            tried.Write("\n\tno file '"u8);
-            tried.Write(candidate);
-            tried.Write("'"u8);
+            AppendTried(tried, bytes, limit);
         }
 
         return c.Return(c.Engine.CreateString(tried.WrittenSpan));
@@ -263,12 +266,14 @@ internal sealed class PackageLibrary : LuaLibrary
 
         var cpath = PathTemplates(ref c, state, state.CPathKey);
         var file = Slashed(name);
+        var limit = c.Engine.Options.MaxStringLength;
         var tried = new ArrayBufferWriter<byte>();
-        foreach (var candidate in Candidates(cpath, file))
+        var candidate = new ArrayBufferWriter<byte>();
+        var rest = CText.UpToZero(cpath.AsSpan());
+        while (NextTemplate(ref rest, out var template))
         {
-            tried.Write("\n\tno file '"u8);
-            tried.Write(candidate);
-            tried.Write("'"u8);
+            Expand(template, file, candidate, limit);
+            AppendTried(tried, candidate.WrittenSpan, limit);
         }
 
         return c.Return(c.Engine.CreateString(tried.WrittenSpan));
@@ -294,41 +299,58 @@ internal sealed class PackageLibrary : LuaLibrary
         return file;
     }
 
-    // Each ';'-separated template of the path, empty ones skipped, with every '?' replaced by the file name.
-    private static List<byte[]> Candidates(LuaString path, byte[] file)
+    // The next ';'-separated template of a path, skipping empty ones; false when none is left. Templates are taken one
+    // at a time, so a long path costs only the candidate being tried.
+    private static bool NextTemplate(ref ReadOnlySpan<byte> rest, out ReadOnlySpan<byte> template)
     {
-        var result = new List<byte[]>();
-        var rest = CText.UpToZero(path.AsSpan());
+        while (!rest.IsEmpty && rest[0] == (byte)';')
+        {
+            rest = rest[1..];
+        }
+
+        var end = rest.IndexOf((byte)';');
+        template = end < 0 ? rest : rest[..end];
+        rest = end < 0 ? default : rest[end..];
+        return !template.IsEmpty;
+    }
+
+    // The template with every '?' replaced by the file name, into candidate, refused before it is built if it would be
+    // longer than a string may be: a script controls both the path and the name (engine R4).
+    private static void Expand(ReadOnlySpan<byte> template, ReadOnlySpan<byte> file, ArrayBufferWriter<byte> candidate, int limit)
+    {
+        var marks = template.Count((byte)'?');
+        if (template.Length - marks + ((long)marks * file.Length) > limit)
+        {
+            throw new LuaException("string length overflow");
+        }
+
+        candidate.ResetWrittenCount();
         while (true)
         {
-            while (!rest.IsEmpty && rest[0] == (byte)';')
+            var mark = template.IndexOf((byte)'?');
+            candidate.Write(mark < 0 ? template : template[..mark]);
+            if (mark < 0)
             {
-                rest = rest[1..];
+                return;
             }
 
-            if (rest.IsEmpty)
-            {
-                return result;
-            }
-
-            var end = rest.IndexOf((byte)';');
-            var template = end < 0 ? rest : rest[..end];
-            rest = end < 0 ? default : rest[end..];
-            var candidate = new ArrayBufferWriter<byte>();
-            foreach (var b in template)
-            {
-                if (b == (byte)'?')
-                {
-                    candidate.Write(file);
-                }
-                else
-                {
-                    candidate.Write([b]);
-                }
-            }
-
-            result.Add(candidate.WrittenSpan.ToArray());
+            candidate.Write(file);
+            template = template[(mark + 1)..];
         }
+    }
+
+    // Adds "\n\tno file 'candidate'" to the message, refused if the message would pass the string limit.
+    private static void AppendTried(ArrayBufferWriter<byte> tried, ReadOnlySpan<byte> candidate, int limit)
+    {
+        var prefix = "\n\tno file '"u8;
+        if ((long)tried.WrittenCount + prefix.Length + candidate.Length + 1 > limit)
+        {
+            throw new LuaException("string length overflow");
+        }
+
+        tried.Write(prefix);
+        tried.Write(candidate);
+        tried.Write("'"u8);
     }
 
     // package.loadlib(path, init): no dynamic libraries, as a PUC-Rio built without dlopen.
@@ -342,11 +364,18 @@ internal sealed class PackageLibrary : LuaLibrary
         return 3;
     }
 
-    // package.seeall(module): the module's metatable gets __index = the globals.
+    // package.seeall(module): the module's metatable gets __index = the globals. Unlike PUC-Rio's ll_seeall, a
+    // protected metatable (one with a __metatable field) is refused as setmetatable refuses it, so a script can't
+    // rewrite the __index of a metatable the host protected.
     private static int SeeAll(ref LuaCallContext c)
     {
         var module = c.CheckTable(0);
         var mt = module.Metatable;
+        if (mt is not null && !mt.RawGet(c.Engine.CreateString("__metatable")).IsNil)
+        {
+            c.Error("cannot change a protected metatable");
+        }
+
         if (mt is null)
         {
             mt = c.Engine.CreateTable();

@@ -15,7 +15,12 @@ public interface ILuaModuleSource
 {
     /// <summary>Reads the module at <paramref name="path"/>, such as <c>ui/button.lua</c>.</summary>
     /// <param name="path">The policy-approved path.</param>
+    /// <param name="maxLength">
+    /// The longest source the loader accepts: the engine's <see cref="LuaEngineOptions.MaxStringLength"/>. A source
+    /// that reads its module need read no more than one byte past it: the loader refuses any longer result with a
+    /// catchable error ("memory allocation error: block too big"), so a huge file costs at most that much.
+    /// </param>
     /// <param name="source">The module's source text; empty on a miss.</param>
     /// <returns>Whether the module is there.</returns>
-    bool TryRead(string path, out ReadOnlyMemory<byte> source);
+    bool TryRead(string path, int maxLength, out ReadOnlyMemory<byte> source);
 }

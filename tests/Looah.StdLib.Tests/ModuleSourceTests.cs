@@ -6,7 +6,7 @@ namespace Looah.StdLib.Tests;
 public sealed class ModuleSourceTests
 {
     private static string? Read(ILuaModuleSource source, string path) =>
-        source.TryRead(path, out var text) ? Encoding.UTF8.GetString(text.Span) : null;
+        source.TryRead(path, int.MaxValue, out var text) ? Encoding.UTF8.GetString(text.Span) : null;
 
     [Fact]
     public void The_dictionary_answers_hits_and_misses()
@@ -16,7 +16,7 @@ public sealed class ModuleSourceTests
         Assert.Equal("", Read(source, "init.lua"));
         Assert.Null(Read(source, "ui/missing.lua"));
         Assert.Null(Read(source, "UI/button.lua")); // ordinal, as the loader's candidates are
-        Assert.False(source.TryRead("nope.lua", out var missing));
+        Assert.False(source.TryRead("nope.lua", int.MaxValue, out var missing));
         Assert.True(missing.IsEmpty);
     }
 
@@ -85,10 +85,78 @@ public sealed class ModuleSourceTests
     public void The_file_system_source_passes_every_path_through_the_policy(string asked, string? opened)
     {
         var files = new RecordingFileSystem(new LuaMemoryFileSystem());
-        LuaModuleSources.FromFileSystem(files).TryRead(asked, out _);
+        LuaModuleSources.FromFileSystem(files).TryRead(asked, int.MaxValue, out _);
         Assert.Equal(opened is null ? [] : [opened], files.Opened);
         Assert.All(files.Modes, mode => Assert.Equal(LuaFileMode.Read, mode));
     }
+
+    // Security fix: the file-system source read the whole file before any limit applied.
+    [Fact]
+    public void The_file_system_source_stops_one_byte_past_the_limit()
+    {
+        var files = new HugeFiles(1L << 40);
+        Assert.True(LuaModuleSources.FromFileSystem(files).TryRead("huge.lua", 1000, out var source));
+        Assert.Equal(1001, source.Length);
+        Assert.InRange(files.Stream!.Delivered, 1001, 1001);
+    }
+}
+
+/// <summary>A file system whose every file is <c>length</c> bytes of <c>-</c>, made as they are read.</summary>
+internal sealed class HugeFiles(long length) : ILuaFileSystem
+{
+    public HugeStream? Stream { get; private set; }
+
+    public LuaIoResult Open(string path, LuaFileMode mode, out Stream? stream)
+    {
+        stream = Stream = new HugeStream(length);
+        return LuaIoResult.Success;
+    }
+
+    public LuaIoResult Remove(string path) => LuaIoResult.Failure(LuaIoResult.ReadOnly);
+
+    public LuaIoResult Rename(string from, string to) => LuaIoResult.Failure(LuaIoResult.ReadOnly);
+
+    public LuaIoResult CreateTemporary(out string path)
+    {
+        path = "";
+        return LuaIoResult.Failure(LuaIoResult.ReadOnly);
+    }
+}
+
+/// <summary>A read-only stream of <c>-</c> bytes that counts what it delivered.</summary>
+internal sealed class HugeStream(long length) : Stream
+{
+    public long Delivered { get; private set; }
+
+    public override bool CanRead => true;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => length;
+
+    public override long Position { get => Delivered; set => throw new NotSupportedException(); }
+
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+    public override int Read(Span<byte> buffer)
+    {
+        var n = (int)Math.Min(buffer.Length, length - Delivered);
+        buffer[..n].Fill((byte)'-');
+        Delivered += n;
+        return n;
+    }
+
+    public override void Flush()
+    {
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }
 
 /// <summary>A file system that records the paths and modes it is asked to open, then passes them on.</summary>
@@ -117,10 +185,10 @@ internal sealed class RecordingSource(ILuaModuleSource? inner = null) : ILuaModu
 {
     public List<string> Asked { get; } = [];
 
-    public bool TryRead(string path, out ReadOnlyMemory<byte> source)
+    public bool TryRead(string path, int maxLength, out ReadOnlyMemory<byte> source)
     {
         Asked.Add(path);
         source = default;
-        return inner is not null && inner.TryRead(path, out source);
+        return inner is not null && inner.TryRead(path, maxLength, out source);
     }
 }
