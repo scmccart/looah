@@ -44,6 +44,63 @@ internal static class LuaNumber
         return TryParseDecimal(text, out value);
     }
 
+    /// <summary>
+    /// Reads text as Lua 5.1 converts a string to a number, for <c>tonumber</c> and coercion: PUC-Rio's
+    /// <c>luaO_str2d</c> over glibc's <c>strtod</c>. That is a numeral as <see cref="TryParse"/> reads it, or
+    /// <c>inf</c>, <c>infinity</c>, <c>nan</c> or <c>nan(chars)</c> in any case, after an optional sign, with C white
+    /// space on either side. The text ends at its first zero byte, as a C string does.
+    /// </summary>
+    /// <returns>False, with <paramref name="value"/> 0, if the text isn't a number.</returns>
+    public static bool TryParseText(ReadOnlySpan<byte> text, out double value)
+    {
+        value = 0;
+        text = ByteText.CString(text);
+        var start = 0;
+        var end = text.Length;
+        while (start < end && IsCSpace(text[start]))
+        {
+            start++;
+        }
+
+        while (end > start && IsCSpace(text[end - 1]))
+        {
+            end--;
+        }
+
+        var s = text.Slice(start, end - start);
+        if (s.IsEmpty)
+        {
+            return false;
+        }
+
+        var negative = s[0] == '-';
+        if (negative || s[0] == '+')
+        {
+            s = s.Slice(1);
+        }
+
+        if (IsInfinityText(s))
+        {
+            value = double.PositiveInfinity;
+        }
+        else if (IsNaNText(s))
+        {
+            value = double.NaN;
+        }
+        else if (!TryParse(s, out value))
+        {
+            value = 0;
+            return false;
+        }
+
+        if (negative)
+        {
+            value = -value;
+        }
+
+        return true;
+    }
+
     /// <summary>Formats a number as C's <c>%.14g</c> does, which is how Lua 5.1 and <c>luac -l</c> print numbers.</summary>
     public static string FormatForListing(double value)
     {
@@ -641,6 +698,59 @@ internal static class LuaNumber
     private static int Saturate(long x) => (int)Math.Max(-ExponentCap * 4L, Math.Min(ExponentCap * 4L, x));
 
     private static bool IsDigit(byte b) => (uint)(b - '0') <= 9;
+
+    // C's isspace in the C locale: space, \t, \n, \v, \f and \r.
+    private static bool IsCSpace(byte b) => b == ' ' || (uint)(b - '\t') <= '\r' - '\t';
+
+    private static bool IsInfinityText(ReadOnlySpan<byte> s) =>
+        EqualsIgnoreCase(s, "inf") || EqualsIgnoreCase(s, "infinity");
+
+    private static bool IsNaNText(ReadOnlySpan<byte> s)
+    {
+        if (s.Length < 3 || !EqualsIgnoreCase(s.Slice(0, 3), "nan"))
+        {
+            return false;
+        }
+
+        if (s.Length == 3)
+        {
+            return true;
+        }
+
+        // nan(n-char-sequence), where the sequence is letters, digits and underscores.
+        if (s[3] != '(' || s[s.Length - 1] != ')')
+        {
+            return false;
+        }
+
+        foreach (var b in s.Slice(4, s.Length - 5))
+        {
+            if (!(IsDigit(b) || (uint)((b | 0x20) - 'a') <= 'z' - 'a' || b == '_'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool EqualsIgnoreCase(ReadOnlySpan<byte> s, string lower)
+    {
+        if (s.Length != lower.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < s.Length; i++)
+        {
+            if ((s[i] | 0x20) != lower[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static int HexValue(byte b) => b switch
     {
