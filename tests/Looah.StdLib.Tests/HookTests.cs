@@ -1,28 +1,13 @@
-using System.Text;
-
 namespace Looah.StdLib.Tests;
 
 /// <summary>
-/// Hooks through the runtime's public API (<see cref="LuaThread.SetHook"/>, add-debug-and-package-libraries D6). The
-/// scripts in <c>tests/conformance/hooks</c> were recorded from PUC-Rio 5.1.5 with its <c>debug.sethook</c>; here
-/// they run with <see cref="TestHooks"/>, a stand-in for the two hook functions of the debug library. The cases
-/// where looah differs from PUC-Rio by design, or that a script can't show, are tests of their own.
+/// Hooks (<see cref="LuaThread.SetHook"/>, add-debug-and-package-libraries D6) where looah differs from PUC-Rio by
+/// design, or that a recorded script can't show: the host API, .NET boundaries and the loop's change of form. The event
+/// sequences PUC-Rio gives are the corpus's <c>tests/conformance/debug/hooks_*.lua</c>.
 /// </summary>
 public sealed class HookTests
 {
     private const string Boundary = "attempt to yield across a .NET call boundary";
-
-    public static TheoryData<string> Scripts => new(
-        Directory.EnumerateFiles(Path.Combine(AppContext.BaseDirectory, "hooks"), "*.lua").Select(Path.GetFileName).Order()!);
-
-    [Theory]
-    [MemberData(nameof(Scripts))]
-    public void Script_events_equal_PUC_Rio(string script)
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, "hooks", script);
-        var expected = File.ReadAllText(Path.ChangeExtension(path, ".puc"));
-        Assert.Equal(expected, RunFile(path));
-    }
 
     [Fact]
     public void A_yield_inside_a_hook_fails_with_the_boundary_message()
@@ -213,89 +198,7 @@ public sealed class HookTests
     private static Lua Hooked(LuaEngineOptions? options = null)
     {
         var lua = new Lua(options);
-        TestHooks.Open(lua.Engine);
+        lua.Engine.Open(LuaLibraries.Debug);
         return lua;
-    }
-
-    // A script as the conformance runner runs it: chunk name "@name", and an uncaught error printed as lua5.1 does.
-    private static string RunFile(string path)
-    {
-        var lua = Hooked();
-        var name = Path.GetFileName(path);
-        var function = lua.Engine.Load(File.ReadAllBytes(path), "@" + name) switch
-        {
-            LuaLoadResult.Loaded loaded => loaded.Function,
-            var other => throw new InvalidOperationException(other.ToString()),
-        };
-        try
-        {
-            lua.Engine.Call(function);
-            return lua.Output;
-        }
-        catch (LuaException e)
-        {
-            return lua.Output + "lua5.1: " + e.Message + "\n";
-        }
-    }
-}
-
-/// <summary>
-/// <c>debug.sethook</c> and <c>debug.gethook</c> over <see cref="LuaThread.SetHook"/>, as manual §5.9 describes them,
-/// for these tests until the debug library is written.
-/// </summary>
-internal static class TestHooks
-{
-    public static void Open(LuaEngine engine)
-    {
-        var debug = engine.CreateTable();
-        debug[engine.CreateString("sethook")] = engine.CreateFunction("sethook", SetHook);
-        debug[engine.CreateString("gethook")] = engine.CreateFunction("gethook", GetHook);
-        engine.Globals[engine.CreateString("debug")] = debug;
-    }
-
-    private static int SetHook(ref LuaCallContext c)
-    {
-        var arg = 0;
-        LuaThread thread;
-        if (c[0].TryGetThread(out var given))
-        {
-            thread = given;
-            arg = 1;
-        }
-        else
-        {
-            thread = c.Thread;
-        }
-
-        if (c[arg].IsNil)
-        {
-            thread.SetHook(default, LuaHookMask.None);
-            return 0;
-        }
-
-        var function = c.CheckFunction(arg);
-        var letters = c.CheckString(arg + 1).ToString();
-        var count = c.OptionalInt(arg + 2, 0);
-        var mask = LuaHookMask.None;
-        mask |= letters.Contains('c', StringComparison.Ordinal) ? LuaHookMask.Call : 0;
-        mask |= letters.Contains('r', StringComparison.Ordinal) ? LuaHookMask.Return : 0;
-        mask |= letters.Contains('l', StringComparison.Ordinal) ? LuaHookMask.Line : 0;
-        mask |= count > 0 ? LuaHookMask.Count : 0;
-        thread.SetHook(function, mask, count);
-        return 0;
-    }
-
-    private static int GetHook(ref LuaCallContext c)
-    {
-        var thread = c[0].TryGetThread(out var given) ? given : c.Thread;
-        var hook = thread.GetHook();
-        var letters = new StringBuilder();
-        letters.Append((hook.Mask & LuaHookMask.Call) != 0 ? "c" : "");
-        letters.Append((hook.Mask & LuaHookMask.Return) != 0 ? "r" : "");
-        letters.Append((hook.Mask & LuaHookMask.Line) != 0 ? "l" : "");
-        c.Push(hook.Function);
-        c.Push(c.Engine.CreateString(letters.ToString()));
-        c.Push(hook.Count);
-        return 3;
     }
 }

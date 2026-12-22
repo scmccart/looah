@@ -442,6 +442,13 @@ public ref struct LuaCallContext
     /// <remarks>As <see cref="LuaThread.GetLevel"/> on this thread, without making the thread visible.</remarks>
     public readonly LuaCallLevel GetLevel(int level) => LuaCallLevel.At(_thread, level);
 
+    /// <summary>Sets the hook of the thread running this call, as <see cref="LuaThread.SetHook"/> does.</summary>
+    /// <remarks>Doesn't make the thread visible, as reading <see cref="Thread"/> would.</remarks>
+    public readonly void SetHook(LuaValue function, LuaHookMask mask, int count = 0) => _thread.SetHook(function, mask, count);
+
+    /// <summary>The hook of the thread running this call, as <see cref="LuaThread.GetHook"/> reports it.</summary>
+    public readonly LuaHook GetHook() => _thread.GetHook();
+
     /// <summary>The last <paramref name="count"/> values pushed: in a continuation, the results of the call.</summary>
     public readonly ReadOnlySpan<LuaValue> Pushed(int count)
     {

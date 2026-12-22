@@ -7,7 +7,5 @@
     <None Include="Frames/*.lua;Frames/*.puc" CopyToOutputDirectory="PreserveNewest" />
     <!-- string.format's %e, %f and %g recorded from PUC-Rio 5.1.5 by tools/record-format-fixtures.sh. -->
     <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
-    <!-- The hook scripts, run by HookTests through a stand-in debug.sethook until the debug library exists. -->
-    <None Include="../conformance/hooks/*.lua;../conformance/hooks/*.puc" Link="hooks/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
