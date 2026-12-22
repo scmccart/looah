@@ -1,5 +1,5 @@
 
-main <control.lua:0,0> (131 instructions, 524 bytes at 0x5976c94bc8d0)
+main <control.lua:0,0> (131 instructions, 524 bytes at 0x0)
 0+ params, 9 slots, 0 upvalues, 44 locals, 15 constants, 5 functions
 	1	[2]	LOADK    	0 -1	; 0
 	2	[3]	TEST     	0 0 0
@@ -34,7 +34,7 @@ main <control.lua:0,0> (131 instructions, 524 bytes at 0x5976c94bc8d0)
 	31	[10]	TEST     	1 0 0
 	32	[10]	JMP      	1	; to 34
 	33	[10]	JMP      	5	; to 39
-	34	[11]	CLOSURE  	2 0	; 0x5976c94bcf40
+	34	[11]	CLOSURE  	2 0	; 0x60972c994f40
 	35	[11]	MOVE     	0 1
 	36	[11]	SETGLOBAL	2 -8	; f
 	37	[11]	CLOSE    	1
@@ -43,7 +43,7 @@ main <control.lua:0,0> (131 instructions, 524 bytes at 0x5976c94bc8d0)
 	40	[13]	LT       	0 0 -1	; - 0
 	41	[13]	JMP      	-3	; to 39
 	42	[14]	MOVE     	1 0
-	43	[14]	CLOSURE  	2 1	; 0x5976c94bcb60
+	43	[14]	CLOSURE  	2 1	; 0x60972c994b60
 	44	[14]	MOVE     	0 1
 	45	[14]	SETGLOBAL	2 -9	; g
 	46	[14]	TEST     	1 0 0
@@ -72,7 +72,7 @@ main <control.lua:0,0> (131 instructions, 524 bytes at 0x5976c94bc8d0)
 	69	[18]	LOADK    	3 -2	; 1
 	70	[18]	FORPREP  	1 7	; to 78
 	71	[18]	MOVE     	5 4
-	72	[18]	CLOSURE  	6 2	; 0x5976c94bdec0
+	72	[18]	CLOSURE  	6 2	; 0x60972c995ec0
 	73	[18]	MOVE     	0 4
 	74	[18]	MOVE     	0 5
 	75	[18]	SETGLOBAL	6 -11	; h
@@ -100,7 +100,7 @@ main <control.lua:0,0> (131 instructions, 524 bytes at 0x5976c94bc8d0)
 	97	[21]	TFORLOOP 	1 4
 	98	[21]	JMP      	-3	; to 96
 	99	[22]	LOADK    	1 -2	; 1
-	100	[22]	CLOSURE  	2 3	; 0x5976c94bd3f0
+	100	[22]	CLOSURE  	2 3	; 0x60972c9953f0
 	101	[22]	MOVE     	0 1
 	102	[22]	CLOSE    	1
 	103	[24]	LOADK    	1 -2	; 1
@@ -122,7 +122,7 @@ main <control.lua:0,0> (131 instructions, 524 bytes at 0x5976c94bc8d0)
 	119	[30]	TEST     	0 0 0
 	120	[30]	JMP      	10	; to 131
 	121	[32]	LOADK    	1 -2	; 1
-	122	[33]	CLOSURE  	2 4	; 0x5976c94bd790
+	122	[33]	CLOSURE  	2 4	; 0x60972c995790
 	123	[33]	MOVE     	0 1
 	124	[33]	SETGLOBAL	2 -15	; m
 	125	[34]	TEST     	1 0 0
@@ -132,7 +132,7 @@ main <control.lua:0,0> (131 instructions, 524 bytes at 0x5976c94bc8d0)
 	129	[34]	CLOSE    	1
 	130	[35]	JMP      	-12	; to 119
 	131	[36]	RETURN   	0 1
-constants (15) for 0x5976c94bc8d0:
+constants (15) for 0x0:
 	1	0
 	2	1
 	3	2
@@ -148,7 +148,7 @@ constants (15) for 0x5976c94bc8d0:
 	13	"t"
 	14	"next"
 	15	"m"
-locals (44) for 0x5976c94bc8d0:
+locals (44) for 0x0:
 	0	x	2	131
 	1	y	31	37
 	2	z	43	50
@@ -193,57 +193,57 @@ locals (44) for 0x5976c94bc8d0:
 	41	(for step)	110	115
 	42	j	111	114
 	43	cap	122	129
-upvalues (0) for 0x5976c94bc8d0:
+upvalues (0) for 0x0:
 
-function <control.lua:11,11> (3 instructions, 12 bytes at 0x5976c94bcf40)
+function <control.lua:11,11> (3 instructions, 12 bytes at 0x0)
 0 params, 2 slots, 1 upvalue, 0 locals, 0 constants, 0 functions
 	1	[11]	GETUPVAL 	0 0	; y
 	2	[11]	RETURN   	0 2
 	3	[11]	RETURN   	0 1
-constants (0) for 0x5976c94bcf40:
-locals (0) for 0x5976c94bcf40:
-upvalues (1) for 0x5976c94bcf40:
+constants (0) for 0x0:
+locals (0) for 0x0:
+upvalues (1) for 0x0:
 	0	y
 
-function <control.lua:14,14> (3 instructions, 12 bytes at 0x5976c94bcb60)
+function <control.lua:14,14> (3 instructions, 12 bytes at 0x0)
 0 params, 2 slots, 1 upvalue, 0 locals, 0 constants, 0 functions
 	1	[14]	GETUPVAL 	0 0	; z
 	2	[14]	RETURN   	0 2
 	3	[14]	RETURN   	0 1
-constants (0) for 0x5976c94bcb60:
-locals (0) for 0x5976c94bcb60:
-upvalues (1) for 0x5976c94bcb60:
+constants (0) for 0x0:
+locals (0) for 0x0:
+upvalues (1) for 0x0:
 	0	z
 
-function <control.lua:18,18> (5 instructions, 20 bytes at 0x5976c94bdec0)
+function <control.lua:18,18> (5 instructions, 20 bytes at 0x0)
 0 params, 2 slots, 2 upvalues, 0 locals, 0 constants, 0 functions
 	1	[18]	GETUPVAL 	0 0	; i
 	2	[18]	GETUPVAL 	1 1	; j
 	3	[18]	ADD      	0 0 1
 	4	[18]	RETURN   	0 2
 	5	[18]	RETURN   	0 1
-constants (0) for 0x5976c94bdec0:
-locals (0) for 0x5976c94bdec0:
-upvalues (2) for 0x5976c94bdec0:
+constants (0) for 0x0:
+locals (0) for 0x0:
+upvalues (2) for 0x0:
 	0	i
 	1	j
 
-function <control.lua:22,22> (3 instructions, 12 bytes at 0x5976c94bd3f0)
+function <control.lua:22,22> (3 instructions, 12 bytes at 0x0)
 0 params, 2 slots, 1 upvalue, 0 locals, 0 constants, 0 functions
 	1	[22]	GETUPVAL 	0 0	; q
 	2	[22]	RETURN   	0 2
 	3	[22]	RETURN   	0 1
-constants (0) for 0x5976c94bd3f0:
-locals (0) for 0x5976c94bd3f0:
-upvalues (1) for 0x5976c94bd3f0:
+constants (0) for 0x0:
+locals (0) for 0x0:
+upvalues (1) for 0x0:
 	0	q
 
-function <control.lua:33,33> (3 instructions, 12 bytes at 0x5976c94bd790)
+function <control.lua:33,33> (3 instructions, 12 bytes at 0x0)
 0 params, 2 slots, 1 upvalue, 0 locals, 0 constants, 0 functions
 	1	[33]	GETUPVAL 	0 0	; cap
 	2	[33]	RETURN   	0 2
 	3	[33]	RETURN   	0 1
-constants (0) for 0x5976c94bd790:
-locals (0) for 0x5976c94bd790:
-upvalues (1) for 0x5976c94bd790:
+constants (0) for 0x0:
+locals (0) for 0x0:
+upvalues (1) for 0x0:
 	0	cap

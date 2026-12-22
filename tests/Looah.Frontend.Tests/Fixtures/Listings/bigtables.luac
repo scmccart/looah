@@ -1,5 +1,5 @@
 
-main <bigtables.lua:0,0> (305 instructions, 1220 bytes at 0x57f4947a78d0)
+main <bigtables.lua:0,0> (305 instructions, 1220 bytes at 0x0)
 0+ params, 53 slots, 0 upvalues, 3 locals, 182 constants, 0 functions
 	1	[1]	NEWTABLE 	0 39 0
 	2	[1]	LOADK    	1 -1	; 1
@@ -306,7 +306,7 @@ main <bigtables.lua:0,0> (305 instructions, 1220 bytes at 0x57f4947a78d0)
 	303	[3]	VARARG   	4 0
 	304	[3]	SETLIST  	2 0 2	; 2
 	305	[3]	RETURN   	0 1
-constants (182) for 0x57f4947a78d0:
+constants (182) for 0x0:
 	1	1
 	2	2
 	3	3
@@ -489,8 +489,8 @@ constants (182) for 0x57f4947a78d0:
 	180	"k59"
 	181	"k60"
 	182	"x"
-locals (3) for 0x57f4947a78d0:
+locals (3) for 0x0:
 	0	big	127	305
 	1	mixed	250	305
 	2	open	305	305
-upvalues (0) for 0x57f4947a78d0:
+upvalues (0) for 0x0:

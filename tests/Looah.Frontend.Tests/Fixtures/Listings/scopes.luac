@@ -1,0 +1,102 @@
+
+main <scopes.lua:0,0> (32 instructions, 128 bytes at 0x0)
+0+ params, 13 slots, 0 upvalues, 19 locals, 5 constants, 1 function
+	1	[2]	LOADK    	0 -1	; 1
+	2	[3]	ADD      	1 0 -1	; - 1
+	3	[5]	MUL      	2 1 -2	; - 2
+	4	[6]	MOVE     	3 2
+	5	[8]	MOVE     	4 3
+	6	[8]	MOVE     	5 2
+	7	[9]	GETGLOBAL	6 -3	; print
+	8	[9]	MOVE     	7 4
+	9	[9]	MOVE     	8 5
+	10	[9]	CALL     	6 3 1
+	11	[11]	GETGLOBAL	4 -3	; print
+	12	[11]	MOVE     	5 2
+	13	[11]	CALL     	4 2 1
+	14	[14]	LOADK    	2 -1	; 1
+	15	[14]	LOADK    	3 -4	; 3
+	16	[14]	LOADK    	4 -1	; 1
+	17	[14]	FORPREP  	2 8	; to 26
+	18	[15]	MUL      	6 5 -2	; - 2
+	19	[16]	GETGLOBAL	7 -5	; pairs
+	20	[16]	NEWTABLE 	8 0 0
+	21	[16]	CALL     	7 2 4
+	22	[16]	JMP      	1	; to 24
+	23	[17]	MOVE     	12 11
+	24	[16]	TFORLOOP 	7 2
+	25	[17]	JMP      	-3	; to 23
+	26	[14]	FORLOOP  	2 -9	; to 18
+	27	[31]	CLOSURE  	2 0	; 0x569e682c32c0
+	28	[33]	NEWTABLE 	3 2 0
+	29	[34]	MOVE     	4 1
+	30	[37]	ADD      	5 1 -1	; - 1
+	31	[38]	SETLIST  	3 2 1	; 1
+	32	[38]	RETURN   	0 1
+constants (5) for 0x0:
+	1	1
+	2	2
+	3	"print"
+	4	3
+	5	"pairs"
+locals (19) for 0x0:
+	0	x	2	32
+	1	x	3	32
+	2	x	4	14
+	3	y	5	14
+	4	x	7	11
+	5	y	7	11
+	6	(for index)	17	27
+	7	(for limit)	17	27
+	8	(for step)	17	27
+	9	i	18	26
+	10	i	19	26
+	11	(for generator)	22	26
+	12	(for state)	22	26
+	13	(for control)	22	26
+	14	i	23	24
+	15	x	23	24
+	16	x	24	24
+	17	f	28	32
+	18	t	32	32
+upvalues (0) for 0x0:
+
+function <scopes.lua:21,31> (17 instructions, 68 bytes at 0x0)
+1+ param, 5 slots, 0 upvalues, 6 locals, 0 constants, 1 function
+	1	[22]	TESTSET  	2 0 1
+	2	[22]	JMP      	1	; to 4
+	3	[22]	VARARG   	2 2
+	4	[23]	TEST     	2 0 0
+	5	[23]	JMP      	6	; to 12
+	6	[24]	LOADBOOL 	3 0 0
+	7	[25]	TEST     	3 0 0
+	8	[25]	JMP      	-5	; to 4
+	9	[25]	LOADNIL  	4 4
+	10	[25]	JMP      	1	; to 12
+	11	[25]	JMP      	-8	; to 4
+	12	[28]	MOVE     	3 2
+	13	[29]	TEST     	3 0 0
+	14	[29]	JMP      	-3	; to 12
+	15	[30]	CLOSURE  	3 0	; 0x569e682c4080
+	16	[30]	RETURN   	3 2
+	17	[31]	RETURN   	0 1
+constants (0) for 0x0:
+locals (6) for 0x0:
+	0	x	1	17
+	1	arg	1	17
+	2	x	4	17
+	3	x	7	11
+	4	x	10	11
+	5	x	13	15
+upvalues (0) for 0x0:
+
+function <scopes.lua:30,30> (3 instructions, 12 bytes at 0x0)
+1 param, 2 slots, 0 upvalues, 2 locals, 0 constants, 0 functions
+	1	[30]	MOVE     	1 0
+	2	[30]	RETURN   	1 2
+	3	[30]	RETURN   	0 1
+constants (0) for 0x0:
+locals (2) for 0x0:
+	0	x	1	3
+	1	x	2	3
+upvalues (0) for 0x0:

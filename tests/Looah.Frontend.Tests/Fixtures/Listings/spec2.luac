@@ -1,5 +1,5 @@
 
-main <spec2.lua:0,0> (12 instructions, 48 bytes at 0x5db0f04c28d0)
+main <spec2.lua:0,0> (12 instructions, 48 bytes at 0x0)
 0+ params, 7 slots, 0 upvalues, 3 locals, 6 constants, 0 functions
 	1	[1]	LOADK    	0 -1	; 1
 	2	[1]	NEWTABLE 	1 0 0
@@ -13,15 +13,15 @@ main <spec2.lua:0,0> (12 instructions, 48 bytes at 0x5db0f04c28d0)
 	10	[3]	LOADK    	6 -6	; 3
 	11	[3]	CONCAT   	4 4 6
 	12	[3]	RETURN   	0 1
-constants (6) for 0x5db0f04c28d0:
+constants (6) for 0x0:
 	1	1
 	2	20
 	3	512
 	4	-4
 	5	2
 	6	3
-locals (3) for 0x5db0f04c28d0:
+locals (3) for 0x0:
 	0	i	3	12
 	1	t	3	12
 	2	p	12	12
-upvalues (0) for 0x5db0f04c28d0:
+upvalues (0) for 0x0:
