@@ -487,3 +487,44 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Alternatives:** the spike's numbers as exact budgets (they measured a different table and closure layout).
 - **Evidence:** `FrameWorkloadTests` (100 frames after 200 warm-up frames, `GC.GetAllocatedBytesForCurrentThread`).
 - **Revisit if:** closures or tables change size.
+
+## String library (M2)
+
+### D-071 The string library as built: the pattern budget, indexing from .NET, and a sampled format corpus
+- **Decided:**
+  - **`MaxPatternSteps` defaults to 100 million**, add-string-library D2's provisional figure.
+    - The design's rule (100 times the largest honest call) gives about 15 million. But `gsub` takes one to two steps per subject byte, so 15 million would refuse an honest `gsub` over about 10 MB. 100 million allows about 50–80 MB per call and takes about 225 ms.
+    - A host that allows strings near the 256 MB limit should raise it too.
+  - **The matcher** (D1):
+    - Its backtrack stack starts at 64 entries and doubles up to 2^18 entries; past that the call fails with "pattern too complex".
+    - It shrinks back after a call that grew it past 2^16, even when the call fails.
+    - Capture opens and closes push an undo record only when something could backtrack to them.
+    - The stack is shared by nested calls, because a match never calls Lua: `gsub` reads its captures before it calls a replacement.
+  - **PUC-Rio 5.1.5 quirks kept:**
+    - a pattern ends at its first zero byte;
+    - a malformed pattern raises its error only when matching reaches the bad part;
+    - a `%` at the end of a replacement adds a zero byte;
+    - a back-reference to a position capture never matches;
+    - `gsub` checks argument 4 before argument 3;
+    - `gfind` is the same function as `gmatch`.
+  - **`LuaCallContext.Index(value, key)` is new public runtime API:** indexing through `__index`, with the interpreter's own helper (`LuaOps.Index`).
+    - `gsub`'s table replacement needs `lua_gettable`. The runtime had no public indexing with metamethods, and copying the rules into StdLib would write them twice (engine R2).
+    - A function metamethod runs as a nested call.
+  - **`format`:**
+    - .NET 10's `"E"` and `"F"` formats are exact and round half to even, so `%e` and `%f` need no correction for ties.
+    - `%g`'s choice of style, its trailing zeros, `#`, padding and signs are written in StdLib. One glibc quirk is kept: with `#`, a `%g` that rounds up to 10^P keeps no fraction digits (`%#g` of 999999.5 is `1.e+06`).
+    - Integer conversions give what gcc's x86-64 casts give (`%x` of NaN is `8000000000000000`).
+    - Every NaN prints as `nan`, where glibc prints `0/0` as `-nan`. This is the same as `tostring` (D-049), and it is the only difference from PUC-Rio's output.
+  - **The format property test samples:**
+    - The design's million random doubles at every precision would be hundreds of megabytes of recorded output. Instead, 12,810 doubles are recorded: boundaries, ties, every power of two, the powers of ten and their neighbours, and 8,000 doubles from a deterministic generator.
+    - Each value is checked at every precision from 0 to 99 (27 precisions for the powers), as a digest per value: about 2.9 million conversions, from 1.1 MB of fixtures. The full text is kept for 18 values, so a failure shows the expected output.
+    - `tools/record-format-fixtures.sh` re-records the fixtures from lua5.1.
+- **Alternatives:**
+  - a 15-million step default, which refuses honest `gsub` over a few megabytes;
+  - a copy of the `__index` rules in StdLib (the patterns agent's first version);
+  - committing full text for every conversion (hundreds of MB).
+- **Evidence:**
+  - **Step counts:** the largest single call takes 66 steps in the conformance scripts and 33 in `PatternTests`. 100,000 `a?` items take 100,001 steps. The deliberately expensive raised-budget test takes 12,582,911. Synthetic `gsub`, log-parser, template and scan workloads over 64 KB take 77k–147k.
+  - **Differential fuzzing:** about 140,000 random `find`, `match`, `gsub` and `gmatch` cases, error messages included, gave the same results as lua5.1 (not committed).
+  - **Tests:** `PatternTests`, `PatternContainmentTests`, `PatternAllocationTests`, `FormatPropertyTests`, and `AllocationTests` (zero bytes for warm `byte`, `len`, `sub`, `upper`, short `rep`, plain and capture-less `find`/`match`, and short `format` results); `tests/conformance/string/*.lua`.
+- **Revisit if:** the official suite's `pm.lua` or `strings.lua` (add-official-test-suite) needs more steps; a host reports an honest pattern refused; or the benchmarks (add-string-library 5.3) show the matcher needs compiling or a literal-prefix fast path.

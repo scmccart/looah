@@ -245,6 +245,7 @@ Two more limits bound what one library call can do, since a host can't interrupt
   check their result against it before building it, and raise "string length overflow".
 - **`MaxPatternSteps`:** the most matching steps one `find`, `match` or `gsub` call may take, 100 million by default.
   Past it, the call raises "pattern too complex", so a pattern that backtracks exponentially fails instead of running
-  for minutes.
+  for minutes. An honest `gsub` takes one to two steps per byte, so the default covers subjects up to about 50 MB. A
+  host that allows longer strings should raise this limit too.
 
 An engine is not thread-safe: use it from one thread at a time. `CheckedMode` detects violations in testing.
