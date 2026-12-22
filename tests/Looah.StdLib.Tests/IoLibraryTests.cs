@@ -393,6 +393,40 @@ public sealed class IoLibraryTests
     }
 
     [Fact]
+    public void A_file_too_large_is_a_result_and_disposing_drops_it()
+    {
+        // .NET's FileStream reports Linux's EFBIG (a write past the largest file, say after seek("set", 2^45)) as
+        // ArgumentOutOfRangeException, at the write or at the flush when the file closes.
+        var lua = Open(new FailingFileSystem(new ArgumentOutOfRangeException("value", "Specified file length was too large for the file system.")));
+        Assert.Equal("nil\tFile too large\t27\n", lua.Run("print(io.open('a.txt', 'w'):write('x'))"));
+        Assert.Equal("nil\tFile too large\t27\n", lua.Run("print(io.open('a.txt', 'w'):flush())"));
+        Assert.Equal("nil\tFile too large\t27\nclosed file\n", lua.Run("local f = io.open('a.txt', 'w') print(f:close()) print(io.type(f))"));
+        lua.Run("left = io.open('a.txt', 'w')");
+        lua.Engine.Dispose(); // as 5.1's io_gc, a file's close failure is dropped, so the host's dispose doesn't throw
+    }
+
+    [Fact]
+    public void Disposing_drops_a_failure_to_flush()
+    {
+        var lua = Open(new FailingFileSystem(new IOException("disk full", 28)));
+        lua.Run("left = io.open('a.txt', 'w')");
+        lua.Engine.Dispose();
+    }
+
+    [Fact]
+    public void A_memory_file_written_past_what_an_array_holds_is_too_large()
+    {
+        var (lua, files) = Open();
+        Assert.Equal("9.2233720368548e+18\nnil\tFile too large\t27\ntrue\n", lua.Run("""
+            local f = io.open('big', 'w')
+            print(f:seek('set', 9223372036854774784))
+            print(f:write(('y'):rep(2000)))
+            print(f:close())
+            """));
+        Assert.Empty(files.GetFile("big")!);
+    }
+
+    [Fact]
     public void A_port_exception_that_is_not_IO_is_a_Lua_error()
     {
         var lua = Open(new FailingFileSystem(new InvalidOperationException("port bug")));

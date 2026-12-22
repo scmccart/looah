@@ -33,6 +33,9 @@ public readonly struct LuaIoResult
     /// <summary>Too many open files.</summary>
     public const int TooManyOpenFiles = 24;
 
+    /// <summary>File too large: a write past the largest file the file system holds.</summary>
+    public const int FileTooLarge = 27;
+
     /// <summary>No space left on device; also the write quota.</summary>
     public const int NoSpace = 28;
 
@@ -133,6 +136,7 @@ public readonly struct LuaIoResult
         IsADirectory => "Is a directory",
         InvalidArgument => "Invalid argument",
         TooManyOpenFiles => "Too many open files",
+        FileTooLarge => "File too large",
         NoSpace => "No space left on device",
         IllegalSeek => "Illegal seek",
         ReadOnly => "Read-only file system",

@@ -274,7 +274,7 @@ public sealed class LuaFolder : ILuaFileSystem
             1 => LuaIoResult.AccessDenied, // EPERM
             LuaIoResult.NotFound or LuaIoResult.IoError or LuaIoResult.AccessDenied or LuaIoResult.Exists
                 or LuaIoResult.NotADirectory or LuaIoResult.IsADirectory or LuaIoResult.InvalidArgument
-                or LuaIoResult.TooManyOpenFiles or LuaIoResult.NoSpace or LuaIoResult.ReadOnly
+                or LuaIoResult.TooManyOpenFiles or LuaIoResult.FileTooLarge or LuaIoResult.NoSpace or LuaIoResult.ReadOnly
                 or LuaIoResult.NameTooLong or LuaIoResult.NotEmpty or LuaIoResult.TooManyLinks => errno,
             _ => LuaIoResult.IoError,
         };

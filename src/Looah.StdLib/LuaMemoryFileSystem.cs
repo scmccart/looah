@@ -16,7 +16,8 @@ namespace Looah;
 /// files' lengths, holes left by seeking past the end included, and for each file and directory
 /// <see cref="EntrySize"/>, so empty files and long names cost something too. A write that would pass it is an
 /// <see cref="IOException"/> whose <see cref="Exception.HResult"/> is <see cref="LuaIoResult.NoSpace"/>, as
-/// <see cref="ILuaFileSystem.Open"/> describes; creating or renaming an entry that would fails with it. A removed file
+/// <see cref="ILuaFileSystem.Open"/> describes; creating or renaming an entry that would fails with it. A write that
+/// would make a file longer than an array holds is <see cref="LuaIoResult.FileTooLarge"/> instead. A removed file
 /// still open keeps its bytes counted until its last stream is closed, as on disk.
 /// </para>
 /// </remarks>
@@ -285,6 +286,8 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
 
     private static IOException NoSpace() => new(LuaIoResult.Describe(LuaIoResult.NoSpace), LuaIoResult.NoSpace);
 
+    private static IOException TooLarge() => new(LuaIoResult.Describe(LuaIoResult.FileTooLarge), LuaIoResult.FileTooLarge);
+
     private void AddParents(string path)
     {
         for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
@@ -386,7 +389,12 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             return;
         }
 
-        if (growth > _capacity - _used || length > Array.MaxLength)
+        if (length > Array.MaxLength)
+        {
+            throw TooLarge();
+        }
+
+        if (growth > _capacity - _used)
         {
             throw NoSpace();
         }
@@ -484,6 +492,12 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             if (_append)
             {
                 _position = _content.Length;
+            }
+
+            // A file is one array, so it can't end past Array.MaxLength; checked before adding, which could overflow.
+            if (_position > Array.MaxLength - buffer.Length)
+            {
+                throw TooLarge();
             }
 
             var oldLength = _content.Length;
