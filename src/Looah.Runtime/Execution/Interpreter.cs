@@ -815,6 +815,11 @@ internal static class Interpreter
             throw new LuaException(new LuaValue(thread.Engine.Strings.Get("attempt to yield across a .NET call boundary")));
         }
 
+        // The yielded values are the ones the request named; anything the function pushed after it isn't yielded.
+        var end = thread.PendingFunc + thread.PendingArgs;
+        thread.ClearSlots(end, thread.Top);
+        thread.Top = end;
+
         ref var waiting = ref thread.Frames[thread.Depth];
         waiting.Continuation = then;
         waiting.Pc = thread.PendingFunc;
@@ -939,7 +944,7 @@ internal static class Interpreter
 
     // An exception filter: records a non-Lua exception leaving a call into Lua, so the host functions it passes through
     // don't wrap it as their own error. Never catches.
-    private static bool MarkFault(LuaThread thread, Exception e)
+    internal static bool MarkFault(LuaThread thread, Exception e)
     {
         if (e is not LuaException)
         {

@@ -139,4 +139,34 @@ public sealed class YieldingFunctionTests
         Assert.Throws<InvalidOperationException>(() => thread.Resume([], []));
         Assert.Equal(LuaThreadStatus.Dead, thread.Status);
     }
+
+    [Theory]
+    [InlineData("print(pcall(coroutine.resume, coroutine.create(function() broken() end)))")]
+    [InlineData("print(pcall(coroutine.wrap(function() broken() end)))")]
+    [InlineData("print(coroutine.resume(coroutine.create(function() broken() end)))")]
+    public void A_fault_in_a_coroutine_reaches_the_host_through_resume_and_pcall(string script)
+    {
+        // Returning the marker without a request is the host's bug, not a Lua error (types-and-errors R6).
+        var lua = WithFunction("broken", static (ref LuaCallContext c) => LuaCallContext.Continue);
+
+        Assert.Throws<InvalidOperationException>(() => lua.Run(script));
+        Assert.Equal("ok\n", lua.Run("print('ok')"));
+    }
+
+    [Fact]
+    public void Values_pushed_after_the_yield_request_are_not_yielded()
+    {
+        var lua = WithFunction("y", static (ref LuaCallContext c) =>
+        {
+            var r = c.Yield([1], static (ref LuaCallContext c, bool succeeded, int count) => count);
+            c.Push(99);
+            return r;
+        });
+
+        Assert.Equal("true\t1\ntrue\t2\n", lua.Run("""
+            local co = coroutine.create(function() return y() end)
+            print(coroutine.resume(co))
+            print(coroutine.resume(co, 2))
+            """));
+    }
 }

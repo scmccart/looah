@@ -47,6 +47,7 @@ internal static class Coroutines
         co.Resumer = from;
         engine.Current = co;
         LuaException? error = null;
+        var faulted = true;
         try
         {
             if (co.Yielding)
@@ -58,13 +59,32 @@ internal static class Coroutines
             {
                 Interpreter.StartThread(co, arguments.Length);
             }
+
+            faulted = false;
         }
         catch (LuaException e)
         {
             error = e;
+            faulted = false;
+        }
+        catch (Exception e) when (Interpreter.MarkFault(from, e))
+        {
+            // Not reached: the filter records a fault of looah's own on the resumer, so the coroutine.resume or wrap
+            // it passes through doesn't make it a Lua error that pcall could catch (types-and-errors R6).
+            throw;
         }
         finally
         {
+            if (faulted)
+            {
+                // The fault ends the coroutine too; drop what it held, as an error would.
+                co.Yielding = false;
+                co.DropFrames(-1, 0);
+                co.Top = 0;
+                co.ResultBase = 0;
+                co.Fault = null;
+            }
+
             engine.LeaveNested();
             engine.Current = from;
             from.State = LuaThreadStatus.Running;
