@@ -22,6 +22,12 @@ public sealed class AllocationTests
     [InlineData("select vararg", "local f = function(...) return select('#', ...) end return function() for i = 1, 100 do f(1, 2, 3) end end")]
     [InlineData("tostring", "local s = 'x' return function() for i = 1, 100 do tostring(s) end end")]
     [InlineData("assert", "return function() for i = 1, 100 do assert(i, 'm') end end")]
+    // The string library's simple functions: short results come from the engine's string cache (add-string-library D5).
+    [InlineData("string.byte", "local s = 'hello' return function() for i = 1, 100 do local a, b = string.byte(s, 1, 2) end end")]
+    [InlineData("string.len", "local s = 'hello' return function() for i = 1, 100 do local n = string.len(s) + s:len() end end")]
+    [InlineData("string.sub", "local s = 'hello world' return function() for i = 1, 100 do local a = s:sub(1, 5) local b = string.sub(s, 1) end end")]
+    [InlineData("string.upper", "local s = 'hello' return function() for i = 1, 100 do local a = s:upper() local b = s:lower() end end")]
+    [InlineData("string.rep", "return function() for i = 1, 100 do local a = ('ab'):rep(4) end end")]
     public void Allocates_nothing_when_warm(string name, string source)
     {
         _ = name;

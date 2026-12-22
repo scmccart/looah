@@ -9,8 +9,13 @@ unless the host opens them, once those libraries exist.
 
 ## Open the standard library
 
-`LuaLibraries.Safe` is every library that reaches nothing outside the engine; today that is the basic functions
-(`LuaLibraries.Base`: `print`, `pcall`, `pairs`, `tostring` and the rest of §5.1, without `loadfile` and `dofile`).
+`LuaLibraries.Safe` is every library that reaches nothing outside the engine. Today that is:
+
+- **`LuaLibraries.Base`:** the basic functions of §5.1, such as `print`, `pcall`, `pairs` and `tostring`, without
+  `loadfile` and `dofile`.
+- **`LuaLibraries.Coroutine`:** the `coroutine` table.
+- **`LuaLibraries.String`:** the `string` table, and the string metatable that makes `s:upper()` work.
+
 `print` writes to the host's `ILuaOutput`, and without one its text is discarded.
 
 ```csharp
@@ -233,5 +238,13 @@ var chunk = (LuaLoadResult.Loaded)engine.Load("local function f() return 1 + f()
 LuaCallResult r = engine.TryCall(chunk.Function, [], []);
 Console.WriteLine(r.Error.AsString()); // sample:1: stack overflow
 ```
+
+Two more limits bound what one library call can do, since a host can't interrupt it:
+
+- **`MaxStringLength`:** the longest string a script can build, 256 MB by default. `string.rep`, `gsub` and `format`
+  check their result against it before building it, and raise "string length overflow".
+- **`MaxPatternSteps`:** the most matching steps one `find`, `match` or `gsub` call may take, 100 million by default.
+  Past it, the call raises "pattern too complex", so a pattern that backtracks exponentially fails instead of running
+  for minutes.
 
 An engine is not thread-safe: use it from one thread at a time. `CheckedMode` detects violations in testing.
