@@ -125,7 +125,7 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** .NET calls Lua by renting slots at the running thread's `Top` (`BeginCall`/`LuaCall`). Typed calls marshal straight into those slots through `LuaMarshal<T>`: primitives are folded per instantiation, and other types use a registered converter. `[LuaContract]` interfaces and delegates get source-generated adapters, and `[LuaExport]` static methods get generated `ContextFunction` glue. Nothing allocates per call.
 - **Alternatives:** `params object[]` or `Value[]` call APIs (what the competitors do: 120–864 B per call); runtime-built delegates (`Delegate.CreateDelegate`, expression trees), which break under NativeAOT.
 - **Evidence:** `CallStyles`: `Invoke` 53 ns against 168–326 ns for Lua-CSharp, NLua and MoonSharp. The allocation-free claim is asserted in `CallTests` and `ContractTests`. The generator snapshots and diagnostics are in `GeneratorTests`, and the NativeAOT harness checks pass with no warnings.
-- **Revisit if:** the interop type-coverage spike needs conversions that `LuaMarshal<T>` cannot fold (then generate per-signature marshalling instead).
+- **Revisit if:** the interop type-coverage spike needs conversions that `LuaMarshal<T>` cannot fold (then generate per-signature marshalling instead). (As built in M1, D-068: the typed calls are `LuaEngine.Invoke<…>`, and the conversions `LuaConvert<T>` with `RegisterConversion<T>`. They are strict, and a warm call allocates nothing. The generated adapters are M3's.)
 
 ### D-028 Async through a host-pumped scheduler; errors stay .NET exceptions
 - **Decided:** Lua resumes only inside `LuaScheduler.Tick`/`RunPending` on the host's thread. A task that completes elsewhere only enqueues its coroutine. Exported `async` methods yield and park on their task. Timers sit in a priority queue. .NET awaits a coroutine through `RunAsync`. Lua errors are .NET exceptions carrying a Lua value, with a traceback when they reach the host. A .NET exception thrown by a callback becomes userdata, so `pcall` catches it and the original is kept as `InnerException`.
@@ -466,6 +466,14 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - `CoroutineTests` (17 cases, including the same script with and without a yield in each of 35 metamethod and iterator calls); `YieldingFunctionTests`; `ThreadReuseTests`; `CoroutineMemoryTests`, with 925 B per suspended coroutine against the 2 KB budget, and no added threads.
   - `tests/conformance/coroutines/library.lua` and `tailcalls/coroutines.lua` match PUC-Rio.
   - A warm resume and yield, through `coroutine.resume` and through a wrap, allocates nothing.
+  - `ScriptBenchmarks` `coroutines` (10,000 resumes, then 100 wraps of 100 yields; default job, AMD Ryzen 7 8745HS,
+    .NET 10.0.16; `docs/benchmarks/m1.md`):
+    - **Time:** looah 2.54 ms. Against that, the spike took 2.12 ms (looah is 1.19x slower), NLua 1.45 ms (1.75x),
+      Lua-CSharp 4.77 ms (0.53x) and MoonSharp 30.7 ms (0.08x).
+    - **Allocation:** looah 25,600 B, 256 B per wrap with the threads reused. The spike allocated 201,600 B and
+      Lua-CSharp 121,720 B.
+    - **The cost against the spike** is the nested `Run` per resume, the price of this design over the one-loop
+      alternative.
 - **Revisit if:** a script needs a yield inside an error handler or a .NET metamethod; or the IL tier (M4) needs a cheaper way out than returning to `Run`.
 
 ### D-070 Frame workload budgets as measured in M1

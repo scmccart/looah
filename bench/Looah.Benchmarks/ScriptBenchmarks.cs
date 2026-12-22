@@ -16,7 +16,8 @@ namespace Looah.Benchmarks;
 [MemoryDiagnoser]
 public class ScriptBenchmarks
 {
-    public static readonly string[] Names =
+    // A property: BenchmarkDotNet's ParamsSource doesn't read fields.
+    public static string[] Names { get; } =
     [
         "fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls", "pcall_ok", "pcall_error", "coroutines",
         "frame_particles", "frame_ui", "frame_ai", "frame_events",

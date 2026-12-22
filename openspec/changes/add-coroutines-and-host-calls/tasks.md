@@ -24,9 +24,9 @@
 ## 5. Closing M1
 
 - [x] 5.1 Port the frame workloads as allocation tests against D-041's budgets; verify they pass, or the changed budget is explained in the log
-- [ ] 5.2 Run the full benchmark set with a full job on the JIT, and the harness on NativeAOT; verify `docs/benchmarks/m1.md` has time and allocation against MoonSharp, NLua and Lua-CSharp, and names every script where looah is slower
-- [ ] 5.3 Extend `docs/embedding.md` with coroutines, yielding functions and typed calls, and update D-026, D-027, D-040, D-041 and the enforcement table; verify samples run as tests
-- [ ] 5.4 Verify the whole corpus passes under the JIT and NativeAOT, and that CI covers both
+- [x] 5.2 Run the full benchmark set with a full job on the JIT, and the harness on NativeAOT; verify `docs/benchmarks/m1.md` has time and allocation against MoonSharp, NLua and Lua-CSharp, and names every script where looah is slower
+- [x] 5.3 Extend `docs/embedding.md` with coroutines, yielding functions and typed calls, and update D-026, D-027, D-040, D-041 and the enforcement table; verify samples run as tests
+- [x] 5.4 Verify the whole corpus passes under the JIT and NativeAOT, and that CI covers both
 
 ## Workflow follow-up
 
