@@ -116,7 +116,7 @@ local snippets = {
   "x = 'unfinished",
   "f(",
   "a.b:c = 1",
-  "goto x",
+  "goto = = x",   -- not "goto x", which is LuaJIT's goto (add-luajit-extensions D2)
   "local t = {1, 2,, 3}",
   "if x then",
   "x = }",

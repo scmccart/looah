@@ -132,6 +132,11 @@ internal static class IrVerifier
                 {
                     Problem(pc, $"{ProtoListing.NameOf(op)} is not followed by JMP");
                 }
+                else if (Instruction.GetA(code[pc + 1]) != 0)
+                {
+                    // Tests take their JMP without running it, so it can't close (add-luajit-extensions D2).
+                    Problem(pc, $"{ProtoListing.NameOf(op)} is followed by a JMP that closes upvalues");
+                }
             }
 
             switch (op)
@@ -209,6 +214,10 @@ internal static class IrVerifier
                     if (op != OpCode.Jmp)
                     {
                         Range(a, a + 3, "A..A+3");
+                    }
+                    else if (a != 0)
+                    {
+                        Reg(a - 1, "A-1");   // a goto's close level
                     }
 
                     Target(pc + 1 + Instruction.GetSBx(i));

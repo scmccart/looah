@@ -180,6 +180,17 @@ internal sealed class FuncState
         return j;
     }
 
+    /// <summary>
+    /// Emits a <c>goto</c>'s JMP, whose A closes upvalues when it isn't 0 (add-luajit-extensions D2). Unlike
+    /// <see cref="Jump"/>, it doesn't take over the pending jumps to here: they are patched to land on it, so that only
+    /// this JMP ever has a close level, and the JMP after a test never does.
+    /// </summary>
+    /// <returns>Its pc, for <see cref="PatchGoto"/>.</returns>
+    public int Goto(int close) => CodeAsBx(OpCode.Jmp, close, ExpDesc.NoJump);
+
+    /// <summary>Points a <c>goto</c>'s JMP at its label, once the function's code is complete.</summary>
+    public void PatchGoto(int pc, int dest) => FixJump(pc, dest);
+
     public void Ret(int first, int nret) => CodeAbc(OpCode.Return, first, nret + 1, 0);
 
     private int CondJump(OpCode op, int a, int b, int c)

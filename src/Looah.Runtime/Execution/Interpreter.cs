@@ -1698,6 +1698,11 @@ internal static class Interpreter
                 }
 
                 case OpCode.Jmp:
+                    if (a != 0)
+                    {
+                        th.CloseUpvalues(@base + a - 1);   // a goto leaving captured locals (add-luajit-extensions D2)
+                    }
+
                     pc += Instruction.GetSBx(i);
                     break;
 
