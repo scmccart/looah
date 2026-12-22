@@ -56,7 +56,10 @@ internal abstract record LuaConstant
     {
         private readonly byte[] _bytes;
 
-        /// <summary>Wraps bytes that nobody else holds; the constant keeps them.</summary>
+        /// <summary>
+        /// Wraps bytes without copying them. The compiler passes a literal's bytes, which the syntax tree also holds
+        /// until compilation ends; nothing writes to them after the lexer made them.
+        /// </summary>
         internal String(byte[] bytes) => _bytes = bytes;
 
         /// <summary>The bytes.</summary>

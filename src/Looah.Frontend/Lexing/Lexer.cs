@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Looah.Frontend.Diagnostics;
 
 namespace Looah.Frontend.Lexing;
@@ -17,7 +18,10 @@ internal sealed class Lexer
 {
     private const int Eoz = -1;
 
-    private readonly ReadOnlyMemory<byte> _source;
+    // The source as an array segment, indexed directly: ReadOnlyMemory<T>.Span costs several checks per byte.
+    private readonly byte[] _source;
+    private readonly int _start;
+    private readonly int _end;
     private readonly string _chunkName;
     private readonly NameTable _names = new();
     private readonly List<byte> _buffer = new(64);   // what PUC-Rio's scanner saves for the token being read
@@ -31,9 +35,21 @@ internal sealed class Lexer
 
     public Lexer(ReadOnlyMemory<byte> source, string chunkName)
     {
-        _source = source;
+        if (MemoryMarshal.TryGetArray(source, out var segment))
+        {
+            _source = segment.Array!;
+            _start = segment.Offset;
+        }
+        else
+        {
+            _source = source.ToArray();
+        }
+
+        _end = _start + source.Length;
+        _pos = _start;
+        _lineStart = _start;
         _chunkName = chunkName;
-        _current = source.Length > 0 ? source.Span[0] : Eoz;
+        _current = source.Length > 0 ? _source[_start] : Eoz;
         LineNumber = 1;
         LastLine = 1;
     }
@@ -132,14 +148,16 @@ internal sealed class Lexer
     };
 
     /// <summary>The bytes a message quotes for a token, as PUC-Rio's <c>txtToken</c> gives them.</summary>
-    public static byte[] NearText(in Token token)
+    public byte[] NearText(in Token token)
     {
         switch (token.Kind)
         {
             case TokenKind.Name:
-            case TokenKind.String:
+                return ByteText.Utf8(token.Name!);   // ASCII, as written
             case TokenKind.Number:
-                return token.Text!;
+                return _source.AsSpan(token.Offset, token.Length).ToArray();
+            case TokenKind.String:
+                return StringText(token);
             case TokenKind.Other:
                 var b = token.Byte;
                 return b < 32 || b == 127
@@ -148,6 +166,38 @@ internal sealed class Lexer
             default:
                 return ByteText.Utf8(KindText(token.Kind));
         }
+    }
+
+    /// <summary>
+    /// What PUC-Rio's buffer held for a string: its delimiters around the decoded value, <c>[==[</c> and <c>]==]</c>
+    /// for a long string of level 2.
+    /// </summary>
+    private static byte[] StringText(in Token token)
+    {
+        var value = token.Value!;
+        var level = token.Length;
+        var side = token.Byte == '[' ? level + 2 : 1;
+        var text = new byte[value.Length + (2 * side)];
+        if (token.Byte == '[')
+        {
+            text[0] = (byte)'[';
+            text[side - 1] = (byte)'[';
+            text[text.Length - 1] = (byte)']';
+            text[text.Length - side] = (byte)']';
+            for (var i = 1; i <= level; i++)
+            {
+                text[i] = (byte)'=';
+                text[text.Length - 1 - i] = (byte)'=';
+            }
+        }
+        else
+        {
+            text[0] = token.Byte;
+            text[text.Length - 1] = token.Byte;
+        }
+
+        value.CopyTo(text, side);
+        return text;
     }
 
     /// <summary>Raises a syntax error at the current token.</summary>
@@ -185,6 +235,11 @@ internal sealed class Lexer
         _buffer.Clear();
         while (true)
         {
+            while (IsSpace(_current))
+            {
+                Advance();
+            }
+
             _tokenLine = LineNumber;
             _tokenColumn = _pos - _lineStart + 1;
             switch (_current)
@@ -225,7 +280,7 @@ internal sealed class Lexer
                     if (sep >= 0)
                     {
                         var value = ReadLongString(isString: true, sep);
-                        return new Token(TokenKind.String, _tokenLine, _tokenColumn, 0, 0, value, [.. _buffer], null);
+                        return Token.ForString(value!, (byte)'[', sep, _tokenLine, _tokenColumn);
                     }
 
                     if (sep == -1)
@@ -267,7 +322,7 @@ internal sealed class Lexer
                     Advance();
                     if (_current != '=')
                     {
-                        return new Token(TokenKind.Other, _tokenLine, _tokenColumn, (byte)'~', 0, null, null, null);
+                        return Token.Simple(TokenKind.Other, _tokenLine, _tokenColumn, (byte)'~');
                     }
 
                     Advance();
@@ -287,7 +342,7 @@ internal sealed class Lexer
                         return Simple(TokenKind.Dot);
                     }
 
-                    return ReadNumeral();
+                    return ReadNumeral(_pos - 1);   // the numeral starts at the dot
                 case Eoz:
                     return Simple(TokenKind.Eof);
                 default:
@@ -299,7 +354,7 @@ internal sealed class Lexer
 
                     if (IsDigit(_current))
                     {
-                        return ReadNumeral();
+                        return ReadNumeral(_pos);
                     }
 
                     if (IsAlpha(_current) || _current == '_')
@@ -311,21 +366,20 @@ internal sealed class Lexer
                         }
                         while (IsAlnum(_current) || _current == '_');
 
-                        var bytes = _source.Span.Slice(start, _pos - start);
-                        var (name, kind) = _names.Intern(bytes);
+                        var (name, kind) = _names.Intern(_source.AsSpan(start, _pos - start));
                         return kind == TokenKind.Name
-                            ? new Token(TokenKind.Name, _tokenLine, _tokenColumn, 0, 0, null, bytes.ToArray(), name)
+                            ? Token.ForName(name, _tokenLine, _tokenColumn)
                             : Simple(kind);
                     }
 
                     var c = (byte)_current;
                     Advance();
-                    return new Token(SingleByteKind(c), _tokenLine, _tokenColumn, c, 0, null, null, null);
+                    return Token.Simple(SingleByteKind(c), _tokenLine, _tokenColumn, c);
             }
         }
     }
 
-    private Token Simple(TokenKind kind) => new(kind, _tokenLine, _tokenColumn, 0, 0, null, null, null);
+    private Token Simple(TokenKind kind) => Token.Simple(kind, _tokenLine, _tokenColumn);
 
     private static TokenKind SingleByteKind(byte c) => c switch
     {
@@ -347,31 +401,36 @@ internal sealed class Lexer
         _ => TokenKind.Other,
     };
 
-    private Token ReadNumeral()
+    private Token ReadNumeral(int start)
     {
+        // PUC-Rio's read_numeral, reading the numeral in place: it is contiguous in the source.
         do
         {
-            SaveAndAdvance();
+            Advance();
         }
         while (IsDigit(_current) || _current == '.');
 
-        if (CheckNext('E') || CheckNext('e'))
+        if (_current is 'E' or 'e')
         {
-            _ = CheckNext('+') || CheckNext('-');
+            Advance();
+            if (_current is '+' or '-')
+            {
+                Advance();
+            }
         }
 
         while (IsAlnum(_current) || _current == '_')
         {
-            SaveAndAdvance();
+            Advance();
         }
 
-        byte[] text = [.. _buffer];
+        var text = _source.AsSpan(start, _pos - start);
         if (!LuaNumber.TryParse(text, out var value))
         {
-            throw LexError(LuaDiagnosticKind.MalformedNumber, text);
+            throw LexError(LuaDiagnosticKind.MalformedNumber, text.ToArray());
         }
 
-        return new Token(TokenKind.Number, _tokenLine, _tokenColumn, 0, value, null, text, null);
+        return Token.ForNumber(value, start, text.Length, _tokenLine, _tokenColumn);
     }
 
     private Token ReadString(int delimiter)
@@ -444,10 +503,9 @@ internal sealed class Lexer
             }
         }
 
-        SaveAndAdvance();
-        byte[] text = [.. _buffer];
-        var value = text.AsSpan(1, text.Length - 2).ToArray();
-        return new Token(TokenKind.String, _tokenLine, _tokenColumn, 0, 0, value, text, null);
+        Advance();   // the closing delimiter, which the value doesn't include
+        var value = BufferSlice(1, _buffer.Count - 1);
+        return Token.ForString(value, (byte)delimiter, 0, _tokenLine, _tokenColumn);
     }
 
     private byte[]? ReadLongString(bool isString, int sep)
@@ -487,7 +545,7 @@ internal sealed class Lexer
                         }
 
                         var prefix = 2 + sep;
-                        return _buffer.GetRange(prefix, _buffer.Count - (2 * prefix)).ToArray();
+                        return BufferSlice(prefix, _buffer.Count - (2 * prefix));
                     }
 
                     break;
@@ -562,10 +620,17 @@ internal sealed class Lexer
     private void Advance()
     {
         _pos++;
-        _current = _pos < _source.Length ? _source.Span[_pos] : Eoz;
+        _current = _pos < _end ? _source[_pos] : Eoz;
     }
 
     private void Save(int c) => _buffer.Add((byte)c);
+
+    private byte[] BufferSlice(int start, int count)
+    {
+        var bytes = new byte[count];
+        _buffer.CopyTo(start, bytes, 0, count);
+        return bytes;
+    }
 
     private void SaveAndAdvance()
     {

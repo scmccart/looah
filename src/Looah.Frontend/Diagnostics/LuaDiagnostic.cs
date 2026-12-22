@@ -130,7 +130,10 @@ internal abstract record LuaDiagnostic
         if (Near is not null)
         {
             result.AddRange(Encoding.ASCII.GetBytes(" near '"));
-            result.AddRange(Near);
+
+            // PUC-Rio formats the token with %s, so its text stops at a zero byte; Near keeps every byte.
+            var end = Array.IndexOf(Near, (byte)0);
+            result.AddRange(end < 0 ? Near : Near.AsSpan(0, end).ToArray());
             result.Add((byte)'\'');
         }
 

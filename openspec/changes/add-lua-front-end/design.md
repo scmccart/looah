@@ -42,7 +42,8 @@ Parse to an immutable tree of closed record types, then compile in a second pass
 ### D5. One number parser, written here
 `LuaNumber.TryParse(ReadOnlySpan<byte>, out double)` handles Lua's number syntax for both the lexer and, later, `tonumber` and string coercion. It takes a fast path for up to 15 digits with small exponents, and exact big-integer arithmetic otherwise.
 - **Why:** generators can run on .NET Framework, whose `double.Parse` isn't correctly rounded, so the same script could get different constants at build time and run time.
-- **Alternative:** `Utf8Parser` or `double.Parse` behind `#if NET`: different behaviour per target, which pure-core R4 forbids. They serve as the test oracle on .NET 10.
+- **As built:** syntax is always decided by looah's own code. Past the allocation-free fast path, the `net10.0` build hands the checked text to .NET's parser, which is correctly rounded too, so the result is identical (pure-core R4 allows a faster API with identical results); the `netstandard2.0` build uses the exact big-integer path. The tests run both builds against .NET 10's parser and against each other bit for bit, so the hand-written path stays checked (D-048).
+- **Alternative:** `double.Parse` on every target: not correctly rounded on .NET Framework.
 
 ### D6. Results and diagnostics
 `CompileResult` is a closed type: `Compiled(Proto)` or `Rejected(LuaDiagnostic)`. `LuaDiagnostic` has a `LuaDiagnosticKind`, chunk name, line, column, token bytes, and the open construct where one is involved. One renderer turns it into PUC-Rio's text. Inside, the parser unwinds with a private exception caught at the entry point (types-and-errors R3).

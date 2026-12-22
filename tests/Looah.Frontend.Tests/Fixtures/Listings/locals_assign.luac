@@ -57,7 +57,7 @@ main <locals_assign.lua:0,0> (66 instructions, 264 bytes at 0x0)
 	54	[20]	SETGLOBAL	20 -11	; gz
 	55	[20]	SETGLOBAL	19 -10	; gy
 	56	[20]	SETGLOBAL	18 -9	; gx
-	57	[25]	CLOSURE  	18 0	; 0x5dc27e2fc610
+	57	[25]	CLOSURE  	18 0	; 0x0
 	58	[25]	MOVE     	0 0
 	59	[26]	LOADNIL  	0 0
 	60	[27]	LOADBOOL 	1 1 0

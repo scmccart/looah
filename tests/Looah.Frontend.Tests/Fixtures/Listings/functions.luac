@@ -1,23 +1,23 @@
 
 main <functions.lua:0,0> (68 instructions, 272 bytes at 0x0)
 0+ params, 10 slots, 0 upvalues, 8 locals, 15 constants, 9 functions
-	1	[2]	CLOSURE  	0 0	; 0x58bb7c4d9ab0
+	1	[2]	CLOSURE  	0 0	; 0x0
 	2	[2]	SETGLOBAL	0 -1	; a
 	3	[3]	GETGLOBAL	0 -1	; a
 	4	[3]	GETTABLE 	0 0 -2	; "b"
-	5	[3]	CLOSURE  	1 1	; 0x58bb7c4d9d70
+	5	[3]	CLOSURE  	1 1	; 0x0
 	6	[3]	SETTABLE 	0 -3 1	; "c" -
 	7	[4]	GETGLOBAL	0 -1	; a
 	8	[4]	GETTABLE 	0 0 -2	; "b"
-	9	[4]	CLOSURE  	1 2	; 0x58bb7c4da060
+	9	[4]	CLOSURE  	1 2	; 0x0
 	10	[4]	SETTABLE 	0 -4 1	; "m" -
-	11	[5]	CLOSURE  	0 3	; 0x58bb7c4da4d0
+	11	[5]	CLOSURE  	0 3	; 0x0
 	12	[5]	MOVE     	0 0
-	13	[6]	CLOSURE  	1 4	; 0x58bb7c4da9e0
-	14	[7]	CLOSURE  	2 5	; 0x58bb7c4dab80
-	15	[8]	CLOSURE  	3 6	; 0x58bb7c4db1b0
-	16	[9]	CLOSURE  	4 7	; 0x58bb7c4db330
-	17	[16]	CLOSURE  	5 8	; 0x58bb7c4db4f0
+	13	[6]	CLOSURE  	1 4	; 0x0
+	14	[7]	CLOSURE  	2 5	; 0x0
+	15	[8]	CLOSURE  	3 6	; 0x0
+	16	[9]	CLOSURE  	4 7	; 0x0
+	17	[16]	CLOSURE  	5 8	; 0x0
 	18	[17]	GETGLOBAL	6 -5	; f
 	19	[17]	LOADK    	7 -6	; 1
 	20	[17]	LOADK    	8 -7	; 2
@@ -193,7 +193,7 @@ upvalues (0) for 0x0:
 function <functions.lua:10,16> (5 instructions, 20 bytes at 0x0)
 0 params, 2 slots, 0 upvalues, 1 local, 1 constant, 1 function
 	1	[11]	LOADK    	0 -1	; 1
-	2	[15]	CLOSURE  	1 0	; 0x58bb7c4db7b0
+	2	[15]	CLOSURE  	1 0	; 0x0
 	3	[15]	MOVE     	0 0
 	4	[15]	RETURN   	1 2
 	5	[16]	RETURN   	0 1
@@ -206,7 +206,7 @@ upvalues (0) for 0x0:
 function <functions.lua:12,15> (6 instructions, 24 bytes at 0x0)
 0 params, 2 slots, 1 upvalue, 1 local, 0 constants, 1 function
 	1	[13]	GETUPVAL 	0 0	; u
-	2	[14]	CLOSURE  	1 0	; 0x58bb7c4dba90
+	2	[14]	CLOSURE  	1 0	; 0x0
 	3	[14]	GETUPVAL 	0 0	; u
 	4	[14]	MOVE     	0 0
 	5	[14]	RETURN   	1 2

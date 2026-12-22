@@ -16,6 +16,11 @@ namespace System.Diagnostics
             : base("The program executed an instruction that was thought to be unreachable.")
         {
         }
+
+        public UnreachableException(string? message)
+            : base(message)
+        {
+        }
     }
 }
 

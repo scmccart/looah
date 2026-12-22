@@ -301,15 +301,17 @@ internal static class IrVerifier
                     break;
             }
 
+            // A SETLIST with C = 0 has moved pc past its data word; these checks are about the instruction itself.
+            var at = op == OpCode.SetList && c == 0 ? pc - 1 : pc;
             var opens = (op == OpCode.Call && c == 0) || op == OpCode.TailCall || (op == OpCode.VarArg && b == 0);
-            if (opens && !(pc + 1 < n && ConsumesOpen(code[pc + 1])))
+            if (opens && !(at + 1 < n && ConsumesOpen(code[at + 1])))
             {
-                Problem(pc, $"{ProtoListing.NameOf(op)} leaves open results that the next instruction doesn't take");
+                Problem(at, $"{ProtoListing.NameOf(op)} leaves open results that the next instruction doesn't take");
             }
 
-            if (ConsumesOpen(i) && !(pc > 0 && ProducesOpen(code[pc - 1]) && !IsSetListData(code, pc - 1)))
+            if (ConsumesOpen(i) && !(at > 0 && ProducesOpen(code[at - 1]) && !IsSetListData(code, at - 1)))
             {
-                Problem(pc, $"{ProtoListing.NameOf(op)} takes open results that the previous instruction doesn't leave");
+                Problem(at, $"{ProtoListing.NameOf(op)} takes open results that the previous instruction doesn't leave");
             }
         }
 

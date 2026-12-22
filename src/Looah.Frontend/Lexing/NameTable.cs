@@ -6,27 +6,14 @@ namespace Looah.Frontend.Lexing;
 /// </summary>
 internal sealed class NameTable
 {
-    private static readonly (string Text, TokenKind Kind)[] Reserved =
-    [
-        ("and", TokenKind.And), ("break", TokenKind.Break), ("do", TokenKind.Do), ("else", TokenKind.Else),
-        ("elseif", TokenKind.ElseIf), ("end", TokenKind.End), ("false", TokenKind.False), ("for", TokenKind.For),
-        ("function", TokenKind.Function), ("if", TokenKind.If), ("in", TokenKind.In), ("local", TokenKind.Local),
-        ("nil", TokenKind.Nil), ("not", TokenKind.Not), ("or", TokenKind.Or), ("repeat", TokenKind.Repeat),
-        ("return", TokenKind.Return), ("then", TokenKind.Then), ("true", TokenKind.True), ("until", TokenKind.Until),
-        ("while", TokenKind.While),
-    ];
+    private const int InitialSize = 64;
+    private const int ReservedCount = 21;   // Lua 5.1's reserved words; BuildReserved checks the list's length
 
-    private Entry[] _entries = new Entry[64];
-    private int _count;
+    /// <summary>The reserved words, hashed once; each table starts as a copy of this, which is never written.</summary>
+    private static readonly Entry[] Reserved = BuildReserved();
 
-    public NameTable()
-    {
-        foreach (var (text, kind) in Reserved)
-        {
-            var bytes = ByteText.Utf8(text);
-            Add(bytes, Hash(bytes), text, kind);
-        }
-    }
+    private Entry[] _entries = (Entry[])Reserved.Clone();
+    private int _count = ReservedCount;
 
     /// <summary>Finds or adds a name.</summary>
     /// <returns>The interned name, and its keyword kind or <see cref="TokenKind.Name"/>.</returns>
@@ -42,7 +29,7 @@ internal sealed class NameTable
                 break;
             }
 
-            if (e.Hash == hash && bytes.SequenceEqual(e.Bytes))
+            if (e.Hash == hash && Same(bytes, e.Name))
             {
                 return (e.Name, e.Kind);
             }
@@ -56,11 +43,11 @@ internal sealed class NameTable
         }
 
         var name = new string(chars);
-        Add(bytes.ToArray(), hash, name, TokenKind.Name);
+        Add(new Entry(hash, name, TokenKind.Name));
         return (name, TokenKind.Name);
     }
 
-    private void Add(byte[] bytes, int hash, string name, TokenKind kind)
+    private void Add(Entry entry)
     {
         if ((_count + 1) * 2 > _entries.Length)
         {
@@ -70,25 +57,68 @@ internal sealed class NameTable
             {
                 if (e.Name is not null)
                 {
-                    Insert(e);
+                    Insert(_entries, e);
                 }
             }
         }
 
-        Insert(new Entry(bytes, hash, name, kind));
+        Insert(_entries, entry);
         _count++;
     }
 
-    private void Insert(Entry entry)
+    private static Entry[] BuildReserved()
     {
-        var mask = _entries.Length - 1;
+        (string Text, TokenKind Kind)[] words =
+        [
+            ("and", TokenKind.And), ("break", TokenKind.Break), ("do", TokenKind.Do), ("else", TokenKind.Else),
+            ("elseif", TokenKind.ElseIf), ("end", TokenKind.End), ("false", TokenKind.False), ("for", TokenKind.For),
+            ("function", TokenKind.Function), ("if", TokenKind.If), ("in", TokenKind.In), ("local", TokenKind.Local),
+            ("nil", TokenKind.Nil), ("not", TokenKind.Not), ("or", TokenKind.Or), ("repeat", TokenKind.Repeat),
+            ("return", TokenKind.Return), ("then", TokenKind.Then), ("true", TokenKind.True), ("until", TokenKind.Until),
+            ("while", TokenKind.While),
+        ];
+        if (words.Length != ReservedCount)
+        {
+            throw new InvalidOperationException("ReservedCount must equal the number of reserved words.");
+        }
+
+        var entries = new Entry[InitialSize];
+        foreach (var (text, kind) in words)
+        {
+            Insert(entries, new Entry(Hash(ByteText.Utf8(text)), text, kind));
+        }
+
+        return entries;
+    }
+
+    private static void Insert(Entry[] entries, Entry entry)
+    {
+        var mask = entries.Length - 1;
         var i = entry.Hash & mask;
-        while (_entries[i].Name is not null)
+        while (entries[i].Name is not null)
         {
             i = (i + 1) & mask;
         }
 
-        _entries[i] = entry;
+        entries[i] = entry;
+    }
+
+    private static bool Same(ReadOnlySpan<byte> bytes, string name)
+    {
+        if (bytes.Length != name.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            if (bytes[i] != name[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static int Hash(ReadOnlySpan<byte> bytes)
@@ -102,5 +132,5 @@ internal sealed class NameTable
         return (int)(h & 0x7FFFFFFF);
     }
 
-    private readonly record struct Entry(byte[] Bytes, int Hash, string? Name, TokenKind Kind);
+    private readonly record struct Entry(int Hash, string? Name, TokenKind Kind);
 }

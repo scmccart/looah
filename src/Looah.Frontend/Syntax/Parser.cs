@@ -888,15 +888,12 @@ internal sealed class Parser
         BinaryOp.Concat => 5,
         BinaryOp.And => 2,
         BinaryOp.Or => 1,
-        _ => 3,
+        BinaryOp.Eq or BinaryOp.Ne or BinaryOp.Lt or BinaryOp.Le or BinaryOp.Gt or BinaryOp.Ge => 3,
+        _ => throw new System.Diagnostics.UnreachableException(),
     };
 
-    private static int RightPriority(BinaryOp op) => op switch
-    {
-        BinaryOp.Pow => 9,
-        BinaryOp.Concat => 4,
-        _ => LeftPriority(op),
-    };
+    // Only the right-associative operators bind tighter on the left than on the right.
+    private static int RightPriority(BinaryOp op) => op is BinaryOp.Pow ? 9 : op is BinaryOp.Concat ? 4 : LeftPriority(op);
 
     /// <summary>The parser's view of a function being parsed: its locals, blocks and upvalues.</summary>
     private sealed class ParseFunc(ParseFunc? parent, int lineDefined)

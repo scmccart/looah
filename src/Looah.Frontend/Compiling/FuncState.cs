@@ -71,7 +71,7 @@ internal sealed class FuncState
 
         return new Proto(
             _chunkName, Node.LineDefined, Node.LastLineDefined, Node.NumParams, Node.Varargs, MaxStackSize,
-            [.. _code], [.. _lines], [.. _constants], [.. _protos], Node.Upvalues, locals);
+            [.. _code], [.. _lines], [.. _constants], [.. _protos], [.. Node.Upvalues], locals);
     }
 
     public void AddProto(Proto proto)
@@ -464,8 +464,11 @@ internal sealed class FuncState
                 }
 
                 break;
+            case ExpKind.Void:
+            case ExpKind.Jump:
+                return;   // nothing to do
             default:
-                return;   // Void or Jump: nothing to do
+                throw new System.Diagnostics.UnreachableException(e.Kind.ToString());   // variables were discharged
         }
 
         e.Info = reg;
@@ -663,9 +666,14 @@ internal sealed class FuncState
                 InvertJump(ref e);
                 pc = e.Info;
                 break;
-            default:
+            case ExpKind.Nil:
+            case ExpKind.False:
+            case ExpKind.Relocatable:
+            case ExpKind.NonRelocatable:
                 pc = JumpOnCondition(ref e, cond: false);
                 break;
+            default:
+                throw new System.Diagnostics.UnreachableException(e.Kind.ToString());   // variables were discharged
         }
 
         Concat(ref e.False, pc);
@@ -686,9 +694,15 @@ internal sealed class FuncState
             case ExpKind.Jump:
                 pc = e.Info;
                 break;
-            default:
+            case ExpKind.True:
+            case ExpKind.Constant:
+            case ExpKind.Number:
+            case ExpKind.Relocatable:
+            case ExpKind.NonRelocatable:
                 pc = JumpOnCondition(ref e, cond: true);
                 break;
+            default:
+                throw new System.Diagnostics.UnreachableException(e.Kind.ToString());   // variables were discharged
         }
 
         Concat(ref e.True, pc);
@@ -768,7 +782,8 @@ internal sealed class FuncState
                 break;
             case OpCode.Pow: r = LuaArithmetic.Pow(v1, v2); break;
             case OpCode.Unm: r = -v1; break;
-            default: return false;   // # is not folded
+            case OpCode.Len: return false;   // # is not folded
+            default: throw new System.Diagnostics.UnreachableException(op.ToString());
         }
 
         if (double.IsNaN(r))
@@ -870,9 +885,16 @@ internal sealed class FuncState
                 }
 
                 break;
-            default:
+            case BinaryOp.Eq:
+            case BinaryOp.Ne:
+            case BinaryOp.Lt:
+            case BinaryOp.Le:
+            case BinaryOp.Gt:
+            case BinaryOp.Ge:
                 ToRK(ref v);
                 break;
+            default:
+                throw new System.Diagnostics.UnreachableException(op.ToString());
         }
     }
 

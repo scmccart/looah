@@ -66,10 +66,18 @@ public class DeterminismTests
             "Looah.Frontend.Lexing.NameTable.Reserved",
             "Looah.Frontend.LuaNumber.PowersOfTen",
             "Looah.Frontend.Ir.ProtoListing.Names",
+
+            // Shared instances that can't change: immutable constants, and an empty list (its arrays have length 0).
+            "Looah.Frontend.Ir.LuaConstant.<NilValue>k__BackingField",
+            "Looah.Frontend.Ir.LuaConstant.<True>k__BackingField",
+            "Looah.Frontend.Ir.LuaConstant.<False>k__BackingField",
+            "Looah.Frontend.Syntax.ExprList.<Empty>k__BackingField",
         };
+        // Backing fields of static auto-properties count; the compiler's lambda caches (in <>c types) don't.
         var fields = typeof(LuaCompiler).Assembly.GetTypes()
+            .Where(t => !t.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false))
             .SelectMany(t => t.GetFields(Statics))
-            .Where(f => !f.IsLiteral && !f.Name.Contains('<', StringComparison.Ordinal))
+            .Where(f => !f.IsLiteral)
             .ToArray();
         Assert.All(fields, f => Assert.True(f.IsInitOnly, $"{Name(f)} is not readonly"));
         Assert.All(

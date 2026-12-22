@@ -15,7 +15,7 @@ for script in "$fixtures"/Listings/*.lua; do
   name="$(basename "$script")"
   # Heap addresses change on every run; mask them so re-recording only shows real changes.
   (cd "$fixtures/Listings" && luac5.1 -l -l -p "$name" \
-    | sed -E 's/ at 0x[0-9a-f]+\)$/ at 0x0)/; s/ for 0x[0-9a-f]+:$/ for 0x0:/' > "${name%.lua}.luac")
+    | sed -E 's/ at 0x[0-9a-f]+\)$/ at 0x0)/; s/ for 0x[0-9a-f]+:$/ for 0x0:/; s/^(\t[0-9]+\t\[[0-9]+\]\tCLOSURE .*\t; )0x[0-9a-f]+$/\10x0/' > "${name%.lua}.luac")
 done
 
 lua5.1 "$root/tools/record-syntax-errors.lua" "$fixtures"/SyntaxErrors/*.lua

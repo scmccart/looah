@@ -80,7 +80,7 @@ public class HostileSourceTests
     {
         if (LuaCompiler.Compile(Encoding.ASCII.GetBytes(Source(name)), "=hostile") is CompileResult.Compiled compiled)
         {
-            IrVerifier.Verify(compiled.Main);
+            IrVerifier.AssertValid(compiled.Main);
         }
     }
 

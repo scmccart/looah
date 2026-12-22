@@ -105,7 +105,187 @@ internal static class LuaNumber
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Clinger's fast path without allocating: <c>digits[.digits][(e|E)[+|-]digits]</c> whose significant digits fit 15
+    /// and whose scale is within the exact powers of ten. Returns false when the input needs the general path, which
+    /// then also decides whether it is a number at all.
+    /// </summary>
+    private static bool TryParseSimpleDecimal(ReadOnlySpan<byte> s, out double value)
+    {
+        value = 0;
+        ulong mantissa = 0;
+        var significant = 0;
+        var scale = 0;   // value = mantissa * 10^scale
+        var i = 0;
+        var sawDigit = false;
+        for (; i < s.Length && IsDigit(s[i]); i++)
+        {
+            sawDigit = true;
+            if (mantissa != 0 || s[i] != '0')
+            {
+                if (++significant > FastDigits)
+                {
+                    return false;
+                }
+
+                mantissa = (mantissa * 10) + (uint)(s[i] - '0');
+            }
+        }
+
+        if (i < s.Length && s[i] == '.')
+        {
+            for (i++; i < s.Length && IsDigit(s[i]); i++)
+            {
+                sawDigit = true;
+                if (mantissa != 0 || s[i] != '0')
+                {
+                    if (++significant > FastDigits)
+                    {
+                        return false;
+                    }
+
+                    mantissa = (mantissa * 10) + (uint)(s[i] - '0');
+                }
+
+                scale--;
+            }
+        }
+
+        if (!sawDigit)
+        {
+            return false;
+        }
+
+        if (i < s.Length && (s[i] | 0x20) == 'e')
+        {
+            i++;
+            var negative = false;
+            if (i < s.Length && (s[i] == '+' || s[i] == '-'))
+            {
+                negative = s[i] == '-';
+                i++;
+            }
+
+            var exponent = 0;
+            var digits = 0;
+            for (; i < s.Length && IsDigit(s[i]); i++)
+            {
+                if (++digits > 4)
+                {
+                    return false;
+                }
+
+                exponent = (exponent * 10) + (s[i] - '0');
+            }
+
+            if (digits == 0)
+            {
+                return false;
+            }
+
+            scale += negative ? -exponent : exponent;
+        }
+
+        if (i != s.Length)
+        {
+            return false;
+        }
+
+        if (mantissa == 0)
+        {
+            return true;   // value is 0
+        }
+
+        if (scale < -22 || scale > 22)
+        {
+            return false;
+        }
+
+        double d = mantissa;   // exact: at most 15 digits
+        value = scale >= 0 ? d * PowersOfTen[scale] : d / PowersOfTen[-scale];
+        return true;
+    }
+
     private static bool TryParseDecimal(ReadOnlySpan<byte> s, out double value)
+    {
+        if (TryParseSimpleDecimal(s, out value))
+        {
+            return true;
+        }
+
+#if NET
+        // .NET's parser is correctly rounded too, so this is the same result, faster (pure-core R4). The syntax is
+        // checked here first, so that what counts as a number is the same in both builds.
+        if (!IsDecimalSyntax(s))
+        {
+            value = 0;
+            return false;
+        }
+
+        return double.TryParse(s, NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent, CultureInfo.InvariantCulture, out value);
+#else
+        return TryParseDecimalExactly(s, out value);
+#endif
+    }
+
+#if NET
+    /// <summary><c>digits[.digits][(e|E)[+|-]digits]</c> with at least one mantissa digit.</summary>
+    private static bool IsDecimalSyntax(ReadOnlySpan<byte> s)
+    {
+        var i = 0;
+        var digits = 0;
+        for (; i < s.Length && IsDigit(s[i]); i++)
+        {
+            digits++;
+        }
+
+        if (i < s.Length && s[i] == '.')
+        {
+            for (i++; i < s.Length && IsDigit(s[i]); i++)
+            {
+                digits++;
+            }
+        }
+
+        if (digits == 0)
+        {
+            return false;
+        }
+
+        if (i == s.Length)
+        {
+            return true;
+        }
+
+        if ((s[i] | 0x20) != 'e')
+        {
+            return false;
+        }
+
+        i++;
+        if (i < s.Length && (s[i] == '+' || s[i] == '-'))
+        {
+            i++;
+        }
+
+        if (i == s.Length)
+        {
+            return false;
+        }
+
+        for (; i < s.Length; i++)
+        {
+            if (!IsDigit(s[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+#endif
+
+    private static bool TryParseDecimalExactly(ReadOnlySpan<byte> s, out double value)
     {
         value = 0;
         var i = 0;
@@ -206,6 +386,31 @@ internal static class LuaNumber
     private static bool TryParseHex(ReadOnlySpan<byte> s, out double value)
     {
         value = 0;
+
+        // An integer of up to 13 hex digits fits a double exactly; anything else takes the exact path.
+        if (s.Length is > 0 and <= 13)
+        {
+            ulong small = 0;
+            var all = true;
+            foreach (var b in s)
+            {
+                var digit = HexValue(b);
+                if (digit < 0)
+                {
+                    all = false;
+                    break;
+                }
+
+                small = (small << 4) | (uint)digit;
+            }
+
+            if (all)
+            {
+                value = small;
+                return true;
+            }
+        }
+
         var i = 0;
         var mantissa = BigInteger.Zero;
         var count = 0;

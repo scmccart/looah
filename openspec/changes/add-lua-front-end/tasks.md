@@ -11,7 +11,7 @@
 
 - [x] 2.1 Implement `LuaNumber.TryParse` (D5); verify `NumberTests` matches .NET 10's parser on 1,000,000 random bit patterns, halfway cases and 700-digit inputs, and that both target builds agree bit for bit
 - [x] 2.2 Implement the byte lexer: names through a keyword-seeded table, strings, long strings, comments, numbers, positions (D1); verify `LexerTests` covers every scenario of `lua-syntax` for literals and `syntax-errors` for positions
-- [ ] 2.3 Add `bench/Looah.Benchmarks` with the front-end benchmark from the spike's scripts, and compare the byte lexer with the spike's span lexer; record time and bytes in D-037
+- [x] 2.3 Add `bench/Looah.Benchmarks` with the front-end benchmark from the spike's scripts, and compare the byte lexer with the spike's span lexer; record time and bytes in D-037
 
 ## 3. Parser
 

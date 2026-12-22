@@ -43,7 +43,12 @@ internal static class Instruction
     {
         OpCode.LoadK or OpCode.GetGlobal or OpCode.SetGlobal or OpCode.Closure => OpMode.ABx,
         OpCode.Jmp or OpCode.ForLoop or OpCode.ForPrep => OpMode.AsBx,
-        _ => OpMode.Abc,
+        OpCode.Move or OpCode.LoadBool or OpCode.LoadNil or OpCode.GetUpval or OpCode.GetTable or OpCode.SetUpval
+            or OpCode.SetTable or OpCode.NewTable or OpCode.Self or OpCode.Add or OpCode.Sub or OpCode.Mul or OpCode.Div
+            or OpCode.Mod or OpCode.Pow or OpCode.Unm or OpCode.Not or OpCode.Len or OpCode.Concat or OpCode.Eq
+            or OpCode.Lt or OpCode.Le or OpCode.Test or OpCode.TestSet or OpCode.Call or OpCode.TailCall
+            or OpCode.Return or OpCode.TForLoop or OpCode.SetList or OpCode.Close or OpCode.VarArg => OpMode.Abc,
+        _ => throw new ArgumentOutOfRangeException(nameof(op), op, null),
     };
 
     /// <summary>Packs an ABC instruction.</summary>

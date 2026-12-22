@@ -47,18 +47,25 @@ internal enum TokenKind : byte
 }
 
 /// <summary>A token and where it is.</summary>
+/// <remarks>
+/// Kept small, because one is built and copied for every token. What a message quotes for it is rebuilt only when a
+/// message needs it (<see cref="Lexer.NearText"/>): a name from <see cref="Name"/>, a number from its source text, a
+/// string from its delimiter and value.
+/// </remarks>
 internal readonly struct Token
 {
-    public Token(TokenKind kind, int line, int column, byte b, double number, byte[]? value, byte[]? text, string? name)
+    private readonly object? _payload;
+
+    private Token(TokenKind kind, int line, int column, byte b, double number, object? payload, int offset, int length)
     {
         Kind = kind;
         Line = line;
         Column = column;
         Byte = b;
         Number = number;
-        Value = value;
-        Text = text;
-        Name = name;
+        _payload = payload;
+        Offset = offset;
+        Length = length;
     }
 
     /// <summary>The kind.</summary>
@@ -70,21 +77,34 @@ internal readonly struct Token
     /// <summary>The 1-based byte column the token starts at.</summary>
     public int Column { get; }
 
-    /// <summary>The byte of an <see cref="TokenKind.Other"/> token, or of a punctuation token.</summary>
+    /// <summary>
+    /// The byte of an <see cref="TokenKind.Other"/> token; for a string, its opening delimiter: <c>'</c>, <c>"</c> or
+    /// <c>[</c> for a long string.
+    /// </summary>
     public byte Byte { get; }
 
     /// <summary>The value of a <see cref="TokenKind.Number"/>.</summary>
     public double Number { get; }
 
-    /// <summary>The bytes of a <see cref="TokenKind.String"/>.</summary>
-    public byte[]? Value { get; }
+    /// <summary>For a number, where its text starts in the source.</summary>
+    public int Offset { get; }
 
-    /// <summary>
-    /// For a name, string or number, the text PUC-Rio quotes in messages: a number or name as written, a string with its
-    /// delimiters and its escapes already decoded.
-    /// </summary>
-    public byte[]? Text { get; }
+    /// <summary>For a number, the length of its text in the source; for a long string, its level (the <c>=</c> count).</summary>
+    public int Length { get; }
+
+    /// <summary>The bytes of a <see cref="TokenKind.String"/>.</summary>
+    public byte[]? Value => _payload as byte[];
 
     /// <summary>The name of a <see cref="TokenKind.Name"/>, interned for the compilation.</summary>
-    public string? Name { get; }
+    public string? Name => _payload as string;
+
+    public static Token Simple(TokenKind kind, int line, int column, byte b = 0) => new(kind, line, column, b, 0, null, 0, 0);
+
+    public static Token ForName(string name, int line, int column) => new(TokenKind.Name, line, column, 0, 0, name, 0, 0);
+
+    public static Token ForNumber(double value, int offset, int length, int line, int column) =>
+        new(TokenKind.Number, line, column, 0, value, null, offset, length);
+
+    public static Token ForString(byte[] value, byte delimiter, int level, int line, int column) =>
+        new(TokenKind.String, line, column, delimiter, 0, value, 0, level);
 }

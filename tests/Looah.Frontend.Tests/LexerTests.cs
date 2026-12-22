@@ -171,6 +171,21 @@ public class LexerTests
         Assert.Equal(Encoding.Latin1.GetBytes(near), error.Near);
     }
 
+    // Messages recorded from PUC-Rio 5.1.5's loadstring(source, "=c"): a string is quoted with its delimiters around
+    // its decoded value.
+    [Theory]
+    [InlineData("x = 1 \"a\\tb\"", "c:1: unexpected symbol near '\"a\tb\"'")]
+    [InlineData("x = 1 [==[\nab]==]", "c:2: unexpected symbol near '[==[ab]==]'")]
+    [InlineData("x = 1 [[q]]", "c:1: unexpected symbol near '[[q]]'")]
+    [InlineData("x = 1 'z'", "c:1: unexpected symbol near ''z''")]
+    public void A_string_is_quoted_as_PUC_Rio_buffered_it(string source, string expected)
+    {
+        foreach (var build in FrontendBuilds.Names)
+        {
+            Assert.Equal("error: " + expected, FrontendBuilds.Get(build.Data).Describe(source, "=c"));
+        }
+    }
+
     [Fact]
     public void Lookahead_does_not_move()
     {

@@ -39,7 +39,7 @@ public static partial class LuacListing
         public bool Vararg;
     }
 
-    private sealed record Instr(int Line, string Op, string Args, string Comment);
+    private sealed record Instr(int Line, string Op, string Args, string Comment, bool Hidden = false);
 
     private static Function ParseFunction(string[] lines, ref int pos)
     {
@@ -70,6 +70,13 @@ public static partial class LuacListing
         {
             var parts = lines[pos++].Split('\t');   // "", pc, [line], op, args, comment?
             var line = int.Parse(parts[2].Trim('[', ']'), CultureInfo.InvariantCulture);
+
+            // luac doesn't print the word after a SETLIST with C = 0, but counts it; keep its place, unprinted.
+            for (var printed = int.Parse(parts[1], CultureInfo.InvariantCulture); f.Code.Count + 1 < printed;)
+            {
+                f.Code.Add(new Instr(line, "", "", "", Hidden: true));
+            }
+
             var comment = parts.Length > 5 ? parts[5] : "";
             f.Code.Add(new Instr(line, parts[3].TrimEnd(), parts[4], comment));
         }
@@ -145,7 +152,7 @@ public static partial class LuacListing
         sb.Append(f.Counts).Append('\n');
         for (var pc = 0; pc < f.Code.Count; pc++)
         {
-            if (removed[pc])
+            if (removed[pc] || f.Code[pc].Hidden)
             {
                 continue;
             }
