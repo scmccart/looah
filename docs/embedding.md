@@ -73,6 +73,25 @@ Console.WriteLine($"{count}: {results[0].AsNumber()}, {results[1].AsNumber()}");
 Keep strings you pass often (`engine.CreateString`) and the functions you call (`LuaValue`) in fields, rather than
 looking them up per call.
 
+`Invoke` is the typed form: arguments convert from .NET types, and results convert back, one as a value, or two or
+three as a tuple. It allocates nothing for numbers, booleans, enums and looah's own types.
+
+```csharp
+var engine = new LuaEngine();
+var chunk = (LuaLoadResult.Loaded)engine.Load("function add(a, b) return a + b, a - b end", "=sample");
+engine.Call(chunk.Function);
+
+LuaValue add = engine.Globals[engine.CreateString("add")];
+double sum = engine.Invoke<double, double, double>(add, 10, 4);
+(int s, int d) = engine.Invoke<int, int, int, int>(add, 10, 4);
+Console.WriteLine($"{sum} {s} {d}"); // 14 14 6
+```
+
+Conversions are strict: a number converts to `int` only if it is whole and in range, nil only to a nullable type
+(or `LuaValue`), and nothing converts between Lua types. A result that doesn't convert raises a `LuaException` such
+as `result #1 of 'add' is a table where a number was expected`. A host's own type needs a `LuaConverter<T>`,
+registered with `engine.RegisterConversion<T>`; a call that uses a type without one throws before any Lua runs.
+
 ## Expose a .NET function
 
 A host function gets a `LuaCallContext`: its arguments, checks worded as Lua's own, and ways to return results.

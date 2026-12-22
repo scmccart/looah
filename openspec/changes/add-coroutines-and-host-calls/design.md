@@ -41,6 +41,7 @@ Threads made by `coroutine.wrap` return to a free list (up to 64) when they end,
 - **Tuples:** two and three results convert to value tuples.
 - **Enums:** converted through their underlying type with `Unsafe.As` after a size check, with no reflection.
 - **Alternative:** `params object[]`, which boxes (120–864 B per call in the competitors).
+- **As built (D-068):** the calls are `LuaEngine.Invoke<…>(function, …)`, since a `LuaFunction` doesn't know its engine. Each argument count from 0 to 8 has a no-result form and one-, two- and three-result forms. Host types use a `LuaConverter<T>` registered with `LuaEngine.RegisterConversion<T>`. Conversions are strict: nothing converts across Lua types.
 
 ### D6. Host resume result
 `thread.Resume(args, results)` returns a struct, `LuaResumeResult`, with a kind (yielded, completed or failed), a count and the error. It allocates nothing.

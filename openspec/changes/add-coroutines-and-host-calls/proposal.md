@@ -35,5 +35,5 @@ None.
 
 - Milestone: M1. Depends on `add-base-library`.
 - Code: `src/Looah.Runtime`, `src/Looah.StdLib` (`coroutine`), tests, benchmarks.
-- Public API: `LuaThread`, `LuaFunction.Invoke<…>`, `LuaConvert`, yielding on `LuaCallContext`.
+- Public API: `LuaThread`, `LuaEngine.Invoke<…>` (D-068), `LuaConvert`, yielding on `LuaCallContext`.
 - Decision log: D-026, D-027, D-040 and D-041 are rechecked. D-028 stays open for M3.

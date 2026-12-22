@@ -59,6 +59,22 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void Typed_calls()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        var chunk = (LuaLoadResult.Loaded)engine.Load("function add(a, b) return a + b, a - b end", "=sample");
+        engine.Call(chunk.Function);
+
+        LuaValue add = engine.Globals[engine.CreateString("add")];
+        double sum = engine.Invoke<double, double, double>(add, 10, 4);
+        (int s, int d) = engine.Invoke<int, int, int, int>(add, 10, 4);
+        Console.WriteLine($"{sum} {s} {d}"); // 14 14 6
+
+        Assert.Equal(["14 14 6"], Console.Lines);
+    }
+
+    [Fact]
     public void Run_coroutines()
     {
         var Console = new Output();
