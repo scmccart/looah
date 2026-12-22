@@ -55,6 +55,7 @@ internal sealed class PackageLibrary : LuaLibrary
         package[state.CPathKey] = LuaString.Empty;
         package[engine.CreateString("config")] = engine.CreateString("/\n;\n?\n!\n-");
         Set(package, "loadlib", LoadLib);
+        Set(package, "searchpath", (ref LuaCallContext c) => SearchPath(ref c, state));
         Set(package, "seeall", SeeAll);
 
         foreach (var name in StandardNames)
@@ -271,10 +272,20 @@ internal sealed class PackageLibrary : LuaLibrary
         ILuaModuleSource? source,
         out ReadOnlyMemory<byte> module,
         [NotNullWhen(true)] out string? label,
+        [NotNullWhen(false)] out LuaString? tried) =>
+        FindFile(ref c, state, PathTemplates(ref c, state, key), Slashed(name), source, out module, out label, out tried);
+
+    // findfile over the templates of path, with file the name as it goes into each (also package.searchpath's).
+    private static bool FindFile(
+        ref LuaCallContext c,
+        PackageState state,
+        LuaString path,
+        ReadOnlySpan<byte> file,
+        ILuaModuleSource? source,
+        out ReadOnlyMemory<byte> module,
+        [NotNullWhen(true)] out string? label,
         [NotNullWhen(false)] out LuaString? tried)
     {
-        var path = PathTemplates(ref c, state, key);
-        var file = Slashed(name);
         var limit = c.Engine.Options.MaxStringLength;
         var rest = CText.UpToZero(path.AsSpan());
         using var lines = state.Text.Begin();
@@ -323,6 +334,41 @@ internal sealed class PackageLibrary : LuaLibrary
         var file = name.ToArray();
         file.AsSpan().Replace((byte)'.', (byte)'/');
         return file;
+    }
+
+    // package.searchpath(name, path [, sep [, rep]]), as in LuaJIT 2.1 (add-luajit-extensions D4): each occurrence of
+    // sep (default ".") in name becomes rep (default "/"), then the templates of path are tried as require's Lua loader
+    // tries them, through the path policy and the module source. The first candidate the source has, as built, or nil
+    // and the lines naming those tried. LuaJIT checks the arguments from the last to the first.
+    private static int SearchPath(ref LuaCallContext c, PackageState state)
+    {
+        var rep = c[3].IsNil ? "/"u8 : c.CheckString(3).AsSpan();
+        var sep = c[2].IsNil ? "."u8 : c.CheckString(2).AsSpan();
+        var path = c.CheckString(1);
+        var name = c.CheckString(0).AsSpan();
+
+        // A file name longer than the string limit is refused as any candidate built from it would be (engine R4).
+        using var file = state.Text.Begin();
+        if (sep.IsEmpty)
+        {
+            file.Append(name);
+        }
+        else
+        {
+            for (var at = name.IndexOf(sep); at >= 0; at = name.IndexOf(sep))
+            {
+                file.Append(name[..at]);
+                file.Append(rep);
+                name = name[(at + sep.Length)..];
+            }
+
+            file.Append(name);
+        }
+
+        var built = file.Written.ToArray();
+        return FindFile(ref c, state, path, built, state.Source, out _, out var label, out var tried)
+            ? c.Return(c.Engine.CreateString(label))
+            : c.Return(LuaValue.Nil, tried);
     }
 
     // The next ';'-separated template of a path, skipping empty ones; false when none is left. Templates are taken one

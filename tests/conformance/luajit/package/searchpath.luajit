@@ -1,0 +1,34 @@
+-- LuaJIT 2.1.1795877850
+function
+lib/a.lua
+nil	
+	no file 'b.lua'
+lib/a.lua
+lib/sub/init.lua
+nil	
+	no file 'lib/missing.lua'
+	no file 'lib/missing/init.lua'
+	no file 'lib/missinglib/missing.x'
+lib/a.lua
+lib/a.lua
+nil	
+	no file 'lib.a.lua'
+lib/a.lua
+lib/a.lua
+nil	
+nil	
+	no file 'XY.c'
+nil	
+	no file 'ab'
+nil	
+	no file 'ba'
+nil	
+	no file '5.lua'
+nil	
+	no file 'lib%a.lua'
+false	bad argument #2 to '?' (string expected, got no value)
+false	bad argument #3 to '?' (string expected, got table)
+false	bad argument #4 to '?' (string expected, got table)
+lib/a.lua	a
+true
+3

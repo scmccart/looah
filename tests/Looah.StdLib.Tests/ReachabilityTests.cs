@@ -164,6 +164,7 @@ public sealed class ReachabilityTests
             "_G.package.loadlib: function",
             "_G.package.path: string",
             "_G.package.preload: table",
+            "_G.package.searchpath: function", // LuaJIT 2.1's, through the module source (add-luajit-extensions D4)
             "_G.package.seeall: function",
             "_G.package: table",
             "_G.require: function",
