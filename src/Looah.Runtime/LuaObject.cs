@@ -29,6 +29,66 @@ public abstract class LuaFunction : LuaObject
 
     /// <inheritdoc/>
     public override string ToString() => "function: " + LuaObjectText.Address(this);
+
+    // What debug.getinfo reports of a function (add-debug-and-package-libraries D7), as lua_getinfo's 'S', 'u' and 'L'.
+
+    /// <summary><c>Lua</c> for a Lua function, <c>main</c> for a main chunk, <c>C</c> for a .NET function.</summary>
+    public string What => this is LuaClosure closure ? (closure.Proto.IsMain ? "main" : "Lua") : "C";
+
+    /// <summary>
+    /// The chunk name the function was loaded with, as given (<c>=name</c>, <c>@file</c>, or the source text for a
+    /// string loaded without a name); <c>=[C]</c> for a .NET function.
+    /// </summary>
+    public string Source => this is LuaClosure closure ? closure.Proto.Source.Source : "=[C]";
+
+    /// <summary>The chunk name as messages print it, such as <c>mod.lua</c> for <c>@mod.lua</c>; <c>[C]</c> for a .NET function.</summary>
+    public string ShortSource => this is LuaClosure closure ? LuaString.Utf8.GetString(closure.Proto.ChunkId) : "[C]";
+
+    /// <summary>The line the function's definition starts on: 0 for a main chunk, -1 for a .NET function.</summary>
+    public int LineDefined => this is LuaClosure closure ? closure.Proto.LineDefined : -1;
+
+    /// <summary>The line the function's definition ends on: 0 for a main chunk, -1 for a .NET function.</summary>
+    public int LastLineDefined => this is LuaClosure closure ? closure.Proto.Source.LastLineDefined : -1;
+
+    /// <summary>
+    /// The source line of each of the function's instructions, in order: the lines <c>debug.getinfo</c>'s
+    /// <c>activelines</c> lists. Empty for a .NET function.
+    /// </summary>
+    public ReadOnlySpan<int> InstructionLines => this is LuaClosure closure ? closure.Proto.Lines : default;
+
+    /// <summary>The number of upvalues: a Lua function's captured variables. A .NET function has none in looah.</summary>
+    public int UpvalueCount => this is LuaClosure closure ? closure.Upvalues.Length : 0;
+
+    /// <summary>Upvalue <paramref name="index"/> (from 1) of a Lua function, as <c>debug.getupvalue</c> numbers them.</summary>
+    /// <param name="index">The upvalue's number, from 1.</param>
+    /// <param name="value">Its value, or nil.</param>
+    /// <returns>Its name, or null if there is no such upvalue.</returns>
+    public string? GetUpvalue(int index, out LuaValue value)
+    {
+        if (this is LuaClosure closure && (uint)(index - 1) < (uint)closure.Upvalues.Length)
+        {
+            value = closure.Upvalues[index - 1].Value;
+            return closure.Proto.Upvalues[index - 1].Name;
+        }
+
+        value = default;
+        return null;
+    }
+
+    /// <summary>
+    /// Sets upvalue <paramref name="index"/> (from 1) of a Lua function, seen by every closure that shares it, and
+    /// returns its name, or null if there is no such upvalue.
+    /// </summary>
+    public string? SetUpvalue(int index, LuaValue value)
+    {
+        if (this is LuaClosure closure && (uint)(index - 1) < (uint)closure.Upvalues.Length)
+        {
+            closure.Upvalues[index - 1].Value = value;
+            return closure.Proto.Upvalues[index - 1].Name;
+        }
+
+        return null;
+    }
 }
 
 /// <summary>A .NET object passed into Lua. Any object a script can hold that isn't a Lua value is wrapped in one.</summary>

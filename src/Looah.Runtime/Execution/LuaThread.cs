@@ -83,6 +83,14 @@ public sealed class LuaThread : LuaObject
     /// <summary>Whether this is its engine's main thread, which runs calls from .NET and can't yield.</summary>
     public bool IsMain { get; }
 
+    /// <summary>
+    /// The function running at <paramref name="level"/> of this thread's calls, counted as
+    /// <see cref="LuaCallContext.GetLevel"/> counts them (lua_getstack): level 0 is the frame on top. A suspended
+    /// coroutine's top is the <c>yield</c> it waits in, a normal one's the <c>resume</c> it waits on; a coroutine not
+    /// yet started or dead has no levels.
+    /// </summary>
+    public LuaCallLevel GetLevel(int level) => LuaCallLevel.At(this, level);
+
     /// <summary>The status <see cref="Status"/> reports.</summary>
     internal LuaThreadStatus State;
 

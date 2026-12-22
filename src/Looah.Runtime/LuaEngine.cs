@@ -349,7 +349,7 @@ public sealed partial class LuaEngine : IDisposable
     {
         if (depth < 0)
         {
-            e.LuaTraceback ??= LuaErrors.Traceback(thread);
+            e.LuaTraceback ??= LuaErrors.Traceback(thread, level: 0, offset: 1);
         }
 
         return false;
@@ -485,6 +485,30 @@ public sealed partial class LuaEngine : IDisposable
         }
 
         return id.Value;
+    }
+
+    /// <summary>
+    /// <paramref name="thread"/>'s calls from <paramref name="level"/> down, as PUC-Rio 5.1.5's <c>debug.traceback</c>
+    /// prints them: <c>stack traceback:</c> and a line per level, with tail calls and the <c>pcall</c> below each
+    /// protected call, up to level 11 and then, if more than 11 follow, <c>...</c> and the last 10. After
+    /// <paramref name="message"/> and a newline, if one is given.
+    /// </summary>
+    /// <remarks>
+    /// Level 0 is the frame on top: from a .NET function a script called, that function. An error's
+    /// <see cref="LuaException.LuaTraceback"/> is what <c>debug.traceback</c> prints as the error handler of
+    /// <c>xpcall</c>: its level 1, the function that raised the error, and down.
+    /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="thread"/> belongs to another engine.</exception>
+    public string Traceback(LuaThread thread, string? message = null, int level = 0)
+    {
+        ArgumentNullException.ThrowIfNull(thread);
+        if (thread.Engine != this)
+        {
+            throw new ArgumentException("Not a thread of this engine.", nameof(thread));
+        }
+
+        var text = LuaErrors.Traceback(thread, level);
+        return message is null ? text : message + "\n" + text;
     }
 
     /// <summary>The environment of a Lua function (its globals), or null for a .NET function, which has none.</summary>
