@@ -84,11 +84,13 @@ for _, x in ipairs { 999999.5, 9999995, 999.5, 9995, 99.96, 0.0009999995, 99999.
   show("%#g|%#.3g|%#.2g|%#.1g|%#.4g|%#.5g|%#12.4G|%#.0g|%.4g", x, x, x, x, x, x, x, x, x)
 end
 
--- Infinities and NaN (a NaN with its sign bit clear: glibc prints 0/0 as "-nan", looah every NaN as "nan").
+-- Infinities and NaN (a NaN with its sign bit clear: glibc prints 0/0 as "-nan", looah every NaN as "nan"). The '+'
+-- flag on a NaN, which LuaJIT ignores ("tostring() etc. canonicalize NaN"), is in luajit/nan.lua.
 local nan = -(0/0)
 for _, x in ipairs { 1/0, -1/0, nan } do
   show("%f|%e|%g|%E|%G|%.3f|%#g", x, x, x, x, x, x, x)
-  show("[%10f][%-10e][%010g][%+f][% f][%+010.2f]", x, x, x, x, x, x)
+  show("[%10f][%-10e][%010g][% f]", x, x, x, x)
+  if x == x then show("[%+f][%+010.2f]", x, x) end
 end
 
 -- Several conversions at once.
