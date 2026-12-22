@@ -1,0 +1,47 @@
+true
+true
+"a12.51e+100-0-infinf9.007199254741e+150.1\000ÿ\r\
+"
+97	10	98	13	10	99
+true
+11	1	11	10	0
+nil	Invalid argument	22
+21
+22	21
+hello WORLD
+21	0	0	0	0	0	0	0	0	0	33
+false	write.lua:46: bad argument #1 to 'seek' (invalid option 'foo')
+false	write.lua:47: bad argument #1 to 'seek' (invalid option '1')
+false	write.lua:48: bad argument #2 to 'seek' (number expected, got string)
+true	true	true
+false	write.lua:50: bad argument #1 to 'setvbuf' (invalid option 'xx')
+false	write.lua:51: bad argument #1 to 'setvbuf' (string expected, got no value)
+true
+hello
+WORLD
+"hello_WORLD\000\000\000\000\000\000\000\000\000!"
+3
+4
+0
+5
+ab
+bc123
+abc1234
+nil	Bad file descriptor	9
+true
+nil	Bad file descriptor	9
+abc1234
+false	write.lua:98: bad argument #1 to 'write' (string expected, got table)
+false	write.lua:99: bad argument #2 to 'write' (string expected, got nil)
+false	write.lua:100: bad argument #2 to 'write' (string expected, got boolean)
+afalse	write.lua:101: bad argument #2 to 'write' (string expected, got table)
+aa
+a
+bc
+d1
+e
+f
+true
+true
+true	true
+true

@@ -12,6 +12,9 @@ public readonly struct LuaIoResult
     /// <summary>Input/output error.</summary>
     public const int IoError = 5;
 
+    /// <summary>Bad file descriptor: reading a file not open for reading, or writing one not open for writing.</summary>
+    public const int BadFile = 9;
+
     /// <summary>Permission denied; also a path the policy refused.</summary>
     public const int AccessDenied = 13;
 
@@ -32,6 +35,9 @@ public readonly struct LuaIoResult
 
     /// <summary>No space left on device; also the write quota.</summary>
     public const int NoSpace = 28;
+
+    /// <summary>Illegal seek: seeking a stream that can't, such as the standard output.</summary>
+    public const int IllegalSeek = 29;
 
     /// <summary>Read-only file system.</summary>
     public const int ReadOnly = 30;
@@ -75,6 +81,7 @@ public readonly struct LuaIoResult
     {
         NotFound => "No such file or directory",
         IoError => "Input/output error",
+        BadFile => "Bad file descriptor",
         AccessDenied => "Permission denied",
         Exists => "File exists",
         NotADirectory => "Not a directory",
@@ -82,6 +89,7 @@ public readonly struct LuaIoResult
         InvalidArgument => "Invalid argument",
         TooManyOpenFiles => "Too many open files",
         NoSpace => "No space left on device",
+        IllegalSeek => "Illegal seek",
         ReadOnly => "Read-only file system",
         NotEmpty => "Directory not empty",
         _ => $"Unknown error {code}",

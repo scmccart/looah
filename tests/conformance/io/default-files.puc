@@ -1,0 +1,49 @@
+true	true
+file
+true
+true
+true
+true
+closed file
+false	default-files.lua:24: standard output file is closed
+false	default-files.lua:25: standard output file is closed
+false	default-files.lua:26: attempt to use a closed file
+true
+hello1
+
+file
+hello1
+
+nil
+
+false	default-files.lua:38: standard input file is closed
+false	default-files.lua:39: attempt to use a closed file
+closed file
+true
+nil
+line	hello1
+file
+true
+true	closed file
+true
+via default
+false	default-files.lua:57: bad argument #1 to 'input' (missing.txt: No such file or directory)
+false	default-files.lua:58: bad argument #1 to 'output' (no/such/dir.txt: No such file or directory)
+false	default-files.lua:59: bad argument #1 to 'input' (FILE* expected, got table)
+false	default-files.lua:60: bad argument #1 to 'output' (FILE* expected, got boolean)
+false	default-files.lua:61: attempt to use a closed file
+false	default-files.lua:62: attempt to use a closed file
+file
+3.5
+true	true
+file
+true
+0
+abc12
+1	b
+true	closed file
+false	default-files.lua:78: attempt to use a closed file
+nil	Bad file descriptor	9
+nil	Bad file descriptor	9
+nil	Bad file descriptor	9
+true

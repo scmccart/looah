@@ -49,7 +49,8 @@ public static class LuaLibraries
 
     /// <summary>
     /// The <c>io</c> table (§5.7) over <paramref name="files"/>, with <c>io.stdout</c> on the engine's output (add-host-libraries
-    /// D4). Not in <see cref="Safe"/>: a script reaches every file <paramref name="files"/> holds.
+    /// D4). Not in <see cref="Safe"/>: a script reaches every file <paramref name="files"/> holds. There is no
+    /// <c>io.popen</c>. Files a script leaves open are flushed and closed when the engine is disposed (D6).
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="files"/> is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is out of range.</exception>

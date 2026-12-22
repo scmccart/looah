@@ -1,0 +1,98 @@
+"r"	nil	m1.txt: No such file or directory	2
+"w"	file	nil	nil
+	true	true
+"a"	file	nil	nil
+	true	true
+"r+"	nil	m4.txt: No such file or directory	2
+"w+"	file	nil	nil
+	true	true
+"a+"	file	nil	nil
+	true	true
+"rb"	nil	m7.txt: No such file or directory	2
+"wb"	file	nil	nil
+	true	true
+"ab"	file	nil	nil
+	true	true
+"r+b"	nil	m10.txt: No such file or directory	2
+"rb+"	nil	m11.txt: No such file or directory	2
+"w+b"	file	nil	nil
+	true	true
+"wb+"	file	nil	nil
+	true	true
+"a+b"	file	nil	nil
+	true	true
+"ab+"	file	nil	nil
+	true	true
+"rt"	nil	m16.txt: No such file or directory	2
+"wt"	file	nil	nil
+	true	true
+"rw"	nil	m18.txt: No such file or directory	2
+"rz"	nil	m19.txt: No such file or directory	2
+"r+x"	nil	m20.txt: No such file or directory	2
+"w++"	file	nil	nil
+	true	true
+"rbb"	nil	m22.txt: No such file or directory	2
+"r b"	nil	m23.txt: No such file or directory	2
+"we"	file	nil	nil
+	true	true
+"r,ccs=utf8"	nil	m25.txt: No such file or directory	2
+"rbbbbbb+"	nil	m26.txt: No such file or directory	2
+""	nil	m27.txt: Invalid argument	22
+"x"	nil	m28.txt: Invalid argument	22
+"b"	nil	m29.txt: Invalid argument	22
+"+"	nil	m30.txt: Invalid argument	22
+"bb"	nil	m31.txt: Invalid argument	22
+"R"	nil	m32.txt: Invalid argument	22
+"W"	nil	m33.txt: Invalid argument	22
+" r"	nil	m34.txt: Invalid argument	22
+"r\000+"	nil	m35.txt: No such file or directory	2
+r	abc	true	true
+r+	abc	true	true
+rbbbbb+	abc	true	true
+rbbbbbb+	abc	true	true
+a	nil	true	true
+a+	abc	true	true
+file
+nil	new.txt: File exists	17
+nil	new.txt: File exists	17
+file
+nil	missing.txt: No such file or directory	2
+nil	missing.txt: No such file or directory	2
+nil	no/such/dir.txt: No such file or directory	2
+nil	u.txt/x: Not a directory	20
+nil	12: No such file or directory	2
+false	open.lua:43: bad argument #1 to 'open' (string expected, got no value)
+false	open.lua:44: bad argument #1 to 'open' (string expected, got table)
+false	open.lua:45: bad argument #2 to 'open' (string expected, got table)
+true
+file	file	file	file
+nil	nil	nil	nil
+false	open.lua:52: bad argument #1 to 'type' (value expected)
+true	true
+true	true
+true	closed file	file (closed)
+__gc __index __tostring close flush lines read seek setvbuf write
+true	true
+close flush input lines open output read stderr stdin stdout tmpfile type write
+false	open.lua:71: attempt to use a closed file
+false	open.lua:72: attempt to use a closed file
+false	open.lua:73: attempt to use a closed file
+false	open.lua:74: attempt to use a closed file
+false	open.lua:75: attempt to use a closed file
+false	open.lua:76: attempt to use a closed file
+false	open.lua:77: attempt to use a closed file
+false	open.lua:78: attempt to use a closed file
+false	open.lua:79: attempt to use a closed file
+false	open.lua:80: attempt to use a closed file
+false	open.lua:83: bad argument #1 to 'write' (FILE* expected, got number)
+false	open.lua:84: bad argument #1 to 'read' (FILE* expected, got table)
+false	open.lua:85: bad argument #1 to 'close' (FILE* expected, got nil)
+false	open.lua:86: bad argument #1 to 'close' (FILE* expected, got number)
+false	open.lua:87: bad argument #1 to '__tostring' (FILE* expected, got table)
+nil	file
+nil	closed file
+nil	cannot close standard file
+nil	cannot close standard file
+nil	cannot close standard file
+nil	cannot close standard file
+file
