@@ -1,0 +1,57 @@
+# Spec Delta
+
+## Purpose
+
+Defines how a .NET application creates a Lua state, loads and calls code in it, and offers its own functions to scripts.
+
+## ADDED Requirements
+
+### Requirement: Engines are isolated
+The system SHALL give each engine its own globals, metatables and limits, so that nothing a script does in one is visible in another.
+
+#### Scenario: Two engines
+- **WHEN** a script in one engine changes a global and the string metatable
+- **THEN** a second engine in the same process sees neither change
+
+### Requirement: Loading reports bad source as a result
+The system SHALL load source with a chunk name and an optional environment, and give back either a function or the diagnostic that explains why not.
+
+#### Scenario: Syntax error
+- **WHEN** a host loads a chunk with a syntax error
+- **THEN** it gets the diagnostic, and no exception is thrown
+
+### Requirement: Precompiled code is refused
+The system SHALL reject source that starts with the byte 1B, Lua's mark for precompiled code.
+
+#### Scenario: Binary chunk
+- **WHEN** a host loads bytes that start with `\27Lua`
+- **THEN** loading fails with a diagnostic
+
+### Requirement: Hosts call Lua functions without allocation
+The system SHALL let a host call a Lua function with any number of arguments and read any number of results without allocating in steady state.
+
+#### Scenario: Repeated calls
+- **WHEN** a host calls `add(a, b)` 1000 times after a warm-up
+- **THEN** no bytes are allocated
+
+#### Scenario: More results than expected
+- **WHEN** a function returns more results than the host's buffer holds
+- **THEN** the host is told how many there were and the buffer holds the first ones
+
+### Requirement: Hosts register .NET functions
+The system SHALL let a host expose a .NET function that reads its arguments, returns any number of results, and raises Lua errors with PUC-Rio's `bad argument` wording.
+
+#### Scenario: Wrong argument type
+- **WHEN** a host function registered as `spawn` requires a number as its first argument and gets a string
+- **THEN** the error is `bad argument #1 to 'spawn' (number expected, got string)`
+
+#### Scenario: Callback into Lua
+- **WHEN** a host function calls a Lua function it was given
+- **THEN** results and errors pass through both ways
+
+### Requirement: Concurrent use can be detected
+The system SHALL offer a checked mode that throws when a second thread enters an engine that is already running.
+
+#### Scenario: Second thread
+- **WHEN** checked mode is on and a second thread calls into a running engine
+- **THEN** that call throws `InvalidOperationException` and the first is unaffected
