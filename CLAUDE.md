@@ -15,10 +15,18 @@ looah aims to be the fastest and most accurate Lua implementation for .NET, for 
 
 ## Build and test
 
-No code yet. The toolchain will be `dotnet build`, `dotnet test` (xUnit v3 on Microsoft.Testing.Platform) and BenchmarkDotNet projects run in Release.
+```sh
+dotnet build Looah.slnx -c Release
+dotnet test --solution Looah.slnx -c Release
+dotnet test --solution spikes/mini-vm/Spike.slnx -c Release   # a spike; each has its own solution
+```
 
-- **`Directory.Build.props` is shared by every project.** It deliberately sets no `TargetFramework`: the runtime targets `net10.0`, while source generators must target `netstandard2.0` because Roslyn loads them.
+- Tests run on Microsoft.Testing.Platform (set in `global.json`), so `dotnet test` needs `--solution` or `--project`; a bare path is rejected.
+- **BenchmarkDotNet rebuilds the benchmark project in a child build that ignores `-p:` properties.** Pass a build flag as an environment variable, and have the benchmark print which variant it loaded.
+- **A NativeAOT publish on Windows needs `vswhere` on PATH** (`C:\Program Files (x86)\Microsoft Visual Studio\Installer`).
+- **`Directory.Build.props` is shared by every project**, spikes included. It deliberately sets no `TargetFramework`: the runtime targets `net10.0`, while generators must target `netstandard2.0` because Roslyn loads them. Settings for the product only go in `src/Directory.Build.props` or `tests/Directory.Build.props`.
 - **`<Version>` in `Directory.Build.props` belongs to release-please.** Don't edit it.
+- **Don't bump `Microsoft.CodeAnalysis.CSharp` (5.0.0) or `System.Memory` (4.6.0):** a generator fails to load in any host whose Roslyn is older than the version it references.
 
 ## Conventions
 
@@ -32,20 +40,34 @@ No code yet. The toolchain will be `dotnet build`, `dotnet test` (xUnit v3 on Mi
 
 ## Architecture
 
-Intended shape (details not decided yet; decisions land in `docs/architecture` and `openspec/specs`):
+`docs/architecture/` is normative: read its [README](docs/architecture/README.md) and the doc for the layer you touch before a non-trivial change. The reasons and measurements are in `docs/spikes/decision-log.md` (`D-nnn`).
 
-- **Tiered: one front end and runtime, several back ends.** The lexer, parser and compiler produce one bytecode/IR, which is the contract between tiers. The runtime (value representation, tables, strings, metatables, stdlib, errors, generated interop) is shared. Back ends stay thin:
-  1. **Interpreter** - always present, AOT- and trim-safe, the fallback.
-  2. **Dynamic IL tier** (optional) - compiles hot functions with `DynamicMethod`, marked `[RequiresDynamicCode]`, used only when `RuntimeFeature.IsDynamicCodeSupported`, removable by a feature switch (`[FeatureSwitchDefinition]`).
-  3. **Build-time Lua→C#** (possible) - a source generator lowering the same IR for scripts known at build time; it would share lowering logic with the IL tier.
-- **Interpreted and compiled functions call each other freely**, so both use the same values and call convention.
-- **Every tier passes the whole Lua 5.1 test suite**, and the same scripts are run through each tier and compared (differential testing); any divergence is a bug. Debug info (lines, tracebacks, hooks) must match across tiers.
-- **Interop shapes the core**, so it is designed up front, before the architecture is fixed, not bolted on later: the value representation, call convention and coroutine model must make generated .NET bindings allocation-free on the hot path.
-- Open: the value layout, dispatch, table layout, how compiled code handles coroutines (state-machine lowering vs leaving yielding functions to the interpreter), and when to tier up.
+```
+Looah.StdLib ──▶ Looah.Runtime ──▶ Looah.Frontend
+Looah.IlTier ──▶ Looah.Runtime
+Looah.Generators ··▶ Looah.Frontend   (sources compiled in, no assembly reference)
+```
+
+- `engine.md`: the frame contract every tier shares, hot-path rules, containment of untrusted scripts.
+- `pure-core.md`: the front end and generators are pure functions.
+- `types-and-errors.md`: closed types; diagnostics are values, Lua errors are exceptions.
+- `host-ports.md`: scripts reach the outside only through host-supplied ports.
+- `testing.md`: conformance, differential, allocation and benchmark tests.
+- `enforcement.md`: what the build checks and what relies on review.
+
+**Tiered: one front end and runtime, several thin back ends.** The interpreter is always present and is the fallback. The IL tier (optional, dynamic code) and build-time Lua→C# run the same frames and call the same helpers.
+
+The rules most easily broken:
+- **An operation's semantics are written once**, in a helper every tier uses. Any divergence between tiers is a bug.
+- **No steady-state allocation on the hot path.**
+- **Nothing a script does may crash the host or grow a static.**
+- **No direct IO, console or clock** outside `src/Looah.StdLib/Host/`.
 
 ## Direction
 
-- **Spikes come before the architecture.** Competing approaches are prototyped and benchmarked first; spike code is throwaway and lives under `spikes/`, and its results feed `docs/architecture` (not written yet).
+- **Milestones:** M0 (done) spiked the competing designs and set the architecture. M1 builds the interpreter core: front end, values, strings, tables, interpreter, calls and coroutines. M2 completes the language and standard library and passes the official Lua 5.1 suite. M3 adds generated interop, and M4 the IL and build-time tiers.
+- **Spike code is throwaway** and stays under `spikes/` until M1 replaces it. Reuse its ideas and tests, but write product code to the architecture docs.
+- **An open design question gets a spike or a benchmark**, and its answer goes in the decision log.
 - **Out of scope for now:** Lua 5.2–5.4 semantics (integers, `_ENV`, `utf8`, `<close>`) - keep the value layer from ruling them out, but don't implement them; LuaJIT's C FFI; binding native Lua.
 - **Planned and in-flight work lives in OpenSpec** (`openspec list`, `openspec/changes/`), not in this file.
 

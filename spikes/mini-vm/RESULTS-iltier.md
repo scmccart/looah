@@ -187,7 +187,7 @@ The outputs are identical in all four modes (task 4.1), and the bench results eq
 
 ## Recommendation
 
-- **Build the IL tier in M5, as planned, on the shared-stack model.** It is a large win (1.5–2.5× on
+- **Build the IL tier in M4, as planned, on the shared-stack model.** It is a large win (1.5–2.5× on
   call/arithmetic-heavy code) for little machinery: about 400 lines of emitter, plus helpers that are the
   interpreter's own handlers.
 - **Yields resume in the interpreter.** No state-machine lowering is needed, because the frame contract already
