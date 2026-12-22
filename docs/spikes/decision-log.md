@@ -430,6 +430,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Alternatives:** allow only environments equal to the caller's (breaks `setfenv(f, a)` followed by `setfenv(f, b)`, and `getfenv(f)` of a function the script set itself); keep them in `Safe` and document the risk (unsafe by default, against host-ports R1).
 - **Evidence:** `ReachabilityTests`; `LibraryTests.Environment_functions_are_opened_apart_from_the_safe_set`, `Setfenv_level_zero_is_refused`, `Load_caps_its_source_at_the_string_limit`, `Print_caps_a_line_at_the_string_limit`; `load.lua` in the corpus, run with `Environments` opened.
 - **Revisit if:** M2 adds a module system, whose environments may want a safe `getfenv`; or coroutines give threads their own environments.
+  - **Answered for the module system (D-074):** `module` sets only the environment of the Lua function that calls it, through the public `TrySetEnvironment`, and never reads one it didn't make, so no safe `getfenv` is needed. Because `module` can still change a host-loaded function's environment if a script hands it over, `LuaLibraries.Package` stays out of `Safe`, as `Environments` does.
 
 ## Front end fixes
 

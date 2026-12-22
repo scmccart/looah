@@ -265,6 +265,23 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void Load_modules()
+    {
+        var Console = new Output();
+        var modules = LuaModuleSources.FromDictionary(new Dictionary<string, string>
+        {
+            ["util.lua"] = "return { double = function(x) return 2 * x end }",
+        });
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        engine.Open(LuaLibraries.Package(modules)); // last: package.loaded lists the libraries already open
+        var chunk = (LuaLoadResult.Loaded)engine.Load("return require('util').double(21)", "=sample");
+        Console.WriteLine(engine.Call(chunk.Function)); // 42
+
+        Assert.Equal(["42"], Console.Lines);
+    }
+
+    [Fact]
     public void Give_scripts_a_clock()
     {
         var Console = new Output();
