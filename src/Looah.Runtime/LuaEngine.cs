@@ -100,7 +100,9 @@ public sealed partial class LuaEngine : IDisposable
     public LuaThread CreateThread(LuaFunction function)
     {
         ArgumentNullException.ThrowIfNull(function);
-        return new LuaThread(this, function);
+        var thread = new LuaThread(this, function);
+        thread.InheritHook(Current);
+        return thread;
     }
 
     /// <summary>
@@ -125,10 +127,14 @@ public sealed partial class LuaEngine : IDisposable
         if (_spareThreads.TryPop(out var thread))
         {
             thread.Restart(function);
-            return thread;
+        }
+        else
+        {
+            thread = new LuaThread(this, function);
         }
 
-        return new LuaThread(this, function);
+        thread.InheritHook(Current);
+        return thread;
     }
 
     /// <summary>Keeps a dead coroutine's thread for reuse, if nothing outside its wrap function can hold it.</summary>

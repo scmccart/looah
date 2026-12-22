@@ -88,6 +88,60 @@ public sealed class HookTests
         Assert.Contains("instruction budget exhausted", error.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("local co = coroutine.create(function() while true do end end)\nlocal ok, e = coroutine.resume(co)\nerror(e, 0)")]
+    [InlineData("coroutine.wrap(function() while true do end end)()")]
+    public void A_host_count_hook_is_inherited_by_coroutines_and_stops_them(string script)
+    {
+        // lua_newthread copies the creating thread's hook: a host's instruction budget covers coroutines too.
+        var lua = new Lua();
+        var hook = lua.Engine.CreateFunction("budget", (ref c) =>
+        {
+            c.Error("instruction budget exhausted");
+            return 0;
+        });
+        lua.Engine.MainThread.SetHook(hook, LuaHookMask.Count, 1000);
+        var error = Assert.Throws<LuaException>(() => lua.Run(script));
+        Assert.Contains("instruction budget exhausted", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_recycled_wrap_thread_takes_the_hook_of_its_new_creator()
+    {
+        var lua = Hooked();
+        var hook = lua.Engine.CreateFunction("hook", (ref _) => 0);
+        lua.Run("for i = 1, 3 do coroutine.wrap(function() end)() end");
+        lua.Engine.MainThread.SetHook(hook, LuaHookMask.Line);
+        Assert.Equal("function\tl\t0\n", lua.Run("""
+            local f, m, n = coroutine.wrap(function() return debug.gethook() end)()
+            print(type(f), m, n)
+            """));
+        lua.Engine.MainThread.SetHook(default, LuaHookMask.None);
+        Assert.Equal("nil\t\t0\n", lua.Run("print(coroutine.wrap(function() return debug.gethook() end)())"));
+    }
+
+    [Fact]
+    public void An_xpcall_handler_runs_with_hooks_on_and_cannot_escape_a_count_hook()
+    {
+        // The hook's error runs the handler while the hook's frames are in place. With hooks off there (as PUC-Rio
+        // has them), a looping handler would never stop.
+        var lua = new Lua();
+        var fired = 0;
+        var hook = lua.Engine.CreateFunction("budget", (ref c) =>
+        {
+            fired++;
+            c.Error("instruction budget exhausted");
+            return 0;
+        });
+        lua.Engine.MainThread.SetHook(hook, LuaHookMask.Count, 100);
+        var results = new LuaValue[2];
+        lua.Engine.Call(lua.Compile("""
+            return xpcall(function() while true do end end, function(m) while true do end end)
+            """), [], results);
+        Assert.Equal("false\terror in error handling", $"{results[0]}\t{results[1]}");
+        Assert.True(fired > 1);
+    }
+
     [Fact]
     public void A_hook_set_from_a_coroutine_on_the_main_thread_runs_when_the_main_thread_continues()
     {

@@ -42,11 +42,14 @@ internal enum HookEvent : byte
 /// </summary>
 internal static class LuaHooks
 {
-    /// <summary>Calls the hook for <paramref name="kind"/>, unless it is running already or was removed.</summary>
+    /// <summary>
+    /// Calls the hook for <paramref name="kind"/>, unless it is running already, was removed, or is a coroutine's
+    /// inherited mask without a function (<see cref="LuaThread.InheritHook"/>).
+    /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Fire(LuaThread thread, HookEvent kind, int line = -1)
     {
-        if (thread.InHook || thread.HookMask == LuaHookMask.None)
+        if (thread.InHook || thread.HookFunction.IsNil)
         {
             return;
         }

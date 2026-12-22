@@ -14,7 +14,8 @@ internal sealed partial class DebugLibrary
     }
 
     // sethook([thread,] hook, mask [, count]): mask letters c, r and l, and count events when count > 0. No hook (nil
-    // or nothing) turns hooks off.
+    // or nothing) turns hooks off. The hook belongs to the thread: coroutines it creates get the mask and count but no
+    // function, as in PUC-Rio, whose hookf looks the Lua hook up by thread.
     private static int SetHook(ref LuaCallContext c)
     {
         var arg = ThreadArgument(ref c, out var thread);
@@ -41,11 +42,11 @@ internal sealed partial class DebugLibrary
 
         if (thread is null)
         {
-            c.SetHook(function, mask, count);
+            c.SetHook(function, mask, count, inherited: false);
         }
         else
         {
-            thread.SetHook(function, mask, count);
+            thread.SetHook(function, mask, count, inherited: false);
         }
 
         return 0;

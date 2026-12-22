@@ -46,3 +46,16 @@ print(co2())
 local m = 1
 print(co2())
 show("set inside a coroutine")
+
+-- A coroutine created while a hook is set gets its mask and count but not the hook, which belongs to the thread that
+-- set it (ldblib's hookf finds no hook for the new thread).
+local lines = {}
+debug.sethook(function(e, l) lines[#lines + 1] = l end, "l", 0)
+local co4 = coroutine.create(function()
+  local a = 1
+  return debug.gethook()
+end)
+print(coroutine.resume(co4))
+debug.sethook()
+print(table.concat(lines, " "))
+print(debug.gethook(co4))

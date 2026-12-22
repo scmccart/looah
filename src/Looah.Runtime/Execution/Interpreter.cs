@@ -370,6 +370,23 @@ internal static class Interpreter
     /// </summary>
     public static LuaValue CallHandler(LuaThread thread, LuaValue handler, LuaValue error)
     {
+        // An error raised in a hook runs the handler while the hook's frames are still in place. PUC-Rio runs it with
+        // hooks off then; looah runs it with them on, so a handler can't escape a host's count hook (an instruction
+        // budget) by looping.
+        var inHook = thread.InHook;
+        thread.InHook = false;
+        try
+        {
+            return CallHandlerCore(thread, handler, error);
+        }
+        finally
+        {
+            thread.InHook = inHook;
+        }
+    }
+
+    private static LuaValue CallHandlerCore(LuaThread thread, LuaValue handler, LuaValue error)
+    {
         thread.HandlerDepth++;
         var depth = thread.Depth;
         var top = thread.Top;

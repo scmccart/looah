@@ -444,7 +444,8 @@ public ref struct LuaCallContext
 
     /// <summary>Sets the hook of the thread running this call, as <see cref="LuaThread.SetHook"/> does.</summary>
     /// <remarks>Doesn't make the thread visible, as reading <see cref="Thread"/> would.</remarks>
-    public readonly void SetHook(LuaValue function, LuaHookMask mask, int count = 0) => _thread.SetHook(function, mask, count);
+    public readonly void SetHook(LuaValue function, LuaHookMask mask, int count = 0, bool inherited = true) =>
+        _thread.SetHook(function, mask, count, inherited);
 
     /// <summary>The hook of the thread running this call, as <see cref="LuaThread.GetHook"/> reports it.</summary>
     public readonly LuaHook GetHook() => _thread.GetHook();

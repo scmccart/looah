@@ -101,6 +101,12 @@ public sealed class LuaThread : LuaObject
     /// <param name="function">The hook: a function, or nil to remove it.</param>
     /// <param name="mask">The events to run it on.</param>
     /// <param name="count">With <see cref="LuaHookMask.Count"/>, the number of instructions between count events.</param>
+    /// <param name="inherited">
+    /// Whether coroutines this thread creates get the hook function. They always get the mask and the count, as
+    /// <c>lua_newthread</c> copies them, so a host's hook (an instruction budget, say) also runs in every coroutine
+    /// created after it was set. <c>debug.sethook</c> passes false: in PUC-Rio its Lua hook is found by thread, so a new
+    /// coroutine has the mask and no function (<c>debug.gethook(co)</c> gives nil).
+    /// </param>
     /// <exception cref="ArgumentException"><paramref name="function"/> is neither a function nor nil.</exception>
     /// <exception cref="ArgumentOutOfRangeException">
     /// <paramref name="mask"/> has <see cref="LuaHookMask.Count"/> and <paramref name="count"/> isn't positive, or has
@@ -111,7 +117,7 @@ public sealed class LuaThread : LuaObject
     /// at the next return of a .NET function to a call instruction and continue in the hooked form (D6). A hook set by
     /// a .NET metamethod takes effect at the next such return.
     /// </remarks>
-    public void SetHook(LuaValue function, LuaHookMask mask, int count = 0)
+    public void SetHook(LuaValue function, LuaHookMask mask, int count = 0, bool inherited = true)
     {
         if (!function.IsNil && !function.IsFunction)
         {
@@ -143,6 +149,7 @@ public sealed class LuaThread : LuaObject
         HookMask = mask;
         HookCount = count;
         HookCountdown = count;
+        HookInherited = inherited;
 
         // Loops running now chose their form when they were entered: make them leave and choose again (Interpreter.Run).
         Engine.HookEpoch++;
@@ -166,6 +173,22 @@ public sealed class LuaThread : LuaObject
 
     /// <summary>Whether the hook is running on this thread: hooks are off inside it (PUC-Rio's <c>allowhook</c>).</summary>
     internal bool InHook;
+
+    /// <summary>Whether coroutines this thread creates get <see cref="HookFunction"/> (<see cref="SetHook"/>).</summary>
+    internal bool HookInherited;
+
+    /// <summary>
+    /// Gives a new coroutine the hook of <paramref name="creator"/>, the thread creating it, as <c>lua_newthread</c>
+    /// does: the mask and count, with a fresh countdown, and the function unless it is the creator's alone.
+    /// </summary>
+    internal void InheritHook(LuaThread creator)
+    {
+        HookMask = creator.HookMask;
+        HookCount = creator.HookCount;
+        HookCountdown = creator.HookCount;
+        HookInherited = creator.HookInherited;
+        HookFunction = creator.HookInherited ? creator.HookFunction : default;
+    }
 
     /// <summary>The status <see cref="Status"/> reports.</summary>
     internal LuaThreadStatus State;
@@ -217,6 +240,7 @@ public sealed class LuaThread : LuaObject
         HookMask = LuaHookMask.None;
         HookCount = 0;
         HookCountdown = 0;
+        HookInherited = false;
         InHook = false;
         return true;
     }
