@@ -311,6 +311,12 @@ The check and the open are separate calls. A program other than the script could
 between them. Scripts can't create links, so this matters only if something else writes into the folder. Don't
 point a `LuaFolder` at a directory another untrusted program can write to.
 
+`MaxBytesWritten` bounds the bytes a script writes, but not how many files it creates. With write access to a
+`LuaFolder`, a script can create files with `io.open(name, "w")` and `os.tmpname()` until the disk runs out of entries,
+and they outlive the engine. Give a mod a folder on a volume with a quota, clear it between sessions, or pass
+`LuaFileSystems.ReadOnly(...)` when the mod only needs to read. `LuaMemoryFileSystem` charges every file and directory
+against its capacity, so it has no such gap.
+
 `LuaMemoryFileSystem` holds files as byte arrays, up to its capacity (64 MiB by default), past which writes fail with
 "No space left on device". It suits tests and hosts that serve files from an archive. `LuaFileSystems.ReadOnly(inner)`
 refuses every write, removal and rename with "Read-only file system".
