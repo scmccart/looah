@@ -17,7 +17,7 @@ public sealed record Tier(string Name, Func<LuaEngineOptions, LuaEngine> Create)
 public static class Conformance
 {
     /// <summary>The libraries every script runs with: those written so far.</summary>
-    public static LuaLibrary[] Libraries { get; } = [.. LuaLibraries.Safe, LuaLibraries.Environments];
+    public static LuaLibrary[] Libraries { get; } = [.. LuaLibraries.Safe, LuaLibraries.Environments, LuaLibraries.Table];
 
     /// <summary>The names of <see cref="Libraries"/>. A script that needs another, by its "-- needs:" line, is skipped.</summary>
     public static IReadOnlySet<string> Available { get; } = Libraries.Select(library => library.Name).ToHashSet();

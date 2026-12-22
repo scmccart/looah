@@ -398,6 +398,18 @@ public ref struct LuaCallContext
         return result;
     }
 
+    /// <summary>
+    /// <c><paramref name="a"/> &lt; <paramref name="b"/></c> as a script's comparison gives it (luaV_lessthan): numbers,
+    /// strings by their bytes, or a shared <c>__lt</c>. A function metamethod runs as a nested call, counted against
+    /// <see cref="LuaEngineOptions.MaxNesting"/>.
+    /// </summary>
+    /// <exception cref="LuaException">"attempt to compare T1 with T2", or the metamethod's error.</exception>
+    public readonly bool LessThan(LuaValue a, LuaValue b)
+    {
+        LuaOps.LessThan(_thread, a, b, frames: false, out var result);
+        return result;
+    }
+
     /// <summary>Argument <paramref name="index"/> as a thread.</summary>
     /// <exception cref="LuaException">"bad argument #n to 'name' (coroutine expected, got T)".</exception>
     public readonly LuaThread CheckThread(int index)

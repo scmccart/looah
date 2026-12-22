@@ -1,0 +1,46 @@
+
+
+abc
+a, b, c
+b, c
+b, c
+c
+[]
+[]
+ab
+a0b
+a1.5b
+a-b
+a-b
+z-a
+m-z-a
+1 2.5 -3 1e+100 inf -inf 9.007199254741e+15 0.1
+1e+14 1e+15 1.2345678901235e+17
+true
+2010
+only
+false	invalid value (nil) at index 4 in table for 'concat'
+	1
+123456789101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899100
+291
+false	invalid value (nil) at index 1 in table for 'concat'
+[]
+a
+false	invalid value (table) at index 2 in table for 'concat'
+false	invalid value (nil) at index 4 in table for 'concat'
+false	invalid value (boolean) at index 1 in table for 'concat'
+false	invalid value (boolean) at index 2 in table for 'concat'
+false	invalid value (function) at index 1 in table for 'concat'
+false	invalid value (thread) at index 1 in table for 'concat'
+false	invalid value (nil) at index 0 in table for 'concat'
+false	invalid value (table) at index 1 in table for 'concat'
+false	bad argument #1 to '?' (table expected, got no value)
+false	bad argument #2 to '?' (string expected, got table)
+false	bad argument #1 to '?' (table expected, got nil)
+false	bad argument #1 to '?' (table expected, got string)
+false	bad argument #2 to '?' (string expected, got table)
+false	bad argument #3 to '?' (number expected, got string)
+false	bad argument #4 to '?' (number expected, got table)
+false	bad argument #3 to '?' (number expected, got table)
+false	concat.lua:63: invalid value (table) at index 2 in table for 'concat'
+false	concat.lua:64: bad argument #2 to 'concat' (string expected, got boolean)
