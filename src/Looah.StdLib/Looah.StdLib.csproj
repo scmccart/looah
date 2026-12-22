@@ -7,10 +7,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <!-- The library's own tests, for test hooks such as sort's probe. Not the runtime's internals (host-ports R9). -->
-    <InternalsVisibleTo Include="Looah.StdLib.Tests" />
-  </ItemGroup>
-  <ItemGroup>
     <ProjectReference Include="../Looah.Runtime/Looah.Runtime.csproj" />
   </ItemGroup>
 </Project>

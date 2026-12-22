@@ -1,28 +1,49 @@
 namespace Looah.StdLib.Tests;
 
 /// <summary>
-/// <c>sort</c>'s inline path for numbers and strings against the general one, which compares every pair through the
-/// <c>&lt;</c> operator, and against a Lua comparator doing the same (add-table-and-math-libraries D2, task 2.4): for
-/// 10,000 random arrays, the same order, the same error and the same number of comparisons.
+/// <c>sort</c>'s inline path for numbers and strings against the general one, a comparator that compares every pair
+/// through <see cref="LuaCallContext.LessThan"/>, and against a Lua comparator doing the same with <c>&lt;</c>
+/// (add-table-and-math-libraries D2, task 2.4): for 10,000 random arrays, the same order and the same error, and the
+/// two comparators make the same number of comparisons. The test sees only the public API (host-ports R9, D-072).
 /// </summary>
 public sealed class SortDifferentialTests
 {
+    private enum Kind
+    {
+        Inline,
+        General,
+        Lua,
+    }
+
     private sealed class Path
     {
-        public Path(bool generalOnly, bool luaComparator)
+        private long _comparisons;
+
+        public Path(Kind kind)
         {
-            Probe = new SortProbe { GeneralOnly = generalOnly };
             Engine = new LuaEngine();
-            Engine.Open(LuaLibraries.Base, new TableLibrary(Probe));
+            Engine.Open(LuaLibraries.Base, LuaLibraries.Table);
             Sort = Engine.Globals[Engine.CreateString("table")].AsTable()[Engine.CreateString("sort")];
-            if (luaComparator)
+            if (kind == Kind.General)
             {
-                var chunk = (LuaLoadResult.Loaded)Engine.Load("return function(a, b) return a < b end", "=cmp");
-                Comparator = Engine.Call(chunk.Function);
+                Comparator = Engine.CreateFunction("lt", (ref LuaCallContext c) =>
+                {
+                    _comparisons++;
+                    return c.Return(c.LessThan(c[0], c[1]));
+                });
+            }
+            else if (kind == Kind.Lua)
+            {
+                var count = Engine.CreateFunction("count", (ref LuaCallContext c) =>
+                {
+                    _comparisons++;
+                    return 0;
+                });
+                var chunk = (LuaLoadResult.Loaded)Engine.Load(
+                    "local count = ... return function(a, b) count() return a < b end", "=cmp");
+                Comparator = Engine.Call(chunk.Function, count);
             }
         }
-
-        public SortProbe Probe { get; }
 
         public LuaEngine Engine { get; }
 
@@ -44,7 +65,7 @@ public sealed class SortDifferentialTests
                 };
             }
 
-            Probe.Comparisons = 0;
+            _comparisons = 0;
             string result;
             try
             {
@@ -64,28 +85,28 @@ public sealed class SortDifferentialTests
                 result = "error: " + Engine.ToText(e.Value);
             }
 
-            return (result, Probe.Comparisons);
+            return (result, _comparisons);
         }
     }
 
     [Fact]
     public void The_inline_and_general_paths_agree_on_10000_random_arrays()
     {
-        var inline = new Path(generalOnly: false, luaComparator: false);
-        var general = new Path(generalOnly: true, luaComparator: false);
-        var lua = new Path(generalOnly: false, luaComparator: true);
+        var inline = new Path(Kind.Inline);
+        var general = new Path(Kind.General);
+        var lua = new Path(Kind.Lua);
         var random = new Random(20261222);
-        var inlineComparisons = 0L;
+        var comparisons = 0L;
         for (var trial = 0; trial < 10_000; trial++)
         {
             var values = RandomArray(random, trial);
             var expected = general.Run(values);
-            Assert.Equal(expected, inline.Run(values));
+            Assert.Equal(expected.Result, inline.Run(values).Result);
             Assert.Equal(expected, lua.Run(values));
-            inlineComparisons += expected.Comparisons;
+            comparisons += expected.Comparisons;
         }
 
-        Assert.True(inlineComparisons > 0);
+        Assert.True(comparisons > 0);
     }
 
     private static object[] RandomArray(Random random, int trial)

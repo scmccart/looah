@@ -21,7 +21,7 @@ namespace Looah;
 /// </remarks>
 internal sealed partial class TableLibrary
 {
-    private static int Sort(ref LuaCallContext c, SortProbe? probe)
+    private static int Sort(ref LuaCallContext c)
     {
         var t = c.CheckTable(0);
         var n = t.Length;
@@ -38,18 +38,12 @@ internal sealed partial class TableLibrary
 
         if (!comparator.IsNil)
         {
-            var order = new FunctionOrder(comparator, probe);
-            Sort(ref c, t, 1, n, in order);
-        }
-        else if (probe is { GeneralOnly: true })
-        {
-            var order = new MetaOrder(probe);
+            var order = new FunctionOrder(comparator);
             Sort(ref c, t, 1, n, in order);
         }
         else
         {
-            var order = new InlineOrder(probe);
-            Sort(ref c, t, 1, n, in order);
+            Sort(ref c, t, 1, n, default(InlineOrder));
         }
 
         return 0;
@@ -170,15 +164,10 @@ internal sealed partial class TableLibrary
     }
 
     // No comparator: numbers and strings inline, anything else as the < operator compares it.
-    private readonly struct InlineOrder(SortProbe? probe) : IOrder
+    private readonly struct InlineOrder : IOrder
     {
         public bool Less(ref LuaCallContext c, LuaValue a, LuaValue b)
         {
-            if (probe is not null)
-            {
-                probe.Comparisons++;
-            }
-
             if (a.TryGetNumber(out var x) && b.TryGetNumber(out var y))
             {
                 return x < y;
@@ -193,31 +182,11 @@ internal sealed partial class TableLibrary
         }
     }
 
-    // No comparator, every pair through the < operator: the general path, which the differential test compares with
-    // the inline one.
-    private readonly struct MetaOrder(SortProbe? probe) : IOrder
-    {
-        public bool Less(ref LuaCallContext c, LuaValue a, LuaValue b)
-        {
-            if (probe is not null)
-            {
-                probe.Comparisons++;
-            }
-
-            return c.LessThan(a, b);
-        }
-    }
-
     // The script's comparator, called as a nested call: a yield inside it is refused (D3).
-    private readonly struct FunctionOrder(LuaValue comparator, SortProbe? probe) : IOrder
+    private readonly struct FunctionOrder(LuaValue comparator) : IOrder
     {
         public bool Less(ref LuaCallContext c, LuaValue a, LuaValue b)
         {
-            if (probe is not null)
-            {
-                probe.Comparisons++;
-            }
-
             return CallTwo(ref c, comparator, a, b).IsTruthy;
         }
     }

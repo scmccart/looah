@@ -10,22 +10,12 @@ namespace Looah;
 /// </summary>
 internal sealed partial class TableLibrary : LuaLibrary
 {
-    private readonly SortProbe? _probe;
-
-    public TableLibrary()
-    {
-    }
-
-    /// <summary>A library whose <c>sort</c> reports to <paramref name="probe"/> (tests: the differential check of D2).</summary>
-    internal TableLibrary(SortProbe probe) => _probe = probe;
-
     public override string Name => "table";
 
     public override void Install(LuaEngine engine)
     {
         // Per engine, like the string library's: concat builds its result in it (D4). Nothing is static (engine R9).
         var state = new StringState(engine);
-        var probe = _probe;
         var t = engine.CreateTable(0, 10);
         void Set(string name, LuaHostFunction body) => t[engine.CreateString(name)] = engine.CreateFunction(name, body);
 
@@ -37,14 +27,7 @@ internal sealed partial class TableLibrary : LuaLibrary
         Set("maxn", Maxn);
         Set("remove", Remove);
         Set("setn", SetN);
-        if (probe is null)
-        {
-            Set("sort", static (ref LuaCallContext c) => Sort(ref c, probe: null));
-        }
-        else
-        {
-            Set("sort", (ref LuaCallContext c) => Sort(ref c, probe));
-        }
+        Set("sort", Sort);
 
         engine.Globals[engine.CreateString("table")] = t;
     }
@@ -234,14 +217,4 @@ internal sealed partial class TableLibrary : LuaLibrary
     {
         private LuaValue _first;
     }
-}
-
-/// <summary>What a test sees of <c>sort</c>: whether to take the general path only, and how many comparisons ran.</summary>
-internal sealed class SortProbe
-{
-    /// <summary>Compare every pair through <see cref="LuaCallContext.LessThan"/>, never the inline number and string path.</summary>
-    public bool GeneralOnly { get; set; }
-
-    /// <summary>Comparisons made, by either path.</summary>
-    public long Comparisons { get; set; }
 }
