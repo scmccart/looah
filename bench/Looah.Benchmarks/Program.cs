@@ -3,6 +3,7 @@ using BenchmarkDotNet.Running;
 if (args is ["check"])
 {
     Looah.Benchmarks.ScriptBenchmarks.Check();
+    Looah.Benchmarks.StringBenchmarks.Check();
     return;
 }
 

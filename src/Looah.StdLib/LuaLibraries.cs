@@ -40,5 +40,5 @@ public static class LuaLibraries
     /// internals. Safe for untrusted scripts, whose only output is through the host's <see cref="LuaEngineOptions.Output"/>.
     /// </summary>
     /// <remarks>A new array each time, so a caller can't change what others get.</remarks>
-    public static LuaLibrary[] Safe => [Base, Coroutine];
+    public static LuaLibrary[] Safe => [Base, Coroutine, String];
 }
