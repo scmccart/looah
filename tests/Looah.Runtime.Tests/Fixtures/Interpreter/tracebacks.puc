@@ -1,0 +1,164 @@
+false	tracebacks.lua:6: deep
+stack traceback:
+	[C]: in function 'error'
+	tracebacks.lua:6: in function 'level3'
+	tracebacks.lua:7: in function 'level2'
+	tracebacks.lua:8: in function <tracebacks.lua:8>
+	[C]: in function 'xpcall'
+	tracebacks.lua:9: in main chunk
+	[C]: ?
+false	tracebacks.lua:13: attempt to index field 'x' (a nil value)
+stack traceback:
+	tracebacks.lua:13: in function <tracebacks.lua:13>
+	[C]: in function 'xpcall'
+	tracebacks.lua:14: in main chunk
+	[C]: ?
+false	tracebacks.lua:17: in tail
+stack traceback:
+	[C]: in function 'error'
+	tracebacks.lua:17: in function <tracebacks.lua:17>
+	(tail call): ?
+	tracebacks.lua:19: in function <tracebacks.lua:19>
+	[C]: in function 'xpcall'
+	tracebacks.lua:19: in main chunk
+	[C]: ?
+false	tracebacks.lua:22: outer
+stack traceback:
+	[C]: in function 'error'
+	tracebacks.lua:22: in function <tracebacks.lua:22>
+	[C]: in function 'xpcall'
+	tracebacks.lua:22: in main chunk
+	[C]: ?
+tracebacks.lua:23: x
+stack traceback:
+	tracebacks.lua:23: in function <tracebacks.lua:23>
+	[C]: in function 'pcall'
+	tracebacks.lua:23: in function <tracebacks.lua:23>
+	[C]: in function 'pcall'
+	tracebacks.lua:23: in main chunk
+	[C]: ?
+false	tracebacks.lua:26: bottom
+stack traceback:
+	[C]: in function 'error'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	...
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:26: in function 'rec'
+	tracebacks.lua:27: in function <tracebacks.lua:27>
+	[C]: in function 'xpcall'
+	tracebacks.lua:27: in main chunk
+	[C]: ?
+false	tracebacks.lua:28: short
+stack traceback:
+	[C]: in function 'error'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:29: in function <tracebacks.lua:29>
+	[C]: in function 'xpcall'
+	tracebacks.lua:29: in main chunk
+	[C]: ?
+false	tracebacks.lua:28: short
+stack traceback:
+	[C]: in function 'error'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	...
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:30: in function <tracebacks.lua:30>
+	[C]: in function 'xpcall'
+	tracebacks.lua:30: in main chunk
+	[C]: ?
+false	tracebacks.lua:28: short
+stack traceback:
+	[C]: in function 'error'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	...
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:28: in function 'rec2'
+	tracebacks.lua:31: in function <tracebacks.lua:31>
+	[C]: in function 'xpcall'
+	tracebacks.lua:31: in main chunk
+	[C]: ?
+false	tracebacks.lua:35: m
+stack traceback:
+	[C]: in function 'error'
+	tracebacks.lua:35: in function 'method'
+	tracebacks.lua:36: in function 'field'
+	tracebacks.lua:37: in function <tracebacks.lua:37>
+	[C]: in function 'xpcall'
+	tracebacks.lua:37: in main chunk
+	[C]: ?
+false	tracebacks.lua:40: idx
+stack traceback:
+	[C]: in function 'error'
+	tracebacks.lua:40: in function <tracebacks.lua:40>
+	tracebacks.lua:41: in function <tracebacks.lua:41>
+	[C]: in function 'xpcall'
+	tracebacks.lua:41: in main chunk
+	[C]: ?
+15
+6
+155
+1	5
+2	6
+false	tracebacks.lua:58: in loop
+stack traceback:
+	[C]: in function 'error'
+	tracebacks.lua:58: in function <tracebacks.lua:58>
+	[C]: in function 'xpcall'
+	tracebacks.lua:58: in main chunk
+	[C]: ?
+false	tracebacks.lua:59: iterator failed
+stack traceback:
+	[C]: in function 'error'
+	tracebacks.lua:59: in function '(for generator)'
+	tracebacks.lua:60: in function <tracebacks.lua:60>
+	[C]: in function 'xpcall'
+	tracebacks.lua:60: in main chunk
+	[C]: ?
+true	empty ok

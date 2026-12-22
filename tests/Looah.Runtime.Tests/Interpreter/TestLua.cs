@@ -109,6 +109,41 @@ internal static class TestLua
         g[engine.CreateString("pcall")] = engine.CreateProtectedCall(withHandler: false);
         g[engine.CreateString("xpcall")] = engine.CreateProtectedCall(withHandler: true);
         Set("error", Error);
+        Set("traceback", (ref LuaCallContext c) =>
+        {
+            // debug.traceback(msg): level 1, the function that called it (or raised the error it handles).
+            var text = LuaErrors.Traceback(c.Thread, level: 1);
+            return c.Return(c.Engine.CreateString(c.ArgumentCount > 0 && !c[0].IsNil ? Show(c[0]) + "\n" + text : text));
+        });
+        Set("next", (ref LuaCallContext c) =>
+        {
+            var t = c.CheckTable(0);
+            var key = c[1];
+            return t.Next(ref key, out var value) ? c.Return(key, value) : c.Return(LuaValue.Nil);
+        });
+        var next = g[engine.CreateString("next")];
+        Set("pairs", (ref LuaCallContext c) =>
+        {
+            var slots = c.ReturnSlots(3);
+            slots[0] = next;
+            slots[1] = c.CheckTable(0);
+            slots[2] = default;
+            return 3;
+        });
+        var inext = engine.CreateFunction("inext", (ref LuaCallContext c) =>
+        {
+            var i = c.CheckInteger(1) + 1;
+            var v = c.CheckTable(0)[(int)i];
+            return v.IsNil ? 0 : c.Return(i, v);
+        });
+        Set("ipairs", (ref LuaCallContext c) =>
+        {
+            var slots = c.ReturnSlots(3);
+            slots[0] = inext;
+            slots[1] = c.CheckTable(0);
+            slots[2] = 0;
+            return 3;
+        });
         Set("loadstring", (ref LuaCallContext c) =>
         {
             var source = c.CheckString(0);

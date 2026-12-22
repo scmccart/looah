@@ -74,3 +74,10 @@ for i = 1, #objects do
   print(ok, e, type(e))
 end
 print(pcall(error, nil))
+
+-- A closure made by an error handler that then fails keeps its own variable
+local leaked
+print(xpcall(error, function(m) local v = "captured" leaked = function() return v end error("again") end))
+local function reuse(a, b, c, d, e, f) local g, h = "x", "y" return a end
+reuse(1, 2, 3, 4, 5, 6)
+print(leaked())

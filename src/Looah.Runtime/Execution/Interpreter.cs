@@ -108,13 +108,19 @@ internal static class Interpreter
         thread.HandlerDepth++;
         var depth = thread.Depth;
         var top = thread.Top;
+        var scratch = ScratchSlot(thread);
         try
         {
             return CallNow(thread, handler, error, default, default, nargs: 1, results: 1);
         }
         catch (LuaException)
         {
+            // The error stops here, so drop what the handler left: its frames, the upvalues they opened (which would
+            // otherwise alias slots reused later) and their values.
+            var end = HighestUsedSlot(thread, depth + 1);
+            thread.CloseUpvalues(scratch);
             thread.Depth = depth;
+            thread.ClearSlots(scratch, end);
             thread.Top = top;
             return new LuaValue(thread.Engine.Strings.Get("error in error handling"));
         }
@@ -310,19 +316,8 @@ internal static class Interpreter
                 return;
             }
 
-            var host = Unsafe.As<HostFunction>(function);
-            if (host.Kind == HostFunctionKind.Plain)
-            {
-                CallHost(thread, host, func, nargs, results, protect: false, kind: FrameKind.Boundary);
-                return;
-            }
-
-            // pcall or xpcall called from .NET: the protected frame is the boundary.
-            var outer = thread.Depth;
-            if (StartProtected(thread, host, func, nargs, results, FrameKind.Boundary))
-            {
-                Run(thread, outer);
-            }
+            // pcall and xpcall too: called from .NET they run as ordinary functions (ProtectedCallBody).
+            CallHost(thread, Unsafe.As<HostFunction>(function), func, nargs, results, protect: false, kind: FrameKind.Boundary);
         }
         finally
         {

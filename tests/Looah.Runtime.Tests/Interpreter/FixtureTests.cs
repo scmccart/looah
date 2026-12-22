@@ -6,7 +6,7 @@ namespace Looah.Runtime.Tests.Interpreter;
 /// </summary>
 public sealed class FixtureTests
 {
-    public static TheoryData<string> Scripts() => ["execution", "calls", "metatables", "errors"];
+    public static TheoryData<string> Scripts() => ["execution", "calls", "metatables", "errors", "tracebacks"];
 
     [Theory]
     [MemberData(nameof(Scripts))]

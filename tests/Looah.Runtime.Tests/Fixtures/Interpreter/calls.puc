@@ -32,3 +32,5 @@ false	1	string
 false	true	boolean
 false	false	boolean
 false	nil
+false	error in error handling
+captured

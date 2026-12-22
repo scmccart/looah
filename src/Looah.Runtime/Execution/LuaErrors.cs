@@ -294,30 +294,40 @@ internal static class LuaErrors
 
     /// <summary>
     /// The traceback of <paramref name="thread"/>'s frames from the running one down to the bottom, in PUC-Rio's
-    /// format (db_errorfb): the first 12 and last 10 levels, with <c>...</c> between.
+    /// format (db_errorfb): with 23 levels or more, the first 11 and the last 10, with <c>...</c> between.
     /// </summary>
-    public static string Traceback(LuaThread thread)
+    /// <param name="thread">The thread.</param>
+    /// <param name="level">Levels to leave out from the top, as <c>debug.traceback</c>'s level counts them.</param>
+    public static string Traceback(LuaThread thread, int level = 0)
     {
         var lines = new List<string>();
         for (var d = thread.Depth; d >= 0; d--)
         {
+            ref var ci = ref thread.Frames[d];
             lines.Add(FrameLine(thread, d));
-            if (thread.Frames[d].Function is LuaClosure)
+            if (ci.Function is LuaClosure)
             {
-                for (var t = 0; t < thread.Frames[d].TailCalls; t++)
+                for (var t = 0; t < ci.TailCalls; t++)
                 {
                     lines.Add("(tail call): ?");
                 }
+            }
+
+            if (ci.Protected)
+            {
+                // pcall or xpcall, which looah runs as a flag on the frame it protects.
+                lines.Add(ProtectedCallLine(thread, d));
             }
         }
 
         // The host that entered the engine plays the part of lua.c's C caller.
         lines.Add("[C]: ?");
+        lines.RemoveRange(0, Math.Min(level, lines.Count));
 
         var sb = new StringBuilder("stack traceback:");
         for (var i = 0; i < lines.Count; i++)
         {
-            if (lines.Count > 22 && i == 12)
+            if (lines.Count > 22 && i == 11)
             {
                 sb.Append("\n\t...");
                 i = lines.Count - 11;
@@ -351,6 +361,25 @@ internal static class LuaErrors
         return name is not null ? $"[C]: in function '{name}'" : "[C]: ?";
     }
 
+    // The line for the pcall that started the protected frame at depth: named by the instruction that called it, if a
+    // Lua frame did.
+    private static string ProtectedCallLine(LuaThread thread, int depth)
+    {
+        ref var ci = ref thread.Frames[depth];
+        if (depth > 0 && ci.Kind != FrameKind.Boundary && thread.Frames[depth - 1].Function is LuaClosure caller)
+        {
+            var pc = thread.Frames[depth - 1].Pc - 1;
+            var i = caller.Proto.Code[pc];
+            if (Instruction.GetOp(i) is OpCode.Call or OpCode.TailCall
+                && ObjectName(caller.Proto, pc, Instruction.GetA(i)).Name is { } name)
+            {
+                return $"[C]: in function '{name}'";
+            }
+        }
+
+        return "[C]: ?";
+    }
+
     private static string? FunctionName(LuaThread thread, int depth) => CalledAs(thread, depth).Name;
 
     /// <summary>
@@ -381,7 +410,8 @@ internal static class LuaErrors
             return (null, null);
         }
 
-        return ObjectName(callerClosure.Proto, pc, op == OpCode.TForLoop ? Instruction.GetA(i) + 3 : Instruction.GetA(i));
+        // For TFORLOOP, register A is the hidden local "(for generator)", as PUC-Rio names the iterator.
+        return ObjectName(callerClosure.Proto, pc, Instruction.GetA(i));
     }
 
     /// <summary>
