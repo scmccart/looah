@@ -16,7 +16,11 @@ namespace Looah.Benchmarks;
 [MemoryDiagnoser]
 public class ScriptBenchmarks
 {
-    public static readonly string[] Names = ["fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls", "pcall_ok", "pcall_error"];
+    public static readonly string[] Names =
+    [
+        "fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls", "pcall_ok", "pcall_error", "coroutines",
+        "frame_particles", "frame_ui", "frame_ai", "frame_events",
+    ];
 
     private LuaEngine _looah = null!;
     private LuaValue _looahBench;
@@ -38,7 +42,7 @@ public class ScriptBenchmarks
     public static (LuaEngine Engine, LuaValue Bench) LoadLooah(string source)
     {
         var engine = new LuaEngine();
-        engine.Open(LuaLibraries.Base);
+        engine.Open(LuaLibraries.Safe);
         var math = engine.CreateTable();
         math[engine.CreateString("sqrt")] = engine.CreateFunction("sqrt", static (ref LuaCallContext c) => c.Return(Math.Sqrt(c.CheckNumber(0))));
         math[engine.CreateString("pi")] = Math.PI;
