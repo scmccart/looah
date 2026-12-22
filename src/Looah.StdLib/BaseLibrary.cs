@@ -86,7 +86,7 @@ internal sealed class BaseLibrary : LuaLibrary
     // error(message [, level]): a string or number gets the position its level names; any other value is raised as it is.
     private static int Error(ref LuaCallContext c)
     {
-        var level = OptionalInt(ref c, 1, 1);
+        var level = c.OptionalInt(1, 1);
         var value = c[0];
         if ((value.IsString || value.IsNumber) && level > 0)
         {
@@ -185,7 +185,7 @@ internal sealed class BaseLibrary : LuaLibrary
 
     private static int ToNumber(ref LuaCallContext c)
     {
-        var @base = OptionalInt(ref c, 1, 10);
+        var @base = c.OptionalInt(1, 10);
         if (@base == 10)
         {
             var value = c.CheckAny(0);
@@ -295,7 +295,7 @@ internal sealed class BaseLibrary : LuaLibrary
     private static int Unpack(ref LuaCallContext c)
     {
         var t = c.CheckTable(0);
-        var i = (long)OptionalInt(ref c, 1, 1);
+        var i = (long)c.OptionalInt(1, 1);
         var j = c[2].IsNil ? t.Length : (long)c.CheckInt(2);
         if (i > j)
         {
@@ -469,7 +469,7 @@ internal sealed class BaseLibrary : LuaLibrary
     private static int LoadString(ref LuaCallContext c)
     {
         var source = c.CheckString(0);
-        var chunkName = OptionalString(ref c, 1, source.ToString());
+        var chunkName = c[1].IsNil ? source.ToString() : c.CheckString(1).ToString();
         return Loaded(ref c, c.Engine.Load(source.ToArray(), chunkName));
     }
 
@@ -490,7 +490,7 @@ internal sealed class BaseLibrary : LuaLibrary
             c.ArgumentError(0, $"invalid option '{option}'");
         }
 
-        OptionalInt(ref c, 1, 0); // checked for every option, as lbaselib does; no option uses it
+        c.OptionalInt(1, 0); // checked for every option, as lbaselib does; no option uses it
 
         switch (option)
         {
@@ -508,9 +508,6 @@ internal sealed class BaseLibrary : LuaLibrary
         }
     }
 
-    // luaL_optint: an integer, or the default if the argument is nil or absent.
-    private static int OptionalInt(ref LuaCallContext c, int index, int @default) =>
-        c[index].IsNil ? @default : c.CheckInt(index);
 
     // luaL_optstring: a string (numbers converted), or the default if the argument is nil or absent.
     private static string OptionalString(ref LuaCallContext c, int index, string @default) =>

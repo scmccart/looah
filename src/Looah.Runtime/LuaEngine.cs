@@ -321,7 +321,12 @@ public sealed class LuaEngine
             return Strings.Get(string.Concat(value.TypeName, ": 0x", ObjectId(o).ToString("x8", System.Globalization.CultureInfo.InvariantCulture)));
         }
 
-        // Numbers, booleans and nil: the text the value gives itself.
+        if (value.IsNumber && LuaOps.ToStringCoerce(this, value, out var number))
+        {
+            return number;
+        }
+
+        // Booleans and nil: the text the value gives itself.
         return Strings.Get(value.ToString());
     }
 

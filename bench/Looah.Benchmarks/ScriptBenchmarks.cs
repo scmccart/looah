@@ -29,7 +29,7 @@ public class ScriptBenchmarks
     private Lua.LuaState _luaCs = null!;
     private Lua.LuaValue _luaCsBench;
 
-    [Params("fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls", "pcall_ok", "pcall_error")]
+    [ParamsSource(nameof(Names))]
     public string Script { get; set; } = "";
 
     public static string Read(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Scripts", name + ".lua"));

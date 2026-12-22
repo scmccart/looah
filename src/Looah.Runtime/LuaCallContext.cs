@@ -138,11 +138,14 @@ public ref struct LuaCallContext
     public readonly double OptionalNumber(int index, double @default) =>
         this[index].IsNil ? @default : CheckNumber(index);
 
-    /// <summary>Argument <paramref name="index"/> as an integer, truncating as Lua 5.1's <c>luaL_checkinteger</c> does.</summary>
+    /// <summary>
+    /// Argument <paramref name="index"/> as an integer, truncating as PUC-Rio's <c>luaL_checkinteger</c> does on x86-64:
+    /// NaN, infinities and anything out of range become the smallest 64-bit value.
+    /// </summary>
     public readonly long CheckInteger(int index)
     {
         var number = CheckNumber(index);
-        return double.IsNaN(number) ? 0 : (long)number;
+        return number is >= -9223372036854775808.0 and < 9223372036854775808.0 ? (long)number : long.MinValue;
     }
 
     /// <summary>
@@ -150,12 +153,13 @@ public ref struct LuaCallContext
     /// it: truncated to 64 bits (NaN, infinities and anything out of range become the smallest 64-bit value), then
     /// to its low 32 bits. So <c>2^32 + 1</c> is 1 and <c>1/0</c> is 0, which the library's range checks then reject.
     /// </summary>
-    public readonly int CheckInt(int index)
-    {
-        var number = CheckNumber(index);
-        var wide = number is >= -9223372036854775808.0 and < 9223372036854775808.0 ? (long)number : long.MinValue;
-        return unchecked((int)wide);
-    }
+    public readonly int CheckInt(int index) => unchecked((int)CheckInteger(index));
+
+    /// <summary>
+    /// Argument <paramref name="index"/> as <see cref="CheckInt"/> gives it, or <paramref name="default"/> if it is nil
+    /// or absent (<c>luaL_optint</c>).
+    /// </summary>
+    public readonly int OptionalInt(int index, int @default) => this[index].IsNil ? @default : CheckInt(index);
 
     /// <summary>Argument <paramref name="index"/> as a string, converting numbers.</summary>
     /// <exception cref="LuaException">"bad argument #n to 'name' (string expected, got T)".</exception>
@@ -320,12 +324,6 @@ public ref struct LuaCallContext
         _thread.ClearSlots(top, _thread.Top);
         _thread.Top = top;
     }
-
-    /// <summary>
-    /// The position of the function at <paramref name="level"/> as a message prefix, such as <c>"chunk:3: "</c>, or ""
-    /// if it isn't a Lua function (luaL_where). Level 0 is this function, 1 its caller.
-    /// </summary>
-    public readonly string Where(int level) => LuaErrors.WhereLevel(_thread, level);
 
     /// <summary>
     /// The function running at <paramref name="level"/> of this thread's calls: level 0 is this function, 1 its caller

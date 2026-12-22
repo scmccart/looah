@@ -16,8 +16,11 @@ public sealed record Tier(string Name, Func<LuaEngineOptions, LuaEngine> Create)
 /// <remarks>The NativeAOT harness compiles this file too, so it must not use xunit.</remarks>
 public static class Conformance
 {
-    /// <summary>The libraries that exist so far. A script that needs another, by its "-- needs:" line, is skipped.</summary>
-    public static IReadOnlySet<string> Available { get; } = new HashSet<string>(["base"]);
+    /// <summary>The libraries every script runs with: those written so far.</summary>
+    public static LuaLibrary[] Libraries { get; } = [.. LuaLibraries.Safe, LuaLibraries.Environments];
+
+    /// <summary>The names of <see cref="Libraries"/>. A script that needs another, by its "-- needs:" line, is skipped.</summary>
+    public static IReadOnlySet<string> Available { get; } = Libraries.Select(library => library.Name).ToHashSet();
 
     public static string Root => Path.Combine(AppContext.BaseDirectory, "conformance");
 
@@ -51,8 +54,7 @@ public static class Conformance
     {
         var output = new MemoryStream();
         var engine = tier.Create(new LuaEngineOptions { Output = new StreamOutput(output) });
-        engine.Open(LuaLibraries.Safe);
-        engine.Open(LuaLibraries.Environments);
+        engine.Open(Libraries);
         var path = Path.Combine(Root, script);
         try
         {

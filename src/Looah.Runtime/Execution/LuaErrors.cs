@@ -32,13 +32,23 @@ internal static class LuaErrors
     /// </summary>
     public static LuaString AtLevel(LuaThread thread, int level, LuaString message)
     {
-        var where = WhereLevel(thread, level);
-        if (where.Length == 0)
+        var d = FrameAtLevel(thread, level);
+        if (d < 0 || thread.Frames[d].Function is not LuaClosure closure)
         {
             return message;
         }
 
-        var prefix = System.Text.Encoding.UTF8.GetByteCount(where);
+        var line = closure.Proto.LineAt(thread.Frames[d].Pc);
+        if (line <= 0)
+        {
+            return message;
+        }
+
+        // "chunk:line: " written as bytes, so neither the chunk name nor the message goes through UTF-16.
+        Span<byte> digits = stackalloc byte[11];
+        line.TryFormat(digits, out var digitCount, provider: System.Globalization.CultureInfo.InvariantCulture);
+        var chunk = closure.Proto.ChunkId;
+        var prefix = chunk.Length + 1 + digitCount + 2;
         var length = (long)prefix + message.Length;
         if (length > thread.Engine.Options.MaxStringLength)
         {
@@ -46,7 +56,11 @@ internal static class LuaErrors
         }
 
         var bytes = length <= 256 ? stackalloc byte[256] : new byte[length];
-        System.Text.Encoding.UTF8.GetBytes(where, bytes);
+        chunk.CopyTo(bytes);
+        bytes[chunk.Length] = (byte)':';
+        digits[..digitCount].CopyTo(bytes[(chunk.Length + 1)..]);
+        bytes[prefix - 2] = (byte)':';
+        bytes[prefix - 1] = (byte)' ';
         message.AsSpan().CopyTo(bytes[prefix..]);
         return thread.Engine.Strings.Get(bytes[..(int)length]);
     }
@@ -82,35 +96,7 @@ internal static class LuaErrors
     /// a flag on the protected frame rather than as a frame of its own. A level that is .NET, a tail call or past the
     /// bottom gives nothing.
     /// </summary>
-    public static string WhereLevel(LuaThread thread, int level)
-    {
-        for (var d = thread.Depth; d >= 0; d--)
-        {
-            if (level == 0)
-            {
-                return Where(thread, d);
-            }
-
-            ref var ci = ref thread.Frames[d];
-            level -= 1 + ci.TailCalls;
-            if (level < 0)
-            {
-                return "";
-            }
-
-            if (ci.HasProtectedCallLevel)
-            {
-                if (level == 0)
-                {
-                    return "";
-                }
-
-                level--;
-            }
-        }
-
-        return "";
-    }
+    public static string WhereLevel(LuaThread thread, int level) => Where(thread, FrameAtLevel(thread, level));
 
     /// <summary>
     /// The frame at <paramref name="level"/>, counted as <see cref="WhereLevel"/> counts (lua_getstack): its depth, or
