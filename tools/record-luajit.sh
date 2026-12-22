@@ -18,6 +18,9 @@
 #
 # Usage: tools/record-luajit.sh [script.lua ...]   records the given scripts (under luajit/, or outside the corpus, such
 #                                                  as tests/Looah.Conformance.Tests/Fixtures), or all luajit/ scripts
+#        tools/record-luajit.sh --syntax-errors [script.lua ...]
+#                                                  records the front end's syntax-error corpus entries that follow
+#                                                  LuaJIT (the given ones, or every one with a .luajit) into .luajit
 #        tools/record-luajit.sh --diff [script.lua ...]
 #                                                  runs the PUC-Rio corpus (every script outside luajit/, or the given
 #                                                  ones) under LuaJIT and lists those whose output differs from their
@@ -55,6 +58,30 @@ run() {
 }
 
 absolute() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+
+if [ "${1:-}" = "--syntax-errors" ]; then
+  # The front end's syntax-error corpus entries that follow LuaJIT (add-luajit-extensions D2, D3): the given scripts,
+  # or every entry that already has a .luajit. Each .luajit is the header line, then loadstring(source, "=input")'s
+  # message. tools/record-frontend-fixtures.sh records the others from PUC-Rio, and leaves these alone.
+  shift
+  corpus="$root/tests/Looah.Frontend.Tests/Fixtures/SyntaxErrors"
+  scripts=()
+  if [ "$#" -gt 0 ]; then
+    for script in "$@"; do scripts+=("$(absolute "$script")"); done
+  else
+    for recorded in "$corpus"/*.luajit; do scripts+=("${recorded%.luajit}.lua"); done
+  fi
+  for script in "${scripts[@]}"; do
+    case "$script" in
+      "$corpus/"*.lua) ;;
+      *) echo "$script is not in $corpus" >&2; exit 1 ;;
+    esac
+    rm -f "${script%.lua}.puc"
+  done
+  env -u LUA_PATH -u LUA_CPATH -u LUA_INIT "$LUAJIT" "$root/tools/record-luajit-syntax-errors.lua" "-- $PINNED" "${scripts[@]}"
+  echo "recorded ${#scripts[@]} syntax errors"
+  exit
+fi
 
 if [ "${1:-}" = "--diff" ]; then
   shift

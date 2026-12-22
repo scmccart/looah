@@ -381,7 +381,7 @@ internal sealed class FuncState
         _nameConstants ??= new Dictionary<string, int>(StringComparer.Ordinal);
         if (!_nameConstants.TryGetValue(name, out var index))
         {
-            index = StringConstant(ByteText.Utf8(name));
+            index = StringConstant(ByteText.NameBytes(name));
             _nameConstants.Add(name, index);
         }
 

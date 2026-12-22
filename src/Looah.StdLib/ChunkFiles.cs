@@ -38,6 +38,13 @@ internal static class ChunkFiles
     /// </summary>
     public static LuaLoadResult Load(LuaEngine engine, ReadOnlyMemory<byte> source, string chunkName, bool fromFile)
     {
+        // A byte-order mark may come before the '#' line, as LuaJIT reads files (add-luajit-extensions D3); the
+        // compiler skips one that starts a chunk.
+        if (source.Span is [0xEF, 0xBB, 0xBF, (byte)'#', ..])
+        {
+            source = source[3..];
+        }
+
         var span = source.Span;
         if (!span.IsEmpty && span[0] == (byte)'#')
         {

@@ -47,9 +47,16 @@ internal sealed class Lexer
 
         _end = _start + source.Length;
         _pos = _start;
-        _lineStart = _start;
+
+        // A UTF-8 byte-order mark starting the chunk is skipped, as LuaJIT's lexer does for every loader (D3).
+        if (source.Length >= 3 && _source[_start] == 0xEF && _source[_start + 1] == 0xBB && _source[_start + 2] == 0xBF)
+        {
+            _pos += 3;
+        }
+
+        _lineStart = _pos;
         _chunkName = chunkName;
-        _current = source.Length > 0 ? _source[_start] : Eoz;
+        _current = _pos < _end ? _source[_pos] : Eoz;
         LineNumber = 1;
         LastLine = 1;
     }
@@ -143,6 +150,7 @@ internal sealed class Lexer
         TokenKind.Colon => ":",
         TokenKind.Comma => ",",
         TokenKind.Dot => ".",
+        TokenKind.DoubleColon => "::",
         TokenKind.Other => throw new ArgumentOutOfRangeException(nameof(kind), kind, "An unknown byte has no fixed text."),
         _ => throw new System.Diagnostics.UnreachableException(),
     };
@@ -153,7 +161,7 @@ internal sealed class Lexer
         switch (token.Kind)
         {
             case TokenKind.Name:
-                return ByteText.Utf8(token.Name!);   // ASCII, as written
+                return ByteText.NameBytes(token.Name!);   // the bytes as written
             case TokenKind.Number:
                 return _source.AsSpan(token.Offset, token.Length).ToArray();
             case TokenKind.String:
@@ -214,6 +222,11 @@ internal sealed class Lexer
     [DoesNotReturn]
     public void ErrorWithoutToken(LuaDiagnosticKind kind) =>
         throw new CompileError(new LuaDiagnostic.Fixed(kind, _chunkName, LineNumber, Current.Column, null));
+
+    /// <summary>Raises a <c>goto</c> or label error, which names no token, at <paramref name="line"/>.</summary>
+    [DoesNotReturn]
+    public void LabelError(LuaDiagnosticKind kind, string name, string? local, int line) =>
+        throw new CompileError(new LuaDiagnostic.Label(kind, name, local, _chunkName, line, Current.Column));
 
     /// <summary>Raises a limit error, at the line the scanner has reached.</summary>
     [DoesNotReturn]
@@ -326,6 +339,15 @@ internal sealed class Lexer
 
                     Advance();
                     return Simple(TokenKind.Ne);
+                case ':':
+                    Advance();
+                    if (_current != ':')
+                    {
+                        return Simple(TokenKind.Colon);
+                    }
+
+                    Advance();
+                    return Simple(TokenKind.DoubleColon);
                 case '"':
                 case '\'':
                     return ReadString(_current);
@@ -350,14 +372,14 @@ internal sealed class Lexer
                         return ReadNumeral(_pos);
                     }
 
-                    if (IsAlpha(_current) || _current == '_')
+                    if (IsIdentifierStart(_current))
                     {
                         var start = _pos;
                         do
                         {
                             Advance();
                         }
-                        while (IsAlnum(_current) || _current == '_');
+                        while (IsIdentifier(_current));
 
                         var (name, kind) = _names.Intern(_source.AsSpan(start, _pos - start));
                         return kind == TokenKind.Name
@@ -398,24 +420,24 @@ internal sealed class Lexer
 
     private Token ReadNumeral(int start)
     {
-        // PUC-Rio's read_numeral, reading the numeral in place: it is contiguous in the source.
-        do
+        // The numeral is split as LuaJIT's lexer splits it (D3), and read in place: it is contiguous in the source. It
+        // runs over name characters and dots, and over a sign after the exponent letter: e or E, or p or P in a numeral
+        // starting 0x. Every numeral PUC-Rio's read_numeral accepted splits the same way; only malformed ones and the
+        // new hexadecimal forms (0x1p-2, 0x.8) differ.
+        var previous = _current;
+        var exponent = 'e';
+        if (_current == '0')
         {
             Advance();
-        }
-        while (IsDigit(_current) || _current == '.');
-
-        if (_current is 'E' or 'e')
-        {
-            Advance();
-            if (_current is '+' or '-')
+            if ((_current | 0x20) == 'x')
             {
-                Advance();
+                exponent = 'p';
             }
         }
 
-        while (IsAlnum(_current) || _current == '_')
+        while (IsIdentifier(_current) || _current == '.' || ((_current is '+' or '-') && (previous | 0x20) == exponent))
         {
+            previous = _current;
             Advance();
         }
 
@@ -457,6 +479,28 @@ internal sealed class Lexer
                         case '\r':
                             Save('\n');
                             IncLineNumber();
+                            continue;
+                        case 'x':
+                            c = HexEscape();
+                            break;
+                        case 'u':
+                            UnicodeEscape();
+                            continue;
+                        case 'z':
+                            // \z skips the white space after it, line breaks included (LuaJIT, D3).
+                            Advance();
+                            while (IsSpace(_current) || IsNewline(_current))
+                            {
+                                if (IsNewline(_current))
+                                {
+                                    IncLineNumber();
+                                }
+                                else
+                                {
+                                    Advance();
+                                }
+                            }
+
                             continue;
                         case Eoz:
                             continue;   // reported as an unfinished string by the next iteration
@@ -501,6 +545,88 @@ internal sealed class Lexer
         Advance();   // the closing delimiter, which the value doesn't include
         var value = BufferSlice(1, _buffer.Count - 1);
         return Token.ForString(value, (byte)delimiter, 0, _tokenLine, _tokenColumn);
+    }
+
+    // LuaJIT's escapes (D3). A malformed one is "invalid escape sequence", quoting what the string had so far; the
+    // backslash, the letter and any digits read aren't part of it.
+
+    /// <summary>Reads <c>\xXX</c> from the <c>x</c>, leaving the second digit current: exactly two hex digits.</summary>
+    private int HexEscape()
+    {
+        Advance();   // the x
+        var high = HexDigit(_current);
+        Advance();
+        var low = HexDigit(_current);
+        return (high << 4) | low;
+    }
+
+    /// <summary>Reads <c>\u{X...}</c> from the <c>u</c> through the <c>}</c>, saving the code point's UTF-8 bytes.</summary>
+    private void UnicodeEscape()
+    {
+        Advance();   // the u
+        if (_current != '{')
+        {
+            throw LexError(LuaDiagnosticKind.InvalidEscapeSequence, [.. _buffer]);
+        }
+
+        Advance();
+        var cp = 0;
+        do
+        {
+            cp = (cp << 4) | HexDigit(_current);
+            if (cp >= 0x110000)
+            {
+                throw LexError(LuaDiagnosticKind.InvalidEscapeSequence, [.. _buffer]);   // beyond Unicode
+            }
+
+            Advance();
+        }
+        while (_current != '}');
+
+        if (cp is >= 0xD800 and < 0xE000)
+        {
+            throw LexError(LuaDiagnosticKind.InvalidEscapeSequence, [.. _buffer]);   // a surrogate
+        }
+
+        if (cp < 0x80)
+        {
+            Save(cp);
+        }
+        else if (cp < 0x800)
+        {
+            Save(0xC0 | (cp >> 6));
+            Save(0x80 | (cp & 0x3F));
+        }
+        else if (cp < 0x10000)
+        {
+            Save(0xE0 | (cp >> 12));
+            Save(0x80 | ((cp >> 6) & 0x3F));
+            Save(0x80 | (cp & 0x3F));
+        }
+        else
+        {
+            Save(0xF0 | (cp >> 18));
+            Save(0x80 | ((cp >> 12) & 0x3F));
+            Save(0x80 | ((cp >> 6) & 0x3F));
+            Save(0x80 | (cp & 0x3F));
+        }
+
+        Advance();   // the }
+    }
+
+    private int HexDigit(int c)
+    {
+        if (IsDigit(c))
+        {
+            return c - '0';
+        }
+
+        if ((uint)((c | 0x20) - 'a') <= 'f' - 'a')
+        {
+            return (c | 0x20) - 'a' + 10;
+        }
+
+        throw LexError(LuaDiagnosticKind.InvalidEscapeSequence, [.. _buffer]);
     }
 
     private byte[]? ReadLongString(bool isString, int sep)
@@ -642,7 +768,10 @@ internal sealed class Lexer
 
     private static bool IsAlpha(int c) => (uint)((c | 0x20) - 'a') <= 'z' - 'a';
 
-    private static bool IsAlnum(int c) => IsAlpha(c) || IsDigit(c);
+    // Name characters: ASCII letters, digits and underscores, and, as in LuaJIT, every byte from 128 to 255 (D3).
+    private static bool IsIdentifierStart(int c) => IsAlpha(c) || c == '_' || c >= 0x80;
+
+    private static bool IsIdentifier(int c) => IsIdentifierStart(c) || IsDigit(c);
 
     // C's isspace in the "C" locale; line breaks are handled before this is asked.
     private static bool IsSpace(int c) => c is ' ' or '\t' or '\v' or '\f';

@@ -1,0 +1,20 @@
+-- LuaJIT 2.1.1795877850
+1	3.14	n
+global	global
+5	5
+10
+15	7
+9	2
+nil	names:1: '<eof>' expected near 'café'
+nil	names:1: '<eof>' expected near '😀'
+nil	names:1: '=' expected near '<eof>'
+nil	names:1: '=' expected near '<eof>'
+false	names:1: attempt to call local 'é' (a nil value)
+false	names:1: attempt to call global 'naïve' (a nil value)
+bom
+nil	bom:1: '=' expected near '1'
+nil	bom:1: '=' expected near '1'
+nil	bom:1: '=' expected near '<eof>'
+function	0
+false	bom:2: line 2
+nil	bom:1: '<name>' expected near '<eof>'

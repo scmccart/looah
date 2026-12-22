@@ -77,6 +77,18 @@ internal enum LuaDiagnosticKind
 
     /// <summary>A function declares more locals in total than Lua 5.1 allows.</summary>
     TooManyLocalVariables,
+
+    /// <summary>A malformed <c>\x</c>, <c>\u{}</c> escape (LuaJIT's message).</summary>
+    InvalidEscapeSequence,
+
+    /// <summary>A <c>goto</c> names no visible label (<see cref="LuaDiagnostic.Label"/>).</summary>
+    UndefinedLabel,
+
+    /// <summary>A label repeats one of the same block (<see cref="LuaDiagnostic.Label"/>).</summary>
+    DuplicateLabel,
+
+    /// <summary>A <c>goto</c> jumps forward into the scope of a local (<see cref="LuaDiagnostic.Label"/>).</summary>
+    JumpIntoScope,
 }
 
 /// <summary>
@@ -117,7 +129,7 @@ internal abstract record LuaDiagnostic
     /// <summary>The message as PUC-Rio 5.1.5 writes it, <c>chunk:line: text near 'token'</c>, as bytes.</summary>
     public byte[] Render()
     {
-        var text = Encoding.ASCII.GetBytes(Text());
+        var text = TextBytes();
         if (!HasPosition)
         {
             return text;
@@ -197,13 +209,75 @@ internal abstract record LuaDiagnostic
 
     private protected abstract string Text();
 
+    /// <summary>The message without position, as bytes; ASCII unless it names something from the source.</summary>
+    private protected virtual byte[] TextBytes() => Encoding.ASCII.GetBytes(Text());
+
+    /// <summary>A <c>goto</c> or label error, naming a label and perhaps a local, with LuaJIT 2.1's text and no token.</summary>
+    public sealed record Label : LuaDiagnostic
+    {
+        public Label(LuaDiagnosticKind kind, string name, string? local, string chunkName, int line, int column)
+            : base(chunkName, line, column, null)
+        {
+            if (kind is not (LuaDiagnosticKind.UndefinedLabel or LuaDiagnosticKind.DuplicateLabel or LuaDiagnosticKind.JumpIntoScope))
+            {
+                throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a label error.");
+            }
+
+            Kind = kind;
+            Name = name;
+            Local = local;
+        }
+
+        /// <inheritdoc/>
+        public override LuaDiagnosticKind Kind { get; }
+
+        /// <summary>The label's name, as the IR holds names (ByteText.DecodeName).</summary>
+        public string Name { get; }
+
+        /// <summary>For <see cref="LuaDiagnosticKind.JumpIntoScope"/>, the local whose scope the jump enters.</summary>
+        public string? Local { get; }
+
+        private protected override string Text() => ByteText.FromUtf8(TextBytes());
+
+        private protected override byte[] TextBytes()
+        {
+            var name = ByteText.NameBytes(Name);
+            var result = new List<byte>(64);
+            switch (Kind)
+            {
+                case LuaDiagnosticKind.UndefinedLabel:
+                    Add("undefined label '");
+                    result.AddRange(name);
+                    Add("'");
+                    break;
+                case LuaDiagnosticKind.DuplicateLabel:
+                    Add("duplicate label '");
+                    result.AddRange(name);
+                    Add("'");
+                    break;
+                default:
+                    Add("<goto ");
+                    result.AddRange(name);
+                    Add("> jumps into the scope of local '");
+                    result.AddRange(ByteText.NameBytes(Local!));
+                    Add("'");
+                    break;
+            }
+
+            return [.. result];
+
+            void Add(string ascii) => result.AddRange(Encoding.ASCII.GetBytes(ascii));
+        }
+    }
+
     /// <summary>A diagnostic whose text depends only on its kind.</summary>
     public sealed record Fixed : LuaDiagnostic
     {
         public Fixed(LuaDiagnosticKind kind, string chunkName, int line, int column, byte[]? near)
             : base(chunkName, line, column, near)
         {
-            if (kind is LuaDiagnosticKind.Expected or LuaDiagnosticKind.ExpectedToClose or LuaDiagnosticKind.LimitExceeded)
+            if (kind is LuaDiagnosticKind.Expected or LuaDiagnosticKind.ExpectedToClose or LuaDiagnosticKind.LimitExceeded
+                or LuaDiagnosticKind.UndefinedLabel or LuaDiagnosticKind.DuplicateLabel or LuaDiagnosticKind.JumpIntoScope)
             {
                 throw new ArgumentOutOfRangeException(nameof(kind), kind, "This kind carries data; use its own record.");
             }
@@ -237,7 +311,9 @@ internal abstract record LuaDiagnostic
             LuaDiagnosticKind.ControlStructureTooLong => "control structure too long",
             LuaDiagnosticKind.ConstantTableOverflow => "constant table overflow",
             LuaDiagnosticKind.TooManyLocalVariables => "too many local variables",
+            LuaDiagnosticKind.InvalidEscapeSequence => "invalid escape sequence",
             LuaDiagnosticKind.Expected or LuaDiagnosticKind.ExpectedToClose or LuaDiagnosticKind.LimitExceeded
+                or LuaDiagnosticKind.UndefinedLabel or LuaDiagnosticKind.DuplicateLabel or LuaDiagnosticKind.JumpIntoScope
                 => throw new System.Diagnostics.UnreachableException(),
             _ => throw new System.Diagnostics.UnreachableException(),
         };

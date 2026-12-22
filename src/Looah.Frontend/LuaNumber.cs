@@ -11,7 +11,8 @@ namespace Looah.Frontend;
 /// <remarks>
 /// It accepts what PUC-Rio 5.1.5 accepts through the C library's <c>strtod</c> on Linux, without white space or sign:
 /// decimal <c>digits[.digits][(e|E)[+|-]digits]</c> with at least one digit, and hexadecimal
-/// <c>0(x|X)hexdigits[.hexdigits][(p|P)[+|-]digits]</c> with at least one hex digit. The result is the nearest double,
+/// <c>0(x|X)hexdigits[.hexdigits][(p|P)[+|-]digits]</c> with at least one hex digit, and LuaJIT 2.1's binary
+/// <c>0(b|B)bits</c> (add-luajit-extensions D3). The result is the nearest double,
 /// ties to even, saturating to infinity and flushing to zero as IEEE 754 does. No framework parser is used, because
 /// .NET Framework's isn't correctly rounded (pure-core R4).
 /// </remarks>
@@ -41,7 +42,76 @@ internal static class LuaNumber
             return TryParseHex(text.Slice(2), out value);
         }
 
+        if (text.Length >= 2 && text[0] == '0' && (text[1] | 0x20) == 'b')
+        {
+            return TryParseBinary(text.Slice(2), out value);
+        }
+
         return TryParseDecimal(text, out value);
+    }
+
+    /// <summary>
+    /// LuaJIT 2.1's binary numerals (its commit eb050f9e, through the scanner its lexer and <c>tonumber</c> share):
+    /// binary digits, at least one, with no more than 64 after the leading zeros, and no point or exponent. The value
+    /// is rounded to the nearest double, ties to even.
+    /// </summary>
+    private static bool TryParseBinary(ReadOnlySpan<byte> s, out double value)
+    {
+        value = 0;
+        if (s.IsEmpty)
+        {
+            return false;
+        }
+
+        var i = 0;
+        while (i < s.Length && s[i] == '0')
+        {
+            i++;
+        }
+
+        if (s.Length - i > 64)
+        {
+            return false;
+        }
+
+        ulong x = 0;
+        for (; i < s.Length; i++)
+        {
+            if ((s[i] & ~1) != '0')
+            {
+                return false;
+            }
+
+            x = (x << 1) | (uint)(s[i] & 1);
+        }
+
+        value = ToDouble(x);
+        return true;
+    }
+
+    // ulong to double, rounding to nearest even, without relying on the framework's conversion (pure-core R4).
+    private static double ToDouble(ulong x)
+    {
+        if (x < (1UL << 53))
+        {
+            return (long)x;   // exact
+        }
+
+        var shift = 0;
+        while ((x >> shift) >= (1UL << 53))
+        {
+            shift++;
+        }
+
+        var kept = x >> shift;
+        var rest = x & ((1UL << shift) - 1);
+        var half = 1UL << (shift - 1);
+        if (rest > half || (rest == half && (kept & 1) != 0))
+        {
+            kept++;   // may reach 2^53, still exact
+        }
+
+        return (double)(long)kept * (1L << shift);   // both exact, and the product is a double
     }
 
     /// <summary>
