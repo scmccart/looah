@@ -14,7 +14,7 @@ Looah.IlTier ──▶ Looah.Runtime
 Looah.Generators ··▶ Looah.Frontend   (sources compiled in, no assembly reference)
 ```
 
-References point only along the arrows. `Looah.StdLib` and `Looah.IlTier` don't know each other.
+References point only along the arrows. `Looah.StdLib` and `Looah.IlTier` don't know each other. `Looah.StdLib` sees only the runtime's public API, and shows its own internals only to its own tests (host-ports R9).
 
 - **Looah.Frontend** (`netstandard2.0` and `net10.0`): lexer, parser, compiler and the IR. Pure: source text in, IR or diagnostics out.
 - **Looah.Runtime** (`net10.0`): values, strings, tables, threads, the interpreter, the call API, the scheduler, and the interop attributes and helpers that generated code calls.

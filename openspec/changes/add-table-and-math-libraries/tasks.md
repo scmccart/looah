@@ -10,7 +10,7 @@
 - [x] 2.1 Implement `insert`, `remove`, `maxn`, `getn`, `setn`, `foreach` and `foreachi` with raw access (D1, D3); verify recorded `tests/conformance/table/functions.lua` covering edges, argument errors and the `__index`/`__len` cases, and a yield inside `foreach` failing with the boundary message
 - [x] 2.2 Implement `concat` with the measured, capped build (D4); verify recorded `concat.lua` and the huge-join scenario
 - [x] 2.3 Implement `sort` as PUC-Rio's quicksort, with bounds checks and the comparator called through `LuaCallContext.Call` (D2, D3); verify recorded `sort.lua` (ties over 1,000 records, comparator call order printed, the invalid-order and comparison errors), `SortSafetyTests` (erroring and table-changing comparators keep the elements and the engine usable), and the yield scenario
-- [x] 2.4 Add `sort`'s fast path for all-number and all-string arrays (D2); verify `SortDifferentialTests` gives the same order and comparator counts through both paths for 10,000 random arrays (as done, D-072: the general path is a host comparator calling `LessThan`; comparator counts are compared between it and a Lua comparator, since the inline path's count isn't observable through the public API)
+- [x] 2.4 Add `sort`'s fast path for all-number and all-string arrays (D2); verify `SortDifferentialTests` gives the same order and comparator counts through both paths for 10,000 random arrays (as done, D-072: counted by the library's `SortProbe`, which host-ports R9 now allows to the library's own tests)
 
 ## 3. Math library
 

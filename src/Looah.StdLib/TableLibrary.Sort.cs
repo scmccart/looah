@@ -21,18 +21,37 @@ namespace Looah;
 /// </remarks>
 internal sealed partial class TableLibrary
 {
-    private static int Sort(ref LuaCallContext c)
+    private static int Sort(ref LuaCallContext c) => SortProbed(ref c, probe: null);
+
+    // With a probe (tests only), every order is wrapped to count, and GeneralOnly swaps the inline order for the general
+    // one; without, the orders run bare, so the probe costs a sort nothing.
+    private static int SortProbed(ref LuaCallContext c, SortProbe? probe)
     {
         var t = c.CheckTable(0);
         var n = t.Length;
         if (!c[1].IsNil)
         {
             var order = new FunctionOrder(c.CheckFunction(1));
-            Sort(ref c, t, 1, n, in order);
+            if (probe is null)
+            {
+                Sort(ref c, t, 1, n, in order);
+            }
+            else
+            {
+                Sort(ref c, t, 1, n, new Counted<FunctionOrder>(order, probe));
+            }
+        }
+        else if (probe is null)
+        {
+            Sort(ref c, t, 1, n, default(InlineOrder));
+        }
+        else if (probe.GeneralOnly)
+        {
+            Sort(ref c, t, 1, n, new Counted<GeneralOrder>(default, probe));
         }
         else
         {
-            Sort(ref c, t, 1, n, default(InlineOrder));
+            Sort(ref c, t, 1, n, new Counted<InlineOrder>(default, probe));
         }
 
         return 0;
@@ -179,4 +198,31 @@ internal sealed partial class TableLibrary
             return c.Engine.Call(comparator, a, b).IsTruthy;
         }
     }
+
+    // Every pair through the < operator: the general path, which SortDifferentialTests compares with the inline one.
+    private readonly struct GeneralOrder : IOrder
+    {
+        public bool Less(ref LuaCallContext c, LuaValue a, LuaValue b) => c.LessThan(a, b);
+    }
+
+    // An order that counts its comparisons on a probe (tests only).
+    private readonly struct Counted<TOrder>(TOrder order, SortProbe probe) : IOrder
+        where TOrder : struct, IOrder
+    {
+        public bool Less(ref LuaCallContext c, LuaValue a, LuaValue b)
+        {
+            probe.Comparisons++;
+            return order.Less(ref c, a, b);
+        }
+    }
+}
+
+/// <summary>What a test sees of <c>sort</c>: whether to take the general path only, and how many comparisons ran.</summary>
+internal sealed class SortProbe
+{
+    /// <summary>Compare every pair through <see cref="LuaCallContext.LessThan"/>, never the inline number and string path.</summary>
+    public bool GeneralOnly { get; init; }
+
+    /// <summary>Comparisons made, by whichever path.</summary>
+    public long Comparisons { get; set; }
 }

@@ -9,6 +9,15 @@ namespace Looah;
 /// </summary>
 internal sealed partial class TableLibrary : LuaLibrary
 {
+    private readonly SortProbe? _probe;
+
+    public TableLibrary()
+    {
+    }
+
+    /// <summary>A library whose <c>sort</c> counts on <paramref name="probe"/> (tests: the differential check of D2).</summary>
+    internal TableLibrary(SortProbe probe) => _probe = probe;
+
     public override string Name => "table";
 
     public override void Install(LuaEngine engine)
@@ -24,7 +33,7 @@ internal sealed partial class TableLibrary : LuaLibrary
         Set("maxn", Maxn);
         Set("remove", Remove);
         Set("setn", SetN);
-        Set("sort", Sort);
+        Set("sort", _probe is null ? Sort : SortWith(_probe));
 
         engine.Globals[engine.CreateString("table")] = t;
     }
@@ -32,6 +41,8 @@ internal sealed partial class TableLibrary : LuaLibrary
     // Per engine, like the string library's: concat builds its result in it (D4). Nothing is static (engine R9). Made
     // here so the delegate holds the state alone, not the rest of Install's locals.
     private static LuaHostFunction ConcatWith(StringState state) => (ref LuaCallContext c) => Concat(ref c, state);
+
+    private static LuaHostFunction SortWith(SortProbe probe) => (ref LuaCallContext c) => SortProbed(ref c, probe);
 
     private static int SetN(ref LuaCallContext c)
     {
