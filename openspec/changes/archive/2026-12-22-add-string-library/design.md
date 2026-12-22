@@ -81,7 +81,7 @@ No reflection or generics over unknown types; the functions are static lambdas w
 
 - [A budget rejects an honest, very expensive pattern] → The default is set well above what the official suite's `pm.lua` and the benchmark corpus need (open question 2), the host can raise it, and the error names the cause.
 - [The explicit stack is slower than C-style recursion for simple patterns] → The common items (single characters and classes, `*` and `+` over a single item) run in a loop with no backtrack entry, as PUC-Rio's `max_expand` does; only `?`, `-` and captures push. Benchmarked against the competitors.
-- [`format`'s floating-point output differs from glibc in a corner] → A property test compares `%e`, `%f` and `%g` at every precision from 0 to 99 for a million random doubles and the boundary values against outputs recorded from PUC-Rio 5.1.5 on glibc.
+- [`format`'s floating-point output differs from glibc in a corner] → A property test compares `%e`, `%f` and `%g` at every precision from 0 to 99 for a fixed corpus of boundary values, ties, powers and thousands of generated doubles against outputs recorded from PUC-Rio 5.1.5 on glibc (as built: 12,810 values, checked by digest; D-071).
 - [Method calls on strings go through a metatable lookup on each call] → The cached metamethod lookup (D-023) applies to the string metatable; `ScriptBenchmarks.strings` measures `s:sub()` against `string.sub(s)`.
 
 ## Open Questions

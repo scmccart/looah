@@ -120,7 +120,7 @@ The system SHALL implement `string.format`'s conversions `c d i o u x X e E f g 
 - **THEN** the error message is `invalid option '%a' to 'format'`
 
 #### Scenario: Agreement with tostring
-- **WHEN** a property test formats a million random doubles with `string.format("%.14g", x)`
+- **WHEN** a property test formats every double of the recorded format corpus (boundaries, ties, powers of two and ten, and thousands of generated values) and the infinities and NaNs with `string.format("%.14g", x)`
 - **THEN** every result equals `tostring(x)`
 
 ### Requirement: Results cannot pass the string limit

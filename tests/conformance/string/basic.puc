@@ -1,0 +1,42 @@
+11	11	0	3
+hello	world	world	worl
+[hello world]	[]	[]
+[hel]	[llo world]	[ell]
+23	true	true
+1	104
+11	104	101	108	108	111	32	119	111	114	108	100
+3	114	108	100
+0
+0
+0
+0
+2	0	255
+	Hi	3	255
+AB
+hello world 123 È	HELLO WORLD 123 È	42
+cba		321
+ababab	[]	[]	true
+1000	111	aa
+ABC	2	100	xxx
+true
+false	bad argument #1 to '?' (string expected, got no value)
+false	bad argument #1 to '?' (string expected, got table)
+false	bad argument #1 to '?' (string expected, got no value)
+false	bad argument #2 to '?' (number expected, got no value)
+false	bad argument #2 to '?' (number expected, got string)
+false	bad argument #3 to '?' (number expected, got table)
+false	bad argument #1 to '?' (string expected, got nil)
+false	bad argument #2 to '?' (number expected, got table)
+false	bad argument #1 to '?' (invalid value)
+false	bad argument #1 to '?' (invalid value)
+false	bad argument #1 to '?' (number expected, got string)
+false	bad argument #2 to '?' (number expected, got nil)
+false	bad argument #1 to '?' (string expected, got no value)
+false	bad argument #2 to '?' (number expected, got no value)
+false	bad argument #2 to '?' (number expected, got string)
+false	bad argument #1 to '?' (string expected, got no value)
+false	bad argument #1 to '?' (string expected, got boolean)
+false	bad argument #1 to '?' (string expected, got table)
+false	stack overflow (string slice too long)
+7997
+false	stack overflow (string slice too long)

@@ -30,9 +30,15 @@ public static class LuaLibraries
     public static LuaLibrary Coroutine { get; } = new CoroutineLibrary();
 
     /// <summary>
+    /// The <c>string</c> table (§5.4) and the string metatable, so <c>s:upper()</c> works. Pattern matching is bounded
+    /// by <see cref="LuaEngineOptions.MaxPatternSteps"/>, and results by <see cref="LuaEngineOptions.MaxStringLength"/>.
+    /// </summary>
+    public static LuaLibrary String { get; } = new StringLibrary();
+
+    /// <summary>
     /// Every library that reaches nothing outside the engine: no files, processes, environment, clock or engine
     /// internals. Safe for untrusted scripts, whose only output is through the host's <see cref="LuaEngineOptions.Output"/>.
     /// </summary>
     /// <remarks>A new array each time, so a caller can't change what others get.</remarks>
-    public static LuaLibrary[] Safe => [Base, Coroutine];
+    public static LuaLibrary[] Safe => [Base, Coroutine, String];
 }

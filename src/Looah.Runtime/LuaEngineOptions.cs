@@ -36,8 +36,16 @@ public sealed record LuaEngineOptions
     /// </summary>
     public bool AllowCollect { get; init; } = true;
 
+    /// <summary>
+    /// The most matching steps one call of <c>string.find</c>, <c>match</c> or <c>gsub</c>, or one step of a
+    /// <c>gmatch</c> iterator, may take; one more raises "pattern too complex". A step is one pattern item tried at one
+    /// position of the subject. Bounds a pattern that backtracks exponentially, which no hook could interrupt.
+    /// </summary>
+    public long MaxPatternSteps { get; init; } = 100_000_000;
+
     internal void Validate()
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxPatternSteps, nameof(MaxPatternSteps));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxCallDepth, 16, nameof(MaxCallDepth));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxStackSlots, 1024, nameof(MaxStackSlots));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxNesting, 4, nameof(MaxNesting));
