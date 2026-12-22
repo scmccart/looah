@@ -15,6 +15,8 @@ unless the host opens them, once those libraries exist.
   `loadfile` and `dofile`.
 - **`LuaLibraries.Coroutine`:** the `coroutine` table.
 - **`LuaLibraries.String`:** the `string` table, and the string metatable that makes `s:upper()` work.
+- **`LuaLibraries.Table`:** the `table` table, with 5.1's `foreach`, `foreachi`, `getn` and `setn`.
+- **`LuaLibraries.Math`:** the `math` table, whose `random` draws from the engine's own generator (see below).
 
 `print` writes to the host's `ILuaOutput`, and without one its text is discarded.
 
@@ -249,3 +251,30 @@ Two more limits bound what one library call can do, since a host can't interrupt
   host that allows longer strings should raise this limit too.
 
 An engine is not thread-safe: use it from one thread at a time. `CheckedMode` detects violations in testing.
+
+## Random numbers
+
+Each engine has its own generator, `engine.Random`, which `math.random` and `math.randomseed` use. Nothing is shared
+between engines, so one engine's draws never move another's. The sequence is LuaJIT 2.1's: the same seed gives the
+same values as `math.randomseed(seed)` there, and an engine starts as if seeded with `LuaEngineOptions.RandomSeed`
+(0 by default, which is also LuaJIT's unseeded state). It is not PUC-Rio's, which uses the C library's `rand()`.
+
+A game that replays or runs in lockstep seeds the engine and saves the generator with its own state:
+
+```csharp
+var engine = new LuaEngine(new LuaEngineOptions { RandomSeed = 42 });
+engine.Open(LuaLibraries.Safe);
+var roll = (LuaLoadResult.Loaded)engine.Load("return math.random(6)", "=roll");
+Span<byte> saved = stackalloc byte[LuaRandom.StateSize];
+engine.Random.SaveState(saved);         // 32 bytes, the same layout on every platform
+double first = engine.Call(roll.Function).AsNumber();
+engine.Random.RestoreState(saved);      // the next draws repeat
+double again = engine.Call(roll.Function).AsNumber();
+Console.WriteLine(first == again);      // True
+double r = engine.Random.NextDouble();  // the host can draw from the same stream
+```
+
+`RestoreState` throws `ArgumentException` for a state of the wrong length or one no generator can be in.
+`math.random` and the arithmetic functions other than `sin`, `cos`, `tan`, their inverses, the hyperbolic functions,
+`exp`, `log`, `log10`, `pow` and the `^` operator give the same bits on every platform; those come from the platform's
+C library and can differ in the last bit between Windows, Linux and macOS (D-072).

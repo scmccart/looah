@@ -13,7 +13,7 @@ The host composes a state out of explicit choices. A new state has no libraries 
 ```csharp
 // Output, Open and LuaLibraries.Safe are as add-base-library built them; the clock and io are still illustrative.
 var engine = new LuaEngine(new LuaEngineOptions { Output = gameLog, Time = gameClock });
-engine.Open(LuaLibraries.Safe);                          // base, coroutine and string now; table and math as M2 adds them
+engine.Open(LuaLibraries.Safe);                          // base, coroutine, string, table and math
 engine.Open(LuaLibraries.Io(new ModFolder(modRoot)));    // explicit opt-in, with its port
 ```
 

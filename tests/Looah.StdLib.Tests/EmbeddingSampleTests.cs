@@ -221,6 +221,25 @@ public sealed partial class EmbeddingSampleTests
         Assert.Equal(["sample:1: stack overflow"], Console.Lines);
     }
 
+    [Fact]
+    public void Random_numbers()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine(new LuaEngineOptions { RandomSeed = 42 });
+        engine.Open(LuaLibraries.Safe);
+        var roll = (LuaLoadResult.Loaded)engine.Load("return math.random(6)", "=roll");
+        Span<byte> saved = stackalloc byte[LuaRandom.StateSize];
+        engine.Random.SaveState(saved);         // 32 bytes, the same layout on every platform
+        double first = engine.Call(roll.Function).AsNumber();
+        engine.Random.RestoreState(saved);      // the next draws repeat
+        double again = engine.Call(roll.Function).AsNumber();
+        Console.WriteLine(first == again);      // True
+        double r = engine.Random.NextDouble();  // the host can draw from the same stream
+
+        Assert.Equal(["True"], Console.Lines);
+        Assert.InRange(r, 0, 1);
+    }
+
     [GeneratedRegex("```csharp\n(.*?)```", RegexOptions.Singleline)]
     private static partial Regex SampleBlock();
 
