@@ -1,0 +1,38 @@
+1	counter	true	true
+button: game.ui.button
+util init	util init
+true	true
+set by itself	set by itself
+cached
+loaded f2
+false	require.lua:31: module 'missing.mod' not found:
+	no field package.preload['missing.mod']
+	no file 'missing/mod.lua'
+	no file 'missing/mod/init.lua'
+false	module 'missing' not found:
+	no field package.preload['missing']
+	no file 'missing.lua'
+	no file 'missing/init.lua'
+false	error loading module 'bad' from file 'bad.lua':
+	bad.lua:3: unexpected symbol near '<eof>'
+false	raises.lua:2: module failed
+false	loop or previous error loading module 'raises'
+false	require.lua:38: loop or previous error loading module 'raises'
+loop: loading
+false	loop or previous error loading module 'loop'
+true	loop done
+string 12
+false	bad argument #1 to '?' (string expected, got no value)
+false	bad argument #1 to '?' (string expected, got table)
+helper
+false	module 'nope' not found:
+	no field package.preload['nope']
+	no file '5'
+false	'package.path' must be a string
+false	'package.preload' must be a table
+false	'package.loaders' must be a table
+true
+false	module 'a.b' not found:
+	no field package.preload['a.b']
+	no file 'a/b.x'
+	no file 'a/b/a/b.y'

@@ -1,0 +1,3 @@
+local arg = ...
+print("from stdin", arg)
+return "stdin done"

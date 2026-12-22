@@ -36,7 +36,8 @@ public static class Conformance
 
     // After OptIn, which static initializers need first.
     private static readonly HashSet<string> AvailableNames =
-        Libraries.Select(library => library.Name).Append("io").Append("os").Concat(OptIn.Keys).ToHashSet();
+        Libraries.Select(library => library.Name).Append("io").Append("os").Append("package").Append("loadfile")
+            .Concat(OptIn.Keys).ToHashSet();
 
     // The libraries a script's "-- needs:" line names.
     private static string[] Needs(string script)
@@ -56,16 +57,42 @@ public static class Conformance
     /// script as lua.c would. The recorder runs each script in an empty temporary directory with the same <c>TZ</c> and
     /// variables.
     /// </summary>
-    public static LuaLibrary[] HostLibraries(TimeZoneInfo zone)
+    /// <remarks>
+    /// With <paramref name="script"/>, the file system starts with the script's fixtures, the files under the directory
+    /// beside it named after it with ".files", and <c>io.stdin</c> and <c>loadfile()</c> read its ".stdin" file, as the
+    /// recorder gives them to PUC-Rio. <c>require</c> (through <c>package.path</c>) and <c>loadfile</c> and
+    /// <c>dofile</c> read the same file system (add-debug-and-package-libraries 3.1).
+    /// </remarks>
+    public static LuaLibrary[] HostLibraries(TimeZoneInfo zone, string? script = null)
     {
         var files = new LuaMemoryFileSystem();
+        var io = new LuaIoOptions();
+        if (script is not null)
+        {
+            var stem = Path.ChangeExtension(Path.Combine(Root, script), null);
+            if (Directory.Exists(stem + ".files"))
+            {
+                foreach (var path in Directory.EnumerateFiles(stem + ".files", "*", SearchOption.AllDirectories))
+                {
+                    files.AddFile(Path.GetRelativePath(stem + ".files", path).Replace('\\', '/'), File.ReadAllBytes(path));
+                }
+            }
+
+            if (File.Exists(stem + ".stdin"))
+            {
+                io = new LuaIoOptions { Input = new MemoryStream(File.ReadAllBytes(stem + ".stdin")) };
+            }
+        }
+
         return
         [
-            LuaLibraries.Io(files),
+            LuaLibraries.Io(files, io),
             LuaLibraries.OsTime(new ConformanceClock(zone)),
             LuaLibraries.OsFiles(files),
             LuaLibraries.OsEnvironment(new ConformanceEnvironment()),
             LuaLibraries.OsProcess(new ConformanceProcess()),
+            LuaLibraries.FileLoading(files, io),
+            LuaLibraries.Package(LuaModuleSources.FromFileSystem(files)), // last, so package.loaded holds the others
         ];
     }
 
@@ -79,10 +106,11 @@ public static class Conformance
 
     public static string Root => Path.Combine(AppContext.BaseDirectory, "conformance");
 
-    /// <summary>Every script, as a path relative to <see cref="Root"/> with '/' separators.</summary>
+    /// <summary>Every script, as a path relative to <see cref="Root"/> with '/' separators; not the fixtures under a ".files" directory.</summary>
     public static IEnumerable<string> Scripts() =>
         Directory.EnumerateFiles(Root, "*.lua", SearchOption.AllDirectories)
             .Select(path => Path.GetRelativePath(Root, path).Replace('\\', '/'))
+            .Where(path => !path.Split('/').Any(segment => segment.EndsWith(".files", StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal);
 
     /// <summary>Why a script can't run yet, or null if it can.</summary>
@@ -104,7 +132,7 @@ public static class Conformance
         var output = new MemoryStream();
         var engine = tier.Create(new LuaEngineOptions { Output = new StreamOutput(output) });
         engine.Open(Libraries);
-        engine.Open(HostLibraries(TimeZoneOf(script)));
+        // Opt-in libraries before the host ones, whose package library comes last so package.loaded holds them all.
         foreach (var name in Needs(script))
         {
             if (OptIn.TryGetValue(name, out var library))
@@ -112,6 +140,8 @@ public static class Conformance
                 engine.Open(library);
             }
         }
+
+        engine.Open(HostLibraries(TimeZoneOf(script), script));
 
         var path = Path.Combine(Root, script);
         try
