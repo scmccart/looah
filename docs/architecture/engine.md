@@ -1,0 +1,75 @@
+# Engine
+
+How Lua code executes. Governs `Looah.Runtime` and `Looah.IlTier`, the code `Looah.Generators` emits, and any library function in `Looah.StdLib` that calls back into Lua. Code review enforces the **Rules** section; reviewers cite rules by number (`engine R3`).
+
+## Why
+
+Three back ends must give identical results, call each other freely, and suspend each other's coroutines. That holds only while they share one frame model and one implementation of each operation. The engine also runs untrusted mods inside a game's frame loop, so a script must not be able to crash the process, and steady-state execution must not create garbage.
+
+This code is deliberately imperative and mutable. [pure-core](pure-core.md) does not apply here.
+
+## The idea
+
+- A Lua thread owns a value stack and an array of `CallInfo` frames. Everything needed to continue a function is in its frame.
+- Every tier runs the frame its caller pushed and leaves the same state behind, so execution can move between tiers at any call, return or yield.
+- What an opcode *means* is written once, in shared helpers. Tiers differ in how they reach those helpers, not in what they do.
+
+```csharp
+// The contract a compiled function implements, whether emitted as IL or generated as C#.
+public delegate CompiledResult CompiledFunction(LuaEngine engine, LuaThread thread);
+public enum CompiledResult { Returned, Yielded, TailCall }
+```
+
+## How it applies here
+
+| Area | Decided shape | Why |
+| --- | --- | --- |
+| Values | 16 bytes: an object reference plus NaN-boxed scalar bits; `default` is nil | D-009 |
+| Strings | byte strings, interned up to about 40 bytes with a cached hash | D-010 |
+| Interpreter | register bytecode in 32-bit words, one `switch` loop, resumable from saved frames | D-017, D-025 |
+| Tables | array part plus chained node array; string-keyed records use bounded shapes | D-021, D-038 |
+| Metatables | cached metamethod lookups, cleared on any raw write | D-023 |
+| Weak tables | a separate store on `DependentHandle` | D-024 |
+| .NET functions | `ref LuaCallContext`, with explicit continuations to yield | D-026 |
+| Calling Lua | rented stack slots, typed `Invoke`, generated adapters | D-027 |
+| IL tier | one `DynamicMethod` per function, tiered up by counters | D-032, D-033 |
+| Tail calls | the frame is replaced; compiled code returns `TailCall` to a trampoline | D-042 |
+
+## Rules
+
+- **R1. Every tier MUST run on the shared frame contract.** A function runs the `CallInfo` frame its caller pushed, keeps its registers in the thread's value stack, and reports `Returned`, `Yielded` or `TailCall`. A private frame or register model breaks mixed calls and yields (D-032, D-035, D-042).
+- **R2. An operation's semantics MUST be written once**, in a runtime helper every tier uses. A tier may specialise operands or skip a check it has proved unnecessary; it must not reimplement arithmetic, comparison, indexing, calling or error behaviour.
+- **R3. A Lua-to-Lua call MUST NOT recurse in .NET.** It pushes a frame and continues. Every .NET-level re-entry (host call, resume, metamethod called from .NET) counts against the nesting limit and checks `TryEnsureSufficientExecutionStack` (D-018, D-025).
+- **R4. A script MUST NOT be able to end the process.** Runaway recursion becomes a Lua error, and anything else a script can grow without limit has a cap or is owned by its engine, where the host can drop it. An uncatchable .NET failure (stack overflow, access violation) reachable from Lua is a security bug.
+- **R5. The hot path MUST NOT allocate in steady state**, beyond the objects Lua itself creates (tables, closures, strings, coroutines). No boxing, LINQ, captured lambdas, iterators, `params` arrays or string formatting there. The budgets are in D-041.
+- **R6. Only `Looah.IlTier` may generate code at run time**, and hosts install it behind `RuntimeFeature.IsDynamicCodeSupported` and its feature switch. No other assembly uses `Reflection.Emit`, compiled expression trees or `MakeGenericType` on unknown types. The runtime never references the tier (D-034).
+- **R7. Interop MUST NOT use reflection** to find or call members. Generated code does it. A reflective convenience API needs a design, trimming annotations and no trim or AOT warnings.
+- **R8. An engine is single-threaded, and Lua MUST resume only on the thread its host drives it from.** Work finishing elsewhere only enqueues. Background tier compilation reads the immutable `Proto` alone and publishes its result with a volatile write (D-028, D-033).
+- **R9. Mutable state MUST belong to an engine, not to a static.** Static data is immutable or computed once. A static cache that scripts can fill leaks between engines and never shrinks (D-038).
+- **R10. Slots above the live frames MUST be cleared** before they can keep garbage alive or show a reused thread's old values (D-024, D-040).
+- **R11. The layout of `Value` MUST stay inside `Value` and its helpers.** Other code asks for a type or a payload; it doesn't decode bits. This keeps a later 5.4 mode possible (D-009).
+- **R12. Unchecked access (`Unsafe`, `ref` arithmetic, `MemoryMarshal`) MUST rest on an invariant stated beside it**, such as "the compiler bounds `A` by `Proto.MaxStack` and the frame reserved that many slots". Bytecode that did not come from our compiler doesn't have that guarantee, so loading it stays opt-in for the host.
+- **R13. Line numbers, tracebacks and error messages MUST be the same in every tier.**
+- **R14. A change to the hot path MUST come with before-and-after BenchmarkDotNet results**, time and allocations. If it touches a decision in the log, it updates that entry.
+
+## Anti-patterns
+
+- **A fast path in one tier that handles a metamethod slightly differently.** Instead: put the fast path in the shared helper, or prove the slow case can't occur.
+- **A `try`/`catch` or .NET call per Lua `pcall`.** Instead: a frame flag, with unwinding at the loop boundary (D-025).
+- **A static dictionary used as a cache.** Instead: a field on the engine, with a cap.
+- **`Microsoft.Extensions.ObjectPool` or locks in the runtime.** Instead: the engine's own free list; it is single-threaded (D-040).
+- **Pooling something Lua may still hold,** such as a thread from `coroutine.create`.
+
+## PR checklist
+
+- [ ] New or changed operations live in a shared helper, and every tier uses it (R1, R2).
+- [ ] No new .NET recursion without the nesting and stack checks (R3).
+- [ ] Anything a script can grow is capped or owned by its engine (R4, R9).
+- [ ] No new steady-state allocation, with an allocation test for a new path (R5).
+- [ ] No dynamic code outside the IL tier, no reflective interop, no AOT warnings (R6, R7).
+- [ ] New unchecked access states its invariant (R12).
+- [ ] Benchmarks attached for hot-path changes (R14).
+
+## References
+
+[Spike decision log](../spikes/decision-log.md), [enforcement](enforcement.md).

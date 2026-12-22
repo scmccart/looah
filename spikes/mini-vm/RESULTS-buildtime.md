@@ -130,7 +130,7 @@ NativeAOT `BuildTime.Sample.exe` (win-x64):
 - **Per script:** past the first script, which also pulls in the `TierOps` helpers, each Lua instruction costs about
   200 bytes of native code, or about 23 KB per KB of Lua source.
 - **Embedded IR:** about a third of the generated C# is the IR, built as code (`new Instr(...)` per instruction).
-- **Fix in M5:** emit the IR as a `ReadOnlySpan<byte>` data blob instead. At 4–16 bytes per instruction it would be
+- **Fix in M4:** emit the IR as a `ReadOnlySpan<byte>` data blob instead. At 4–16 bytes per instruction it would be
   noise next to the compiled code.
 
 ## Typed facade
@@ -142,14 +142,14 @@ NativeAOT `BuildTime.Sample.exe` (win-x64):
 - **Unannotated functions:** `internal_helper` is left out with `LUA210` (info).
 
 **Worth keeping, with two changes.** It gives a mod's or game's Lua module a typed, allocation-free .NET API, with
-names and types checked at build time. That is the "Lua module as a .NET API" use case from the proposal. In M5 it
+names and types checked at build time. That is the "Lua module as a .NET API" use case from the proposal. In M4 it
 should:
 - emit calls through the calls spike's `LuaMarshal<T>`/contract adapters (D-027) instead of its own small type table;
 - read annotations from the parser's comments instead of a line regex.
 
 ## Recommendation
 
-**Go for M5, as an opt-in back end for scripts shipped with the game.**
+**Go for M4, as an opt-in back end for scripts shipped with the game.**
 
 - **The gain is where the IL tier can't reach:** 1.2–2.4× under NativeAOT, with identical results and allocations.
 - **It shares nearly everything:** the front end, the IR, the `TierOps` helpers and the frame contract. The lowering
@@ -171,4 +171,4 @@ should:
    loaders. Compiled chunks register by name through `[ModuleInitializer]`, which roots them for NativeAOT and
    trimming.
 5. **Debug info:** generated code must map back to Lua lines for tracebacks and hooks, like every tier. Out of scope
-   here; M5 needs `#line` directives or a pc-to-line table on the embedded IR.
+   here; M4 needs `#line` directives or a pc-to-line table on the embedded IR.

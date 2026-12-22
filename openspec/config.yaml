@@ -1,12 +1,12 @@
 schema: spec-driven
 
 # Project context, injected into every artifact instruction and into
-# apply/archive. Architecture and everyday conventions live in CLAUDE.md.
+# apply/archive. Architecture lives in docs/architecture, everyday conventions in CLAUDE.md.
 context: |
   Product: looah, the fastest and most accurate Lua implementation for .NET, for game engines, modding and plugin hosts.
   Language: Lua 5.1 plus LuaJIT's extensions (bit, goto, its 5.2 compatibility features). Lua 5.2-5.4 semantics, LuaJIT's C FFI and binding native Lua are out of scope; the value layer must not rule out a later 5.4 mode.
-  Phase: M0 spikes - prototype and benchmark competing approaches (values, dispatch, tables, interop, tiering) before the architecture is written (M1), then interpreter core (M2), completeness (M3), source-generated interop (M4), dynamic IL and build-time tiers (M5).
-  Shape: tiered - one front end, IR and runtime shared by thin back ends (interpreter always; optional DynamicMethod tier; possible build-time Lua->C#). Interop is designed up front and shapes the core. See CLAUDE.md "Architecture".
+  Phase: M0 (spikes and architecture) is done. M1 interpreter core (front end, values, strings, tables, interpreter, calls, coroutines), then M2 full language and standard library passing the official 5.1 suite, M3 source-generated interop, M4 IL and build-time tiers. Spike code is throwaway.
+  Architecture: docs/architecture is normative; its numbered rules are cited as "engine R3". Decisions and measurements are in docs/spikes/decision-log.md, cited as D-nnn. References: StdLib -> Runtime -> Frontend, IlTier -> Runtime; Generators compile the Frontend sources in and reference no Looah assembly.
   Platforms: .NET 10 only (net10.0), JIT and NativeAOT, trimmed. Source generators target netstandard2.0. Current Unity is not supported.
   Stack: C# on .NET 10, Roslyn incremental source generators, xUnit v3, BenchmarkDotNet.
   Constraints:
@@ -21,24 +21,30 @@ context: |
 rules:
   proposal:
     - State explicitly what is out of scope.
-    - For an M0 spike, keep it short - the question being answered, the approaches compared, the benchmark that decides it - and skip specs.
-    - Say which milestone (M0-M5) the change belongs to.
+    - For a spike, keep it short - the question being answered, the approaches compared, the benchmark that decides it - and skip specs.
+    - Say which milestone (M1-M4) the change belongs to.
   specs:
     - Scenarios must be concrete enough to become a test; cite the Lua 5.1 manual section or test-suite file when the behaviour comes from it.
   design:
+    - Cite the decision-log entries (D-nnn) the design builds on. A design that departs from one says so, brings evidence, and updates the entry.
+    - Map the change onto the layers in docs/architecture/README.md, and cite the rules that constrain it. Anything that needs a new reference or an exception to a rule is called out as a decision.
+    - Name the closed types and failure cases it introduces, and which failures are diagnostics, Lua errors or host misuse.
     - Say how the design stays NativeAOT- and trim-safe and what it costs in allocations on hot paths.
     - Say which tiers the change touches and how it affects interop; runtime changes must work for every back end.
   tasks:
     - Every task says how it is verified - a named test, a test-suite file, a benchmark, or a command.
+    - Put shared contracts (IR, types, ports) in the first group, then the front end, runtime, library or tiers, and generators, in dependency order.
     - Keep each task completable in one focused session; split anything larger.
 
 operations:
   apply:
     guidance:
-      - Run dotnet build and dotnet test before marking any task complete; for performance work, run the relevant BenchmarkDotNet benchmarks in Release and record the results.
+      - Before marking a task complete, run "dotnet build Looah.slnx -c Release" and "dotnet test --solution Looah.slnx -c Release" (or the spike's own Spike.slnx). For performance work, also run the relevant BenchmarkDotNet benchmarks and record the results.
+      - Follow docs/architecture. If a task needs a forbidden reference, a banned API or an exception to a rule, stop and raise a design issue instead of adding it.
       - Mark a task done only when its verification has actually been run.
       - Work lands as squash-merged PRs whose titles follow Conventional Commits (see CLAUDE.md).
   archive:
     guidance:
       - Check the synced main specs still read as the product's behaviour, not as a change log.
-      - For a spike, record the benchmark results and the conclusion before archiving.
+      - For a spike, record the benchmark results in its RESULTS file and its conclusion in the decision log before archiving.
+      - If the change altered the architecture, check that docs/architecture and the decision log say so.
