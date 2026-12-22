@@ -26,10 +26,13 @@ public static class LuaLibraries
     /// </summary>
     public static LuaLibrary Environments { get; } = new EnvironmentLibrary();
 
+    /// <summary>The <c>coroutine</c> table (§5.2): <c>create</c>, <c>resume</c>, <c>running</c>, <c>status</c>, <c>wrap</c> and <c>yield</c>.</summary>
+    public static LuaLibrary Coroutine { get; } = new CoroutineLibrary();
+
     /// <summary>
     /// Every library that reaches nothing outside the engine: no files, processes, environment, clock or engine
     /// internals. Safe for untrusted scripts, whose only output is through the host's <see cref="LuaEngineOptions.Output"/>.
     /// </summary>
     /// <remarks>A new array each time, so a caller can't change what others get.</remarks>
-    public static LuaLibrary[] Safe => [Base];
+    public static LuaLibrary[] Safe => [Base, Coroutine];
 }

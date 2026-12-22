@@ -309,7 +309,93 @@ public ref struct LuaCallContext
         thread.PendingArgs = arguments.Length;
         thread.PendingProtected = protect;
         thread.PendingHandler = hasHandler;
+        thread.PendingYield = false;
         return Continue;
+    }
+
+    /// <summary>
+    /// Yields <paramref name="values"/> from the coroutine that called this function, and names
+    /// <paramref name="then"/> to run in this function's place when it is resumed, with the resume's values as the last
+    /// <c>count</c> values pushed (design D3). Values pushed before this call stay where they are, so they can carry the
+    /// function's state to <paramref name="then"/>, which returns a result count, or yields or calls again.
+    /// </summary>
+    /// <remarks>
+    /// Outside a coroutine, or while .NET code on this coroutine waits for a Lua call to return, the yield raises
+    /// "attempt to yield across a .NET call boundary" once this function returns, which a script can catch.
+    /// <c>succeeded</c> is always true for a resume. Use a static lambda: a delegate that captures allocates.
+    /// </remarks>
+    /// <returns><see cref="Continue"/>, which this function must return.</returns>
+    public readonly int Yield(ReadOnlySpan<LuaValue> values, LuaContinuation then)
+    {
+        ArgumentNullException.ThrowIfNull(then);
+        var thread = _thread;
+        if (thread.PendingThen is not null)
+        {
+            throw new InvalidOperationException("A call or yield is already pending: return LuaCallContext.Continue.");
+        }
+
+        var top = thread.Top;
+        if ((long)top + values.Length > thread.Engine.Options.MaxStackSlots)
+        {
+            LuaErrors.FromHost(thread, "stack overflow");
+        }
+
+        thread.EnsureStack(top + values.Length + Interpreter.MinStack);
+        values.CopyTo(thread.Stack.AsSpan(top));
+        thread.Top = top + values.Length;
+        thread.PendingThen = then;
+        thread.PendingFunc = top;
+        thread.PendingArgs = values.Length;
+        thread.PendingProtected = false;
+        thread.PendingHandler = false;
+        thread.PendingYield = true;
+        return Continue;
+    }
+
+    /// <summary>
+    /// Resumes <paramref name="coroutine"/> with <paramref name="arguments"/>, as <c>coroutine.resume</c> does, and
+    /// pushes the values it yields or returns; <see cref="LuaResumeResult.Count"/> says how many. A failure pushes
+    /// nothing: its error is in the result.
+    /// </summary>
+    /// <remarks>The resume is a nested call, which counts against <see cref="LuaEngineOptions.MaxNesting"/>.</remarks>
+    public readonly LuaResumeResult Resume(LuaThread coroutine, ReadOnlySpan<LuaValue> arguments)
+    {
+        ArgumentNullException.ThrowIfNull(coroutine);
+        if (coroutine.IsMain || coroutine.Engine != _thread.Engine)
+        {
+            throw new ArgumentException("Not a coroutine of this engine.", nameof(coroutine));
+        }
+
+        var result = Coroutines.Resume(coroutine, arguments);
+        if (result.Count > 0)
+        {
+            var thread = _thread;
+            var top = thread.Top;
+            if ((long)top + result.Count > thread.Engine.Options.MaxStackSlots)
+            {
+                Coroutines.ReleaseResults(coroutine);
+                LuaErrors.FromHost(thread, "stack overflow");
+            }
+
+            thread.EnsureStack(top + result.Count + Interpreter.MinStack);
+            coroutine.Stack.AsSpan(coroutine.ResultBase, result.Count).CopyTo(thread.Stack.AsSpan(top));
+            thread.Top = top + result.Count;
+        }
+
+        Coroutines.ReleaseResults(coroutine);
+        return result;
+    }
+
+    /// <summary>Argument <paramref name="index"/> as a thread.</summary>
+    /// <exception cref="LuaException">"bad argument #n to 'name' (coroutine expected, got T)".</exception>
+    public readonly LuaThread CheckThread(int index)
+    {
+        if (!this[index].TryGetThread(out var thread))
+        {
+            TypeError(index, "coroutine");
+        }
+
+        return thread;
     }
 
     /// <summary>How many values this function has pushed (above its arguments).</summary>

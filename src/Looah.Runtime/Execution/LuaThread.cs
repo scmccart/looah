@@ -12,16 +12,98 @@ public sealed class LuaThread : LuaObject
     private const int InitialStack = 64;
     private const int InitialFrames = 16;
 
+    // A coroutine starts smaller and grows as it needs (design D1): many may be suspended at once.
+    private const int CoroutineStack = 32;
+    private const int CoroutineFrames = 4;
+
+    /// <summary>The engine's main thread.</summary>
     internal LuaThread(LuaEngine engine)
     {
         Engine = engine;
         Stack = new LuaValue[InitialStack];
         Frames = new CallInfo[InitialFrames];
         Depth = -1;
+        IsMain = true;
+        State = LuaThreadStatus.Running;
+    }
+
+    /// <summary>A coroutine that will run <paramref name="function"/>, suspended until its first resume.</summary>
+    internal LuaThread(LuaEngine engine, LuaFunction function)
+    {
+        Engine = engine;
+        Stack = new LuaValue[CoroutineStack];
+        Frames = new CallInfo[CoroutineFrames];
+        Depth = -1;
+        Stack[0] = function;
+        Top = 1;
+        State = LuaThreadStatus.Suspended;
     }
 
     /// <inheritdoc/>
     public override LuaType Type => LuaType.Thread;
+
+    /// <summary>
+    /// Whether the thread is suspended (not started, or waiting in a yield), running, waiting on a coroutine it
+    /// resumed (normal), or finished (dead), as <c>coroutine.status</c> reports it.
+    /// </summary>
+    public LuaThreadStatus Status => State;
+
+    /// <summary>
+    /// Resumes this coroutine with <paramref name="arguments"/>: they are the arguments of its function the first
+    /// time, and the results of the <c>yield</c> it waits in after that. Copies as many of the values it yields or
+    /// returns as fit into <paramref name="results"/>. A Lua error ends the coroutine and is reported, not thrown
+    /// (design D6).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">This is the engine's main thread, which can't be resumed.</exception>
+    public LuaResumeResult Resume(ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results)
+    {
+        if (IsMain)
+        {
+            throw new InvalidOperationException("The main thread isn't a coroutine and can't be resumed.");
+        }
+
+        Engine.EnterChecked();
+        try
+        {
+            var result = Coroutines.Resume(this, arguments);
+            if (result.Count > 0)
+            {
+                Stack.AsSpan(ResultBase, Math.Min(result.Count, results.Length)).CopyTo(results);
+            }
+
+            Coroutines.ReleaseResults(this);
+            return result;
+        }
+        finally
+        {
+            Engine.ExitChecked();
+        }
+    }
+
+    /// <summary>Whether this is its engine's main thread, which runs calls from .NET and can't yield.</summary>
+    public bool IsMain { get; }
+
+    /// <summary>The status <see cref="Status"/> reports.</summary>
+    internal LuaThreadStatus State;
+
+    /// <summary>The thread that resumed this one, while it runs; null otherwise.</summary>
+    internal LuaThread? Resumer;
+
+    /// <summary>
+    /// How many calls from .NET into Lua are running on this thread (<see cref="Interpreter.CallAt"/>). A yield would
+    /// have to suspend the .NET code that made them, so it is refused while any are (design D2).
+    /// </summary>
+    internal int NativeCalls;
+
+    /// <summary>
+    /// Set by a yield, from the moment it is made until the next resume. The frame on top is then the .NET function that
+    /// yielded, its <see cref="CallInfo.Pc"/> the slot where the resume's values go, and the loops on the .NET stack
+    /// leave without touching the stack.
+    /// </summary>
+    internal bool Yielding;
+
+    /// <summary>After a resume: where the values yielded or returned start, up to <see cref="Top"/>.</summary>
+    internal int ResultBase;
 
     /// <summary>The engine this thread belongs to.</summary>
     internal LuaEngine Engine { get; }
@@ -67,6 +149,12 @@ public sealed class LuaThread : LuaObject
 
     /// <summary>Whether the pending call is protected, and whether its handler is in the slot below its function.</summary>
     internal bool PendingProtected, PendingHandler;
+
+    /// <summary>
+    /// Whether the pending request is a yield (<see cref="LuaCallContext.Yield"/>) rather than a call: the values
+    /// yielded are the <see cref="PendingArgs"/> values from <see cref="PendingFunc"/>.
+    /// </summary>
+    internal bool PendingYield;
 
     /// <inheritdoc/>
     public override string ToString() => "thread: " + LuaObjectText.Address(this);

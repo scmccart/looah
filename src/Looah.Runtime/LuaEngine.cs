@@ -32,6 +32,20 @@ public sealed class LuaEngine
         NameN = Strings.Pin("n"u8, owner: null);
         Globals = new LuaTable(Shapes);
         MainThread = new LuaThread(this);
+        Current = MainThread;
+    }
+
+    /// <summary>The thread running now: the main thread, or the coroutine resumed last.</summary>
+    internal LuaThread Current;
+
+    /// <summary>
+    /// Makes a coroutine that runs <paramref name="function"/> when first resumed (<see cref="LuaThread.Resume"/>), as
+    /// <c>coroutine.create</c> does. A .NET function may be one too (design D2).
+    /// </summary>
+    public LuaThread CreateThread(LuaFunction function)
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        return new LuaThread(this, function);
     }
 
     /// <summary>The engine's limits and modes.</summary>
@@ -155,10 +169,11 @@ public sealed class LuaEngine
     /// <summary>Calls a Lua value, copying as many results as fit into <paramref name="results"/>.</summary>
     /// <returns>How many results there were, which may be more than <paramref name="results"/> holds.</returns>
     /// <exception cref="LuaException">The call raised a Lua error; <see cref="LuaException.LuaTraceback"/> says where.</exception>
+    /// <remarks>The call runs on the thread running now: inside a coroutine, it is part of that coroutine.</remarks>
     public int Call(LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results)
     {
         EnterChecked();
-        var thread = MainThread;
+        var thread = Current;
         var depth = thread.Depth;
         var top = thread.Top;
         var func = Interpreter.ScratchSlot(thread);
@@ -192,7 +207,7 @@ public sealed class LuaEngine
     public LuaCallResult TryCall(LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results, LuaValue handler = default)
     {
         EnterChecked();
-        var thread = MainThread;
+        var thread = Current;
         var depth = thread.Depth;
         var top = thread.Top;
         var func = Interpreter.ScratchSlot(thread);
@@ -285,6 +300,18 @@ public sealed class LuaEngine
         _nesting++;
     }
 
+    /// <summary>As <see cref="EnterNested"/>, for a resume, which reports "C stack overflow" rather than raising it.</summary>
+    internal bool TryEnterNested()
+    {
+        if (_nesting >= Options.MaxNesting || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            return false;
+        }
+
+        _nesting++;
+        return true;
+    }
+
     internal void LeaveNested() => _nesting--;
 
     /// <summary>
@@ -375,6 +402,7 @@ public sealed class LuaEngine
         if (Interpreting > 0)
         {
             CollectRequested = true;
+            Interrupted = true;
             return;
         }
 
@@ -387,12 +415,21 @@ public sealed class LuaEngine
     /// <summary>A collection was asked for while the interpreter ran; it runs when the innermost loop next leaves.</summary>
     internal bool CollectRequested;
 
+    /// <summary>
+    /// The innermost interpreter loop leaves at the next return of a .NET function: for a collection, or because the
+    /// running coroutine yielded (<see cref="LuaThread.Yielding"/>). One flag, so a call instruction tests one field.
+    /// </summary>
+    internal bool Interrupted;
+
     internal void CollectNow()
     {
         CollectRequested = false;
-        var thread = MainThread;
-        var used = Interpreter.ScratchSlot(thread);
-        thread.ClearSlots(used, thread.Stack.Length);
+
+        // The running thread and those waiting on it, down to the main thread: their slots above what they use are dead.
+        for (var thread = Current; thread is not null; thread = thread.Resumer)
+        {
+            thread.ClearSlots(Interpreter.ScratchSlot(thread), thread.Stack.Length);
+        }
         if (!Options.AllowCollect)
         {
             return;
@@ -404,7 +441,7 @@ public sealed class LuaEngine
         Strings.Sweep();
     }
 
-    private void EnterChecked()
+    internal void EnterChecked()
     {
         if (!Options.CheckedMode)
         {
@@ -421,7 +458,7 @@ public sealed class LuaEngine
         _entries++;
     }
 
-    private void ExitChecked()
+    internal void ExitChecked()
     {
         if (Options.CheckedMode && --_entries == 0)
         {
