@@ -527,7 +527,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Step counts:** the largest single call takes 66 steps in the conformance scripts and 33 in `PatternTests`. 100,000 `a?` items take 100,001 steps. The deliberately expensive raised-budget test takes 12,582,911. Synthetic `gsub`, log-parser, template and scan workloads over 64 KB take 77k–147k.
   - **Differential fuzzing:** about 140,000 random `find`, `match`, `gsub` and `gmatch` cases, error messages included, gave the same results as lua5.1 (not committed).
   - **Tests:** `PatternTests`, `PatternContainmentTests`, `PatternAllocationTests`, `FormatPropertyTests`, and `AllocationTests` (zero bytes for warm `byte`, `len`, `sub`, `upper`, short `rep`, plain and capture-less `find`/`match`, and short `format` results); `tests/conformance/string/*.lua`.
-- **Benchmarks:** `StringBenchmarks`, a full default job, run on an AMD Ryzen 7 8745HS with .NET 10.0.16. Each figure is looah's time ÷ the other engine's.
+- **Benchmarks:** `StringBenchmarks` (since renamed `LibraryBenchmarks`), a full default job, run on an AMD Ryzen 7 8745HS with .NET 10.0.16. Each figure is looah's time ÷ the other engine's.
 
   | Script | looah | NLua | Lua-CSharp | MoonSharp | looah allocates |
   |---|---|---|---|---|---|
