@@ -1,4 +1,6 @@
 * text=auto eol=lf
 *.sln text eol=crlf
+# Front-end fixtures are byte-exact source and PUC-Rio output, line endings included.
+tests/Looah.Frontend.Tests/Fixtures/** -text
 *.png binary
 *.dll binary

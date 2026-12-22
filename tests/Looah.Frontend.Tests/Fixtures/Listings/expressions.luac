@@ -1,5 +1,5 @@
 
-main <expressions.lua:0,0> (172 instructions, 688 bytes at 0x5c5e5fbbe8e0)
+main <expressions.lua:0,0> (172 instructions, 688 bytes at 0x582f5d27a8e0)
 0+ params, 11 slots, 0 upvalues, 3 locals, 33 constants, 0 functions
 	1	[2]	LOADK    	0 -1	; 1
 	2	[2]	LOADK    	1 -2	; 2
@@ -173,7 +173,7 @@ main <expressions.lua:0,0> (172 instructions, 688 bytes at 0x5c5e5fbbe8e0)
 	170	[28]	CALL     	3 4 2
 	171	[30]	SETGLOBAL	3 -33	; h
 	172	[30]	RETURN   	0 1
-constants (33) for 0x5c5e5fbbe8e0:
+constants (33) for 0x582f5d27a8e0:
 	1	1
 	2	2
 	3	3
@@ -207,8 +207,8 @@ constants (33) for 0x5c5e5fbbe8e0:
 	31	6
 	32	"i"
 	33	"h"
-locals (3) for 0x5c5e5fbbe8e0:
+locals (3) for 0x582f5d27a8e0:
 	0	a	4	172
 	1	b	4	172
 	2	c	4	172
-upvalues (0) for 0x5c5e5fbbe8e0:
+upvalues (0) for 0x582f5d27a8e0:

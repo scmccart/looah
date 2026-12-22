@@ -153,12 +153,12 @@ internal sealed class Lexer
     /// <summary>Raises a syntax error at the current token.</summary>
     [DoesNotReturn]
     public void SyntaxError(LuaDiagnosticKind kind) =>
-        throw new CompileError(new LuaDiagnostic.Fixed(kind, _chunkName, LineNumber, Current.Column, NearText(Current)));
+        throw new CompileError(new LuaDiagnostic.Fixed(kind, _chunkName, LineNumber, Current.Column, CurrentNear()));
 
     /// <summary>Raises "'x' expected" at the current token.</summary>
     [DoesNotReturn]
     public void ErrorExpected(TokenKind expected) =>
-        throw new CompileError(new LuaDiagnostic.Expected(KindText(expected), _chunkName, LineNumber, Current.Column, NearText(Current)));
+        throw new CompileError(new LuaDiagnostic.Expected(KindText(expected), _chunkName, LineNumber, Current.Column, CurrentNear()));
 
     /// <summary>Raises an error that names no token, at the line the scanner has reached.</summary>
     [DoesNotReturn]
@@ -174,7 +174,11 @@ internal sealed class Lexer
     [DoesNotReturn]
     public void ErrorExpectedToClose(TokenKind expected, TokenKind opener, int openLine) =>
         throw new CompileError(new LuaDiagnostic.ExpectedToClose(
-            KindText(expected), KindText(opener), openLine, _chunkName, LineNumber, Current.Column, NearText(Current)));
+            KindText(expected), KindText(opener), openLine, _chunkName, LineNumber, Current.Column, CurrentNear()));
+
+    // PUC-Rio encodes a single-byte token as the byte itself, so a NUL byte is token 0, which its error function takes
+    // to mean "no token": the message then names none.
+    private byte[]? CurrentNear() => Current is { Kind: TokenKind.Other, Byte: 0 } ? null : NearText(Current);
 
     private Token Scan()
     {

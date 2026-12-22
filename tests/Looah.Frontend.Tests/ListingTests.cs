@@ -26,7 +26,6 @@ public class ListingTests
         var path = Path.Combine(Fixtures.Path("Listings"), script);
         var expected = LuacListing.Normalize(File.ReadAllText(Path.ChangeExtension(path, ".luac")));
         var actual = FrontendBuilds.Get(build).Describe(File.ReadAllBytes(path), "@" + script);
-        if (Environment.GetEnvironmentVariable("LOOAH_DUMP") is { } dump) { File.WriteAllText(Path.Combine(dump, script + ".expected"), expected); File.WriteAllText(Path.Combine(dump, script + ".actual"), actual); }
         Assert.Equal(expected, actual);
     }
 }

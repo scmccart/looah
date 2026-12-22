@@ -375,7 +375,7 @@ internal static class LuaNumber
             d = k >= 0 ? den << k : den;
             var n = k >= 0 ? num : num << -k;
             q = BigInteger.DivRem(n, d, out r);
-            if (q >= TwoPow53 && k > -1074)
+            if (q >= TwoPow53)
             {
                 k++;
                 continue;

@@ -1,5 +1,5 @@
 
-main <constants.lua:0,0> (672 instructions, 2688 bytes at 0x5a7ebb2eb8d0)
+main <constants.lua:0,0> (672 instructions, 2688 bytes at 0x55f4f5a5b8d0)
 0+ params, 4 slots, 0 upvalues, 2 locals, 605 constants, 0 functions
 	1	[1]	NEWTABLE 	0 0 0
 	2	[2]	SETTABLE 	0 -1 -2	; "f1" 1.5
@@ -673,7 +673,7 @@ main <constants.lua:0,0> (672 instructions, 2688 bytes at 0x5a7ebb2eb8d0)
 	670	[307]	LOADK    	3 -604	; -0
 	671	[307]	SETTABLE 	0 2 3
 	672	[307]	RETURN   	0 1
-constants (605) for 0x5a7ebb2eb8d0:
+constants (605) for 0x55f4f5a5b8d0:
 	1	"f1"
 	2	1.5
 	3	"f2"
@@ -1279,7 +1279,7 @@ constants (605) for 0x5a7ebb2eb8d0:
 	603	2
 	604	-0
 	605	"yy"
-locals (2) for 0x5a7ebb2eb8d0:
+locals (2) for 0x55f4f5a5b8d0:
 	0	t	2	672
 	1	z	663	672
-upvalues (0) for 0x5a7ebb2eb8d0:
+upvalues (0) for 0x55f4f5a5b8d0:

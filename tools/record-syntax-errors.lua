@@ -13,3 +13,17 @@ for _, path in ipairs(arg) do
   out:write(message)
   out:close()
 end
+
+-- Chunk names: each line of ChunkNames.txt (hex) names the chunk "x = = 1"; the messages go to ChunkNames.puc, in order.
+local dir = arg[1]:match("^(.*)/SyntaxErrors/") or "."
+local messages = {}
+for line in io.lines(dir .. "/ChunkNames.txt") do
+  if not line:match("^#") then
+    local name = line:gsub("%x%x", function(h) return string.char(tonumber(h, 16)) end)
+    local _, message = loadstring("x = = 1", name)
+    messages[#messages + 1] = (message:gsub(".", function(c) return string.format("%02x", c:byte()) end))
+  end
+end
+local out = assert(io.open(dir .. "/ChunkNames.puc", "wb"))
+out:write(table.concat(messages, "\n") .. "\n")
+out:close()

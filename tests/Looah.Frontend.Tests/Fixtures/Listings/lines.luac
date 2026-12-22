@@ -1,5 +1,5 @@
 
-main <lines.lua:0,0> (49 instructions, 196 bytes at 0x55f1678f58d0)
+main <lines.lua:0,0> (49 instructions, 196 bytes at 0x5a1d2232d8d0)
 0+ params, 10 slots, 0 upvalues, 14 locals, 8 constants, 2 functions
 	1	[1]	NEWTABLE 	0 2 1
 	2	[3]	LOADK    	1 -1	; 1
@@ -43,14 +43,14 @@ main <lines.lua:0,0> (49 instructions, 196 bytes at 0x55f1678f58d0)
 	40	[42]	LOADK    	4 -4	; 3
 	41	[42]	SETGLOBAL	4 -3	; x
 	42	[45]	GETTABLE 	4 0 -7	; "m"
-	43	[48]	CLOSURE  	5 0	; 0x55f1678f6340
+	43	[48]	CLOSURE  	5 0	; 0x5a1d2232e340
 	44	[44]	SETTABLE 	4 -8 5	; "n" -
-	45	[51]	CLOSURE  	4 1	; 0x55f1678f6e00
+	45	[51]	CLOSURE  	4 1	; 0x5a1d2232ee00
 	46	[54]	MOVE     	5 1
 	47	[55]	MOVE     	6 2
 	48	[55]	RETURN   	5 3
 	49	[55]	RETURN   	0 1
-constants (8) for 0x55f1678f58d0:
+constants (8) for 0x5a1d2232d8d0:
 	1	1
 	2	2
 	3	"x"
@@ -59,7 +59,7 @@ constants (8) for 0x55f1678f58d0:
 	6	"pairs"
 	7	"m"
 	8	"n"
-locals (14) for 0x55f1678f58d0:
+locals (14) for 0x5a1d2232d8d0:
 	0	t	6	49
 	1	a	10	49
 	2	b	15	49
@@ -74,19 +74,19 @@ locals (14) for 0x55f1678f58d0:
 	11	k	28	28
 	12	v	28	28
 	13	g	46	49
-upvalues (0) for 0x55f1678f58d0:
+upvalues (0) for 0x5a1d2232d8d0:
 
-function <lines.lua:44,48> (1 instruction, 4 bytes at 0x55f1678f6340)
+function <lines.lua:44,48> (1 instruction, 4 bytes at 0x5a1d2232e340)
 1 param, 2 slots, 0 upvalues, 1 local, 0 constants, 0 functions
 	1	[48]	RETURN   	0 1
-constants (0) for 0x55f1678f6340:
-locals (1) for 0x55f1678f6340:
+constants (0) for 0x5a1d2232e340:
+locals (1) for 0x5a1d2232e340:
 	0	self	1	1
-upvalues (0) for 0x55f1678f6340:
+upvalues (0) for 0x5a1d2232e340:
 
-function <lines.lua:50,51> (1 instruction, 4 bytes at 0x55f1678f6e00)
+function <lines.lua:50,51> (1 instruction, 4 bytes at 0x5a1d2232ee00)
 0 params, 2 slots, 0 upvalues, 0 locals, 0 constants, 0 functions
 	1	[51]	RETURN   	0 1
-constants (0) for 0x55f1678f6e00:
-locals (0) for 0x55f1678f6e00:
-upvalues (0) for 0x55f1678f6e00:
+constants (0) for 0x5a1d2232ee00:
+locals (0) for 0x5a1d2232ee00:
+upvalues (0) for 0x5a1d2232ee00:
