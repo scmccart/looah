@@ -378,7 +378,23 @@ public sealed class LuaFolder : ILuaFileSystem
 
             if (target.StartsWith(@"\??\", StringComparison.Ordinal))
             {
-                target = target[4..]; // a junction's NT path
+                // A junction's NT path: only a drive (\??\C:\…) or a UNC share (\??\UNC\server\share\…) has a Win32
+                // form. Anything else in the NT namespace (volumes by GUID, GLOBALROOT, devices) is refused, rather
+                // than read as a relative path.
+                var nt = target[4..];
+                if (nt.Length >= 3 && char.IsAsciiLetter(nt[0]) && nt[1] == ':' && nt[2] == '\\')
+                {
+                    target = nt;
+                }
+                else if (nt.StartsWith(@"UNC\", StringComparison.OrdinalIgnoreCase))
+                {
+                    target = @"\\" + nt[4..]; // fully qualified, so the final IsWithin check refuses it
+                }
+                else
+                {
+                    real = next;
+                    return LuaPath.Refused;
+                }
             }
 
             if (Path.IsPathRooted(target))
