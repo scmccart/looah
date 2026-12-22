@@ -32,6 +32,9 @@ Equality checks the reference first, then length and hash, then bytes. So a miss
 - **Departs from D-010**, which relies on every short string being interned so that equality is reference equality. That needs weak references: one handle per string to create, and a sweep. It also ties every string to one engine.
 - **Evidence required:** the benchmark compares this with a weak intern table on field access, concatenation, and creating and dropping strings. If the weak table is more than 10% faster on the scripts without being slower to create strings, use it instead. No spec depends on which wins. D-010 is updated either way.
 - **Pinned lifetime:** the pinned part holds constants through a weak reference to the loaded function's constant array, swept when the part grows, so unloading a mod frees its strings.
+- **Lookup order (as built):** the recent part is probed first, and a pinned string found on a miss is copied into the recent slot, so a hot constant costs one probe. Measured in D-010: the weak table was 15–20% faster on field lookups and 4–5× slower to create strings, so the cache stays at 4,096 entries.
+- **Measured (D-009):** the kind tag is 26% faster on field-access checks and 20% slower on a switch over the full type, so the tag stays.
+- **Equality API (D-050):** `==` on `LuaValue` is Lua's raw equality; `Equals` also treats NaN as equal to NaN.
 
 ### D3. Hashing: fixed seed, all bytes
 The hash covers every byte, uses no per-process seed, and is computed at creation for short strings and on first use for long ones.
@@ -41,6 +44,7 @@ The hash covers every byte, uses no per-process seed, and is computed at creatio
 ### D4. Number text
 `%.14g` formatting starts from `TryFormat` with `E13`, which gives 14 correctly rounded significant digits, then lays them out as `%g` does. Integers below 1e14 take a fast path. Parsing calls the front end's `LuaNumber` plus white space, sign, `inf` and `nan`.
 - **Alternative:** `double.ToString("G14")`: differs from C in exponent form and thresholds.
+- **As built (D-049):** parsing is `LuaString.TryParseNumber`, over the front end's `LuaNumber.TryParseText`. It follows glibc's `strtod`, as PUC-Rio does on Linux: hex fractions, `infinity` and `nan(chars)` are accepted too.
 
 ### D5. Failures
 - Creating a string past the limit raises `LuaException` ("string length overflow"), through a throw helper introduced here (types-and-errors R5).

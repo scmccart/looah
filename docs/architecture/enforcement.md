@@ -17,6 +17,9 @@ What the build and tests check today, and what relies on review. When a rule gai
 | types-and-errors R3 | `FuzzTests`: 100,000 random, truncated and mutated inputs give a result and verified IR |
 | types-and-errors R4, for the front end | `SyntaxErrorCorpusTests`, `LimitTests`, `DiagnosticTests`: messages recorded from PUC-Rio 5.1.5 |
 | engine R4 and testing R11, for hostile source | `HostileSourceTests`: long chains and deep nesting on a 256 KB stack |
+| engine R5 and testing R5, for values and shared strings | `AllocationTests` in `Looah.Runtime.Tests`: zero bytes for scalar work, cache hits and number text |
+| engine R4, R9, for strings | `StringCacheTests`: memory stays bounded after 10 million dropped strings, and a dropped function's constants are released |
+| types-and-errors R4, for number text | `NumberFormatTests`, `ToNumberTests`: `tostring` and `tonumber` results recorded from PUC-Rio 5.1.5 |
 
 Suppressing one of these in code needs a comment that names the rule and an entry under "Exceptions in force" in the [README](README.md).
 
@@ -26,7 +29,7 @@ Suppressing one of these in code needs a comment that names the rule and an entr
 | --- | --- | --- |
 | engine R1, R2, R13; testing R1, R2 | conformance corpus and official suite, run on every tier | M1 for the interpreter; each tier as it lands |
 | engine R3, R4; testing R11, for running scripts | recursion, nesting and memory attack tests | M1 |
-| engine R5; testing R5 | allocation tests | M1 |
+| engine R5; testing R5 | allocation tests for the interpreter and calls | M1 |
 | engine R6 | NativeAOT publish in CI, with no warnings and matching output | M1 |
 | host-ports R1, R6 | tests of a default state's globals, and path-escape tests | M2 |
 | pure-core R5, R7; testing R6 | generator caching and determinism tests | M3 |
