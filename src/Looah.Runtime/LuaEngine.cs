@@ -11,7 +11,7 @@ namespace Looah;
 /// A new engine is empty: no standard library, and nothing that reaches outside it (safe by default). The base library
 /// and the other libraries are opted into by the host.
 /// </remarks>
-public sealed class LuaEngine
+public sealed partial class LuaEngine
 {
     /// <summary>Frames an error handler may use beyond <see cref="LuaEngineOptions.MaxCallDepth"/>, so it can run after a stack overflow.</summary>
     internal const int HandlerReserve = 256;
@@ -32,6 +32,59 @@ public sealed class LuaEngine
         NameN = Strings.Pin("n"u8, owner: null);
         Globals = new LuaTable(Shapes);
         MainThread = new LuaThread(this);
+        Current = MainThread;
+    }
+
+    /// <summary>The thread running now: the main thread, or the coroutine resumed last.</summary>
+    internal LuaThread Current;
+
+    /// <summary>
+    /// Makes a coroutine that runs <paramref name="function"/> when first resumed (<see cref="LuaThread.Resume"/>), as
+    /// <c>coroutine.create</c> does. A .NET function may be one too (design D2).
+    /// </summary>
+    public LuaThread CreateThread(LuaFunction function)
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        return new LuaThread(this, function);
+    }
+
+    /// <summary>
+    /// Makes the function <c>coroutine.wrap</c> returns: each call resumes a coroutine running
+    /// <paramref name="function"/> with the call's arguments and returns what it yields or returns, and an error in the
+    /// coroutine is raised in the caller. The coroutine's thread is reused once it ends, unless the coroutine made it a
+    /// Lua value (design D4).
+    /// </summary>
+    public LuaFunction CreateCoroutineFunction(LuaFunction function)
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        var wrapped = new WrappedCoroutine(RentThread(function));
+        return new HostFunction("wrap", wrapped.Call);
+    }
+
+    // Finished threads kept for reuse (design D4). Bounded, so a script can't grow it (engine R4).
+    private const int SpareThreadLimit = 64;
+    private readonly Stack<LuaThread> _spareThreads = new();
+
+    private LuaThread RentThread(LuaFunction function)
+    {
+        if (_spareThreads.TryPop(out var thread))
+        {
+            thread.Restart(function);
+            return thread;
+        }
+
+        return new LuaThread(this, function);
+    }
+
+    /// <summary>Keeps a dead coroutine's thread for reuse, if nothing outside its wrap function can hold it.</summary>
+    internal void ReturnThread(LuaThread thread)
+    {
+        if (thread.Visible || thread.State != LuaThreadStatus.Dead || _spareThreads.Count >= SpareThreadLimit || !thread.Recycle())
+        {
+            return;
+        }
+
+        _spareThreads.Push(thread);
     }
 
     /// <summary>The engine's limits and modes.</summary>
@@ -155,10 +208,11 @@ public sealed class LuaEngine
     /// <summary>Calls a Lua value, copying as many results as fit into <paramref name="results"/>.</summary>
     /// <returns>How many results there were, which may be more than <paramref name="results"/> holds.</returns>
     /// <exception cref="LuaException">The call raised a Lua error; <see cref="LuaException.LuaTraceback"/> says where.</exception>
+    /// <remarks>The call runs on the thread running now: inside a coroutine, it is part of that coroutine.</remarks>
     public int Call(LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results)
     {
         EnterChecked();
-        var thread = MainThread;
+        var thread = Current;
         var depth = thread.Depth;
         var top = thread.Top;
         var func = Interpreter.ScratchSlot(thread);
@@ -192,7 +246,7 @@ public sealed class LuaEngine
     public LuaCallResult TryCall(LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results, LuaValue handler = default)
     {
         EnterChecked();
-        var thread = MainThread;
+        var thread = Current;
         var depth = thread.Depth;
         var top = thread.Top;
         var func = Interpreter.ScratchSlot(thread);
@@ -271,8 +325,7 @@ public sealed class LuaEngine
     /// </summary>
     internal void EnterNested(LuaThread thread)
     {
-        if (_nesting >= Options.MaxNesting + (thread.HandlerDepth > 0 ? 8 : 0)
-            || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!TryEnterNested(thread.HandlerDepth > 0 ? 8 : 0))
         {
             if (thread.HandlerDepth > 0)
             {
@@ -281,8 +334,21 @@ public sealed class LuaEngine
 
             LuaErrors.CStackOverflow(thread);
         }
+    }
+
+    /// <summary>
+    /// As <see cref="EnterNested"/>, returning false rather than raising (a resume reports "C stack overflow" as its
+    /// result). <paramref name="allowance"/> is the extra depth an error handler gets.
+    /// </summary>
+    internal bool TryEnterNested(int allowance = 0)
+    {
+        if (_nesting >= Options.MaxNesting + allowance || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        {
+            return false;
+        }
 
         _nesting++;
+        return true;
     }
 
     internal void LeaveNested() => _nesting--;
@@ -375,6 +441,7 @@ public sealed class LuaEngine
         if (Interpreting > 0)
         {
             CollectRequested = true;
+            Interrupted = true;
             return;
         }
 
@@ -387,12 +454,21 @@ public sealed class LuaEngine
     /// <summary>A collection was asked for while the interpreter ran; it runs when the innermost loop next leaves.</summary>
     internal bool CollectRequested;
 
+    /// <summary>
+    /// The innermost interpreter loop leaves at the next return of a .NET function: for a collection, or because the
+    /// running coroutine yielded (<see cref="LuaThread.Yielding"/>). One flag, so a call instruction tests one field.
+    /// </summary>
+    internal bool Interrupted;
+
     internal void CollectNow()
     {
         CollectRequested = false;
-        var thread = MainThread;
-        var used = Interpreter.ScratchSlot(thread);
-        thread.ClearSlots(used, thread.Stack.Length);
+
+        // The running thread and those waiting on it, down to the main thread: their slots above what they use are dead.
+        for (var thread = Current; thread is not null; thread = thread.Resumer)
+        {
+            thread.ClearSlots(Interpreter.ScratchSlot(thread), thread.Stack.Length);
+        }
         if (!Options.AllowCollect)
         {
             return;
@@ -404,7 +480,7 @@ public sealed class LuaEngine
         Strings.Sweep();
     }
 
-    private void EnterChecked()
+    internal void EnterChecked()
     {
         if (!Options.CheckedMode)
         {
@@ -421,7 +497,7 @@ public sealed class LuaEngine
         _entries++;
     }
 
-    private void ExitChecked()
+    internal void ExitChecked()
     {
         if (Options.CheckedMode && --_entries == 0)
         {

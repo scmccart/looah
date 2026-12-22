@@ -73,6 +73,25 @@ Console.WriteLine($"{count}: {results[0].AsNumber()}, {results[1].AsNumber()}");
 Keep strings you pass often (`engine.CreateString`) and the functions you call (`LuaValue`) in fields, rather than
 looking them up per call.
 
+`Invoke` is the typed form: arguments convert from .NET types, and results convert back, one as a value, or two or
+three as a tuple. It allocates nothing for numbers, booleans, enums and looah's own types.
+
+```csharp
+var engine = new LuaEngine();
+var chunk = (LuaLoadResult.Loaded)engine.Load("function add(a, b) return a + b, a - b end", "=sample");
+engine.Call(chunk.Function);
+
+LuaValue add = engine.Globals[engine.CreateString("add")];
+double sum = engine.Invoke<double, double, double>(add, 10, 4);
+(int s, int d) = engine.Invoke<int, int, int, int>(add, 10, 4);
+Console.WriteLine($"{sum} {s} {d}"); // 14 14 6
+```
+
+Conversions are strict: a number converts to `int` only if it is whole and in range, nil only to a nullable type
+(or `LuaValue`), and nothing converts between Lua types. A result that doesn't convert raises a `LuaException` such
+as `result #1 of 'add' is a table where a number was expected`. A host's own type needs a `LuaConverter<T>`,
+registered with `engine.RegisterConversion<T>`; a call that uses a type without one throws before any Lua runs.
+
 ## Expose a .NET function
 
 A host function gets a `LuaCallContext`: its arguments, checks worded as Lua's own, and ways to return results.
@@ -118,6 +137,48 @@ engine.Globals[engine.CreateString("twice")] = engine.CreateFunction("twice", st
         c.Return(count > 0 ? c.Pushed(count)[0].AsNumber() * 2 : 0)));
 var chunk = (LuaLoadResult.Loaded)engine.Load("return twice(function(x) return x + 1 end, 20)", "=sample");
 Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 42
+```
+
+## Run coroutines
+
+A coroutine is a `LuaThread`. The host makes one from a function, resumes it, and reads what it yielded or
+returned; `LuaResumeResult` says which, or carries the error, so no exception is thrown. A game resumes its scripts
+once a frame. Coroutines need no .NET threads, and a resume and yield allocate nothing.
+
+```csharp
+var engine = new LuaEngine();
+engine.Open(LuaLibraries.Safe);
+var script = (LuaLoadResult.Loaded)engine.Load("for i = 1, 3 do coroutine.yield(i * 10) end return 'done'", "=sample");
+LuaThread thread = engine.CreateThread(script.Function);
+Span<LuaValue> results = new LuaValue[1];
+while (thread.Status == LuaThreadStatus.Suspended)
+{
+    LuaResumeResult r = thread.Resume([], results);
+    Console.WriteLine($"{r.Kind} {results[0]}"); // Yielded 10, Yielded 20, Yielded 30, Completed done
+}
+```
+
+A coroutine may yield anywhere in Lua code, including inside `pcall`, metamethods and `for` iterators, which PUC-Rio
+5.1 refuses. It can't yield through .NET code that is waiting for Lua to return, such as a host function's `c.Call`:
+that raises "attempt to yield across a .NET call boundary", which a script can catch.
+
+A host function can yield too, and continue when the coroutine is resumed. `c.Yield(values, then)` returns the marker
+the function must return; `then` runs in its place with the resume's values as the last `count` values pushed. Values
+pushed before the yield are still there, so they can carry its state.
+
+```csharp
+var engine = new LuaEngine();
+engine.Open(LuaLibraries.Safe);
+engine.Globals[engine.CreateString("ask")] = engine.CreateFunction("ask", static (ref LuaCallContext c) =>
+    c.Yield([c[0]], static (ref LuaCallContext c, bool succeeded, int count) =>
+        c.Return(c.Pushed(count)[0])));
+var script = (LuaLoadResult.Loaded)engine.Load("return 'hello, ' .. ask('name?')", "=sample");
+LuaThread thread = engine.CreateThread(script.Function);
+Span<LuaValue> results = new LuaValue[1];
+thread.Resume([], results);
+Console.WriteLine(results[0]); // name?
+thread.Resume([engine.CreateString("Ada")], results);
+Console.WriteLine(results[0]); // hello, Ada
 ```
 
 ## Handle errors

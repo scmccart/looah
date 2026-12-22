@@ -5,6 +5,22 @@ using Looah.Frontend.Ir;
 
 namespace Looah;
 
+/// <summary>Where <see cref="Interpreter.Run"/> starts.</summary>
+internal enum RunEntry : byte
+{
+    /// <summary>At the frame on top, a Lua function's.</summary>
+    Frame,
+
+    /// <summary>At the call the .NET function on top asked for.</summary>
+    Pending,
+
+    /// <summary>At the continuation of the .NET function on top, with the results of what it waited for.</summary>
+    Continue,
+
+    /// <summary>At the continuation of the .NET function on top, whose protected call failed.</summary>
+    ContinueFailed,
+}
+
 /// <summary>
 /// The interpreter: one <c>switch</c> loop over the packed instructions, entered from the thread's saved frame state
 /// (D-017, D-025). A Lua-to-Lua call pushes a frame and continues the same loop (engine R3); so does a metamethod
@@ -35,21 +51,22 @@ internal static class Interpreter
     /// </summary>
     /// <param name="thread">The thread.</param>
     /// <param name="stopDepth">The depth below the boundary frame.</param>
-    /// <param name="startPending">
-    /// Whether the boundary frame is a .NET function's that asked for a call (<see cref="CallAt"/>): the call starts
-    /// here, so it runs in this loop and errors in it unwind here.
+    /// <param name="entry">
+    /// How to start: run the frame on top; start the call the .NET function on top asked for (<see cref="CallAt"/>),
+    /// so it runs in this loop and errors in it unwind here; or continue the .NET function on top, which yielded, with
+    /// the values of the resume.
     /// </param>
-    public static void Run(LuaThread thread, int stopDepth, bool startPending = false)
+    /// <remarks>Returns early, with the frames in place, when the thread yields (<see cref="LuaThread.Yielding"/>).</remarks>
+    public static void Run(LuaThread thread, int stopDepth, RunEntry entry = RunEntry.Frame)
     {
         LuaException? pending = null;
-        var resumeHost = false;
         while (true)
         {
             if (pending is not null)
             {
                 // Outside the catch block: a throw from inside one would nest exception dispatch on the .NET stack,
                 // once per level of .NET-Lua nesting (D-025).
-                if (!Unwind(thread, stopDepth, pending, out resumeHost))
+                if (!Unwind(thread, stopDepth, pending, out var resumeHost))
                 {
                     // Leaving this loop: frames below it may hold the xpcall whose handler must see these frames, which
                     // the .NET code between here and there drops on the way out. The traceback is made by the
@@ -63,26 +80,16 @@ internal static class Interpreter
                 {
                     return;
                 }
+
+                // A call protected by a host function's continuation failed: continue the function with the error.
+                entry = resumeHost ? RunEntry.ContinueFailed : RunEntry.Frame;
             }
 
             try
             {
-                if (startPending)
+                if (entry != RunEntry.Frame && !Start(thread, stopDepth, ref entry))
                 {
-                    startPending = false;
-                    if (!RunHost(thread, stopDepth + 1))
-                    {
-                        return;
-                    }
-                }
-                else if (resumeHost)
-                {
-                    // A call protected by a host function's continuation failed: continue the function with the error.
-                    resumeHost = false;
-                    if (!ResumeHost(thread, succeeded: false, out var kind) && !AfterHost(thread, kind))
-                    {
-                        return;
-                    }
+                    return;
                 }
 
                 var engine = thread.Engine;
@@ -96,15 +103,9 @@ internal static class Interpreter
                     engine.Interpreting--;
                 }
 
-                if (engine.CollectRequested)
+                if (engine.Interrupted && Interrupted(thread, stopDepth))
                 {
-                    // Execute left early for a collection (or finished with one asked for): run it now that the loop's
-                    // locals are off the stack, then continue where it left off.
-                    engine.CollectNow();
-                    if (thread.Depth > stopDepth)
-                    {
-                        continue;
-                    }
+                    continue;
                 }
 
                 return;
@@ -113,6 +114,95 @@ internal static class Interpreter
             {
                 pending = e;
             }
+        }
+    }
+
+    /// <summary>
+    /// Starts a coroutine: calls the function in its slot 0 with the <paramref name="nargs"/> values above it, and runs
+    /// it until it returns, leaving its results from slot 0, or yields.
+    /// </summary>
+    public static void StartThread(LuaThread co, int nargs) => CallBoundary(co, 0, nargs, -1);
+
+    // Calls the value at func in a boundary frame and runs it in a loop of its own, until it returns or yields. pcall
+    // and xpcall too: called from .NET they run as ordinary functions (ProtectedCallBody), and a call a .NET function
+    // asks for runs in that loop, where errors in it unwind.
+    private static void CallBoundary(LuaThread thread, int func, int nargs, int results)
+    {
+        var function = ResolveCallable(thread, func, ref nargs, register: -1);
+        if (function is LuaClosure closure)
+        {
+            var depth = EnterLua(thread, closure, func, nargs, results, FrameKind.Boundary);
+            Run(thread, depth - 1);
+            return;
+        }
+
+        var host = Unsafe.As<HostFunction>(function);
+        var hostDepth = PushHostFrame(thread, host, func, nargs, results, protect: false, handler: false, FrameKind.Boundary);
+        var context = new LuaCallContext(thread, func, nargs, host);
+        var count = Invoke(thread, host.Body, ref context);
+        if (count != LuaCallContext.Continue)
+        {
+            FinishHost(thread, hostDepth, count);
+            return;
+        }
+
+        Run(thread, hostDepth - 1, RunEntry.Pending);
+    }
+
+    /// <summary>
+    /// Continues a coroutine that yielded, once the resume's values are in place from the yielding function's
+    /// <see cref="CallInfo.Pc"/>: runs that function's continuation, then the frames below.
+    /// </summary>
+    public static void ContinueThread(LuaThread co) => Run(co, -1, RunEntry.Continue);
+
+    // Starts the loop at a .NET function rather than a Lua frame. Returns false if nothing is left for the loop to run:
+    // the frames the entry continued have finished, or the thread yielded.
+    private static bool Start(LuaThread thread, int stopDepth, ref RunEntry entry)
+    {
+        var start = entry;
+        entry = RunEntry.Frame;
+        if (start == RunEntry.Pending)
+        {
+            return RunHost(thread, stopDepth + 1);
+        }
+
+        return ResumeHost(thread, succeeded: start == RunEntry.Continue, out var kind) || AfterHost(thread, kind);
+    }
+
+    // Execute left early, at a .NET function's return (or finished with something asked for). A yield leaves every
+    // loop up to its resume; a collection runs now that the loop's locals are off the stack (D-065). Returns true if
+    // the loop continues where it left off.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool Interrupted(LuaThread thread, int stopDepth)
+    {
+        if (thread.Yielding)
+        {
+            return false;
+        }
+
+        var engine = thread.Engine;
+        engine.Interrupted = false;
+        if (engine.CollectRequested)
+        {
+            engine.CollectNow();
+        }
+
+        return thread.Depth > stopDepth;
+    }
+
+    /// <summary>
+    /// Execute's exit after a .NET function returned to a call instruction with <see cref="LuaEngine.Interrupted"/>
+    /// set. For a collection, clears the calling frame's registers from <paramref name="from"/> to
+    /// <paramref name="to"/>: every register from a call's base up is a temporary, so above its results they are dead,
+    /// as PUC-Rio's collector, which marks only up to the C function's top, treats them (D-065). A yield leaves the
+    /// stack as it is.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Leave(LuaThread thread, int from, int to)
+    {
+        if (!thread.Yielding)
+        {
+            thread.ClearSlots(from, to);
         }
     }
 
@@ -437,29 +527,10 @@ internal static class Interpreter
     {
         var engine = thread.Engine;
         engine.EnterNested(thread);
+        thread.NativeCalls++;
         try
         {
-            var function = ResolveCallable(thread, func, ref nargs, register: -1);
-            if (function is LuaClosure closure)
-            {
-                var depth = EnterLua(thread, closure, func, nargs, results, FrameKind.Boundary);
-                Run(thread, depth - 1);
-                return;
-            }
-
-            // pcall and xpcall too: called from .NET they run as ordinary functions (ProtectedCallBody). A call the
-            // function asks for runs in a loop of its own, where errors in it unwind.
-            var host = Unsafe.As<HostFunction>(function);
-            var hostDepth = PushHostFrame(thread, host, func, nargs, results, protect: false, handler: false, FrameKind.Boundary);
-            var context = new LuaCallContext(thread, func, nargs, host);
-            var count = Invoke(thread, host.Body, ref context);
-            if (count != LuaCallContext.Continue)
-            {
-                FinishHost(thread, hostDepth, count);
-                return;
-            }
-
-            Run(thread, hostDepth - 1, startPending: true);
+            CallBoundary(thread, func, nargs, results);
         }
         catch (Exception e) when (MarkFault(thread, e))
         {
@@ -467,6 +538,7 @@ internal static class Interpreter
         }
         finally
         {
+            thread.NativeCalls--;
             engine.LeaveNested();
         }
     }
@@ -655,6 +727,12 @@ internal static class Interpreter
     {
         while (true)
         {
+            if (thread.PendingYield)
+            {
+                Suspend(thread);
+                return false;
+            }
+
             // Start the pending call above the frame on top.
             var then = thread.PendingThen!;
             var func = thread.PendingFunc;
@@ -704,6 +782,31 @@ internal static class Interpreter
                 count = ContinueHost(thread, succeeded: true);
             }
         }
+    }
+
+    // The host function on top yielded (LuaCallContext.Yield). Its frame waits for the resume, which puts its values where
+    // the yielded ones start and runs the continuation; every loop on the .NET stack leaves up to the resume. Refused
+    // on the main thread, and while .NET code on this thread waits for Lua (design D2).
+    private static void Suspend(LuaThread thread)
+    {
+        var then = thread.PendingThen!;
+        thread.PendingThen = null;
+        if (thread.IsMain || thread.NativeCalls > 0)
+        {
+            throw new LuaException(new LuaValue(thread.Engine.Strings.Get("attempt to yield across a .NET call boundary")));
+        }
+
+        // The yielded values are the ones the request named; anything the function pushed after it isn't yielded.
+        var end = thread.PendingFunc + thread.PendingArgs;
+        thread.ClearSlots(end, thread.Top);
+        thread.Top = end;
+
+        ref var waiting = ref thread.Frames[thread.Depth];
+        waiting.Continuation = then;
+        waiting.Pc = thread.PendingFunc;
+        thread.ResultBase = thread.PendingFunc;
+        thread.Yielding = true;
+        thread.Engine.Interrupted = true;
     }
 
     // ResolveCallable for a call a host function protected: on an error (a value with no __call), leaves the error
@@ -773,6 +876,13 @@ internal static class Interpreter
                 {
                     return true;
                 }
+
+                if (thread.Yielding)
+                {
+                    // The caller must leave its loop, as at the end of an entry from .NET.
+                    kind = FrameKind.Boundary;
+                    return false;
+                }
             }
             else
             {
@@ -815,7 +925,7 @@ internal static class Interpreter
 
     // An exception filter: records a non-Lua exception leaving a call into Lua, so the host functions it passes through
     // don't wrap it as their own error. Never catches.
-    private static bool MarkFault(LuaThread thread, Exception e)
+    internal static bool MarkFault(LuaThread thread, Exception e)
     {
         if (e is not LuaException)
         {
@@ -928,7 +1038,7 @@ internal static class Interpreter
     /// </summary>
     public static int ProtectedCallBody(ref LuaCallContext context, bool withHandler)
     {
-        var thread = context.Thread;
+        var thread = context.RunningThread;
         var nargs = context.ArgumentCount;
         if (nargs < (withHandler ? 2 : 1))
         {
@@ -1604,12 +1714,11 @@ internal static class Interpreter
                         goto Enter;
                     }
 
-                    if (th.Engine.CollectRequested)
+                    if (th.Engine.Interrupted)
                     {
-                        // Run collects with this loop off the stack, then re-enters at ci.Pc (D-065). Every register
-                        // from a call's base up is a temporary, so above its results they are dead, as PUC-Rio's
-                        // collector, which marks only up to the C function's top, treats them.
-                        th.ClearSlots(nresults >= 0 ? func + nresults : th.Top, ci.Top);
+                        // A collection or a yield: Run handles it with this loop off the stack, then re-enters at
+                        // ci.Pc, or after the resume (D-065, add-coroutines-and-host-calls D1).
+                        Leave(th, nresults >= 0 ? func + nresults : th.Top, ci.Top);
                         return;
                     }
 
@@ -1672,9 +1781,9 @@ internal static class Interpreter
                         goto Enter;
                     }
 
-                    if (th.Engine.CollectRequested)
+                    if (th.Engine.Interrupted)
                     {
-                        th.ClearSlots(th.Top, ci.Top);
+                        Leave(th, th.Top, ci.Top);
                         return;
                     }
 
@@ -1771,6 +1880,13 @@ internal static class Interpreter
                     if (CallOther(th, cb, 2, nresults, a + 3, FrameKind.ForIn))
                     {
                         goto Enter;
+                    }
+
+                    if (th.Yielding)
+                    {
+                        // A host iterator yielded: the resume completes this step (CompleteForIn). A collection waits
+                        // for the next call, so the step's test still runs here.
+                        return;
                     }
 
                     stack = th.Stack;

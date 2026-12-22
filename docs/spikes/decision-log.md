@@ -119,13 +119,13 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** a .NET function exposed to Lua takes `ref LuaCallContext` (arguments, result span, engine, thread). It returns a result count or `ctx.Yield(values, continuation, state)`. On resume, the continuation runs in place of the .NET frame. A function called directly by `pcall` may yield too (LuaJIT/5.2 behaviour, not 5.1's). Yielding through a nested synchronous host→Lua call raises "attempt to yield across a .NET call boundary".
 - **Alternatives:** a plain `(args, results)` delegate with no yield (cannot express async); capturing .NET stacks (impossible without threads); Lua 5.1's refusal of `pcall(f)` when `f` is a C function that yields (it breaks `pcall(AsyncApi)`).
 - **Evidence:** `Callbacks` (default job): `ContextFunction` 4.59 ms against `NativeFunction` 4.98 ms for 100k calls, so non-yielding callbacks pay nothing. A continuation adds about 5 ns per yield. The tests are in `ContinuationTests`.
-- **Revisit if:** the generated interop needs a convention that is cheaper still (for example, function pointers instead of delegates).
+- **Revisit if:** the generated interop needs a convention that is cheaper still (for example, function pointers instead of delegates). (As built in M1, D-069: `ctx.Yield(values, then)` takes no state object; values pushed before the yield carry the state.)
 
 ### D-027 Call API: rented stack slice, typed `Invoke`, generated contract adapters
 - **Decided:** .NET calls Lua by renting slots at the running thread's `Top` (`BeginCall`/`LuaCall`). Typed calls marshal straight into those slots through `LuaMarshal<T>`: primitives are folded per instantiation, and other types use a registered converter. `[LuaContract]` interfaces and delegates get source-generated adapters, and `[LuaExport]` static methods get generated `ContextFunction` glue. Nothing allocates per call.
 - **Alternatives:** `params object[]` or `Value[]` call APIs (what the competitors do: 120–864 B per call); runtime-built delegates (`Delegate.CreateDelegate`, expression trees), which break under NativeAOT.
 - **Evidence:** `CallStyles`: `Invoke` 53 ns against 168–326 ns for Lua-CSharp, NLua and MoonSharp. The allocation-free claim is asserted in `CallTests` and `ContractTests`. The generator snapshots and diagnostics are in `GeneratorTests`, and the NativeAOT harness checks pass with no warnings.
-- **Revisit if:** the interop type-coverage spike needs conversions that `LuaMarshal<T>` cannot fold (then generate per-signature marshalling instead).
+- **Revisit if:** the interop type-coverage spike needs conversions that `LuaMarshal<T>` cannot fold (then generate per-signature marshalling instead). (As built in M1, D-068: the typed calls are `LuaEngine.Invoke<…>`, and the conversions `LuaConvert<T>` with `RegisterConversion<T>`. They are strict, and a warm call allocates nothing. The generated adapters are M3's.)
 
 ### D-028 Async through a host-pumped scheduler; errors stay .NET exceptions
 - **Decided:** Lua resumes only inside `LuaScheduler.Tick`/`RunPending` on the host's thread. A task that completes elsewhere only enqueues its coroutine. Exported `async` methods yield and park on their task. Timers sit in a priority queue. .NET awaits a coroutine through `RunAsync`. Lua errors are .NET exceptions carrying a Lua value, with a traceback when they reach the host. A .NET exception thrown by a callback becomes userdata, so `pcall` catches it and the original is kept as `InnerException`.
@@ -240,13 +240,13 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** a thread made for `coroutine.wrap` or a scheduler job goes back to a free list (capped at 64) when it dies, after its upvalues are closed and its stack, frames and buffers are cleared. Threads from `coroutine.create`, and any thread Lua has seen through `coroutine.running`, are never pooled, because Lua may still hold them. The runtime uses its own free lists rather than `Microsoft.Extensions.ObjectPool`, since the engine is single-threaded and doesn't need the pool's thread safety.
 - **Alternatives:** no pooling (1,768 B and 91 ns per coroutine); `ObjectPool<T>` (20 ns per rent and return against 4 ns, and a dependency); pooling every dead thread (a dead coroutine is still a Lua value).
 - **Evidence:** `RESULTS-flyweights.md`: `ai` 13.5 KB → 2.1 KB a frame and no collections; `FlyweightTests` and `PooledJobTests` show a reused thread carries nothing over.
-- **Revisit if:** the engine becomes usable from several threads at once.
+- **Revisit if:** the engine becomes usable from several threads at once. (As built in M1, D-069: only `coroutine.wrap` threads are pooled; a thread becomes unpoolable when code reads `LuaCallContext.Thread`.)
 
 ### D-041 M1 allocation budgets for frame workloads
 - **Decided:** M1's benchmarks check per-frame allocation on the frame workloads against budgets: 0 B for a host-to-Lua call and for interop through a view, 152 B per new `{x, y}` record, and 2.1 KB per 100 respawned `coroutine.wrap` agents. Strings and closures are bounded by what Lua itself creates.
 - **Alternatives:** time-only benchmarks (allocation is what causes the visible pauses); budgets for competitors' numbers (MoonSharp allocates 10 to 1,000 times as much).
 - **Evidence:** `RESULTS-flyweights.md` (JIT and NativeAOT agree within 1%).
-- **Revisit if:** D-010's interned strings change what `ui` allocates.
+- **Revisit if:** D-010's interned strings change what `ui` allocates. (Checked in M1 by `FrameWorkloadTests`, with the budgets D-070 sets.)
 
 ### D-042 Proper tail calls: frame replacement, and a third outcome for compiled functions
 - **Decided:**
@@ -440,3 +440,50 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Alternatives:** an explicit, smaller nesting cap (diverges for every host, not only those on small threads); an explicit work stack in the parser (a rewrite of the recursive-descent parser for a limit hosts rarely meet).
 - **Evidence:** `HostileSourceTests.Compiles_or_rejects_on_a_small_stack` (256 KB for every case and 128 KB for the nesting ones, both builds: each compiles or gets a diagnostic), `Shallow_code_compiles_on_a_tiny_stack` (128 KB) and `Matches_PUC_Rio_on_a_usual_stack` (1 MB, the deep cases compile). Five runs in a row of `Looah.Frontend.Tests` pass, where the crash had appeared in about one run in three. A review probe of 196-deep nesting of eleven shapes on threads of 132–260 KB never overflowed.
 - **Revisit if:** a host must compile on threads below 1 MB and needs PUC-Rio's full depth.
+
+## Coroutines and host calls (M1)
+
+### D-068 Typed calls are methods on `LuaEngine`; conversions are strict
+- **Decided:** add-coroutines-and-host-calls D5 wrote `function.Invoke<T1, …, TResult>(…)`, but a `LuaFunction` doesn't know its engine, and conversions need one (strings go through its cache, host types through its registry). The typed calls are `LuaEngine.Invoke<T1, …, T8, TResult>(LuaValue function, …)`, beside `Call`, taking any callable value (a `__call` table too). Each argument count from 0 to 8 has four forms: no result (`Invoke(f, a, b)`, for side effects), one result, and two or three as value tuples. The forms differ in type-argument count minus argument count, so no two collide, and calls without type arguments infer the no-result form. They run as `Call` does, on `Current`. Each form is a one-line wrapper over four private shapes (none, one, two, three results) generic over an internal argument struct (`Arguments<T1, …>`), so every signature gets its own code with the conversions inlined and nothing boxed. Arguments are converted into locals and only then written into the rented slots, because a host's converter may call Lua and move the stack.
+- **Conversions:** `LuaConvert<T>.ToLua`, `TryFromLua` and `IsSupported`. The built-in types are the ones D5 lists, plus `nint`, `nuint`, `decimal`, `char` (a one-character UTF-8 string) and `LuaObject`. Value types are tested with `typeof(T) ==` checks, which fold. Enums and nullable enums use a kind computed once from `Type.IsEnum` and `Type.GetTypeCode`, then `Unsafe.As` to the underlying type (or its nullable) after a size check. Host types use a `LuaConverter<T>` registered with `LuaEngine.RegisterConversion<T>`, which is stored per engine in an array indexed by a per-type static slot. A missing conversion throws `InvalidOperationException` naming the type and `RegisterConversion`, checked for every argument and result type before the engine is entered.
+- **Spec gaps decided:** nothing converts across Lua types: no string-to-number or number-to-string coercion, and only booleans convert to `bool`. M3's bindings may want `luaL_check*`'s coercions for script arguments, as a separate mode. nil converts to nullable value types and `LuaValue` only. A reference type fails on nil, since its nullability isn't visible at run time, so an optional table result is read as `LuaValue`. To Lua, a null reference is nil. `long`, `ulong` and `decimal` beyond 2^53 round to the nearest double, as `lua_pushinteger` does. From Lua, `float` rounds but fails past float's range, and `decimal` must read back as the same double. A failed result is a `LuaException`: `result #1 of 'add' is a table where a number was expected`. The function is named by a global holding it (a raw scan of the globals, on the failure path only), else by a .NET function's name, else as `function <chunk:line>` or `main chunk chunk`. A number is shown with its value (`the number 2.5 where a whole number that fits int was expected`).
+- **Alternatives:** an engine field on every `LuaFunction` (a word per closure, and every closure-creating path in the interpreter would have to set it); extension methods taking the engine (the same call with the receiver moved); a dictionary keyed by `Type` for the registry (a hash lookup per conversion of a host type).
+- **Evidence:** `InvokeTests` (18) and `ConversionTests` (26). Calling `add` with two doubles for a double 1000 times after warm-up allocates 0 bytes, and so do a four-argument, three-result signature with an enum and a nullable enum, and the conversions alone. The NativeAOT harness publishes with no warnings, and its 12 typed checks print the same as under the JIT. NativeAOT binary size, linux-x64: 2,191,784 bytes before, 2,311,448 after (+119,664 B, 5.5%, for the conversions, the call paths and the harness's 12 checks). A probe adding 10 more typical signatures added 24,816 B, about 2.5 KB per signature.
+- **Revisit if:** M3's generated bindings need another call shape (a span of results, or results written to `out` parameters), or a host's signature count makes the 2.5 KB each matter.
+
+### D-069 Coroutines as built: nested resumes, a shared exit flag, and yields everywhere but across .NET
+- **Decided:**
+  - A resume runs the coroutine's loop as a nested .NET call, counted toward `MaxNesting` (design D1). Past the limit, the resume fails with "C stack overflow" and the coroutine stays suspended, as PUC-Rio's `lua_resume` does.
+  - A yield is a request a .NET function returns, like `CallThen` (add-base-library D2). When the interpreter starts it, the function's frame keeps its continuation and the slot the resume's values go to. The thread is marked as yielding, and `LuaEngine.Interrupted` is set. Every loop on the coroutine leaves at its next host-call return, leaving the stack as it is. This is the flag D-065's collection exit already tested, so a call instruction still tests one field. The next resume runs the continuation, then the frames below.
+  - A yield is refused only on the main thread, and while .NET code on the coroutine waits for Lua: a per-thread count of `CallAt` entries (design D2). That covers host functions calling `ctx.Call`, metamethods run from .NET code, and error handlers. So an `xpcall` handler can't yield, and its failed yield gives "error in error handling".
+  - The message is "attempt to yield across a .NET call boundary" (the spec's wording), where PUC-Rio says "attempt to yield across metamethod/C-call boundary". Scripts recorded from PUC-Rio don't depend on either.
+  - `ctx.Yield(values, then)` drops design D3's state argument. Values pushed before the yield stay on the frame and carry the state, as with `CallThen`. A state object would box, or cost every frame a field.
+  - `coroutine.create` and `wrap` accept .NET functions (D2), but keep PUC-Rio's "Lua function expected" for other values.
+  - `LuaEngine.Call`, `TryCall` and `ctx.Call` run on the thread running now, so a call made inside a coroutine belongs to it. Before, they always used the main thread.
+  - Thread reuse (D4, D-040) lives in the runtime, as `LuaEngine.CreateCoroutineFunction`, which `coroutine.wrap` returns. A dead wrap forgets its thread. The thread is reused unless code read `LuaCallContext.Thread` while it ran, which is the only way a wrap thread becomes a Lua or .NET value (`coroutine.running`).
+- **Alternatives:** one loop switching threads (design D1's alternative); a separate yield flag tested after every host call (a second load on the call path); a public "return this thread" API for StdLib's `wrap` (a host could recycle a thread it still holds).
+- **Evidence:**
+  - `CoroutineTests` (17 cases, including the same script with and without a yield in each of 35 metamethod and iterator calls); `YieldingFunctionTests`; `ThreadReuseTests`; `CoroutineMemoryTests`, with 925 B per suspended coroutine against the 2 KB budget, and no added threads.
+  - `tests/conformance/coroutines/library.lua` and `tailcalls/coroutines.lua` match PUC-Rio.
+  - A warm resume and yield, through `coroutine.resume` and through a wrap, allocates nothing.
+  - `ScriptBenchmarks` `coroutines` (10,000 resumes, then 100 wraps of 100 yields; default job, AMD Ryzen 7 8745HS,
+    .NET 10.0.16; `docs/benchmarks/m1.md`):
+    - **Time:** looah 2.54 ms. Against that, the spike took 2.12 ms (looah is 1.19x slower), NLua 1.45 ms (1.75x),
+      Lua-CSharp 4.77 ms (0.53x) and MoonSharp 30.7 ms (0.08x).
+    - **Allocation:** looah 25,600 B, 256 B per wrap with the threads reused. The spike allocated 201,600 B and
+      Lua-CSharp 121,720 B.
+    - **The cost against the spike** is the nested `Run` per resume, the price of this design over the one-loop
+      alternative.
+- **Revisit if:** a script needs a yield inside an error handler or a .NET metamethod; or the IL tier (M4) needs a cheaper way out than returning to `Run`.
+
+### D-070 Frame workload budgets as measured in M1
+- **Decided:** `FrameWorkloadTests` holds each frame to a budget:
+  - `particles` 152,000 B (D-041's 152 B per record; measured 136,000);
+  - `ai` 2,150 B (D-041's 2.1 KB; measured 2,115);
+  - `ui` 37,500 B (the spike's 37,427; measured 17,122);
+  - `events` 13,200 B (measured 13,096). D-041 gave no number: the spike measured 12,584. The difference is the product's closures, which carry an environment and an upvalue array.
+  - A host-to-Lua call allocates 0 B.
+  - The checksums after 300 frames equal PUC-Rio's.
+- **Alternatives:** the spike's numbers as exact budgets (they measured a different table and closure layout).
+- **Evidence:** `FrameWorkloadTests` (100 frames after 200 warm-up frames, `GC.GetAllocatedBytesForCurrentThread`).
+- **Revisit if:** closures or tables change size.

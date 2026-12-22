@@ -2,4 +2,8 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Looah.StdLib/Looah.StdLib.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The flyweights spike's frame workloads, with their PUC-Rio checksums after 300 frames (D-041). -->
+    <None Include="Frames/*.lua;Frames/*.puc" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
