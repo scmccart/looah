@@ -42,7 +42,7 @@ public sealed class ReachabilityTests
         "_G.string.char: function",
         "_G.string.find: function",
         "_G.string.format: function",
-        "_G.string.gfind: function",
+        "_G.string.gfind: function (_G.string.gmatch)",
         "_G.string.gmatch: function",
         "_G.string.gsub: function",
         "_G.string.len: function",

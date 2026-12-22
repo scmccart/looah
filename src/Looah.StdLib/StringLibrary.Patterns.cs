@@ -129,7 +129,7 @@ internal sealed partial class StringLibrary
                 }
                 else
                 {
-                    AppendValue(ref c, b, ref m, state, replacement, s, e);
+                    AppendValue(ref c, b, ref m, replacement, s, e);
                 }
             }
 
@@ -199,12 +199,13 @@ internal sealed partial class StringLibrary
     }
 
     // add_value for a table or function: its result replaces the match, which false or nil keeps.
-    private static void AppendValue(ref LuaCallContext c, StringBuilderScope b, ref PatternMatcher m, StringState state, LuaValue replacement, int s, int e)
+    private static void AppendValue(ref LuaCallContext c, StringBuilderScope b, ref PatternMatcher m, LuaValue replacement, int s, int e)
     {
         LuaValue value;
-        if (replacement.TryGetTable(out var table))
+        if (replacement.IsTable)
         {
-            value = Index(ref c, state, table, m.Capture(0, s, e));
+            // lua_gettable: through __index, with the runtime's own rules (engine R2).
+            value = c.Index(replacement, m.Capture(0, s, e));
         }
         else
         {
@@ -236,52 +237,6 @@ internal sealed partial class StringLibrary
 
     private static void AppendText(StringBuilderScope b, LuaValue value, in PatternMatcher m) =>
         b.Append(value.TryGetString(out var s) ? s.AsSpan() : m.Engine.ToText(value).AsSpan());
-
-    // lua_gettable: the table's own value, else its __index, followed as the interpreter follows it.
-    // The runtime has no public indexing operation with metamethods, so this repeats its rules (see the report).
-    private static LuaValue Index(ref LuaCallContext c, StringState state, LuaTable table, LuaValue key)
-    {
-        LuaValue current = table;
-        for (var loop = 0; loop < 100; loop++)
-        {
-            LuaValue handler;
-            if (current.TryGetTable(out var t))
-            {
-                var value = t.RawGet(key);
-                if (!value.IsNil)
-                {
-                    return value;
-                }
-
-                handler = c.Engine.GetMetatable(current)?.RawGet(state.IndexKey) ?? default;
-                if (handler.IsNil)
-                {
-                    return value;
-                }
-            }
-            else
-            {
-                handler = c.Engine.GetMetatable(current)?.RawGet(state.IndexKey) ?? default;
-                if (handler.IsNil)
-                {
-                    c.Error($"attempt to index a {current.TypeName} value");
-                }
-            }
-
-            if (handler.IsFunction)
-            {
-                var result = default(LuaValue);
-                Span<LuaValue> arguments = [current, key];
-                c.Call(handler, arguments, new Span<LuaValue>(ref result));
-                return result;
-            }
-
-            current = handler;
-        }
-
-        c.Error("loop in gettable");
-        return default;
-    }
 
     [InlineArray(PatternMatcher.MaxCaptures)]
     private struct Arguments

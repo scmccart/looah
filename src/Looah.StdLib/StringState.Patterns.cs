@@ -18,13 +18,8 @@ internal sealed partial class StringState
     // Past this many entries (about 1.25 MB), the stack goes back to its first size when a match ends (D4).
     private const int ShrinkChoicesAbove = 1 << 16;
 
-    private LuaString? _indexKey;
-
     /// <summary>The backtrack stack. Index it afresh after <see cref="GrowChoices"/>, which replaces the array.</summary>
     public Choice[] Choices { get; private set; } = new Choice[InitialChoices];
-
-    /// <summary>The key <c>__index</c>, for <c>gsub</c>'s table replacement.</summary>
-    public LuaString IndexKey => _indexKey ??= Engine.CreateString("__index");
 
     /// <summary>Doubles the stack, keeping its first <paramref name="count"/> entries, or returns false at the cap.</summary>
     public bool GrowChoices(int count)

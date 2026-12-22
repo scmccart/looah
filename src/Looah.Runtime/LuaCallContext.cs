@@ -386,6 +386,18 @@ public ref struct LuaCallContext
         return result;
     }
 
+    /// <summary>
+    /// <c><paramref name="value"/>[<paramref name="key"/>]</c> as a script's indexing gives it, through <c>__index</c>
+    /// (luaV_gettable). A function metamethod runs as a nested call, counted against
+    /// <see cref="LuaEngineOptions.MaxNesting"/>.
+    /// </summary>
+    /// <exception cref="LuaException">"attempt to index a T value", "loop in gettable", or the metamethod's error.</exception>
+    public readonly LuaValue Index(LuaValue value, LuaValue key)
+    {
+        LuaOps.Index(_thread, value, key, register: -1, frames: false, out var result);
+        return result;
+    }
+
     /// <summary>Argument <paramref name="index"/> as a thread.</summary>
     /// <exception cref="LuaException">"bad argument #n to 'name' (coroutine expected, got T)".</exception>
     public readonly LuaThread CheckThread(int index)
