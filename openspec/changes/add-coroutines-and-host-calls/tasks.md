@@ -18,8 +18,8 @@
 
 ## 4. Typed calls
 
-- [ ] 4.1 Implement `LuaConvert<T>` for the built-in types and the engine registry (D5); verify `ConversionTests` covers range, nil, enum and unregistered types under the JIT and NativeAOT
-- [ ] 4.2 Implement `Invoke` for up to eight arguments and up to three results; verify `InvokeTests` covers every `host-calls` scenario, including zero allocation
+- [x] 4.1 Implement `LuaConvert<T>` for the built-in types and the engine registry (D5); verify `ConversionTests` covers range, nil, enum and unregistered types under the JIT and NativeAOT
+- [x] 4.2 Implement `Invoke` for up to eight arguments and up to three results; verify `InvokeTests` covers every `host-calls` scenario, including zero allocation
 
 ## 5. Closing M1
 

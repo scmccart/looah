@@ -11,7 +11,7 @@ namespace Looah;
 /// A new engine is empty: no standard library, and nothing that reaches outside it (safe by default). The base library
 /// and the other libraries are opted into by the host.
 /// </remarks>
-public sealed class LuaEngine
+public sealed partial class LuaEngine
 {
     /// <summary>Frames an error handler may use beyond <see cref="LuaEngineOptions.MaxCallDepth"/>, so it can run after a stack overflow.</summary>
     internal const int HandlerReserve = 256;

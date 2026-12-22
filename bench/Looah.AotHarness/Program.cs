@@ -57,6 +57,52 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
     Console.WriteLine($"{name,-11} {result.AsNumber():R}");
 }
 
+// Typed calls and conversions (add-coroutines-and-host-calls 4.1, 4.2): the typeof folds, enums through Unsafe.As, the
+// registry and the failure messages must behave as under the JIT.
+{
+    var engine = TestLua.Engine();
+    engine.Eval("function add(a, b) return a + b end function three() return 1, 'two', {} end function mirror(p) return p end");
+    var add = engine.Globals[engine.CreateString("add")];
+    var three = engine.Globals[engine.CreateString("three")];
+    var mirror = engine.Globals[engine.CreateString("mirror")];
+    engine.RegisterConversion(new HarnessHandleConverter());
+    var checks = new (string Name, Func<bool> Check)[]
+    {
+        ("invoke double", () => engine.Invoke<double, double, double>(add, 1.5, 2) == 3.5),
+        ("invoke pair", () => engine.Invoke<int, string>(three) == (1, "two")),
+        ("invoke eight", () => engine.Invoke<int, int, int, int, int, int, int, int, int>(engine.Compile("local s = 0 for i = 1, select('#', ...) do s = s + select(i, ...) end return s"), 1, 2, 3, 4, 5, 6, 7, 8) == 36),
+        ("int range", () => !LuaConvert<int>.TryFromLua(engine, 2147483648.0, out _) && !LuaConvert<int>.TryFromLua(engine, 1.5, out _) && LuaConvert<int>.TryFromLua(engine, -2147483648.0, out _)),
+        ("nil nullable", () => LuaConvert<int?>.TryFromLua(engine, LuaValue.Nil, out var n) && n is null && !LuaConvert<int>.TryFromLua(engine, LuaValue.Nil, out _)),
+        ("enum", () => engine.Invoke<DayOfWeek, DayOfWeek>(mirror, DayOfWeek.Friday) == DayOfWeek.Friday && !LuaConvert<ConsoleColor>.TryFromLua(engine, 1.5, out _)),
+        ("nullable enum", () => engine.Invoke<DayOfWeek?, DayOfWeek?>(mirror, null) is null && engine.Invoke<DayOfWeek?, DayOfWeek?>(mirror, DayOfWeek.Monday) == DayOfWeek.Monday),
+        ("byte enum", () => LuaConvert<HarnessSmall>.TryFromLua(engine, 200, out var s) && s == HarnessSmall.B && !LuaConvert<HarnessSmall>.TryFromLua(engine, 256, out _)),
+        ("string", () => engine.Invoke<string, string>(mirror, "héllo") == "héllo"),
+        ("registered", () => engine.Invoke<HarnessHandle, HarnessHandle>(mirror, new HarnessHandle(7)).Id == 7),
+        ("unregistered", () => Throws<InvalidOperationException>(() => engine.Invoke<Version, int>(add, new Version(1, 0)))),
+        ("wrong result", () => Throws<LuaException>(() => engine.Invoke<int, string, double>(three), "result #3 of 'three' is a table where a number was expected")),
+    };
+    foreach (var (name, check) in checks)
+    {
+        var ok = check();
+        failed += ok ? 0 : 1;
+        Console.WriteLine($"typed {name,-15} {(ok ? "ok" : "FAILED")}");
+    }
+
+    static bool Throws<TException>(Action action, string? message = null)
+        where TException : Exception
+    {
+        try
+        {
+            action();
+            return false;
+        }
+        catch (TException e)
+        {
+            return message is null || e.Message == message;
+        }
+    }
+}
+
 // Containment on a 256 KB thread: deep recursion completes, unbounded recursion and .NET nesting fail cleanly.
 string containment = "";
 var thread = new Thread(
@@ -80,3 +126,22 @@ thread.Join();
 Console.WriteLine(containment);
 
 return failed == 0 ? 0 : 1;
+
+internal enum HarnessSmall : byte
+{
+    A,
+    B = 200,
+}
+
+internal sealed record HarnessHandle(int Id);
+
+internal sealed class HarnessHandleConverter : LuaConverter<HarnessHandle>
+{
+    public override LuaValue ToLua(LuaEngine engine, HarnessHandle value) => new LuaUserdata(value);
+
+    public override bool TryFromLua(LuaEngine engine, LuaValue value, out HarnessHandle result)
+    {
+        result = (value.TryGetUserdata(out var u) ? u.Value as HarnessHandle : null)!;
+        return result is not null;
+    }
+}
