@@ -1,0 +1,249 @@
+
+main <control.lua:0,0> (131 instructions, 524 bytes at 0x580adc82c8d0)
+0+ params, 9 slots, 0 upvalues, 44 locals, 15 constants, 5 functions
+	1	[2]	LOADK    	0 -1	; 0
+	2	[3]	TEST     	0 0 0
+	3	[3]	JMP      	2	; to 6
+	4	[3]	LOADK    	0 -2	; 1
+	5	[3]	JMP      	9	; to 15
+	6	[3]	EQ       	0 0 -3	; - 2
+	7	[3]	JMP      	2	; to 10
+	8	[3]	LOADK    	0 -4	; 3
+	9	[3]	JMP      	5	; to 15
+	10	[3]	TEST     	0 0 0
+	11	[3]	JMP      	2	; to 14
+	12	[3]	LOADK    	0 -5	; 4
+	13	[3]	JMP      	1	; to 15
+	14	[3]	LOADK    	0 -6	; 5
+	15	[4]	TEST     	0 0 0
+	16	[4]	JMP      	0	; to 17
+	17	[5]	TEST     	0 0 0
+	18	[5]	JMP      	1	; to 20
+	19	[5]	JMP      	0	; to 20
+	20	[6]	LT       	0 0 -7	; - 10
+	21	[6]	JMP      	2	; to 24
+	22	[6]	ADD      	0 0 -2	; - 1
+	23	[6]	JMP      	-4	; to 20
+	24	[7]	TEST     	0 0 0
+	25	[7]	JMP      	-2	; to 24
+	26	[7]	JMP      	1	; to 28
+	27	[7]	JMP      	-4	; to 24
+	28	[8]	TEST     	0 0 0
+	29	[8]	JMP      	9	; to 39
+	30	[9]	MOVE     	1 0
+	31	[10]	TEST     	1 0 0
+	32	[10]	JMP      	1	; to 34
+	33	[10]	JMP      	5	; to 39
+	34	[11]	CLOSURE  	2 0	; 0x580adc82cf40
+	35	[11]	MOVE     	0 1
+	36	[11]	SETGLOBAL	2 -8	; f
+	37	[11]	CLOSE    	1
+	38	[11]	JMP      	-11	; to 28
+	39	[13]	SUB      	0 0 -2	; - 1
+	40	[13]	LT       	0 0 -1	; - 0
+	41	[13]	JMP      	-3	; to 39
+	42	[14]	MOVE     	1 0
+	43	[14]	CLOSURE  	2 1	; 0x580adc82cb60
+	44	[14]	MOVE     	0 1
+	45	[14]	SETGLOBAL	2 -9	; g
+	46	[14]	TEST     	1 0 0
+	47	[14]	JMP      	2	; to 50
+	48	[14]	CLOSE    	1
+	49	[14]	JMP      	2	; to 52
+	50	[14]	CLOSE    	1
+	51	[14]	JMP      	-10	; to 42
+	52	[15]	LOADK    	1 -2	; 1
+	53	[15]	TEST     	1 0 0
+	54	[15]	JMP      	-3	; to 52
+	55	[16]	LOADK    	1 -2	; 1
+	56	[16]	LOADK    	2 -7	; 10
+	57	[16]	LOADK    	3 -2	; 1
+	58	[16]	FORPREP  	1 1	; to 60
+	59	[16]	ADD      	0 0 4
+	60	[16]	FORLOOP  	1 -2	; to 59
+	61	[17]	LOADK    	1 -7	; 10
+	62	[17]	LOADK    	2 -2	; 1
+	63	[17]	LOADK    	3 -10	; -1
+	64	[17]	FORPREP  	1 1	; to 66
+	65	[17]	SUB      	0 0 4
+	66	[17]	FORLOOP  	1 -2	; to 65
+	67	[18]	LOADK    	1 -2	; 1
+	68	[18]	MOVE     	2 0
+	69	[18]	LOADK    	3 -2	; 1
+	70	[18]	FORPREP  	1 7	; to 78
+	71	[18]	MOVE     	5 4
+	72	[18]	CLOSURE  	6 2	; 0x580adc82dec0
+	73	[18]	MOVE     	0 4
+	74	[18]	MOVE     	0 5
+	75	[18]	SETGLOBAL	6 -11	; h
+	76	[18]	CLOSE    	5
+	77	[18]	CLOSE    	4
+	78	[18]	FORLOOP  	1 -8	; to 71
+	79	[19]	GETGLOBAL	1 -12	; pairs
+	80	[19]	GETGLOBAL	2 -13	; t
+	81	[19]	CALL     	1 2 4
+	82	[19]	JMP      	1	; to 84
+	83	[19]	MOVE     	0 4
+	84	[19]	TFORLOOP 	1 2
+	85	[19]	JMP      	-3	; to 83
+	86	[20]	GETGLOBAL	1 -14	; next
+	87	[20]	GETGLOBAL	2 -13	; t
+	88	[20]	LOADNIL  	3 3
+	89	[20]	JMP      	1	; to 91
+	90	[20]	JMP      	2	; to 93
+	91	[20]	TFORLOOP 	1 1
+	92	[20]	JMP      	-3	; to 90
+	93	[21]	GETGLOBAL	1 -8	; f
+	94	[21]	CALL     	1 1 4
+	95	[21]	JMP      	1	; to 97
+	96	[21]	MOVE     	0 4
+	97	[21]	TFORLOOP 	1 4
+	98	[21]	JMP      	-3	; to 96
+	99	[22]	LOADK    	1 -2	; 1
+	100	[22]	CLOSURE  	2 3	; 0x580adc82d3f0
+	101	[22]	MOVE     	0 1
+	102	[22]	CLOSE    	1
+	103	[24]	LOADK    	1 -2	; 1
+	104	[24]	LOADK    	2 -4	; 3
+	105	[24]	LOADK    	3 -2	; 1
+	106	[24]	FORPREP  	1 11	; to 118
+	107	[25]	LOADK    	5 -2	; 1
+	108	[25]	LOADK    	6 -4	; 3
+	109	[25]	LOADK    	7 -2	; 1
+	110	[25]	FORPREP  	5 3	; to 114
+	111	[26]	EQ       	0 8 -3	; - 2
+	112	[26]	JMP      	1	; to 114
+	113	[26]	JMP      	1	; to 115
+	114	[25]	FORLOOP  	5 -4	; to 111
+	115	[28]	EQ       	0 4 -3	; - 2
+	116	[28]	JMP      	1	; to 118
+	117	[28]	JMP      	1	; to 119
+	118	[24]	FORLOOP  	1 -12	; to 107
+	119	[30]	TEST     	0 0 0
+	120	[30]	JMP      	10	; to 131
+	121	[32]	LOADK    	1 -2	; 1
+	122	[33]	CLOSURE  	2 4	; 0x580adc82d790
+	123	[33]	MOVE     	0 1
+	124	[33]	SETGLOBAL	2 -15	; m
+	125	[34]	TEST     	1 0 0
+	126	[34]	JMP      	2	; to 129
+	127	[34]	CLOSE    	1
+	128	[34]	JMP      	2	; to 131
+	129	[34]	CLOSE    	1
+	130	[35]	JMP      	-12	; to 119
+	131	[36]	RETURN   	0 1
+constants (15) for 0x580adc82c8d0:
+	1	0
+	2	1
+	3	2
+	4	3
+	5	4
+	6	5
+	7	10
+	8	"f"
+	9	"g"
+	10	-1
+	11	"h"
+	12	"pairs"
+	13	"t"
+	14	"next"
+	15	"m"
+locals (44) for 0x580adc82c8d0:
+	0	x	2	131
+	1	y	31	37
+	2	z	43	50
+	3	w	53	55
+	4	(for index)	58	61
+	5	(for limit)	58	61
+	6	(for step)	58	61
+	7	i	59	60
+	8	(for index)	64	67
+	9	(for limit)	64	67
+	10	(for step)	64	67
+	11	i	65	66
+	12	(for index)	70	79
+	13	(for limit)	70	79
+	14	(for step)	70	79
+	15	i	71	77
+	16	j	72	76
+	17	(for generator)	82	86
+	18	(for state)	82	86
+	19	(for control)	82	86
+	20	k	83	84
+	21	v	83	84
+	22	(for generator)	89	93
+	23	(for state)	89	93
+	24	(for control)	89	93
+	25	k	90	91
+	26	(for generator)	95	99
+	27	(for state)	95	99
+	28	(for control)	95	99
+	29	a	96	97
+	30	b	96	97
+	31	c	96	97
+	32	d	96	97
+	33	q	100	102
+	34	r	102	102
+	35	(for index)	106	119
+	36	(for limit)	106	119
+	37	(for step)	106	119
+	38	i	107	118
+	39	(for index)	110	115
+	40	(for limit)	110	115
+	41	(for step)	110	115
+	42	j	111	114
+	43	cap	122	129
+upvalues (0) for 0x580adc82c8d0:
+
+function <control.lua:11,11> (3 instructions, 12 bytes at 0x580adc82cf40)
+0 params, 2 slots, 1 upvalue, 0 locals, 0 constants, 0 functions
+	1	[11]	GETUPVAL 	0 0	; y
+	2	[11]	RETURN   	0 2
+	3	[11]	RETURN   	0 1
+constants (0) for 0x580adc82cf40:
+locals (0) for 0x580adc82cf40:
+upvalues (1) for 0x580adc82cf40:
+	0	y
+
+function <control.lua:14,14> (3 instructions, 12 bytes at 0x580adc82cb60)
+0 params, 2 slots, 1 upvalue, 0 locals, 0 constants, 0 functions
+	1	[14]	GETUPVAL 	0 0	; z
+	2	[14]	RETURN   	0 2
+	3	[14]	RETURN   	0 1
+constants (0) for 0x580adc82cb60:
+locals (0) for 0x580adc82cb60:
+upvalues (1) for 0x580adc82cb60:
+	0	z
+
+function <control.lua:18,18> (5 instructions, 20 bytes at 0x580adc82dec0)
+0 params, 2 slots, 2 upvalues, 0 locals, 0 constants, 0 functions
+	1	[18]	GETUPVAL 	0 0	; i
+	2	[18]	GETUPVAL 	1 1	; j
+	3	[18]	ADD      	0 0 1
+	4	[18]	RETURN   	0 2
+	5	[18]	RETURN   	0 1
+constants (0) for 0x580adc82dec0:
+locals (0) for 0x580adc82dec0:
+upvalues (2) for 0x580adc82dec0:
+	0	i
+	1	j
+
+function <control.lua:22,22> (3 instructions, 12 bytes at 0x580adc82d3f0)
+0 params, 2 slots, 1 upvalue, 0 locals, 0 constants, 0 functions
+	1	[22]	GETUPVAL 	0 0	; q
+	2	[22]	RETURN   	0 2
+	3	[22]	RETURN   	0 1
+constants (0) for 0x580adc82d3f0:
+locals (0) for 0x580adc82d3f0:
+upvalues (1) for 0x580adc82d3f0:
+	0	q
+
+function <control.lua:33,33> (3 instructions, 12 bytes at 0x580adc82d790)
+0 params, 2 slots, 1 upvalue, 0 locals, 0 constants, 0 functions
+	1	[33]	GETUPVAL 	0 0	; cap
+	2	[33]	RETURN   	0 2
+	3	[33]	RETURN   	0 1
+constants (0) for 0x580adc82d790:
+locals (0) for 0x580adc82d790:
+upvalues (1) for 0x580adc82d790:
+	0	cap

@@ -1,0 +1,55 @@
+
+main <returns.lua:0,0> (44 instructions, 176 bytes at 0x5fc5f7e078d0)
+0+ params, 4 slots, 0 upvalues, 2 locals, 3 constants, 0 functions
+	1	[1]	LOADK    	0 -1	; 1
+	2	[1]	LOADK    	1 -2	; 2
+	3	[2]	TEST     	0 0 0
+	4	[2]	JMP      	1	; to 6
+	5	[2]	RETURN   	0 1
+	6	[3]	TEST     	0 0 0
+	7	[3]	JMP      	1	; to 9
+	8	[3]	RETURN   	0 2
+	9	[4]	TEST     	0 0 0
+	10	[4]	JMP      	3	; to 14
+	11	[4]	MOVE     	2 0
+	12	[4]	MOVE     	3 1
+	13	[4]	RETURN   	2 3
+	14	[5]	TEST     	0 0 0
+	15	[5]	JMP      	2	; to 18
+	16	[5]	ADD      	2 0 1
+	17	[5]	RETURN   	2 2
+	18	[6]	TEST     	0 0 0
+	19	[6]	JMP      	2	; to 22
+	20	[6]	VARARG   	2 0
+	21	[6]	RETURN   	2 0
+	22	[7]	TEST     	0 0 0
+	23	[7]	JMP      	3	; to 27
+	24	[7]	MOVE     	2 0
+	25	[7]	VARARG   	3 0
+	26	[7]	RETURN   	2 0
+	27	[8]	TEST     	0 0 0
+	28	[8]	JMP      	3	; to 32
+	29	[8]	GETGLOBAL	2 -3	; f
+	30	[8]	TAILCALL 	2 1 0
+	31	[8]	RETURN   	2 0
+	32	[9]	TEST     	0 0 0
+	33	[9]	JMP      	3	; to 37
+	34	[9]	GETGLOBAL	2 -3	; f
+	35	[9]	CALL     	2 1 2
+	36	[9]	RETURN   	2 2
+	37	[10]	TEST     	0 0 0
+	38	[10]	JMP      	4	; to 43
+	39	[10]	GETGLOBAL	2 -3	; f
+	40	[10]	CALL     	2 1 2
+	41	[10]	LOADK    	3 -1	; 1
+	42	[10]	RETURN   	2 3
+	43	[11]	RETURN   	0 1
+	44	[11]	RETURN   	0 1
+constants (3) for 0x5fc5f7e078d0:
+	1	1
+	2	2
+	3	"f"
+locals (2) for 0x5fc5f7e078d0:
+	0	a	3	44
+	1	b	3	44
+upvalues (0) for 0x5fc5f7e078d0:

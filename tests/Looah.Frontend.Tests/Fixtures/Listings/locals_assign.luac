@@ -1,0 +1,124 @@
+
+main <locals_assign.lua:0,0> (66 instructions, 264 bytes at 0x55d57cf648f0)
+0+ params, 22 slots, 0 upvalues, 19 locals, 15 constants, 1 function
+	1	[3]	LOADK    	1 -1	; 1
+	2	[3]	LOADNIL  	2 2
+	3	[4]	LOADK    	3 -1	; 1
+	4	[4]	LOADK    	4 -2	; 2
+	5	[4]	LOADK    	5 -3	; 3
+	6	[5]	GETGLOBAL	5 -4	; h
+	7	[5]	CALL     	5 1 3
+	8	[6]	LOADK    	7 -1	; 1
+	9	[6]	GETGLOBAL	8 -4	; h
+	10	[6]	CALL     	8 1 3
+	11	[7]	VARARG   	10 2
+	12	[8]	VARARG   	11 3
+	13	[9]	GETGLOBAL	13 -6	; y
+	14	[9]	GETGLOBAL	14 -5	; x
+	15	[9]	SETGLOBAL	14 -6	; y
+	16	[9]	SETGLOBAL	13 -5	; x
+	17	[10]	MOVE     	13 1
+	18	[10]	MOVE     	1 0
+	19	[10]	MOVE     	0 13
+	20	[11]	NEWTABLE 	13 0 0
+	21	[12]	LOADK    	14 -1	; 1
+	22	[13]	ADD      	15 14 -1	; - 1
+	23	[13]	SETTABLE 	13 14 -7	; - 20
+	24	[13]	MOVE     	14 15
+	25	[14]	MOVE     	15 14
+	26	[14]	LOADK    	16 -8	; 30
+	27	[14]	ADD      	14 14 -1	; - 1
+	28	[14]	SETTABLE 	13 15 16
+	29	[15]	LOADK    	15 -1	; 1
+	30	[15]	LOADK    	16 -2	; 2
+	31	[15]	LOADNIL  	17 17
+	32	[15]	SETTABLE 	13 -1 17	; 1 -
+	33	[15]	SETTABLE 	13 -6 16	; "y" -
+	34	[15]	SETTABLE 	13 -5 15	; "x" -
+	35	[16]	GETGLOBAL	15 -4	; h
+	36	[16]	CALL     	15 1 4
+	37	[16]	MOVE     	2 17
+	38	[16]	MOVE     	1 16
+	39	[16]	MOVE     	0 15
+	40	[17]	GETGLOBAL	15 -4	; h
+	41	[17]	CALL     	15 1 2
+	42	[17]	LOADK    	1 -1	; 1
+	43	[17]	MOVE     	0 15
+	44	[18]	LOADNIL  	15 17
+	45	[19]	LOADK    	18 -1	; 1
+	46	[19]	LOADNIL  	19 20
+	47	[19]	MOVE     	17 20
+	48	[19]	MOVE     	16 19
+	49	[19]	MOVE     	15 18
+	50	[20]	LOADK    	18 -1	; 1
+	51	[20]	LOADK    	19 -2	; 2
+	52	[20]	LOADK    	20 -3	; 3
+	53	[20]	LOADK    	21 -12	; 4
+	54	[20]	SETGLOBAL	20 -11	; gz
+	55	[20]	SETGLOBAL	19 -10	; gy
+	56	[20]	SETGLOBAL	18 -9	; gx
+	57	[25]	CLOSURE  	18 0	; 0x55d57cf65610
+	58	[25]	MOVE     	0 0
+	59	[26]	LOADNIL  	0 0
+	60	[27]	LOADBOOL 	1 1 0
+	61	[28]	LOADBOOL 	2 0 0
+	62	[29]	GETTABLE 	19 13 1
+	63	[29]	SETTABLE 	13 0 19
+	64	[30]	SETTABLE 	13 -13 -14	; nil true
+	65	[31]	SETTABLE 	13 -14 -15	; true false
+	66	[31]	RETURN   	0 1
+constants (15) for 0x55d57cf648f0:
+	1	1
+	2	2
+	3	3
+	4	"h"
+	5	"x"
+	6	"y"
+	7	20
+	8	30
+	9	"gx"
+	10	"gy"
+	11	"gz"
+	12	4
+	13	nil
+	14	true
+	15	false
+locals (19) for 0x55d57cf648f0:
+	0	a	1	66
+	1	b	3	66
+	2	c	3	66
+	3	d	6	66
+	4	e	6	66
+	5	f	8	66
+	6	g	8	66
+	7	i	11	66
+	8	j	11	66
+	9	k	11	66
+	10	l	12	66
+	11	m	13	66
+	12	n	13	66
+	13	t	21	66
+	14	idx	22	66
+	15	p	45	66
+	16	q	45	66
+	17	r	45	66
+	18	up	59	66
+upvalues (0) for 0x55d57cf648f0:
+
+function <locals_assign.lua:21,25> (9 instructions, 36 bytes at 0x55d57cf65610)
+0 params, 2 slots, 1 upvalue, 0 locals, 2 constants, 0 functions
+	1	[22]	LOADK    	0 -1	; 1
+	2	[22]	SETUPVAL 	0 0	; a
+	3	[23]	GETUPVAL 	0 0	; a
+	4	[23]	SETGLOBAL	0 -2	; gx
+	5	[24]	GETGLOBAL	0 -2	; gx
+	6	[24]	GETUPVAL 	1 0	; a
+	7	[24]	SETGLOBAL	1 -2	; gx
+	8	[24]	SETUPVAL 	0 0	; a
+	9	[25]	RETURN   	0 1
+constants (2) for 0x55d57cf65610:
+	1	1
+	2	"gx"
+locals (0) for 0x55d57cf65610:
+upvalues (1) for 0x55d57cf65610:
+	0	a

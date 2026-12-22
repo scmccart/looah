@@ -1,0 +1,231 @@
+
+main <functions.lua:0,0> (68 instructions, 272 bytes at 0x5f6c6b4318d0)
+0+ params, 10 slots, 0 upvalues, 8 locals, 15 constants, 9 functions
+	1	[2]	CLOSURE  	0 0	; 0x5f6c6b431ab0
+	2	[2]	SETGLOBAL	0 -1	; a
+	3	[3]	GETGLOBAL	0 -1	; a
+	4	[3]	GETTABLE 	0 0 -2	; "b"
+	5	[3]	CLOSURE  	1 1	; 0x5f6c6b431d70
+	6	[3]	SETTABLE 	0 -3 1	; "c" -
+	7	[4]	GETGLOBAL	0 -1	; a
+	8	[4]	GETTABLE 	0 0 -2	; "b"
+	9	[4]	CLOSURE  	1 2	; 0x5f6c6b432060
+	10	[4]	SETTABLE 	0 -4 1	; "m" -
+	11	[5]	CLOSURE  	0 3	; 0x5f6c6b4324d0
+	12	[5]	MOVE     	0 0
+	13	[6]	CLOSURE  	1 4	; 0x5f6c6b4329e0
+	14	[7]	CLOSURE  	2 5	; 0x5f6c6b432b80
+	15	[8]	CLOSURE  	3 6	; 0x5f6c6b4331b0
+	16	[9]	CLOSURE  	4 7	; 0x5f6c6b433330
+	17	[16]	CLOSURE  	5 8	; 0x5f6c6b4334f0
+	18	[17]	GETGLOBAL	6 -5	; f
+	19	[17]	LOADK    	7 -6	; 1
+	20	[17]	LOADK    	8 -7	; 2
+	21	[17]	LOADK    	9 -8	; 3
+	22	[17]	CALL     	6 4 1
+	23	[18]	GETGLOBAL	6 -5	; f
+	24	[18]	VARARG   	7 0
+	25	[18]	CALL     	6 0 1
+	26	[19]	GETGLOBAL	6 -5	; f
+	27	[19]	GETGLOBAL	7 -9	; g
+	28	[19]	CALL     	7 1 0
+	29	[19]	CALL     	6 0 1
+	30	[20]	GETGLOBAL	6 -5	; f
+	31	[20]	LOADK    	7 -6	; 1
+	32	[20]	GETGLOBAL	8 -9	; g
+	33	[20]	CALL     	8 1 0
+	34	[20]	CALL     	6 0 1
+	35	[21]	GETGLOBAL	6 -5	; f
+	36	[21]	LOADK    	7 -10	; "str"
+	37	[21]	CALL     	6 2 1
+	38	[22]	GETGLOBAL	6 -5	; f
+	39	[22]	NEWTABLE 	7 2 0
+	40	[22]	LOADK    	8 -6	; 1
+	41	[22]	LOADK    	9 -7	; 2
+	42	[22]	SETLIST  	7 2 1	; 1
+	43	[22]	CALL     	6 2 1
+	44	[23]	GETGLOBAL	6 -5	; f
+	45	[23]	LOADK    	7 -11	; "long"
+	46	[23]	CALL     	6 2 1
+	47	[24]	GETGLOBAL	6 -12	; obj
+	48	[24]	SELF     	6 6 -13	; "method"
+	49	[24]	LOADK    	8 -6	; 1
+	50	[24]	CALL     	6 3 1
+	51	[25]	GETGLOBAL	6 -12	; obj
+	52	[25]	GETTABLE 	6 6 -14	; "field"
+	53	[25]	SELF     	6 6 -13	; "method"
+	54	[25]	LOADK    	8 -15	; "s"
+	55	[25]	CALL     	6 3 1
+	56	[26]	GETGLOBAL	6 -12	; obj
+	57	[26]	SELF     	6 6 -13	; "method"
+	58	[26]	NEWTABLE 	8 0 0
+	59	[26]	CALL     	6 3 1
+	60	[27]	GETGLOBAL	6 -5	; f
+	61	[27]	CALL     	6 1 2
+	62	[28]	GETGLOBAL	7 -5	; f
+	63	[28]	CALL     	7 1 2
+	64	[29]	GETGLOBAL	8 -5	; f
+	65	[29]	LOADK    	9 -6	; 1
+	66	[29]	TAILCALL 	8 2 0
+	67	[29]	RETURN   	8 0
+	68	[29]	RETURN   	0 1
+constants (15) for 0x5f6c6b4318d0:
+	1	"a"
+	2	"b"
+	3	"c"
+	4	"m"
+	5	"f"
+	6	1
+	7	2
+	8	3
+	9	"g"
+	10	"str"
+	11	"long"
+	12	"obj"
+	13	"method"
+	14	"field"
+	15	"s"
+locals (8) for 0x5f6c6b4318d0:
+	0	rec	13	68
+	1	va	14	68
+	2	va2	15	68
+	3	old	16	68
+	4	old2	17	68
+	5	outer	18	68
+	6	r	62	68
+	7	s	64	68
+upvalues (0) for 0x5f6c6b4318d0:
+
+function <functions.lua:2,2> (1 instruction, 4 bytes at 0x5f6c6b431ab0)
+0 params, 2 slots, 0 upvalues, 0 locals, 0 constants, 0 functions
+	1	[2]	RETURN   	0 1
+constants (0) for 0x5f6c6b431ab0:
+locals (0) for 0x5f6c6b431ab0:
+upvalues (0) for 0x5f6c6b431ab0:
+
+function <functions.lua:3,3> (1 instruction, 4 bytes at 0x5f6c6b431d70)
+0 params, 2 slots, 0 upvalues, 0 locals, 0 constants, 0 functions
+	1	[3]	RETURN   	0 1
+constants (0) for 0x5f6c6b431d70:
+locals (0) for 0x5f6c6b431d70:
+upvalues (0) for 0x5f6c6b431d70:
+
+function <functions.lua:4,4> (5 instructions, 20 bytes at 0x5f6c6b432060)
+3 params, 6 slots, 0 upvalues, 3 locals, 0 constants, 0 functions
+	1	[4]	MOVE     	3 0
+	2	[4]	MOVE     	4 1
+	3	[4]	MOVE     	5 2
+	4	[4]	RETURN   	3 4
+	5	[4]	RETURN   	0 1
+constants (0) for 0x5f6c6b432060:
+locals (3) for 0x5f6c6b432060:
+	0	self	1	5
+	1	p	1	5
+	2	q	1	5
+upvalues (0) for 0x5f6c6b432060:
+
+function <functions.lua:5,5> (7 instructions, 28 bytes at 0x5f6c6b4324d0)
+1 param, 3 slots, 1 upvalue, 1 local, 2 constants, 0 functions
+	1	[5]	LT       	0 -1 0	; 0 -
+	2	[5]	JMP      	4	; to 7
+	3	[5]	GETUPVAL 	1 0	; rec
+	4	[5]	SUB      	2 0 -2	; - 1
+	5	[5]	TAILCALL 	1 2 0
+	6	[5]	RETURN   	1 0
+	7	[5]	RETURN   	0 1
+constants (2) for 0x5f6c6b4324d0:
+	1	0
+	2	1
+locals (1) for 0x5f6c6b4324d0:
+	0	n	1	7
+upvalues (1) for 0x5f6c6b4324d0:
+	0	rec
+
+function <functions.lua:6,6> (3 instructions, 12 bytes at 0x5f6c6b4329e0)
+0+ params, 2 slots, 0 upvalues, 1 local, 0 constants, 0 functions
+	1	[6]	VARARG   	1 0
+	2	[6]	RETURN   	1 0
+	3	[6]	RETURN   	0 1
+constants (0) for 0x5f6c6b4329e0:
+locals (1) for 0x5f6c6b4329e0:
+	0	arg	1	3
+upvalues (0) for 0x5f6c6b4329e0:
+
+function <functions.lua:7,7> (9 instructions, 36 bytes at 0x5f6c6b432b80)
+1+ param, 6 slots, 0 upvalues, 3 locals, 2 constants, 0 functions
+	1	[7]	GETGLOBAL	2 -1	; select
+	2	[7]	LOADK    	3 -2	; "#"
+	3	[7]	VARARG   	4 0
+	4	[7]	CALL     	2 0 2
+	5	[7]	MOVE     	3 0
+	6	[7]	MOVE     	4 2
+	7	[7]	VARARG   	5 0
+	8	[7]	RETURN   	3 0
+	9	[7]	RETURN   	0 1
+constants (2) for 0x5f6c6b432b80:
+	1	"select"
+	2	"#"
+locals (3) for 0x5f6c6b432b80:
+	0	x	1	9
+	1	arg	1	9
+	2	n	5	9
+upvalues (0) for 0x5f6c6b432b80:
+
+function <functions.lua:8,8> (2 instructions, 8 bytes at 0x5f6c6b4331b0)
+0+ params, 2 slots, 0 upvalues, 1 local, 0 constants, 0 functions
+	1	[8]	RETURN   	0 2
+	2	[8]	RETURN   	0 1
+constants (0) for 0x5f6c6b4331b0:
+locals (1) for 0x5f6c6b4331b0:
+	0	arg	1	2
+upvalues (0) for 0x5f6c6b4331b0:
+
+function <functions.lua:9,9> (2 instructions, 8 bytes at 0x5f6c6b433330)
+1+ param, 2 slots, 0 upvalues, 2 locals, 0 constants, 0 functions
+	1	[9]	RETURN   	0 2
+	2	[9]	RETURN   	0 1
+constants (0) for 0x5f6c6b433330:
+locals (2) for 0x5f6c6b433330:
+	0	a	1	2
+	1	arg	1	2
+upvalues (0) for 0x5f6c6b433330:
+
+function <functions.lua:10,16> (5 instructions, 20 bytes at 0x5f6c6b4334f0)
+0 params, 2 slots, 0 upvalues, 1 local, 1 constant, 1 function
+	1	[11]	LOADK    	0 -1	; 1
+	2	[15]	CLOSURE  	1 0	; 0x5f6c6b4337b0
+	3	[15]	MOVE     	0 0
+	4	[15]	RETURN   	1 2
+	5	[16]	RETURN   	0 1
+constants (1) for 0x5f6c6b4334f0:
+	1	1
+locals (1) for 0x5f6c6b4334f0:
+	0	u	2	5
+upvalues (0) for 0x5f6c6b4334f0:
+
+function <functions.lua:12,15> (6 instructions, 24 bytes at 0x5f6c6b4337b0)
+0 params, 2 slots, 1 upvalue, 1 local, 0 constants, 1 function
+	1	[13]	GETUPVAL 	0 0	; u
+	2	[14]	CLOSURE  	1 0	; 0x5f6c6b433a90
+	3	[14]	GETUPVAL 	0 0	; u
+	4	[14]	MOVE     	0 0
+	5	[14]	RETURN   	1 2
+	6	[15]	RETURN   	0 1
+constants (0) for 0x5f6c6b4337b0:
+locals (1) for 0x5f6c6b4337b0:
+	0	v	2	6
+upvalues (1) for 0x5f6c6b4337b0:
+	0	u
+
+function <functions.lua:14,14> (5 instructions, 20 bytes at 0x5f6c6b433a90)
+0 params, 2 slots, 2 upvalues, 0 locals, 0 constants, 0 functions
+	1	[14]	GETUPVAL 	0 0	; u
+	2	[14]	GETUPVAL 	1 1	; v
+	3	[14]	ADD      	0 0 1
+	4	[14]	RETURN   	0 2
+	5	[14]	RETURN   	0 1
+constants (0) for 0x5f6c6b433a90:
+locals (0) for 0x5f6c6b433a90:
+upvalues (2) for 0x5f6c6b433a90:
+	0	u
+	1	v

@@ -1,0 +1,20 @@
+
+main <spec.lua:0,0> (10 instructions, 40 bytes at 0x5cd2f6c7a8d0)
+0+ params, 5 slots, 0 upvalues, 2 locals, 2 constants, 0 functions
+	1	[1]	VARARG   	0 3
+	2	[1]	GETGLOBAL	2 -1	; select
+	3	[1]	LOADK    	3 -2	; "#"
+	4	[1]	VARARG   	4 0
+	5	[1]	CALL     	2 0 2
+	6	[1]	NEWTABLE 	3 0 0
+	7	[1]	VARARG   	4 0
+	8	[1]	SETLIST  	3 0 1	; 1
+	9	[1]	RETURN   	2 3
+	10	[1]	RETURN   	0 1
+constants (2) for 0x5cd2f6c7a8d0:
+	1	"select"
+	2	"#"
+locals (2) for 0x5cd2f6c7a8d0:
+	0	a	2	10
+	1	b	2	10
+upvalues (0) for 0x5cd2f6c7a8d0:

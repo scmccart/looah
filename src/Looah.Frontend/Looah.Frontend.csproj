@@ -7,4 +7,9 @@
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
     <PackageReference Include="System.Memory" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The front end's types are internal (design D7); the runtime and the tests see them. -->
+    <InternalsVisibleTo Include="Looah.Runtime" />
+    <InternalsVisibleTo Include="Looah.Frontend.Tests" />
+  </ItemGroup>
 </Project>

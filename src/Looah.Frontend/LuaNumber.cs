@@ -1,0 +1,452 @@
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+
+namespace Looah.Frontend;
+
+/// <summary>
+/// Lua's number syntax, read exactly (design D5). One parser serves the lexer and, later, <c>tonumber</c> and string
+/// coercion, so that a constant is the same at build time and at run time on every platform.
+/// </summary>
+/// <remarks>
+/// It accepts what PUC-Rio 5.1.5 accepts through the C library's <c>strtod</c> on Linux, without white space or sign:
+/// decimal <c>digits[.digits][(e|E)[+|-]digits]</c> with at least one digit, and hexadecimal
+/// <c>0(x|X)hexdigits[.hexdigits][(p|P)[+|-]digits]</c> with at least one hex digit. The result is the nearest double,
+/// ties to even, saturating to infinity and flushing to zero as IEEE 754 does. No framework parser is used, because
+/// .NET Framework's isn't correctly rounded (pure-core R4).
+/// </remarks>
+internal static class LuaNumber
+{
+    // Up to 15 digits fit a double exactly, as do the powers of ten up to 1e22 (Clinger's fast path).
+    private const int FastDigits = 15;
+    private const int MaxDecimalDigits = 800;   // beyond ~768 significant digits only "nonzero or not" matters
+    private const int MaxHexDigits = 300;
+    private const int ExponentCap = 1_000_000;
+
+    private static readonly double[] PowersOfTen =
+    [
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+        1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+    ];
+
+    /// <summary>Reads a whole span as a number.</summary>
+    /// <returns>False, with <paramref name="value"/> 0, if the span isn't a number in Lua's syntax.</returns>
+    public static bool TryParse(ReadOnlySpan<byte> text, out double value)
+    {
+        value = 0;
+        if (text.Length >= 2 && text[0] == '0' && (text[1] | 0x20) == 'x')
+        {
+            return TryParseHex(text.Slice(2), out value);
+        }
+
+        return TryParseDecimal(text, out value);
+    }
+
+    /// <summary>Formats a number as C's <c>%.14g</c> does, which is how Lua 5.1 and <c>luac -l</c> print numbers.</summary>
+    public static string FormatForListing(double value)
+    {
+        if (double.IsNaN(value))
+        {
+            return BitConverter.DoubleToInt64Bits(value) < 0 ? "-nan" : "nan";
+        }
+
+        if (double.IsInfinity(value))
+        {
+            return value < 0 ? "-inf" : "inf";
+        }
+
+        if (value == 0)
+        {
+            return BitConverter.DoubleToInt64Bits(value) < 0 ? "-0" : "0";
+        }
+
+        const int precision = 14;
+        var e = value.ToString("E13", CultureInfo.InvariantCulture);   // "-d.dddddddddddddE+ddd"
+        var negative = e[0] == '-';
+        var mantissaStart = negative ? 1 : 0;
+        var ePos = e.IndexOf('E');
+        var digits = e.Substring(mantissaStart, 1) + e.Substring(mantissaStart + 2, ePos - mantissaStart - 2);
+        var exponent = int.Parse(e.Substring(ePos + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+        var sb = new StringBuilder(24);
+        if (negative)
+        {
+            sb.Append('-');
+        }
+
+        if (exponent < -4 || exponent >= precision)
+        {
+            var mantissa = digits.TrimEnd('0');
+            sb.Append(mantissa[0]);
+            if (mantissa.Length > 1)
+            {
+                sb.Append('.').Append(mantissa, 1, mantissa.Length - 1);
+            }
+
+            sb.Append('e').Append(exponent < 0 ? '-' : '+');
+            var abs = Math.Abs(exponent);
+            sb.Append(abs.ToString(abs < 10 ? "D2" : "D", CultureInfo.InvariantCulture));
+        }
+        else if (exponent >= 0)
+        {
+            var intPart = digits.Substring(0, exponent + 1);
+            var frac = digits.Substring(exponent + 1).TrimEnd('0');
+            sb.Append(intPart);
+            if (frac.Length > 0)
+            {
+                sb.Append('.').Append(frac);
+            }
+        }
+        else
+        {
+            var frac = (new string('0', -exponent - 1) + digits).TrimEnd('0');
+            sb.Append("0.").Append(frac);
+        }
+
+        return sb.ToString();
+    }
+
+    private static bool TryParseDecimal(ReadOnlySpan<byte> s, out double value)
+    {
+        value = 0;
+        var i = 0;
+        var digits = new StringBuilder();
+        var sawDigit = false;
+        var sticky = false;
+        var pointExponent = 0;   // value = 0.digits * 10^pointExponent before the exponent part
+        var leading = true;
+
+        for (; i < s.Length && IsDigit(s[i]); i++)
+        {
+            sawDigit = true;
+            if (leading && s[i] == '0')
+            {
+                continue;
+            }
+
+            leading = false;
+            pointExponent++;
+            Append(digits, s[i], MaxDecimalDigits, ref sticky);
+        }
+
+        if (i < s.Length && s[i] == '.')
+        {
+            i++;
+            for (; i < s.Length && IsDigit(s[i]); i++)
+            {
+                sawDigit = true;
+                if (leading && s[i] == '0')
+                {
+                    pointExponent--;
+                    continue;
+                }
+
+                leading = false;
+                Append(digits, s[i], MaxDecimalDigits, ref sticky);
+            }
+        }
+
+        if (!sawDigit)
+        {
+            return false;
+        }
+
+        if (i < s.Length && (s[i] | 0x20) == 'e')
+        {
+            if (!TryParseExponent(s.Slice(i + 1), out var exp))
+            {
+                return false;
+            }
+
+            pointExponent = Saturate((long)pointExponent + exp);
+        }
+        else if (i != s.Length)
+        {
+            return false;
+        }
+
+        if (digits.Length == 0)
+        {
+            value = 0;
+            return true;
+        }
+
+        if (sticky)
+        {
+            digits.Append('1');
+        }
+
+        var n = digits.Length;
+        var e = pointExponent - n;   // value = D * 10^e
+        if (pointExponent - 1 > 309)
+        {
+            value = double.PositiveInfinity;
+            return true;
+        }
+
+        if (pointExponent < -324)
+        {
+            value = 0;
+            return true;
+        }
+
+        if (n <= FastDigits && Math.Abs(e) <= 22)
+        {
+            double d = long.Parse(digits.ToString(), NumberStyles.None, CultureInfo.InvariantCulture);
+            value = e >= 0 ? d * PowersOfTen[e] : d / PowersOfTen[-e];
+            return true;
+        }
+
+        var big = BigInteger.Parse(digits.ToString(), NumberStyles.None, CultureInfo.InvariantCulture);
+        value = e >= 0
+            ? RoundRatio(big * BigInteger.Pow(10, e), BigInteger.One)
+            : RoundRatio(big, BigInteger.Pow(10, -e));
+        return true;
+    }
+
+    private static bool TryParseHex(ReadOnlySpan<byte> s, out double value)
+    {
+        value = 0;
+        var i = 0;
+        var mantissa = BigInteger.Zero;
+        var count = 0;
+        var sticky = false;
+        var sawDigit = false;
+        var binaryExponent = 0L;
+
+        for (; i < s.Length && HexValue(s[i]) >= 0; i++)
+        {
+            sawDigit = true;
+            AppendHex(ref mantissa, ref count, ref sticky, ref binaryExponent, HexValue(s[i]), fraction: false);
+        }
+
+        if (i < s.Length && s[i] == '.')
+        {
+            i++;
+            for (; i < s.Length && HexValue(s[i]) >= 0; i++)
+            {
+                sawDigit = true;
+                AppendHex(ref mantissa, ref count, ref sticky, ref binaryExponent, HexValue(s[i]), fraction: true);
+            }
+        }
+
+        if (!sawDigit)
+        {
+            return false;
+        }
+
+        if (i < s.Length && (s[i] | 0x20) == 'p')
+        {
+            if (!TryParseExponent(s.Slice(i + 1), out var exp))
+            {
+                return false;
+            }
+
+            binaryExponent += exp;
+        }
+        else if (i != s.Length)
+        {
+            return false;
+        }
+
+        if (mantissa.IsZero)
+        {
+            value = 0;
+            return true;
+        }
+
+        if (sticky)
+        {
+            mantissa = (mantissa << 4) | BigInteger.One;
+            binaryExponent -= 4;
+        }
+
+        var e = Saturate(binaryExponent);
+        var bits = BitLength(mantissa);
+        if (bits - 1L + e > 1024)
+        {
+            value = double.PositiveInfinity;
+            return true;
+        }
+
+        if (bits + (long)e < -1076)
+        {
+            value = 0;
+            return true;
+        }
+
+        value = e >= 0 ? RoundRatio(mantissa << e, BigInteger.One) : RoundRatio(mantissa, BigInteger.One << -e);
+        return true;
+    }
+
+    private static void AppendHex(ref BigInteger mantissa, ref int count, ref bool sticky, ref long binaryExponent, int digit, bool fraction)
+    {
+        if (count == 0 && digit == 0)
+        {
+            if (fraction)
+            {
+                binaryExponent -= 4;
+            }
+
+            return;
+        }
+
+        if (count < MaxHexDigits)
+        {
+            mantissa = (mantissa << 4) | digit;
+            count++;
+            if (fraction)
+            {
+                binaryExponent -= 4;
+            }
+        }
+        else
+        {
+            sticky |= digit != 0;
+            if (!fraction)
+            {
+                binaryExponent += 4;
+            }
+        }
+    }
+
+    private static void Append(StringBuilder digits, byte digit, int max, ref bool sticky)
+    {
+        if (digits.Length < max)
+        {
+            digits.Append((char)digit);
+        }
+        else
+        {
+            sticky |= digit != '0';
+        }
+    }
+
+    private static bool TryParseExponent(ReadOnlySpan<byte> s, out int exponent)
+    {
+        exponent = 0;
+        var i = 0;
+        var negative = false;
+        if (i < s.Length && (s[i] == '+' || s[i] == '-'))
+        {
+            negative = s[i] == '-';
+            i++;
+        }
+
+        if (i == s.Length)
+        {
+            return false;
+        }
+
+        for (; i < s.Length; i++)
+        {
+            if (!IsDigit(s[i]))
+            {
+                return false;
+            }
+
+            if (exponent < ExponentCap)
+            {
+                exponent = (exponent * 10) + (s[i] - '0');
+            }
+        }
+
+        exponent = Math.Min(exponent, ExponentCap);
+        if (negative)
+        {
+            exponent = -exponent;
+        }
+
+        return true;
+    }
+
+    /// <summary>The double nearest <c>num / den</c> for positive integers, ties to even.</summary>
+    private static double RoundRatio(BigInteger num, BigInteger den)
+    {
+        // Scale so the quotient q has 53 bits: value = (q + r/d) * 2^k.
+        var k = BitLength(num) - BitLength(den) - 53;
+        BigInteger q, r, d;
+        while (true)
+        {
+            if (k < -1074)
+            {
+                k = -1074;   // subnormal: fewer significant bits
+            }
+
+            d = k >= 0 ? den << k : den;
+            var n = k >= 0 ? num : num << -k;
+            q = BigInteger.DivRem(n, d, out r);
+            if (q >= TwoPow53 && k > -1074)
+            {
+                k++;
+                continue;
+            }
+
+            if (q < TwoPow52 && k > -1074)
+            {
+                k--;
+                continue;
+            }
+
+            break;
+        }
+
+        var twice = r << 1;
+        var cmp = twice.CompareTo(d);
+        if (cmp > 0 || (cmp == 0 && !q.IsEven))
+        {
+            q += BigInteger.One;
+            if (q == TwoPow53)
+            {
+                q = TwoPow52;
+                k++;
+            }
+        }
+
+        if (k > 971)
+        {
+            return double.PositiveInfinity;
+        }
+
+        var mantissa = (long)q;
+        if (mantissa >= 1L << 52)
+        {
+            var biased = (long)(k + 52 + 1023);
+            return BitConverter.Int64BitsToDouble((biased << 52) | (mantissa - (1L << 52)));
+        }
+
+        return BitConverter.Int64BitsToDouble(mantissa);   // subnormal, k == -1074
+    }
+
+    private static readonly BigInteger TwoPow52 = BigInteger.One << 52;
+    private static readonly BigInteger TwoPow53 = BigInteger.One << 53;
+
+    private static int BitLength(BigInteger x)
+    {
+        var bytes = x.ToByteArray();   // little-endian, positive
+        var top = bytes.Length - 1;
+        while (top > 0 && bytes[top] == 0)
+        {
+            top--;
+        }
+
+        var bits = top * 8;
+        for (int b = bytes[top]; b != 0; b >>= 1)
+        {
+            bits++;
+        }
+
+        return bits;
+    }
+
+    private static int Saturate(long x) => (int)Math.Max(-ExponentCap * 4L, Math.Min(ExponentCap * 4L, x));
+
+    private static bool IsDigit(byte b) => (uint)(b - '0') <= 9;
+
+    private static int HexValue(byte b) => b switch
+    {
+        >= (byte)'0' and <= (byte)'9' => b - '0',
+        >= (byte)'a' and <= (byte)'f' => b - 'a' + 10,
+        >= (byte)'A' and <= (byte)'F' => b - 'A' + 10,
+        _ => -1,
+    };
+}

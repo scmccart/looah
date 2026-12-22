@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs the front end's tests against its net10.0 build, referenced directly, and its netstandard2.0 build, which
+       is copied to netstandard2.0/ and loaded into its own load context by FrontendBuilds. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Looah.Frontend/Looah.Frontend.csproj" />
+    <ProjectReference Include="../../src/Looah.Frontend/Looah.Frontend.csproj"
+                      SetTargetFramework="TargetFramework=netstandard2.0"
+                      ReferenceOutputAssembly="false"
+                      OutputItemType="NetStandardFrontend" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CopyNetStandardFrontend" AfterTargets="Build">
+    <Copy SourceFiles="@(NetStandardFrontend)" DestinationFolder="$(OutDir)netstandard2.0" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

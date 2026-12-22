@@ -8,5 +8,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Looah.Architecture.Tests/Looah.Architecture.Tests.csproj" />
+    <Project Path="tests/Looah.Frontend.Tests/Looah.Frontend.Tests.csproj" />
   </Folder>
 </Solution>
