@@ -38,8 +38,19 @@ public ref struct LuaCallContext
     /// <summary>The engine running the call.</summary>
     public readonly LuaEngine Engine => _thread.Engine;
 
-    /// <summary>The thread running the call.</summary>
-    public readonly LuaThread Thread => _thread;
+    /// <summary>The thread running the call: the main thread, or the coroutine that called this function.</summary>
+    public readonly LuaThread Thread
+    {
+        get
+        {
+            // Now something outside the coroutine can hold it, so it isn't reused when it ends (design D4).
+            _thread.Visible = true;
+            return _thread;
+        }
+    }
+
+    /// <summary>The thread running the call, for the runtime's own use, which doesn't make it visible.</summary>
+    internal readonly LuaThread RunningThread => _thread;
 
     /// <summary>The number of arguments.</summary>
     public int ArgumentCount { get; }

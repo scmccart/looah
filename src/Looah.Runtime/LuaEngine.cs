@@ -48,6 +48,45 @@ public sealed class LuaEngine
         return new LuaThread(this, function);
     }
 
+    /// <summary>
+    /// Makes the function <c>coroutine.wrap</c> returns: each call resumes a coroutine running
+    /// <paramref name="function"/> with the call's arguments and returns what it yields or returns, and an error in the
+    /// coroutine is raised in the caller. The coroutine's thread is reused once it ends, unless the coroutine made it a
+    /// Lua value (design D4).
+    /// </summary>
+    public LuaFunction CreateCoroutineFunction(LuaFunction function)
+    {
+        ArgumentNullException.ThrowIfNull(function);
+        var wrapped = new WrappedCoroutine(RentThread(function));
+        return new HostFunction("wrap", wrapped.Call);
+    }
+
+    // Finished threads kept for reuse (design D4). Bounded, so a script can't grow it (engine R4).
+    private const int SpareThreadLimit = 64;
+    private readonly Stack<LuaThread> _spareThreads = new();
+
+    private LuaThread RentThread(LuaFunction function)
+    {
+        if (_spareThreads.TryPop(out var thread))
+        {
+            thread.Restart(function);
+            return thread;
+        }
+
+        return new LuaThread(this, function);
+    }
+
+    /// <summary>Keeps a dead coroutine's thread for reuse, if nothing outside its wrap function can hold it.</summary>
+    internal void ReturnThread(LuaThread thread)
+    {
+        if (thread.Visible || thread.State != LuaThreadStatus.Dead || _spareThreads.Count >= SpareThreadLimit || !thread.Recycle())
+        {
+            return;
+        }
+
+        _spareThreads.Push(thread);
+    }
+
     /// <summary>The engine's limits and modes.</summary>
     public LuaEngineOptions Options { get; }
 

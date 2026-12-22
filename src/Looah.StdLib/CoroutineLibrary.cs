@@ -53,27 +53,8 @@ internal sealed class CoroutineLibrary : LuaLibrary
         return c.Return(c.Engine.CreateString(status));
     }
 
-    private static int Wrap(ref LuaCallContext c)
-    {
-        var co = c.Engine.CreateThread(Function(ref c));
-        return c.Return(c.Engine.CreateFunction("wrap", (ref LuaCallContext c) =>
-        {
-            var result = c.Resume(co, c.Arguments);
-            if (result.Succeeded)
-            {
-                return result.Count;
-            }
-
-            // As lbaselib's auxwrap: a string (or number) error gets the position of the wrap function's caller.
-            var error = result.Error;
-            if (error.IsString || error.IsNumber)
-            {
-                c.Error(c.Engine.ToText(error), 1);
-            }
-
-            throw new LuaException(error, result.Exception?.InnerException);
-        }));
-    }
+    // The runtime makes the function, so it can reuse the coroutine's thread once it ends (D4).
+    private static int Wrap(ref LuaCallContext c) => c.Return(c.Engine.CreateCoroutineFunction(Function(ref c)));
 
     // lbaselib's check for create and wrap, with its message; a .NET function is accepted too (D2).
     private static LuaFunction Function(ref LuaCallContext c)

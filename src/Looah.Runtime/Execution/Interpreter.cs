@@ -1052,7 +1052,7 @@ internal static class Interpreter
     /// </summary>
     public static int ProtectedCallBody(ref LuaCallContext context, bool withHandler)
     {
-        var thread = context.Thread;
+        var thread = context.RunningThread;
         var nargs = context.ArgumentCount;
         if (nargs < (withHandler ? 2 : 1))
         {

@@ -105,6 +105,41 @@ public sealed class LuaThread : LuaObject
     /// <summary>After a resume: where the values yielded or returned start, up to <see cref="Top"/>.</summary>
     internal int ResultBase;
 
+    /// <summary>
+    /// Whether .NET or Lua code may hold this thread: set when a function running on it reads
+    /// <see cref="LuaCallContext.Thread"/> (as <c>coroutine.running</c> does). A visible thread is never reused (D4).
+    /// </summary>
+    internal bool Visible;
+
+    /// <summary>Clears a dead thread for reuse. Returns false if it grew too large to be worth keeping.</summary>
+    internal bool Recycle()
+    {
+        if (Stack.Length > 256 || Frames.Length > 32 || OpenUpvalues is not null)
+        {
+            return false;
+        }
+
+        Array.Clear(Stack);
+        Array.Clear(Frames);
+        Top = 0;
+        Depth = -1;
+        ResultBase = 0;
+        HandlerDepth = 0;
+        Fault = null;
+        PendingThen = null;
+        PendingYield = false;
+        Yielding = false;
+        return true;
+    }
+
+    /// <summary>Makes a recycled thread a new, unstarted coroutine running <paramref name="function"/>.</summary>
+    internal void Restart(LuaFunction function)
+    {
+        Stack[0] = function;
+        Top = 1;
+        State = LuaThreadStatus.Suspended;
+    }
+
     /// <summary>The engine this thread belongs to.</summary>
     internal LuaEngine Engine { get; }
 
