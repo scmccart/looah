@@ -1,0 +1,408 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Text;
+using Looah.Frontend.Ir;
+
+namespace Looah;
+
+/// <summary>
+/// Run-time errors, worded as PUC-Rio 5.1.5 words them (design D3, D-019). Each throws a <see cref="LuaException"/>
+/// from a method kept out of line, so the callers on the hot path stay small.
+/// </summary>
+/// <remarks>
+/// A message from the interpreter starts with the position of the running Lua function (<c>mod.lua:3: </c>). A
+/// message raised by a .NET function on Lua's behalf starts with the position of the Lua function that called it, as
+/// <c>luaL_error</c> does. Variable names are found only when an error happens, by reading the bytecode back from
+/// the failing instruction (<see cref="VariableInfo"/>), so code that runs correctly records nothing.
+/// </remarks>
+internal static class LuaErrors
+{
+    /// <summary>Raises <paramref name="message"/> with the position of the running Lua frame, if any.</summary>
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Run(LuaThread thread, string message) => throw Create(thread, message, thread.Depth);
+
+    /// <summary>Raises <paramref name="message"/> with the position of the frame that called the running .NET function.</summary>
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void FromHost(LuaThread thread, string message) =>
+        throw new LuaException(new LuaValue(thread.Engine.Strings.Get(WhereLevel(thread, 1) + message)));
+
+    /// <summary>An error with <paramref name="message"/> prefixed by the position of the Lua frame at <paramref name="depth"/>.</summary>
+    public static LuaException Create(LuaThread thread, string message, int depth) =>
+        new(new LuaValue(thread.Engine.Strings.Get(Where(thread, depth) + message)));
+
+    /// <summary>
+    /// <c>chunk:line: </c> for a Lua frame, or nothing for a .NET frame or none (luaL_where).
+    /// </summary>
+    public static string Where(LuaThread thread, int depth)
+    {
+        if (depth < 0 || depth > thread.Depth)
+        {
+            return "";
+        }
+
+        ref var ci = ref thread.Frames[depth];
+        if (ci.Function is not LuaClosure closure)
+        {
+            return "";
+        }
+
+        var line = closure.Proto.LineAt(ci.Pc);
+        return line > 0 ? $"{Text(closure.Proto.ChunkId)}:{line}: " : "";
+    }
+
+    /// <summary>
+    /// <c>chunk:line: </c> for the function <paramref name="level"/> levels up from the running .NET function (1 is its
+    /// caller), as <c>error(msg, level)</c> and <c>luaL_where</c> count them. Levels count as in PUC-Rio's
+    /// <c>lua_getstack</c>: each tail call lost below a frame is a level, and so is <c>pcall</c>, which looah runs as
+    /// a flag on the protected frame rather than as a frame of its own. A level that is .NET, a tail call or past the
+    /// bottom gives nothing.
+    /// </summary>
+    public static string WhereLevel(LuaThread thread, int level)
+    {
+        for (var d = thread.Depth; d >= 0; d--)
+        {
+            if (level == 0)
+            {
+                return Where(thread, d);
+            }
+
+            ref var ci = ref thread.Frames[d];
+            level -= 1 + ci.TailCalls;
+            if (level < 0)
+            {
+                return "";
+            }
+
+            if (ci.Protected)
+            {
+                if (level == 0)
+                {
+                    return "";
+                }
+
+                level--;
+            }
+        }
+
+        return "";
+    }
+
+    /// <summary>"stack overflow", from too many frames or stack slots.</summary>
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void StackOverflow(LuaThread thread) => Run(thread, "stack overflow");
+
+    /// <summary>"C stack overflow": .NET and Lua calls nested too deeply.</summary>
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void CStackOverflow(LuaThread thread) => Run(thread, "C stack overflow");
+
+    /// <summary>An error raised while an error handler was running (LUA_ERRERR).</summary>
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ErrorInErrorHandling() => throw new LuaException("error in error handling") { InHandler = true };
+
+    /// <summary>
+    /// "attempt to <paramref name="operation"/> a nil value", naming the variable when <paramref name="register"/>
+    /// is a register of the running frame (luaG_typeerror).
+    /// </summary>
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Type(LuaThread thread, LuaValue value, int register, string operation)
+    {
+        var info = register >= 0 ? VariableInfo(thread, thread.Depth, register) : null;
+        Run(thread, info is null
+            ? $"attempt to {operation} a {value.TypeName} value"
+            : $"attempt to {operation} {info} (a {value.TypeName} value)");
+    }
+
+    /// <summary>Arithmetic on a value that isn't a number: names the first operand that can't be converted.</summary>
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Arithmetic(LuaThread thread, LuaValue a, int registerA, LuaValue b, int registerB)
+    {
+        if (!LuaOps.ToNumber(a, out _))
+        {
+            Type(thread, a, registerA, "perform arithmetic on");
+        }
+
+        Type(thread, b, registerB, "perform arithmetic on");
+    }
+
+    /// <summary>Concatenation of a value that isn't a string or number: names the first such operand.</summary>
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Concatenate(LuaThread thread, LuaValue a, int registerA, LuaValue b, int registerB)
+    {
+        if (a.IsString || a.IsNumber)
+        {
+            Type(thread, b, registerB, "concatenate");
+        }
+
+        Type(thread, a, registerA, "concatenate");
+    }
+
+    /// <summary>"attempt to compare two table values" or "attempt to compare number with nil".</summary>
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Compare(LuaThread thread, LuaValue a, LuaValue b)
+    {
+        var t1 = a.TypeName;
+        var t2 = b.TypeName;
+        Run(thread, t1 == t2 ? $"attempt to compare two {t1} values" : $"attempt to compare {t1} with {t2}");
+    }
+
+    /// <summary>
+    /// What a register holds, for messages: <c>local 'a'</c>, <c>global 'x'</c>, <c>field 'x'</c>, <c>upvalue 'u'</c>
+    /// or <c>method 'm'</c>, or null when it can't be told (getobjname).
+    /// </summary>
+    public static string? VariableInfo(LuaThread thread, int depth, int register)
+    {
+        if (depth < 0 || thread.Frames[depth].Function is not LuaClosure closure)
+        {
+            return null;
+        }
+
+        var (kind, name) = ObjectName(closure.Proto, thread.Frames[depth].Pc - 1, register);
+        return kind is null ? null : $"{kind} '{name}'";
+    }
+
+    /// <summary>The kind and name of what register <paramref name="register"/> holds at instruction <paramref name="pc"/>.</summary>
+    public static (string? Kind, string? Name) ObjectName(LuaProto proto, int pc, int register)
+    {
+        if (LocalName(proto, register + 1, pc) is { } local)
+        {
+            return ("local", local);
+        }
+
+        var at = LastSetter(proto, pc, register);
+        if (at < 0)
+        {
+            return (null, null);
+        }
+
+        var i = proto.Code[at];
+        switch (Instruction.GetOp(i))
+        {
+            case OpCode.GetGlobal:
+                return ("global", ConstantName(proto, Instruction.GetBx(i)));
+            case OpCode.Move:
+            {
+                var a = Instruction.GetA(i);
+                var b = Instruction.GetB(i);
+                return b < a ? ObjectName(proto, pc, b) : (null, null);
+            }
+
+            case OpCode.GetTable:
+                return ("field", KeyName(proto, Instruction.GetC(i)));
+            case OpCode.GetUpval:
+                return ("upvalue", proto.Upvalues[Instruction.GetB(i)].Name);
+            case OpCode.Self:
+                return ("method", KeyName(proto, Instruction.GetC(i)));
+            default:
+                return (null, null);
+        }
+    }
+
+    // The n-th local active at pc, 1-based (luaF_getlocalname).
+    private static string? LocalName(LuaProto proto, int number, int pc)
+    {
+        var locals = proto.Source.Locals;
+        for (var i = 0; i < locals.Length && locals[i].StartPc <= pc; i++)
+        {
+            if (pc < locals[i].EndPc && --number == 0)
+            {
+                return locals[i].Name;
+            }
+        }
+
+        return null;
+    }
+
+    private static string ConstantName(LuaProto proto, int index) =>
+        proto.Constants[index] is { IsString: true } s ? s.ToString() : "?";
+
+    private static string KeyName(LuaProto proto, int rk) =>
+        Instruction.IsConstant(rk) ? ConstantName(proto, Instruction.ConstantIndex(rk)) : "?";
+
+    /// <summary>
+    /// The last instruction before <paramref name="lastPc"/> that set <paramref name="register"/>, following forward
+    /// jumps that stay before it, as PUC-Rio's symbolic execution does (symbexec); or -1 if it is the final return.
+    /// </summary>
+    private static int LastSetter(LuaProto proto, int lastPc, int register)
+    {
+        var code = proto.Code;
+        var last = -1;
+        for (var pc = 0; pc < lastPc; pc++)
+        {
+            var i = code[pc];
+            var op = Instruction.GetOp(i);
+            var a = Instruction.GetA(i);
+            if (SetsA(op) && a == register)
+            {
+                last = pc;
+            }
+
+            switch (op)
+            {
+                case OpCode.LoadNil:
+                    if (a <= register && register <= Instruction.GetB(i))
+                    {
+                        last = pc;
+                    }
+
+                    break;
+                case OpCode.TForLoop:
+                    if (register >= a + 2)
+                    {
+                        last = pc;
+                    }
+
+                    break;
+                case OpCode.Jmp:
+                {
+                    var dest = pc + 1 + Instruction.GetSBx(i);
+                    if (pc < dest && dest <= lastPc)
+                    {
+                        pc += Instruction.GetSBx(i);
+                    }
+
+                    break;
+                }
+
+                case OpCode.Call:
+                case OpCode.TailCall:
+                    if (register >= a)
+                    {
+                        last = pc;
+                    }
+
+                    break;
+                case OpCode.SetList:
+                    if (Instruction.GetC(i) == 0)
+                    {
+                        pc++;
+                    }
+
+                    break;
+            }
+        }
+
+        return last;
+    }
+
+    // Lua 5.1's testAMode: the instructions that write register A.
+    private static bool SetsA(OpCode op) => op switch
+    {
+        OpCode.SetGlobal or OpCode.SetUpval or OpCode.SetTable or OpCode.Jmp or OpCode.Eq or OpCode.Lt or OpCode.Le
+            or OpCode.Return or OpCode.TForLoop or OpCode.SetList or OpCode.Close => false,
+        _ => true,
+    };
+
+    /// <summary>
+    /// The traceback of <paramref name="thread"/>'s frames from the running one down to the bottom, in PUC-Rio's
+    /// format (db_errorfb): the first 12 and last 10 levels, with <c>...</c> between.
+    /// </summary>
+    public static string Traceback(LuaThread thread)
+    {
+        var lines = new List<string>();
+        for (var d = thread.Depth; d >= 0; d--)
+        {
+            lines.Add(FrameLine(thread, d));
+            if (thread.Frames[d].Function is LuaClosure)
+            {
+                for (var t = 0; t < thread.Frames[d].TailCalls; t++)
+                {
+                    lines.Add("(tail call): ?");
+                }
+            }
+        }
+
+        // The host that entered the engine plays the part of lua.c's C caller.
+        lines.Add("[C]: ?");
+
+        var sb = new StringBuilder("stack traceback:");
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (lines.Count > 22 && i == 12)
+            {
+                sb.Append("\n\t...");
+                i = lines.Count - 11;
+                continue;
+            }
+
+            sb.Append("\n\t").Append(lines[i]);
+        }
+
+        return sb.ToString();
+    }
+
+    private static string FrameLine(LuaThread thread, int depth)
+    {
+        ref var ci = ref thread.Frames[depth];
+        var name = FunctionName(thread, depth);
+        if (ci.Function is LuaClosure closure)
+        {
+            var p = closure.Proto;
+            var source = Text(p.ChunkId);
+            var line = p.LineAt(ci.Pc);
+            var where = line > 0 ? $"{source}:{line}:" : $"{source}:";
+            if (name is not null)
+            {
+                return $"{where} in function '{name}'";
+            }
+
+            return p.IsMain ? $"{where} in main chunk" : $"{where} in function <{source}:{p.LineDefined}>";
+        }
+
+        return name is not null ? $"[C]: in function '{name}'" : "[C]: ?";
+    }
+
+    private static string? FunctionName(LuaThread thread, int depth) => CalledAs(thread, depth).Name;
+
+    /// <summary>
+    /// How the caller named the function at <paramref name="depth"/> (getfuncname): its kind (global, local, method,
+    /// field, upvalue) and name, if a Lua function called it directly. Nothing for tail-called frames, metamethods,
+    /// calls from .NET, or a function <c>pcall</c> called.
+    /// </summary>
+    public static (string? Kind, string? Name) CalledAs(LuaThread thread, int depth)
+    {
+        ref var ci = ref thread.Frames[depth];
+        if (depth == 0 || ci.Kind == FrameKind.Boundary || ci.Kind == FrameKind.Meta || ci.Protected
+            || (ci.Function is LuaClosure && ci.TailCalls > 0))
+        {
+            return (null, null);
+        }
+
+        ref var caller = ref thread.Frames[depth - 1];
+        if (caller.Function is not LuaClosure callerClosure)
+        {
+            return (null, null);
+        }
+
+        var pc = caller.Pc - 1;
+        var i = callerClosure.Proto.Code[pc];
+        var op = Instruction.GetOp(i);
+        if (op is not (OpCode.Call or OpCode.TailCall or OpCode.TForLoop))
+        {
+            return (null, null);
+        }
+
+        return ObjectName(callerClosure.Proto, pc, op == OpCode.TForLoop ? Instruction.GetA(i) + 3 : Instruction.GetA(i));
+    }
+
+    /// <summary>
+    /// "bad argument #n to 'name' (message)" for the running .NET function, named as its caller named it
+    /// (luaL_argerror). For a method call the self argument isn't counted, and a bad self says so.
+    /// </summary>
+    public static string BadArgument(LuaThread thread, int index, string message)
+    {
+        var (kind, name) = CalledAs(thread, thread.Depth);
+        var n = index + 1;
+        if (kind == "method")
+        {
+            n--;
+            if (n == 0)
+            {
+                return $"calling '{name}' on bad self ({message})";
+            }
+        }
+
+        return $"bad argument #{n} to '{name ?? "?"}' ({message})";
+    }
+
+    private static string Text(byte[] bytes) => LuaString.Utf8.GetString(bytes);
+}

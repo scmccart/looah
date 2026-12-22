@@ -31,20 +31,6 @@ public abstract class LuaFunction : LuaObject
     public override string ToString() => "function: " + LuaObjectText.Address(this);
 }
 
-/// <summary>A Lua thread (coroutine). Its stacks and frames arrive with the interpreter.</summary>
-public sealed class LuaThread : LuaObject
-{
-    internal LuaThread()
-    {
-    }
-
-    /// <inheritdoc/>
-    public override LuaType Type => LuaType.Thread;
-
-    /// <inheritdoc/>
-    public override string ToString() => "thread: " + LuaObjectText.Address(this);
-}
-
 /// <summary>A .NET object passed into Lua. Any object a script can hold that isn't a Lua value is wrapped in one.</summary>
 public sealed class LuaUserdata : LuaObject
 {
@@ -57,6 +43,9 @@ public sealed class LuaUserdata : LuaObject
 
     /// <summary>The wrapped object.</summary>
     public object Value { get; }
+
+    /// <summary>This userdata's own metatable, or null (§2.8: each userdata has its own).</summary>
+    public LuaTable? Metatable { get; set; }
 
     /// <inheritdoc/>
     public override LuaType Type => LuaType.Userdata;

@@ -18,7 +18,7 @@ public class LuaValueTests
         "string" => LuaString.FromString("s"),
         "table" => new LuaTable(),
         "function" => new NativeFunction(),
-        "thread" => new LuaThread(),
+        "thread" => new LuaThread(new LuaEngine()),
         "userdata" => new LuaUserdata(new object()),
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
@@ -137,7 +137,7 @@ public class LuaValueTests
     [Fact]
     public void Values_of_different_types_are_never_equal()
     {
-        var values = new LuaValue[] { LuaValue.Nil, false, true, 0, 1, LuaString.Empty, new LuaTable(), new NativeFunction(), new LuaThread(), new LuaUserdata(1) };
+        var values = new LuaValue[] { LuaValue.Nil, false, true, 0, 1, LuaString.Empty, new LuaTable(), new NativeFunction(), new LuaThread(new LuaEngine()), new LuaUserdata(1) };
         for (var i = 0; i < values.Length; i++)
         {
             for (var j = 0; j < values.Length; j++)

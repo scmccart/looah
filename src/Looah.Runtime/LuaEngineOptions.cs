@@ -1,0 +1,37 @@
+namespace Looah;
+
+/// <summary>
+/// The limits and modes of a <see cref="LuaEngine"/>. Limits bound what a script can make the engine grow, so an
+/// untrusted script fails with a Lua error instead of exhausting the host (engine R4, D-024). Scripts can't change them.
+/// </summary>
+public sealed record LuaEngineOptions
+{
+    /// <summary>The most Lua and .NET frames active on a thread at once; one more raises "stack overflow".</summary>
+    public int MaxCallDepth { get; init; } = 200_000;
+
+    /// <summary>The most value slots a thread's stack holds; one more raises "stack overflow".</summary>
+    public int MaxStackSlots { get; init; } = 16 * 1024 * 1024;
+
+    /// <summary>
+    /// The deepest nesting of .NET-to-Lua re-entries (a .NET function calling Lua, a metamethod called from .NET);
+    /// one more raises "C stack overflow". Lua-to-Lua calls don't count (engine R3).
+    /// </summary>
+    public int MaxNesting { get; init; } = 200;
+
+    /// <summary>The longest string a script can make, in bytes; a longer one raises "string length overflow".</summary>
+    public int MaxStringLength { get; init; } = StringCache.DefaultMaxLength;
+
+    /// <summary>
+    /// Whether each entry into the engine checks that no other .NET thread is inside it, throwing
+    /// <see cref="InvalidOperationException"/> if one is. Engines aren't thread-safe; this finds misuse in testing.
+    /// </summary>
+    public bool CheckedMode { get; init; }
+
+    internal void Validate()
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxCallDepth, 16, nameof(MaxCallDepth));
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxStackSlots, 1024, nameof(MaxStackSlots));
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxNesting, 4, nameof(MaxNesting));
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxStringLength, 64, nameof(MaxStringLength));
+    }
+}

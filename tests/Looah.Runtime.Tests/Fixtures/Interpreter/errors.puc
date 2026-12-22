@@ -1,0 +1,112 @@
+1	false	e:1: attempt to perform arithmetic on local 'a' (a table value)
+2	false	e:1: attempt to perform arithmetic on local 'a' (a table value)
+3	false	e:1: attempt to perform arithmetic on global 'x' (a nil value)
+4	false	e:1: attempt to perform arithmetic on field 'x' (a nil value)
+5	false	e:1: attempt to index field 'x' (a nil value)
+6	false	e:1: attempt to perform arithmetic on local 't' (a table value)
+7	false	e:1: attempt to perform arithmetic on a table value
+8	false	e:1: attempt to perform arithmetic on local 's' (a string value)
+9	false	e:1: attempt to perform arithmetic on local 'b' (a table value)
+10	false	e:1: attempt to perform arithmetic on a nil value
+11	false	e:1: attempt to perform arithmetic on local 'u' (a table value)
+12	false	e:1: attempt to perform arithmetic on global 'up' (a nil value)
+13	false	e:1: attempt to perform arithmetic on upvalue 'up' (a nil value)
+14	false	e:1: attempt to concatenate local 't' (a table value)
+15	false	e:1: attempt to concatenate a nil value
+16	false	e:1: attempt to concatenate local 'a' (a boolean value)
+17	false	e:1: attempt to concatenate global 'x' (a nil value)
+18	false	e:1: attempt to concatenate field 'k' (a nil value)
+19	false	e:1: attempt to concatenate a table value
+20	false	e:1: attempt to get length of local 'n' (a number value)
+21	false	e:1: attempt to get length of a nil value
+22	false	e:1: attempt to get length of field 'f' (a nil value)
+23	false	e:1: attempt to get length of global 'x' (a nil value)
+24	false	e:1: attempt to index local 'a' (a nil value)
+25	false	e:1: attempt to index local 'a' (a nil value)
+26	false	e:1: attempt to index global 'x' (a nil value)
+27	false	e:1: attempt to index global 'x' (a nil value)
+28	false	e:1: attempt to index field 'a' (a nil value)
+29	false	e:1: attempt to index field 'b' (a nil value)
+30	false	e:1: attempt to index local 'n' (a number value)
+31	false	e:1: attempt to index local 'b' (a boolean value)
+32	false	e:1: attempt to index local 'a' (a nil value)
+33	false	e:1: attempt to index global 'x' (a nil value)
+34	false	e:1: attempt to index field 'a' (a nil value)
+35	false	e:1: table index is nil
+36	false	e:1: table index is NaN
+37	false	e:1: table index is nil
+38	false	table index is nil
+39	false	e:1: attempt to call local 'f' (a nil value)
+40	false	e:1: attempt to call global 'x' (a nil value)
+41	false	e:1: attempt to call field 'foo' (a nil value)
+42	false	e:1: attempt to call method 'foo' (a nil value)
+43	false	e:1: attempt to index field 'a' (a nil value)
+44	false	e:1: attempt to call local 's' (a string value)
+45	false	e:1: attempt to call local 'n' (a number value)
+46	false	e:1: attempt to call a nil value
+47	false	e:1: attempt to call field '?' (a nil value)
+48	false	e:1: attempt to call global 'up' (a nil value)
+49	false	e:1: attempt to call upvalue 'u' (a nil value)
+50	false	e:1: attempt to call a number value
+51	false	e:1: attempt to call a nil value
+52	false	e:1: attempt to compare number with string
+53	false	e:1: attempt to compare two table values
+54	false	e:1: attempt to compare nil with number
+55	false	e:1: attempt to compare string with number
+56	false	e:1: attempt to compare two boolean values
+57	false	e:1: attempt to compare number with table
+58	false	e:1: attempt to compare two function values
+59	false	e:1: attempt to compare table with number
+60	false	e:1: 'for' initial value must be a number
+61	false	e:1: 'for' limit must be a number
+62	false	e:1: 'for' step must be a number
+63	false	e:1: 'for' initial value must be a number
+64	false	e:1: 'for' limit must be a number
+65	false	e:1: 'for' step must be a number
+66	false	e:1: attempt to call a nil value
+67	false	e:1: attempt to call a number value
+68	false	e:1: attempt to call a table value
+69	false	e:1: plain
+70	false	no position
+71	false	level two
+72	false	nil
+73	false	e:1: 42
+74	false	nil
+75	false	e:1: in f
+76	false	e:1: caller
+77	false	e:3: attempt to perform arithmetic on a nil value
+78	false	e:4: attempt to index field 'x' (a nil value)
+79	false	e:4: attempt to concatenate a nil value
+80	false	e:1: attempt to index global 'foo' (a nil value)
+81	false	e:1: attempt to call method 'method' (a nil value)
+82	false	e:1: attempt to index global 'string_lib' (a nil value)
+83	false	e:1: attempt to index field 'x' (a nil value)
+84	false	e:1: attempt to index local 'b' (a nil value)
+85	false	e:1: attempt to index field 'c' (a nil value)
+86	false	e:1: attempt to index field '?' (a nil value)
+87	false	e:1: bad argument #1 to 'select' (index out of range)
+88	false	e:1: bad argument #1 to 'select' (number expected, got string)
+89	false	e:1: bad argument #1 to 'pcall' (value expected)
+90	false	e:1: bad argument #2 to 'xpcall' (value expected)
+91	false	e:1: bad argument #1 to 'setmetatable' (table expected, got number)
+92	false	e:1: bad argument #2 to 'setmetatable' (nil or table expected)
+93	false	e:1: assertion failed!
+94	false	e:1: custom
+95	false	e:1: 42
+96	syntax	e:1: unexpected symbol near '<eof>'
+97	syntax	e:1: '<name>' expected near '1'
+98	syntax	e:1: unexpected symbol near 'return'
+99	syntax	e:1: ',' expected near 'do'
+100	syntax	e:1: unfinished string near '<eof>'
+101	syntax	e:1: unexpected symbol near '<eof>'
+102	syntax	e:1: function arguments expected near '='
+103	syntax	e:1: '=' expected near 'x'
+104	syntax	e:1: unexpected symbol near ','
+105	syntax	e:1: 'end' expected near '<eof>'
+106	syntax	e:1: unexpected symbol near '}'
+107	syntax	e:1: unexpected symbol near '<eof>'
+108	syntax	e:1: '<name>' expected near 'end'
+109	syntax	e:1: unfinished long string near '<eof>'
+110	syntax	e:1: escape sequence too large near '''
+111	syntax	e:1: no loop to break near '<eof>'
+112	syntax	e:1: unexpected symbol near '<'

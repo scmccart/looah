@@ -1,0 +1,243 @@
+using System.Runtime.CompilerServices;
+
+namespace Looah;
+
+/// <summary>
+/// A Lua thread (coroutine): a value stack and the frames running on it (design D1, D-018, D-025). Every frame keeps
+/// what is needed to continue it in its <see cref="CallInfo"/>, so the interpreter can be entered and left at any
+/// call, return or (later) yield.
+/// </summary>
+public sealed class LuaThread : LuaObject
+{
+    private const int InitialStack = 64;
+    private const int InitialFrames = 16;
+
+    internal LuaThread(LuaEngine engine)
+    {
+        Engine = engine;
+        Stack = new LuaValue[InitialStack];
+        Frames = new CallInfo[InitialFrames];
+        Depth = -1;
+    }
+
+    /// <inheritdoc/>
+    public override LuaType Type => LuaType.Thread;
+
+    /// <summary>The engine this thread belongs to.</summary>
+    internal LuaEngine Engine { get; }
+
+    /// <summary>The value stack. Reallocated when it grows, so hold indices, not references, across calls.</summary>
+    internal LuaValue[] Stack;
+
+    /// <summary>The frames; <see cref="Depth"/> is the running one. Reallocated when it grows.</summary>
+    internal CallInfo[] Frames;
+
+    /// <summary>The index of the running frame, or -1.</summary>
+    internal int Depth;
+
+    /// <summary>
+    /// The first free slot: the end of an open result list just produced, or of a host function's arguments and
+    /// results. Lua frames don't keep it current otherwise.
+    /// </summary>
+    internal int Top;
+
+    /// <summary>Open upvalues, highest slot first.</summary>
+    internal Upvalue? OpenUpvalues;
+
+    /// <summary>How many error handlers are running; errors inside them raise "error in error handling".</summary>
+    internal int HandlerDepth;
+
+    /// <inheritdoc/>
+    public override string ToString() => "thread: " + LuaObjectText.Address(this);
+
+    /// <summary>Makes sure slots up to <paramref name="end"/> (exclusive) exist, growing the stack within the limit.</summary>
+    /// <exception cref="LuaException">"stack overflow" past <see cref="LuaEngineOptions.MaxStackSlots"/>.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void EnsureStack(int end)
+    {
+        if (end > Stack.Length)
+        {
+            GrowStack(end);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void GrowStack(int end)
+    {
+        if ((uint)end > (uint)Engine.Options.MaxStackSlots)
+        {
+            LuaErrors.StackOverflow(this);
+        }
+
+        var size = Math.Max(Stack.Length * 2, end + 16);
+        size = Math.Min(size, Engine.Options.MaxStackSlots + 16);
+        Array.Resize(ref Stack, Math.Max(size, end));
+    }
+
+    /// <summary>Pushes a frame and returns its index. Callers then fill it in.</summary>
+    /// <exception cref="LuaException">"stack overflow" past <see cref="LuaEngineOptions.MaxCallDepth"/>.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal int PushFrame()
+    {
+        var depth = Depth + 1;
+        if (depth >= Frames.Length)
+        {
+            GrowFrames(depth);
+        }
+
+        Depth = depth;
+        return depth;
+    }
+
+    /// <summary>
+    /// The most frames allowed now: the engine's call depth, plus a reserve while an error handler runs, so a handler
+    /// can run after a stack overflow (design D6). The frames array never grows past it, so <see cref="PushFrame"/>
+    /// only checks the limit when the array is full.
+    /// </summary>
+    private int FrameLimit => Engine.Options.MaxCallDepth + (HandlerDepth > 0 ? LuaEngine.HandlerReserve : 0);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void GrowFrames(int depth)
+    {
+        if (depth >= FrameLimit)
+        {
+            if (HandlerDepth > 0)
+            {
+                LuaErrors.ErrorInErrorHandling();
+            }
+
+            LuaErrors.StackOverflow(this);
+        }
+
+        Array.Resize(ref Frames, Math.Min(Math.Max(Frames.Length * 2, depth + 1), FrameLimit));
+    }
+
+    /// <summary>Gives back frame slots beyond the normal limit once no error handler needs the reserve.</summary>
+    internal void TrimFrames()
+    {
+        if (HandlerDepth == 0 && Frames.Length > Engine.Options.MaxCallDepth && Depth < Engine.Options.MaxCallDepth)
+        {
+            Array.Resize(ref Frames, Engine.Options.MaxCallDepth);
+        }
+    }
+
+    /// <summary>The open upvalue for slot <paramref name="index"/>, created if there is none.</summary>
+    internal Upvalue FindUpvalue(int index)
+    {
+        Upvalue? previous = null;
+        var current = OpenUpvalues;
+        while (current is not null && current.Index > index)
+        {
+            previous = current;
+            current = current.Next;
+        }
+
+        if (current is not null && current.Index == index)
+        {
+            return current;
+        }
+
+        var created = new Upvalue(this, index) { Next = current };
+        if (previous is null)
+        {
+            OpenUpvalues = created;
+        }
+        else
+        {
+            previous.Next = created;
+        }
+
+        return created;
+    }
+
+    /// <summary>Closes every open upvalue at slot <paramref name="level"/> or above.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void CloseUpvalues(int level)
+    {
+        if (OpenUpvalues is { } open && open.Index >= level)
+        {
+            CloseUpvaluesSlow(level);
+        }
+    }
+
+    private void CloseUpvaluesSlow(int level)
+    {
+        var current = OpenUpvalues;
+        while (current is not null && current.Index >= level)
+        {
+            var next = current.Next;
+            current.Close();
+            current.Next = null;
+            current = next;
+        }
+
+        OpenUpvalues = current;
+    }
+
+    /// <summary>Clears slots <paramref name="from"/> up to <paramref name="to"/> (exclusive), so they keep nothing alive (engine R10).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void ClearSlots(int from, int to)
+    {
+        if (from < to)
+        {
+            Stack.AsSpan(from, Math.Min(to, Stack.Length) - from).Clear();
+        }
+    }
+}
+
+/// <summary>What the caller does with a frame's results when it returns (design D1, D2).</summary>
+internal enum FrameKind : byte
+{
+    /// <summary>A call instruction: results go to the function's slot, adjusted to the expected count.</summary>
+    Call,
+
+    /// <summary>The bottom frame of an interpreter entry from .NET: returning leaves the loop.</summary>
+    Boundary,
+
+    /// <summary>A metamethod whose first result completes the caller's interrupted instruction.</summary>
+    Meta,
+
+    /// <summary>A generic <c>for</c> iterator: its results go to the loop variables, then the loop tests the first.</summary>
+    ForIn,
+
+    /// <summary>A .NET function's frame, for tracebacks and error positions; it never runs the loop.</summary>
+    Host,
+}
+
+/// <summary>One active function call (design D1). Everything needed to continue the function is here.</summary>
+internal struct CallInfo
+{
+    /// <summary>A <see cref="LuaClosure"/> for a Lua frame, otherwise a .NET function.</summary>
+    public LuaFunction Function;
+
+    /// <summary>The slot holding the function; results are stored from here.</summary>
+    public int Func;
+
+    /// <summary>The slot of register 0. For a vararg function, the extra arguments lie between the parameters' original
+    /// slots and this.</summary>
+    public int Base;
+
+    /// <summary>One past the frame's last register: <see cref="Base"/> plus the function's maximum stack size.</summary>
+    public int Top;
+
+    /// <summary>The next instruction, saved whenever the frame can be left: a call, an error, or a metamethod.</summary>
+    public int Pc;
+
+    /// <summary>The number of results the caller wants, or -1 for all of them.</summary>
+    public int Results;
+
+    /// <summary>How many tail calls replaced this frame, for tracebacks.</summary>
+    public int TailCalls;
+
+    /// <summary>
+    /// For <see cref="FrameKind.Meta"/>: data the completion needs, such as the concatenation's progress or whether a
+    /// comparison is negated. For a protected frame: the slot of its error handler, or 0.
+    /// </summary>
+    public int Aux;
+
+    /// <summary>What the caller does with the results.</summary>
+    public FrameKind Kind;
+
+    /// <summary>Whether an error unwinds to this frame (a protected call), rather than through it.</summary>
+    public bool Protected;
+}

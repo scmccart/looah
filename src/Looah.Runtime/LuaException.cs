@@ -20,8 +20,24 @@ public class LuaException : Exception
     {
     }
 
+    /// <summary>Creates an error whose object is <paramref name="value"/>, caused by <paramref name="inner"/>.</summary>
+    public LuaException(LuaValue value, Exception? inner)
+        : base(null, inner)
+    {
+        Value = value;
+    }
+
     /// <summary>The error object.</summary>
     public LuaValue Value { get; }
+
+    /// <summary>
+    /// The Lua functions that were active when the error left the engine, innermost first, in PUC-Rio's format
+    /// (<c>stack traceback:</c> and one line per level). Null while the error is still inside Lua.
+    /// </summary>
+    public string? LuaTraceback { get; internal set; }
+
+    /// <summary>Whether the error came from an error handler, so it is reported as "error in error handling".</summary>
+    internal bool InHandler { get; init; }
 
     /// <summary>
     /// The error object as text, made only when asked for: a script that catches the error with <c>pcall</c> never
@@ -31,6 +47,7 @@ public class LuaException : Exception
     {
         LuaType.String or LuaType.Number => Value.ToString(),
         LuaType.Nil => "nil",
+        LuaType.Userdata when Value.AsUserdata().Value is Exception host => host.Message,
         LuaType.Boolean or LuaType.Table or LuaType.Function or LuaType.Thread or LuaType.Userdata =>
             "(error object is a " + Value.TypeName + " value)",
         _ => throw new System.Diagnostics.UnreachableException(),
