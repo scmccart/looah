@@ -1,0 +1,34 @@
+namespace Looah;
+
+/// <summary>
+/// The metatable rules the libraries that change metatables share: <c>setmetatable</c>, <c>debug.setmetatable</c> and
+/// <c>package.seeall</c>.
+/// </summary>
+internal static class Metatables
+{
+    /// <summary>
+    /// A metatable argument: a table, or nil given explicitly (lbaselib's and ldblib's "nil or table expected"), as null.
+    /// </summary>
+    public static LuaTable? CheckArgument(ref LuaCallContext c, int index)
+    {
+        var mt = c[index];
+        if (!(mt.IsTable || (mt.IsNil && c.ArgumentCount > index)))
+        {
+            c.ArgumentError(index, "nil or table expected");
+        }
+
+        return mt.IsNil ? null : mt.AsTable();
+    }
+
+    /// <summary>
+    /// Raises "cannot change a protected metatable" when <paramref name="mt"/> has a <c>__metatable</c> field: a script
+    /// may not replace or rewrite a metatable its owner protected. <c>debug.setmetatable</c> is the one way past it.
+    /// </summary>
+    public static void ThrowIfProtected(ref LuaCallContext c, LuaTable? mt)
+    {
+        if (mt is not null && !mt.RawGet(c.Engine.CreateString("__metatable")).IsNil)
+        {
+            c.Error("cannot change a protected metatable");
+        }
+    }
+}

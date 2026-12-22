@@ -28,6 +28,31 @@ public sealed class ThreadReuseTests
     }
 
     [Fact]
+    public void A_wrap_that_makes_a_traceback_still_gives_its_thread_back()
+    {
+        // debug.traceback reads the running thread through the context, which doesn't make it visible. Both loops make
+        // the same tracebacks, so what wrap saves over create is the thread, as without them.
+        var lua = new Lua();
+        lua.Engine.Open(LuaLibraries.Debug);
+        LuaFunction Loop(string start) => (LuaFunction)lua.Engine.Call(lua.Compile($$"""
+            local f = function() local t = debug.traceback() coroutine.yield(t) return t end
+            return function() for i = 1, 100 do {{start}} end end
+            """)).AsObject()!;
+        var wraps = Loop("local w = coroutine.wrap(f) w() w()");
+        var creates = Loop("local co = coroutine.create(f) coroutine.resume(co) coroutine.resume(co)");
+        var plainWraps = Loop("local w = coroutine.wrap(function() coroutine.yield() end) w() w()");
+        var plainCreates = Loop("local co = coroutine.create(function() coroutine.yield() end) coroutine.resume(co) coroutine.resume(co)");
+        foreach (var loop in new[] { wraps, creates, plainWraps, plainCreates })
+        {
+            lua.Engine.Call(loop);
+        }
+
+        var saved = Measure(() => lua.Engine.Call(creates)) - Measure(() => lua.Engine.Call(wraps));
+        var thread = Measure(() => lua.Engine.Call(plainCreates)) - Measure(() => lua.Engine.Call(plainWraps));
+        Assert.True(saved > thread / 2, $"wrap saved {saved / 100} B per coroutine with tracebacks, {thread / 100} B without");
+    }
+
+    [Fact]
     public void A_thread_the_coroutine_handed_out_is_never_reused()
     {
         Assert.Equal("false\ndead\tdead\n", new Lua().Run("""

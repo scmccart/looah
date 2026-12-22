@@ -32,7 +32,7 @@ internal static class LuaErrors
     /// </summary>
     public static LuaString AtLevel(LuaThread thread, int level, LuaString message)
     {
-        var d = FrameAtLevel(thread, level);
+        var d = FrameDepth(thread, level);
         if (d < 0 || thread.Frames[d].Function is not LuaClosure closure)
         {
             return message;
@@ -96,32 +96,34 @@ internal static class LuaErrors
     /// a flag on the protected frame rather than as a frame of its own. A level that is .NET, a tail call or past the
     /// bottom gives nothing.
     /// </summary>
-    public static string WhereLevel(LuaThread thread, int level) => Where(thread, FrameAtLevel(thread, level));
+    public static string WhereLevel(LuaThread thread, int level) => Where(thread, FrameDepth(thread, level));
 
     /// <summary>
-    /// The frame at <paramref name="level"/>, counted as <see cref="WhereLevel"/> counts (lua_getstack): its depth, or
-    /// <see cref="NoLevel"/> past the bottom, <see cref="TailCallLevel"/> for a level a tail call replaced, or
-    /// <see cref="ProtectedCallLevel"/> for the <c>pcall</c> below a protected frame (D-057).
+    /// What is at <paramref name="level"/>, counted as <see cref="WhereLevel"/> counts (lua_getstack), and in
+    /// <paramref name="frame"/> the depth of the frame it belongs to: the level's own frame, or for
+    /// <see cref="LevelKind.ProtectedCall"/> the frame the <c>pcall</c> protects (D-057); -1 for the other kinds.
     /// </summary>
-    public static int FrameAtLevel(LuaThread thread, int level)
+    public static LevelKind FrameAtLevel(LuaThread thread, int level, out int frame)
     {
+        frame = -1;
         if (level < 0)
         {
-            return NoLevel;
+            return LevelKind.None;
         }
 
         for (var d = thread.Depth; d >= 0; d--)
         {
             if (level == 0)
             {
-                return d;
+                frame = d;
+                return LevelKind.Frame;
             }
 
             ref var ci = ref thread.Frames[d];
             var tailCalls = ci.Function is LuaClosure ? ci.TailCalls : 0;
             if (level <= tailCalls)
             {
-                return TailCallLevel;
+                return LevelKind.TailCall;
             }
 
             level -= 1 + tailCalls;
@@ -129,24 +131,21 @@ internal static class LuaErrors
             {
                 if (level == 0)
                 {
-                    return ProtectedCallLevel;
+                    frame = d;
+                    return LevelKind.ProtectedCall;
                 }
 
                 level--;
             }
         }
 
-        return NoLevel;
+        // Below the main thread's frames, the host that entered the engine plays lua.c's C caller, as tracebacks show it.
+        return level == 0 && thread.IsMain ? LevelKind.Entry : LevelKind.None;
     }
 
-    /// <summary>A level past the bottom of the stack.</summary>
-    public const int NoLevel = -1;
-
-    /// <summary>A level a tail call replaced: it has no function.</summary>
-    public const int TailCallLevel = -2;
-
-    /// <summary>The <c>pcall</c> or <c>xpcall</c> below a protected frame, which has no frame of its own.</summary>
-    public const int ProtectedCallLevel = -3;
+    // The depth of the frame at level when the level is a frame's own, else -1.
+    private static int FrameDepth(LuaThread thread, int level) =>
+        FrameAtLevel(thread, level, out var frame) == LevelKind.Frame ? frame : -1;
 
     /// <summary>"stack overflow", from too many frames or stack slots.</summary>
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
@@ -258,8 +257,8 @@ internal static class LuaErrors
         }
     }
 
-    // The n-th local active at pc, 1-based (luaF_getlocalname).
-    private static string? LocalName(LuaProto proto, int number, int pc)
+    /// <summary>The <paramref name="number"/>-th local active at <paramref name="pc"/>, from 1 (luaF_getlocalname).</summary>
+    public static string? LocalName(LuaProto proto, int number, int pc)
     {
         var locals = proto.Source.Locals;
         for (var i = 0; i < locals.Length && locals[i].StartPc <= pc; i++)
@@ -355,30 +354,43 @@ internal static class LuaErrors
 
     /// <summary>
     /// The traceback of <paramref name="thread"/>'s frames from the running one down to the bottom, in PUC-Rio's
-    /// format (db_errorfb): with 23 levels or more, the first 11 and the last 10, with <c>...</c> between.
+    /// format (db_errorfb): levels up to 11 and, past 22, the last 10, with <c>...</c> between.
     /// </summary>
     /// <param name="thread">The thread.</param>
     /// <param name="level">Levels to leave out from the top, as <c>debug.traceback</c>'s level counts them.</param>
+    /// <param name="offset">
+    /// The level the running frame has where the traceback is printed from: 0 for <c>debug.traceback</c>, and 1 for an
+    /// error's traceback, which is printed as <c>xpcall(f, debug.traceback)</c> prints it, with the handler at level 0.
+    /// </param>
     /// <remarks>
     /// Levels are counted first and only the printed ones are formatted, so the cost doesn't grow with the depth or
     /// with the number of tail calls a frame has replaced (engine R4): a script can make both very large.
     /// </remarks>
-    public static string Traceback(LuaThread thread, int level = 0)
+    public static string Traceback(LuaThread thread, int level = 0, int offset = 0)
     {
-        // Each frame is a level, then each tail call it replaced, then the pcall that protects it; then lua.c's C caller,
-        // whose part the host that entered the engine plays.
-        long total = 1;
+        // Each frame is a level, then each tail call it replaced, then the pcall that protects it; then, on the main
+        // thread, lua.c's C caller, whose part the host that entered the engine plays. A coroutine has nothing below.
+        long total = offset + (thread.IsMain ? 1 : 0);
         for (var d = thread.Depth; d >= 0; d--)
         {
             ref var ci = ref thread.Frames[d];
             total += 1 + (ci.Function is LuaClosure ? ci.TailCalls : 0) + (ci.HasProtectedCallLevel ? 1 : 0);
         }
 
-        long index = -Math.Min(level, total);
-        var count = total + index;
-        var truncate = count > 22;
+        // db_errorfb prints levels up to 11, counted from the top whatever the starting level; at the first level from
+        // 12 on, if 11 more follow, it prints "..." and only the last 10. Levels are absolute here, from 0.
+        long start = Math.Max((long)level + offset, -MaxLostLevels);
+        var resume = Math.Max(start, 12);
+        var truncate = resume + 11 <= total - 1;
+        long index = offset;
         var dots = false;
         var sb = new StringBuilder("stack traceback:");
+
+        // A negative level is a lost tail call to lua_getstack, so PUC-Rio prints one line for each.
+        for (var n = start; n < 0; n++)
+        {
+            sb.Append("\n\t(tail call): ?");
+        }
 
         for (var d = thread.Depth; d >= 0; d--)
         {
@@ -409,7 +421,7 @@ internal static class LuaErrors
             }
         }
 
-        if (Wanted(1) > 0)
+        if (thread.IsMain && Wanted(1) > 0)
         {
             sb.Append("\n\t[C]: ?");
         }
@@ -417,17 +429,17 @@ internal static class LuaErrors
         return sb.ToString();
 
         // Consumes levels from a run of up to n: returns 1 if the next level is printed (consuming it), or minus the
-        // number of levels skipped (skipped by the level argument, or between the first 11 and the last 10).
+        // number of levels skipped (skipped by the level argument, or between the first part and the last 10).
         long Wanted(long n)
         {
-            if (index < 0)
+            if (index < start)
             {
-                var skip = Math.Min(n, -index);
+                var skip = Math.Min(n, start - index);
                 index += skip;
                 return -skip;
             }
 
-            if (truncate && index >= 11 && index < count - 10)
+            if (truncate && index >= resume && index < total - 10)
             {
                 if (!dots)
                 {
@@ -435,7 +447,7 @@ internal static class LuaErrors
                     dots = true;
                 }
 
-                var skip = Math.Min(n, count - 10 - index);
+                var skip = Math.Min(n, total - 10 - index);
                 index += skip;
                 return -skip;
             }
@@ -444,6 +456,12 @@ internal static class LuaErrors
             return 1;
         }
     }
+
+    /// <summary>
+    /// The most lines a negative traceback level prints (PUC-Rio prints one per level below 0, without limit): a script
+    /// can't make a traceback of unbounded size (engine R4).
+    /// </summary>
+    public const int MaxLostLevels = 100;
 
     private static string FrameLine(LuaThread thread, int depth)
     {
@@ -468,7 +486,14 @@ internal static class LuaErrors
 
     // The line for the pcall that started the protected frame at depth: named by the instruction that called it, if a
     // Lua frame did.
-    private static string ProtectedCallLine(LuaThread thread, int depth)
+    private static string ProtectedCallLine(LuaThread thread, int depth) =>
+        ProtectedCallName(thread, depth).Name is { } name ? $"[C]: in function '{name}'" : "[C]: ?";
+
+    /// <summary>
+    /// How the caller named the <c>pcall</c> or <c>xpcall</c> that started the protected frame at
+    /// <paramref name="depth"/>: by the instruction that called it, if a Lua frame did.
+    /// </summary>
+    public static (string? Kind, string? Name) ProtectedCallName(LuaThread thread, int depth)
     {
         ref var ci = ref thread.Frames[depth];
         if (depth > 0 && ci.Kind != FrameKind.Boundary && thread.Frames[depth - 1].Function is LuaClosure caller)
@@ -476,13 +501,13 @@ internal static class LuaErrors
             var pc = thread.Frames[depth - 1].Pc - 1;
             var i = caller.Proto.Code[pc];
             if (Instruction.GetOp(i) is OpCode.Call or OpCode.TailCall
-                && ObjectName(caller.Proto, pc, Instruction.GetA(i)).Name is { } name)
+                && ObjectName(caller.Proto, pc, Instruction.GetA(i)) is { Name: not null } named)
             {
-                return $"[C]: in function '{name}'";
+                return named;
             }
         }
 
-        return "[C]: ?";
+        return (null, null);
     }
 
     private static string? FunctionName(LuaThread thread, int depth) => CalledAs(thread, depth).Name;

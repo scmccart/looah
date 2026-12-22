@@ -1,0 +1,19 @@
+true	true	shapes		true
+6	1	true	nil
+nil	true
+true	a.b.c	a.b.	table	table	nil
+a.b.c in a.b.	nil
+nil	1	nil	true
+2	nil	true
+3	kept	nil
+4	exists	true
+true
+1:opts 2:opts
+false	attempt to call a number value
+false	module.lua:54: name conflict for module 'x'
+false	module.lua:56: name conflict for module 'string.sub'
+false	module.lua:57: name conflict for module 'print.inner'
+false	'module' not called from a Lua function
+table	fromc
+false	bad argument #1 to '?' (string expected, got no value)
+false	module.lua:61: bad argument #1 to 'module' (string expected, got table)

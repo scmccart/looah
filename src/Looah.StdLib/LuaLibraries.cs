@@ -79,6 +79,41 @@ public static class LuaLibraries
     public static LuaLibrary OsProcess(ILuaProcess process) => new OsProcessLibrary(process);
 
     /// <summary>
+    /// The <c>debug</c> table (§5.9): <c>traceback</c>, <c>getinfo</c>, <c>getlocal</c>, <c>setlocal</c>,
+    /// <c>getupvalue</c>, <c>setupvalue</c>, <c>getmetatable</c>, <c>setmetatable</c>, <c>getfenv</c>, <c>setfenv</c> and
+    /// <c>getregistry</c>, without <c>debug.debug</c>. Not in <see cref="Safe"/>: a script with it reads and changes
+    /// everything on its stack and every value's metatable and environment, including the metatables every string or
+    /// number shares, and the locals of any function that calls it. <c>getregistry</c> is a table of the library's own,
+    /// one per engine.
+    /// </summary>
+    public static LuaLibrary Debug { get; } = new DebugLibrary();
+
+    /// <summary>
+    /// <c>require</c>, <c>module</c> and the <c>package</c> table (§5.3), finding modules in <c>package.preload</c>,
+    /// then <paramref name="options"/>' overrides, then <paramref name="source"/> through <c>package.path</c>
+    /// (<c>?.lua;?/init.lua</c>), whose candidates pass <see cref="LuaPath.TryNormalize(ReadOnlySpan{byte}, out string?)"/>. Without a source, only
+    /// <c>preload</c> and the overrides find modules. Not in <see cref="Safe"/>: <c>module</c> sets the environment of
+    /// the Lua function that calls it (add-debug-and-package-libraries D3). Native libraries never load:
+    /// <c>package.loadlib</c> and the C loaders fail, as a PUC-Rio built without <c>dlopen</c>.
+    /// </summary>
+    /// <remarks>
+    /// <c>package.loaded</c> starts with the standard libraries already open (<c>_G</c>, <c>string</c>, …) and
+    /// <c>package</c>, as 5.1's does, so open this one last.
+    /// </remarks>
+    public static LuaLibrary Package(ILuaModuleSource? source = null, LuaPackageOptions? options = null) =>
+        new PackageLibrary(source, options ?? new LuaPackageOptions());
+
+    /// <summary>
+    /// <c>loadfile</c> and <c>dofile</c> (§5.1), reading through <paramref name="files"/> and its path policy and
+    /// compiling source only (add-debug-and-package-libraries D4). Without a file name they read
+    /// <paramref name="io"/>'s <see cref="LuaIoOptions.Input"/>; pass the options given to <see cref="Io"/> so both
+    /// read the same standard input. Without one, standard input is a missing file. Not in <see cref="Safe"/>: a
+    /// script runs any file <paramref name="files"/> holds.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="files"/> is null.</exception>
+    public static LuaLibrary FileLoading(ILuaFileSystem files, LuaIoOptions? io = null) => new FileLoadingLibrary(files, io);
+
+    /// <summary>
     /// Every library that reaches nothing outside the engine: no files, processes, environment, clock or engine
     /// internals. Safe for untrusted scripts, whose only output is through the host's <see cref="LuaEngineOptions.Output"/>.
     /// </summary>

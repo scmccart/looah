@@ -1,0 +1,3 @@
+#!/usr/bin/env lua
+local name = ...
+return { name = name, where = select(2, pcall(error, "here", 2)) }

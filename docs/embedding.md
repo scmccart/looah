@@ -368,6 +368,99 @@ Console.WriteLine(engine.Call(chunk.Function)); // 1970-01-02 00:01
 `LuaEngine.Own(resource)` ties a resource's lifetime to the engine's: `Dispose` disposes what the engine owns, in
 reverse order. The io library uses it for its files, and a host's own library can do the same.
 
+## Load modules
+
+`LuaLibraries.Package(source, options)` adds `require`, `module` and the `package` table of §5.3. Modules come from
+an `ILuaModuleSource`, a port with one method, `TryRead(path, maxLength, out source)`:
+
+- **`LuaModuleSources.FromFileSystem(files)`:** reads through any `ILuaFileSystem`, such as a `LuaFolder` or a
+  `LuaMemoryFileSystem`. It stops reading past `maxLength`, the engine's `MaxStringLength`.
+- **`LuaModuleSources.FromDictionary(...)`:** serves modules held in memory, by path.
+
+```csharp
+var modules = LuaModuleSources.FromDictionary(new Dictionary<string, string>
+{
+    ["util.lua"] = "return { double = function(x) return 2 * x end }",
+});
+var engine = new LuaEngine();
+engine.Open(LuaLibraries.Safe);
+engine.Open(LuaLibraries.Package(modules)); // last: package.loaded lists the libraries already open
+var chunk = (LuaLoadResult.Loaded)engine.Load("return require('util').double(21)", "=sample");
+Console.WriteLine(engine.Call(chunk.Function)); // 42
+```
+
+`require` tries `package.loaders` in Lua 5.1's order, so a script that inserts a loader at a position keeps working:
+
+1. `package.preload`, where scripts and hosts put loaders written in Lua.
+2. The Lua loader. It tries, by module name:
+   - first the host's overrides (`LuaPackageOptions.Overrides`, source bytes by module name, for mods that replace
+     a module);
+   - then, from M4, modules compiled at build time;
+   - then the module source, through `package.path`.
+3. and 4. The C loaders. They always fail and add nothing to the message: looah never loads native libraries, and
+   `package.loadlib` says so.
+
+`package.path` defaults to `?.lua;?/init.lua`, with `.` in a module name turned into `/`. `LUA_PATH` isn't read. Every
+candidate passes the same path policy as `io` before the source sees it, so a script that sets `package.path` to
+`../?.lua` or `/etc/?` finds nothing outside the source. A module that fails to compile gives 5.1's message:
+`error loading module 'x' from file 'x.lua':` and the diagnostic.
+
+`package` is not in `LuaLibraries.Safe`, because `module` sets the environment of the Lua function that calls it. A
+script that passes `module` to a function the host loaded with an environment of its own would make that function's
+environment the module table. Open `Package` for scripts that share the globals.
+
+`LuaLibraries.FileLoading(files, io)` adds `loadfile` and `dofile`. They read through the file port and its path
+policy, compile source only, and refuse precompiled chunks. Without a file name they read standard input: pass the
+same `LuaIoOptions` given to `LuaLibraries.Io`, and both read the same stream.
+
+## Debugging and hooks
+
+`LuaLibraries.Debug` is the `debug` table of §5.9, without the interactive `debug.debug`. It is not in
+`LuaLibraries.Safe`. A script with it can read and change everything on its stack, every function's upvalues and
+environment, and every value's metatable, including the ones all strings or numbers share. Give it to development
+builds and trusted tools, not to mods.
+
+The same information is host API. A host's own debugger or error reporter doesn't need the library:
+
+- **`LuaCallContext.GetLevel(n)` and `LuaThread.GetLevel(n)`:** the level's `Source`, `ShortSource`, `CurrentLine`,
+  `Name` and `NameWhat`, and `GetLocal`/`SetLocal`. A suspended coroutine's levels can be read too. Unnamed
+  temporaries can be read but not written.
+- **`LuaFunction`:** `Source`, `LineDefined`, `GetUpvalue` and `SetUpvalue`.
+- **`LuaEngine.Traceback(thread, message, level)`:** the traceback `debug.traceback` prints.
+
+Hooks are per thread, as in Lua 5.1: `LuaThread.SetHook(function, mask, count)`, with `LuaHookMask.Call`, `Return`,
+`Line` and `Count`. A thread with no hook runs the interpreter's loop without any hook checks. Setting one switches
+the running loop to the hooked form when the .NET function that set it returns, also when it continues with `CallThen`
+or is a metamethod. A hook the host sets is inherited by every coroutine created after it; one `debug.sethook` sets
+is not, as in PUC-Rio. A coroutine that inherited the host's count hook shares its countdown, so a script can't reset
+its budget by starting coroutines.
+
+Call `SetHook` on the thread that runs the engine: before or between calls, or from a .NET function or hook the script
+calls. It is not a watchdog for another OS thread, which it doesn't synchronise with. For a time limit, set a count
+hook and check your clock inside it.
+
+The hook runs with hooks off, and an error it raises comes out of the hooked instruction. It still runs when the script
+is at its call depth, nesting or stack limit: a hook gets a small reserve beyond them, given back when it returns. That
+makes a count hook an instruction budget, which needs no `debug` library:
+
+```csharp
+var engine = new LuaEngine();
+engine.Open(LuaLibraries.Safe);
+var budget = engine.CreateFunction("budget", static (ref LuaCallContext c) =>
+{
+    c.Error(c.Engine.CreateString("instruction budget spent"), 0);
+    return 0;
+});
+engine.MainThread.SetHook(budget, LuaHookMask.Count, count: 1_000_000);
+var chunk = (LuaLoadResult.Loaded)engine.Load("while true do end", "=sample");
+LuaCallResult r = engine.TryCall(chunk.Function, [], []);
+Console.WriteLine(r.Error.AsString()); // instruction budget spent
+```
+
+A script can catch that error with `pcall`, but the hook fires again on the next million instructions, including the
+ones after the `pcall`. A host that wants the script to stop for good keeps raising the error once the budget is
+spent, or throws a `LuaExitException`, which no `pcall` catches.
+
 ## Random numbers
 
 Each engine has its own generator, `engine.Random`, which `math.random` and `math.randomseed` use. Nothing is shared

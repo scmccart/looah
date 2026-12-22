@@ -33,7 +33,7 @@ internal abstract class OsPiece : LuaLibrary
 
 /// <summary>
 /// <c>remove</c>, <c>rename</c> and <c>tmpname</c> on the host's file system (add-host-libraries D5): each path passes
-/// <see cref="LuaPath.TryNormalize"/> first, and a refused one fails as the port's failures do, with
+/// <see cref="LuaPath.TryNormalize(ReadOnlySpan{byte}, out string?)"/> first, and a refused one fails as the port's failures do, with
 /// <see cref="LuaPath.NotAllowed"/> and 13.
 /// </summary>
 internal sealed class OsFilesLibrary : OsPiece

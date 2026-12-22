@@ -147,6 +147,28 @@ public sealed class ReachabilityTests
         ["os files"] = ["_G.os.remove: function", "_G.os.rename: function", "_G.os.tmpname: function", "_G.os: table"],
         ["os environment"] = ["_G.os.getenv: function", "_G.os: table"],
         ["os process"] = ["_G.os.execute: function", "_G.os.exit: function", "_G.os: table"],
+        ["package"] =
+        [
+            "_G.module: function",
+            "_G.package.config: string",
+            "_G.package.cpath: string",
+            "_G.package.loaded._G: table (the globals)",
+            "_G.package.loaded.coroutine: table (_G.coroutine)",
+            "_G.package.loaded.math: table (_G.math)",
+            "_G.package.loaded.package: table (_G.package)",
+            "_G.package.loaded.string: table (_G.string)",
+            "_G.package.loaded.table: table (_G.table)",
+            "_G.package.loaded: table",
+            "_G.package.loaders.[number]: function", // the four loaders: the list compares as a set
+            "_G.package.loaders: table",
+            "_G.package.loadlib: function",
+            "_G.package.path: string",
+            "_G.package.preload: table",
+            "_G.package.seeall: function",
+            "_G.package: table",
+            "_G.require: function",
+        ],
+        ["loadfile"] = ["_G.dofile: function", "_G.loadfile: function"],
     };
 
     public static TheoryData<string> HostLibraryNames() => [.. HostAdditions.Keys];
@@ -176,6 +198,42 @@ public sealed class ReachabilityTests
         Assert.Contains("_G.os.getenv: function", found);
     }
 
+    // What the debug library adds (add-debug-and-package-libraries task 4.1, library-opt-in): its functions, and the
+    // registry table getregistry returns, walked as a root of its own since only a call reaches it.
+    private static readonly string[] DebugAdditions =
+    [
+        "(debug registry): table",
+        "(debug registry).stored: string",
+        "_G.debug.getfenv: function",
+        "_G.debug.gethook: function",
+        "_G.debug.getinfo: function",
+        "_G.debug.getlocal: function",
+        "_G.debug.getmetatable: function",
+        "_G.debug.getregistry: function",
+        "_G.debug.getupvalue: function",
+        "_G.debug.setfenv: function",
+        "_G.debug.sethook: function",
+        "_G.debug.setlocal: function",
+        "_G.debug.setmetatable: function",
+        "_G.debug.setupvalue: function",
+        "_G.debug.traceback: function",
+        "_G.debug: table",
+    ];
+
+    [Fact]
+    public void The_debug_library_adds_only_its_reviewed_functions_and_registry()
+    {
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        engine.Open(LuaLibraries.Debug);
+        var getRegistry = engine.Globals[engine.CreateString("debug")].AsTable()[engine.CreateString("getregistry")];
+        var registry = engine.Call(getRegistry).AsTable();
+        registry[engine.CreateString("stored")] = engine.CreateString("by a script");
+        var found = Reachable(engine, ("(debug registry)", registry));
+        Assert.Empty(Reviewed.Except(found));
+        Assert.Equal(DebugAdditions.Order(StringComparer.Ordinal), found.Except(Reviewed));
+    }
+
     [Fact]
     public void A_null_port_is_refused()
     {
@@ -192,6 +250,8 @@ public sealed class ReachabilityTests
         "os time" => LuaLibraries.OsTime(new TestClock(DateTimeOffset.UnixEpoch)),
         "os files" => LuaLibraries.OsFiles(files),
         "os environment" => LuaLibraries.OsEnvironment(new AllowList()),
+        "package" => LuaLibraries.Package(LuaModuleSources.FromFileSystem(files)),
+        "loadfile" => LuaLibraries.FileLoading(files),
         _ => LuaLibraries.OsProcess(new RecordingProcess()),
     };
 
@@ -223,11 +283,14 @@ public sealed class ReachabilityTests
     }
 
     // Every value reachable from the globals, as "path: type", once per path; a table seen before is named, not walked.
-    private static List<string> Reachable(LuaEngine engine)
+    // Breadth first, so each object is named by its shortest path (_G.string, not _G.package.loaded.string), whichever
+    // libraries alias it. Extra roots are what only a call reaches, such as debug's registry.
+    private static List<string> Reachable(LuaEngine engine, params (string Path, LuaValue Value)[] roots)
     {
         var found = new List<string>();
         var seen = new Dictionary<LuaObject, string>(ReferenceEqualityComparer.Instance);
-        void Walk(string path, LuaValue value)
+        var pending = new Queue<(string Path, LuaObject Object)>();
+        void Visit(string path, LuaValue value)
         {
             if (value.AsObject() is { } obj && seen.TryGetValue(obj, out var name))
             {
@@ -239,52 +302,63 @@ public sealed class ReachabilityTests
             {
                 seen[table] = path == "_G" ? "the globals" : path;
                 found.Add(path == "_G" ? "_G: table (the globals)" : $"{path}: table");
-                foreach (var (k, v) in table)
-                {
-                    Walk($"{path}.{(k.IsString ? k.AsString().ToString() : "[" + k.TypeName + "]")}", v);
-                }
-
-                if (table.Metatable is { } mt)
-                {
-                    Walk($"(metatable of {path})", mt);
-                }
-
-                return;
+                pending.Enqueue((path, table));
             }
-
-            if (value.TryGetFunction(out var function))
+            else if (value.TryGetFunction(out var function))
             {
                 seen[function] = path;
                 found.Add($"{path}: function");
-                if (engine.GetEnvironment(function) is { } env)
-                {
-                    Walk($"(environment of {path})", env);
-                }
-
-                return;
+                pending.Enqueue((path, function));
             }
-
-            if (value.TryGetUserdata(out var userdata))
+            else if (value.TryGetUserdata(out var userdata))
             {
                 seen[userdata] = path;
                 found.Add($"{path}: userdata");
-                if (userdata.Metatable is { } mt)
-                {
-                    Walk($"(metatable of {path})", mt);
-                }
-
-                return;
+                pending.Enqueue((path, userdata));
             }
-
-            found.Add($"{path}: {value.TypeName}");
+            else
+            {
+                found.Add($"{path}: {value.TypeName}");
+            }
         }
 
-        Walk("_G", engine.Globals);
+        Visit("_G", engine.Globals);
         foreach (var type in Enum.GetValues<LuaType>())
         {
             if (engine.GetTypeMetatable(type) is { } mt)
             {
-                Walk($"({type.ToString().ToLowerInvariant()} metatable)", mt);
+                Visit($"({type.ToString().ToLowerInvariant()} metatable)", mt);
+            }
+        }
+
+        foreach (var (rootPath, rootValue) in roots)
+        {
+            Visit(rootPath, rootValue);
+        }
+
+        while (pending.TryDequeue(out var next))
+        {
+            var (path, obj) = next;
+            switch (obj)
+            {
+                case LuaTable table:
+                    foreach (var (k, v) in table)
+                    {
+                        Visit($"{path}.{(k.IsString ? k.AsString().ToString() : "[" + k.TypeName + "]")}", v);
+                    }
+
+                    if (table.Metatable is { } mt)
+                    {
+                        Visit($"(metatable of {path})", mt);
+                    }
+
+                    break;
+                case LuaFunction function when engine.GetEnvironment(function) is { } env:
+                    Visit($"(environment of {path})", env);
+                    break;
+                case LuaUserdata { Metatable: { } umt }:
+                    Visit($"(metatable of {path})", umt);
+                    break;
             }
         }
 

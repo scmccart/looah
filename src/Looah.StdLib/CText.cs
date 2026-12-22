@@ -61,7 +61,7 @@ internal static class IoResults
         {
             b.Append(CText.UpToZero(path));
             b.Append(": "u8);
-            Encoding.UTF8.GetBytes(message, b.Extend(Encoding.UTF8.GetByteCount(message)));
+            b.Append(message);
             line = b.ToLuaString();
         }
 

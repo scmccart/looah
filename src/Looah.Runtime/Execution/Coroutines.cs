@@ -42,6 +42,17 @@ internal static class Coroutines
         co.Top = at + arguments.Length;
 
         var from = engine.Current;
+        var hookEpoch = engine.HookEpoch;
+        var interrupted = engine.Interrupted;
+
+        // A host's count hook that the coroutine inherited counts down across the resume chain, so coroutines that each
+        // run less than the count can't spread a budget thin (D-075).
+        var sharedCount = LuaThread.SharesCount(co, from);
+        if (sharedCount)
+        {
+            co.HookCountdown = from.HookCountdown;
+        }
+
         from.State = LuaThreadStatus.Normal;
         co.State = LuaThreadStatus.Running;
         co.Resumer = from;
@@ -84,14 +95,20 @@ internal static class Coroutines
                 co.Fault = null;
             }
 
+            if (sharedCount && LuaThread.SharesCount(co, from))
+            {
+                from.HookCountdown = co.HookCountdown;
+            }
+
             engine.LeaveNested();
             engine.Current = from;
             from.State = LuaThreadStatus.Running;
             co.Resumer = null;
             co.State = co.Yielding ? LuaThreadStatus.Suspended : LuaThreadStatus.Dead;
 
-            // A yield set it to leave every loop up to here; what's left is a collection asked for meanwhile.
-            engine.Interrupted = engine.CollectRequested;
+            // A yield set it to leave every loop up to here; what's left is a collection asked for meanwhile, or a hook
+            // change, before or during the resume, which the resumer's loop must see (Interpreter.Run).
+            engine.Interrupted = engine.CollectRequested || interrupted || engine.HookEpoch != hookEpoch;
         }
 
         if (error is not null)

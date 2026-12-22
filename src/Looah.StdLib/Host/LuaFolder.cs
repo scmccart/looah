@@ -420,7 +420,7 @@ public sealed class LuaFolder : ILuaFileSystem
     {
         ArgumentNullException.ThrowIfNull(path);
         real = entry = "";
-        if (!LuaPath.TryNormalize(Encoding.UTF8.GetBytes(path), out var normalized))
+        if (!LuaPath.TryNormalize(path, out var normalized))
         {
             return LuaPath.Refused;
         }

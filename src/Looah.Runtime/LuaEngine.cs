@@ -16,6 +16,15 @@ public sealed partial class LuaEngine : IDisposable
     /// <summary>Frames an error handler may use beyond <see cref="LuaEngineOptions.MaxCallDepth"/>, so it can run after a stack overflow.</summary>
     internal const int HandlerReserve = 256;
 
+    /// <summary>
+    /// Nesting levels, frames and stack slots a running hook may use beyond <see cref="LuaEngineOptions.MaxNesting"/>,
+    /// <see cref="LuaEngineOptions.MaxCallDepth"/> and <see cref="LuaEngineOptions.MaxStackSlots"/>, so a script can't
+    /// refuse a host's hook (an instruction budget) by running at a limit (D-075). Bounded: a hook never runs inside
+    /// itself (<see cref="LuaThread.InHook"/>). The slots cover the hook call's own (the limit's slack of 16, the call
+    /// and its arguments, <see cref="Interpreter.MinStack"/>) and a Lua hook's registers.
+    /// </summary>
+    internal const int HookNestingReserve = 4, HookFrameReserve = 8, HookStackReserve = 320;
+
     private readonly LuaTable?[] _typeMetatables = new LuaTable?[8];
     private readonly List<IDisposable> _owned = [];
     private bool _disposed;
@@ -100,7 +109,7 @@ public sealed partial class LuaEngine : IDisposable
     public LuaThread CreateThread(LuaFunction function)
     {
         ArgumentNullException.ThrowIfNull(function);
-        return new LuaThread(this, function);
+        return new LuaThread(this, function, Current);
     }
 
     /// <summary>
@@ -124,11 +133,11 @@ public sealed partial class LuaEngine : IDisposable
     {
         if (_spareThreads.TryPop(out var thread))
         {
-            thread.Restart(function);
+            thread.Restart(function, Current);
             return thread;
         }
 
-        return new LuaThread(this, function);
+        return new LuaThread(this, function, Current);
     }
 
     /// <summary>Keeps a dead coroutine's thread for reuse, if nothing outside its wrap function can hold it.</summary>
@@ -152,7 +161,8 @@ public sealed partial class LuaEngine : IDisposable
 
     internal ShapeTree Shapes { get; }
 
-    internal LuaThread MainThread { get; }
+    /// <summary>The engine's main thread, which runs calls from .NET (for <see cref="LuaThread.SetHook"/>).</summary>
+    public LuaThread MainThread { get; }
 
     /// <summary>The string "n", the count field of <c>arg</c> tables.</summary>
     internal LuaString NameN { get; }
@@ -349,7 +359,7 @@ public sealed partial class LuaEngine : IDisposable
     {
         if (depth < 0)
         {
-            e.LuaTraceback ??= LuaErrors.Traceback(thread);
+            e.LuaTraceback ??= LuaErrors.Traceback(thread, level: 0, offset: 1);
         }
 
         return false;
@@ -380,7 +390,7 @@ public sealed partial class LuaEngine : IDisposable
     /// </summary>
     internal void EnterNested(LuaThread thread)
     {
-        if (!TryEnterNested(thread.HandlerDepth > 0 ? 8 : 0))
+        if (!TryEnterNested((thread.HandlerDepth > 0 ? 8 : 0) + (thread.InHook ? HookNestingReserve : 0)))
         {
             if (thread.HandlerDepth > 0)
             {
@@ -487,6 +497,30 @@ public sealed partial class LuaEngine : IDisposable
         return id.Value;
     }
 
+    /// <summary>
+    /// <paramref name="thread"/>'s calls from <paramref name="level"/> down, as PUC-Rio 5.1.5's <c>debug.traceback</c>
+    /// prints them: <c>stack traceback:</c> and a line per level, with tail calls and the <c>pcall</c> below each
+    /// protected call, up to level 11 and then, if more than 11 follow, <c>...</c> and the last 10. After
+    /// <paramref name="message"/> and a newline, if one is given.
+    /// </summary>
+    /// <remarks>
+    /// Level 0 is the frame on top: from a .NET function a script called, that function. An error's
+    /// <see cref="LuaException.LuaTraceback"/> is what <c>debug.traceback</c> prints as the error handler of
+    /// <c>xpcall</c>: its level 1, the function that raised the error, and down.
+    /// </remarks>
+    /// <exception cref="ArgumentException"><paramref name="thread"/> belongs to another engine.</exception>
+    public string Traceback(LuaThread thread, string? message = null, int level = 0)
+    {
+        ArgumentNullException.ThrowIfNull(thread);
+        if (thread.Engine != this)
+        {
+            throw new ArgumentException("Not a thread of this engine.", nameof(thread));
+        }
+
+        var text = LuaErrors.Traceback(thread, level);
+        return message is null ? text : message + "\n" + text;
+    }
+
     /// <summary>The environment of a Lua function (its globals), or null for a .NET function, which has none.</summary>
     public LuaTable? GetEnvironment(LuaFunction function) => function is LuaClosure closure ? closure.Env : null;
 
@@ -535,6 +569,15 @@ public sealed partial class LuaEngine : IDisposable
     /// running coroutine yielded (<see cref="LuaThread.Yielding"/>). One flag, so a call instruction tests one field.
     /// </summary>
     internal bool Interrupted;
+
+    /// <summary>
+    /// Counts hook changes on any thread (<see cref="LuaThread.SetHook"/>). A loop chooses its hooked or unhooked form
+    /// when it is entered; a change while it runs makes the loops around it leave and choose again.
+    /// </summary>
+    internal int HookEpoch;
+
+    /// <summary>The event names a hook is called with, made on first use.</summary>
+    internal LuaString[]? HookEventNames;
 
     internal void CollectNow()
     {

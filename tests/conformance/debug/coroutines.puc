@@ -1,0 +1,55 @@
+stack traceback:
+nil
+true	11
+stack traceback:
+	[C]: in function 'yield'
+	coroutines.lua:30: in function 'inner'
+	coroutines.lua:32: in function <coroutines.lua:26>
+msg
+stack traceback:
+	[C]: in function 'yield'
+	coroutines.lua:30: in function 'inner'
+	coroutines.lua:32: in function <coroutines.lua:26>
+msg
+stack traceback:
+	coroutines.lua:30: in function 'inner'
+	coroutines.lua:32: in function <coroutines.lua:26>
+msg
+stack traceback:
+	coroutines.lua:32: in function <coroutines.lua:26>
+nil
+currentline=-1 lastlinedefined=-1 linedefined=-1 name=yield namewhat=field nups=0 short_src=[C] source==[C] what=C
+currentline=30 lastlinedefined=31 linedefined=28 name=inner namewhat=local nups=0 short_src=coroutines.lua source=@coroutines.lua what=Lua
+currentline=32 lastlinedefined=34 linedefined=26 namewhat= nups=0 short_src=coroutines.lua source=@coroutines.lua what=Lua
+nil
+true	true
+y	10
+z	11
+nil
+a	5
+x	10
+inner	function
+nil
+a
+a	7
+false	bad argument #2 to '?' (level out of range)
+false	bad argument #3 to '?' (invalid option)
+true	done
+stack traceback:
+nil
+outer is normal
+stack traceback:
+	[C]: in function 'resume'
+	coroutines.lua:73: in function <coroutines.lua:65>
+currentline=-1 lastlinedefined=-1 linedefined=-1 name=resume namewhat=field short_src=[C] source==[C] what=C
+currentline=73 lastlinedefined=74 linedefined=65 namewhat= short_src=coroutines.lua source=@coroutines.lua what=Lua
+here	outer
+self
+stack traceback:
+	coroutines.lua:80: in function <coroutines.lua:78>
+lastlinedefined=-1 linedefined=-1 name=getinfo namewhat=field short_src=[C] source==[C] what=C
+currentline=82 lastlinedefined=84 linedefined=78 namewhat= short_src=coroutines.lua source=@coroutines.lua what=Lua
+v	1
+wrapped
+stack traceback:
+	coroutines.lua:87: in function <coroutines.lua:87>

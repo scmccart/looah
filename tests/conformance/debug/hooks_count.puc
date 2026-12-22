@@ -1,0 +1,16 @@
+every 1: 313
+every 2: 156
+every 7: 103
+every 100: 3
+10000 iterations, every 100: 104
+true		3
+true	crl	5
+true	cl	0
+nil		0
+true		0
+true	c	-5
+conditionals, every 1: 33
+tests and testsets, every 1: 83
+metamethod comparisons, every 1: 68
+generic for, every 1: 35
+line count line line count line

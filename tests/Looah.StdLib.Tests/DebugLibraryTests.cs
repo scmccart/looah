@@ -1,0 +1,143 @@
+namespace Looah.StdLib.Tests;
+
+/// <summary>
+/// The debug library's scenarios that the recorded corpus (tests/conformance/debug) can't show: what looah decides
+/// apart from PUC-Rio, and what it keeps fixed (add-debug-and-package-libraries D5, spec debug-library).
+/// </summary>
+public sealed class DebugLibraryTests
+{
+    private static Lua WithDebug()
+    {
+        var lua = new Lua();
+        lua.Engine.Open(LuaLibraries.Debug);
+        return lua;
+    }
+
+    [Fact]
+    public void The_safe_set_has_no_debug_library()
+    {
+        Assert.Equal("nil\n", new Lua().Run("print(debug)"));
+        Assert.DoesNotContain(LuaLibraries.Debug, LuaLibraries.Safe);
+    }
+
+    [Fact]
+    public void There_is_no_console()
+    {
+        Assert.Equal("nil\n", WithDebug().Run("print(debug.debug)"));
+    }
+
+    [Fact]
+    public void The_spec_scenarios_hold()
+    {
+        var lua = WithDebug();
+        lua.Engine.Call(lua.Compile(
+            "local function f() return debug.getinfo(1, 'nSlu') end local i = f() print(i.name, i.namewhat, i.what, i.source, i.currentline, i.linedefined, i.nups)",
+            "=(command line)"));
+        Assert.Equal("f\tlocal\tLua\t=(command line)\t1\t1\t0\n", lua.Output);
+        Assert.Equal("nil\n", lua.Run("print(debug.getinfo(1000))"));
+        Assert.Equal("x\t5\n", lua.Run("local x = 5 print(debug.getlocal(1, 1))"));
+        Assert.Equal("n\t10\n", lua.Run("local n = 1 local function f() return n end print(debug.setupvalue(f, 1, 10), f())"));
+    }
+
+    // A constructor's table sits in a temporary while a call inside it runs; overwriting it would hand SETLIST a
+    // non-table, a fault inside looah that pcall must not see as a Lua error. Temporaries can be read, not written.
+    [Fact]
+    public void A_temporary_can_be_read_but_not_written()
+    {
+        var lua = WithDebug();
+        Assert.Equal("(*temporary)\tnil\tok\t3\n", lua.Run("""
+            local seen, wrote
+            local function g()
+              seen = debug.getlocal(2, 1)
+              for i = 1, 10 do wrote = wrote or debug.setlocal(2, i, 'x') end
+              return 3
+            end
+            local ok, t = pcall(function() return {1, 2, g()} end)
+            print(seen, wrote, ok and 'ok' or t, #t)
+            """));
+    }
+
+    [Fact]
+    public void A_traceback_message_past_the_string_limit_is_refused()
+    {
+        var lua = new Lua(new LuaEngineOptions { MaxStringLength = 1000 });
+        lua.Engine.Open(LuaLibraries.Debug);
+        lua.Engine.Open(LuaLibraries.String);
+        Assert.Contains("string length overflow", lua.Run(
+            "local s = string.rep('x', 400) print(pcall(debug.traceback, s, s, s))"));
+    }
+
+    [Fact]
+    public void Level_zero_environment_stays_fixed()
+    {
+        var lua = WithDebug();
+        Assert.Equal("false\t'setfenv' cannot change environment of given object\n", lua.Run("print(pcall(debug.setfenv, 0, {}))"));
+        Assert.Equal("true\n", lua.Run("print(debug.getfenv(print) == _G)"));
+    }
+
+    // Divergences from PUC-Rio, decided in looah: only functions have environments, and .NET functions keep theirs.
+    [Fact]
+    public void Only_Lua_functions_have_changeable_environments()
+    {
+        var lua = WithDebug();
+        Assert.Equal("nil\n", lua.Run("print(debug.getfenv(coroutine.create(function() end)))"));
+        lua.Engine.Globals[lua.Engine.CreateString("ud")] = new LuaUserdata(new object());
+        Assert.Equal("nil\n", lua.Run("print(debug.getfenv(ud))"));
+        Assert.Equal("false\t'setfenv' cannot change environment of given object\n", lua.Run("print(pcall(debug.setfenv, print, {}))"));
+        Assert.Equal("false\t'setfenv' cannot change environment of given object\n", lua.Run("print(pcall(debug.setfenv, ud, {}))"));
+    }
+
+    [Fact]
+    public void A_NET_frame_has_no_locals()
+    {
+        var lua = WithDebug();
+        Assert.Equal("nil\n", lua.Run("print(debug.getlocal(0, 1))"));
+        Assert.Equal("nil\n", lua.Run("print(debug.setlocal(0, 1, 1))"));
+    }
+
+    [Fact]
+    public void Type_metatables_belong_to_the_engine()
+    {
+        var one = WithDebug();
+        var two = WithDebug();
+        one.Run("debug.setmetatable(1, {__index = function() return 'one' end})");
+        Assert.Equal("one\n", one.Run("print((1).x)"));
+        Assert.Equal("false\ttest:1: attempt to index a number value\n", two.Run("print(pcall(function() return (1).x end))"));
+    }
+
+    [Fact]
+    public void Each_engine_has_its_own_registry()
+    {
+        var one = WithDebug();
+        var two = WithDebug();
+        one.Run("debug.getregistry().x = 1");
+        Assert.Equal("1\tnil\n", one.Run("print(debug.getregistry().x, next(debug.getregistry(), 'x'))"));
+        Assert.Equal("nil\n", two.Run("print(next(debug.getregistry()))"));
+    }
+
+    [Fact]
+    public void A_negative_traceback_level_is_bounded()
+    {
+        var lua = WithDebug();
+        var lines = lua.Run("print(debug.traceback('m', -1000000))").Split('\n');
+        // m, the header, the 100 lost levels at most, traceback, the main chunk, [C], and print's newline.
+        Assert.Equal(100 + 6, lines.Length);
+        Assert.Equal("\t(tail call): ?", lines[2]);
+    }
+
+    [Fact]
+    public void Traceback_keeps_a_message_that_is_not_UTF8()
+    {
+        var lua = WithDebug();
+        var result = lua.Engine.Call(lua.Compile("return debug.traceback('\\255', 1)"));
+        Assert.Equal((byte)0xFF, result.AsString().AsSpan()[0]);
+    }
+
+    [Fact]
+    public void Traceback_is_capped_by_the_string_length()
+    {
+        var lua = new Lua(new LuaEngineOptions { MaxStringLength = 1000 });
+        lua.Engine.Open(LuaLibraries.Debug);
+        Assert.Equal("false\tstring length overflow\n", lua.Run("print(pcall(debug.traceback, string.rep('x', 999)))"));
+    }
+}

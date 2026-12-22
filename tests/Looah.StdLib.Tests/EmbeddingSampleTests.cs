@@ -265,6 +265,42 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void Load_modules()
+    {
+        var Console = new Output();
+        var modules = LuaModuleSources.FromDictionary(new Dictionary<string, string>
+        {
+            ["util.lua"] = "return { double = function(x) return 2 * x end }",
+        });
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        engine.Open(LuaLibraries.Package(modules)); // last: package.loaded lists the libraries already open
+        var chunk = (LuaLoadResult.Loaded)engine.Load("return require('util').double(21)", "=sample");
+        Console.WriteLine(engine.Call(chunk.Function)); // 42
+
+        Assert.Equal(["42"], Console.Lines);
+    }
+
+    [Fact]
+    public void An_instruction_budget()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        var budget = engine.CreateFunction("budget", static (ref LuaCallContext c) =>
+        {
+            c.Error(c.Engine.CreateString("instruction budget spent"), 0);
+            return 0;
+        });
+        engine.MainThread.SetHook(budget, LuaHookMask.Count, count: 1_000_000);
+        var chunk = (LuaLoadResult.Loaded)engine.Load("while true do end", "=sample");
+        LuaCallResult r = engine.TryCall(chunk.Function, [], []);
+        Console.WriteLine(r.Error.AsString()); // instruction budget spent
+
+        Assert.Equal(["instruction budget spent"], Console.Lines);
+    }
+
+    [Fact]
     public void Give_scripts_a_clock()
     {
         var Console = new Output();

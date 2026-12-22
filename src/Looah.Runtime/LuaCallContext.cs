@@ -439,16 +439,26 @@ public ref struct LuaCallContext
     /// The function running at <paramref name="level"/> of this thread's calls: level 0 is this function, 1 its caller
     /// (lua_getstack). Levels count tail calls, and the <c>pcall</c> below each protected call, as Lua 5.1's do.
     /// </summary>
-    public readonly LuaCallLevel GetLevel(int level)
+    /// <remarks>As <see cref="LuaThread.GetLevel"/> on this thread, without making the thread visible.</remarks>
+    public readonly LuaCallLevel GetLevel(int level) => LuaCallLevel.At(_thread, level);
+
+    /// <summary>Sets the hook of the thread running this call, as <see cref="LuaThread.SetHook"/> does.</summary>
+    /// <remarks>Doesn't make the thread visible, as reading <see cref="Thread"/> would.</remarks>
+    public readonly void SetHook(LuaValue function, LuaHookMask mask, int count = 0, bool inherited = true) =>
+        _thread.SetHook(function, mask, count, inherited);
+
+    /// <summary>The hook of the thread running this call, as <see cref="LuaThread.GetHook"/> reports it.</summary>
+    public readonly LuaHook GetHook() => _thread.GetHook();
+
+    /// <summary>
+    /// The traceback of the thread running this call, as <see cref="LuaEngine.Traceback"/> gives it: level 0 is this
+    /// function. Unlike reading <see cref="Thread"/>, it doesn't make the thread visible, so a coroutine that asks can
+    /// still be reused.
+    /// </summary>
+    public readonly string Traceback(string? message = null, int level = 0)
     {
-        var depth = LuaErrors.FrameAtLevel(_thread, level);
-        return depth switch
-        {
-            LuaErrors.NoLevel => default,
-            LuaErrors.TailCallLevel => new LuaCallLevel(null, isTailCall: true),
-            LuaErrors.ProtectedCallLevel => new LuaCallLevel(null, isTailCall: false),
-            _ => new LuaCallLevel(_thread.Frames[depth].Function, isTailCall: false),
-        };
+        var text = LuaErrors.Traceback(_thread, level);
+        return message is null ? text : message + "\n" + text;
     }
 
     /// <summary>The last <paramref name="count"/> values pushed: in a continuation, the results of the call.</summary>
@@ -459,29 +469,6 @@ public ref struct LuaCallContext
         ArgumentOutOfRangeException.ThrowIfGreaterThan(count, top - _args);
         return _thread.Stack.AsSpan(top - count, count);
     }
-}
-
-/// <summary>A level of a thread's calls, from <see cref="LuaCallContext.GetLevel"/>.</summary>
-public readonly struct LuaCallLevel
-{
-    internal LuaCallLevel(LuaFunction? function, bool isTailCall)
-    {
-        Exists = true;
-        Function = function;
-        IsTailCall = isTailCall;
-    }
-
-    /// <summary>Whether the level is on the stack; false past the bottom.</summary>
-    public bool Exists { get; }
-
-    /// <summary>
-    /// The function running there. Null for a tail call, and for a <c>pcall</c> or <c>xpcall</c>, which the
-    /// interpreter runs as a flag on the frame it protects (D-057).
-    /// </summary>
-    public LuaFunction? Function { get; }
-
-    /// <summary>Whether the level is a call that a tail call replaced.</summary>
-    public bool IsTailCall { get; }
 }
 
 /// <summary>

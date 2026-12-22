@@ -121,7 +121,7 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
 
     /// <summary>A copy of the file at <paramref name="path"/>, or <see langword="null"/> if there is none.</summary>
     public byte[]? GetFile(string path) =>
-        LuaPath.TryNormalize(System.Text.Encoding.UTF8.GetBytes(path), out var normalized) && _files.TryGetValue(normalized, out var content)
+        LuaPath.TryNormalize(path, out var normalized) && _files.TryGetValue(normalized, out var content)
             ? content.Bytes.AsSpan(0, content.Length).ToArray()
             : null;
 
@@ -279,7 +279,7 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
     private static string Normalize(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
-        return LuaPath.TryNormalize(System.Text.Encoding.UTF8.GetBytes(path), out var normalized)
+        return LuaPath.TryNormalize(path, out var normalized)
             ? normalized
             : throw new ArgumentException($"The path policy refuses '{path}'.", nameof(path));
     }

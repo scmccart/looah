@@ -1,0 +1,12 @@
+true	true
+nil	nil	nil	nil	nil
+false	bad argument #1 to '?' (value expected)
+true	true	from e
+false	'setfenv' cannot change environment of given object
+false	'setfenv' cannot change environment of given object
+false	'setfenv' cannot change environment of given object
+false	'setfenv' cannot change environment of given object
+false	bad argument #2 to '?' (table expected, got no value)
+false	bad argument #2 to '?' (table expected, got number)
+table	true
+kept

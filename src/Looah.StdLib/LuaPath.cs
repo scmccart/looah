@@ -30,6 +30,30 @@ public static class LuaPath
     /// a segment ending in a dot or a space; and <c>..</c> that would leave the root. Both <c>/</c> and <c>\</c>
     /// separate segments.
     /// </remarks>
+    public static bool TryNormalize(string path, [NotNullWhen(true)] out string? normalized)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+
+        // As UTF-8, as Encoding.UTF8.GetBytes gives it (a lone surrogate becomes U+FFFD). Paths are short.
+        var count = Encoding.UTF8.GetByteCount(path);
+        byte[]? rented = null;
+        var bytes = count <= 256 ? stackalloc byte[256] : (rented = ArrayPool<byte>.Shared.Rent(count));
+        try
+        {
+            return TryNormalize(bytes[..Encoding.UTF8.GetBytes(path, bytes)], out normalized);
+        }
+        finally
+        {
+            if (rented is not null)
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
+        }
+    }
+
+    /// <inheritdoc cref="TryNormalize(string, out string?)"/>
+    /// <param name="path">The path, as the script's bytes.</param>
+    /// <param name="normalized">The normalised path, if the policy allows it.</param>
     public static bool TryNormalize(ReadOnlySpan<byte> path, [NotNullWhen(true)] out string? normalized)
     {
         normalized = null;

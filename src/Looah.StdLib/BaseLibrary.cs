@@ -111,18 +111,9 @@ internal sealed class BaseLibrary : LuaLibrary
     private static int SetMetatable(ref LuaCallContext c)
     {
         var t = c.CheckTable(0);
-        var mt = c[1];
-        if (!(mt.IsTable || (mt.IsNil && c.ArgumentCount >= 2)))
-        {
-            c.ArgumentError(1, "nil or table expected");
-        }
-
-        if (t.Metatable is { } current && !current.RawGet(c.Engine.CreateString("__metatable")).IsNil)
-        {
-            c.Error("cannot change a protected metatable");
-        }
-
-        t.Metatable = mt.IsNil ? null : mt.AsTable();
+        var mt = Metatables.CheckArgument(ref c, 1);
+        Metatables.ThrowIfProtected(ref c, t.Metatable);
+        t.Metatable = mt;
         return c.Return(t);
     }
 
@@ -447,7 +438,7 @@ internal sealed class BaseLibrary : LuaLibrary
             var source = (ArrayBufferWriter<byte>)c.Pushed(1)[0].AsUserdata().Value;
             if (piece.IsNil || (piece.TryGetString(out var s) && s.Length == 0))
             {
-                return Loaded(ref c, c.Engine.Load(source.WrittenMemory, OptionalString(ref c, 1, "=(load)")));
+                return ChunkFiles.Return(ref c, c.Engine.Load(source.WrittenMemory, OptionalString(ref c, 1, "=(load)")));
             }
 
             if (!piece.IsString && !piece.IsNumber)
@@ -470,15 +461,8 @@ internal sealed class BaseLibrary : LuaLibrary
     {
         var source = c.CheckString(0);
         var chunkName = c[1].IsNil ? source.ToString() : c.CheckString(1).ToString();
-        return Loaded(ref c, c.Engine.Load(source.ToArray(), chunkName));
+        return ChunkFiles.Return(ref c, c.Engine.Load(source.ToArray(), chunkName));
     }
-
-    private static int Loaded(ref LuaCallContext c, LuaLoadResult result) => result switch
-    {
-        LuaLoadResult.Loaded loaded => c.Return(loaded.Function),
-        LuaLoadResult.Rejected rejected => c.Return(LuaValue.Nil, c.Engine.CreateString(rejected.Message)),
-        _ => throw new System.Diagnostics.UnreachableException(),
-    };
 
     private static int CollectGarbage(ref LuaCallContext c)
     {
