@@ -1,0 +1,2 @@
+-- raises
+error("module failed")

@@ -4,6 +4,6 @@
     <ProjectReference Include="../../src/Looah.StdLib/Looah.StdLib.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="../conformance/**/*.lua;../conformance/**/*.puc" Link="conformance/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../conformance/**/*.lua;../conformance/**/*.puc;../conformance/**/*.stdin;../conformance/**/*.files/**" Link="conformance/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

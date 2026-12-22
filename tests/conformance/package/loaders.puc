@@ -1,0 +1,46 @@
+4	table	table	function	function
+1	function
+2	function
+3	function
+4	function
+"/\
+;\
+?\
+!\
+-"
+true	true	true
+true	true	true
+
+	no field package.preload['x']
+true
+function	file 2 mod,extra
+
+	no file 'nope.lua'
+	no file 'nope/init.lua'
+1	true
+0	1	true
+false	bad argument #1 to '?' (string expected, got no value)
+preloaded mod
+5	virtual virtual	virtual
+false	module 'absent' not found:
+	no field package.preload['absent']
+	no virtual module 'absent'
+	no file 'absent.lua'
+	no file 'absent/init.lua'
+false	module 'number' not found:
+	no field package.preload['number']42
+	no file 'number.lua'
+	no file 'number/init.lua'
+false	attempt to call a string value
+false	attempt to call a number value
+false	table	1
+false	loop or previous error loading module 'boom'
+false	module 'lib.native' not found:
+	no field package.preload['lib.native']
+	no file 'lib/native.lua'
+	no file 'lib/native/init.lua'
+	no file 'lib/native.so'
+	no file 'lib.so'
+false	'package.cpath' must be a string
+true	called	true
+false	bad argument #1 to '?' (table expected, got number)
