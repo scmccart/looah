@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/bench/">
+    <Project Path="bench/Looah.Benchmarks/Looah.Benchmarks.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Looah.Frontend/Looah.Frontend.csproj" />
     <Project Path="src/Looah.Generators/Looah.Generators.csproj" />

@@ -25,12 +25,12 @@ The entry point is `LuaCompiler.Compile(ReadOnlyMemory<byte> source, string chun
 - **Alternative:** Latin-1 decoding into `char`: preserves bytes but copies the source and doubles its size.
 
 ### D2. A syntax tree, compiled without recursing on long chains
-Parse to an immutable tree of closed record types, then compile in a second pass, as the spike does. Depth limits bound true nesting to 200 levels. Left-associative operators and call or index suffixes nest to the *left* without nesting in the source, so the tree stores each chain as a list (`BinaryChain`, `SuffixChain`), and the compiler loops over it.
+Parse to an immutable tree of closed record types, then compile in a second pass, as the spike does. Depth limits bound true nesting to 200 levels. Left-associative operators and call or index suffixes nest to the *left* without nesting in the source, so the tree stores each chain as a list (`BinaryExpr` with its `BinaryTerm`s, `SuffixedExpr` with its suffixes), and the compiler loops over it. Nesting is counted as PUC-Rio counts C calls, which accepts 198 levels (D-046).
 - **Why:** PUC-Rio's one-pass compiler loops over these chains. A naive tree would recurse 100,000 levels deep and overflow the stack.
 - **Alternative:** one-pass compilation straight to IR: fastest, but harder to test and to give the build-time compiler good positions.
 
 ### D3. IR: Lua 5.1's instruction set in packed words
-`Proto` holds packed 32-bit instructions (D-017) with the spike's set plus what it lacked: `TestSet`, `SetList`, `VarArg`, ranged `Concat`, and open argument and result counts (`B = 0` or `C = 0`) in `Call`, `TailCall`, `Return` and `VarArg`. Upvalue descriptors stay a separate array rather than pseudo-instructions.
+`Proto` holds packed 32-bit instructions (D-017): Lua 5.1's own 38 opcodes, in its order and encoding, including `TestSet`, `SetList`, `VarArg`, ranged `Concat`, and open argument and result counts (`B = 0` or `C = 0`) in `Call`, `TailCall`, `Return` and `VarArg`. Upvalue descriptors stay a separate array on the child prototype rather than pseudo-instructions after `Closure`. The code generator mirrors PUC-Rio's, so the IR equals `luac -l -l` output, which serves as the oracle (D-044).
 - Every instruction's operand meaning and invariants are documented on the opcode, because unchecked register access in the runtime rests on them (engine R12). A verifier used by tests checks them on every compiled function: registers below `MaxStack`, constant and prototype indices in range, jumps inside the code, open results consumed by the next instruction that takes them.
 - **Alternative:** a new instruction set with superinstructions: no measurement supports one yet, and additions stay possible because the IR is internal.
 

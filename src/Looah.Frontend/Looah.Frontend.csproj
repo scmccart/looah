@@ -11,5 +11,6 @@
     <!-- The front end's types are internal (design D7); the runtime and the tests see them. -->
     <InternalsVisibleTo Include="Looah.Runtime" />
     <InternalsVisibleTo Include="Looah.Frontend.Tests" />
+    <InternalsVisibleTo Include="Looah.Benchmarks" />
   </ItemGroup>
 </Project>

@@ -51,7 +51,7 @@ The system SHALL show a chunk name as PUC-Rio does: `=name` and `@file` without 
 - **THEN** its beginning is replaced by `...`
 
 ### Requirement: Source limits match PUC-Rio 5.1.5
-The system SHALL reject a function with more than 200 local variables or 60 upvalues, and nesting deeper than 200 levels, with PUC-Rio's messages.
+The system SHALL reject a function with more than 200 local variables or 60 upvalues, and nesting deeper than PUC-Rio's limit of 200 C levels (198 syntax levels from `loadstring`, D-046), with PUC-Rio's messages.
 
 #### Scenario: Too many locals
 - **WHEN** a main chunk declares 201 local variables
@@ -71,3 +71,7 @@ The system SHALL compile or reject any source without exhausting the .NET stack,
 #### Scenario: Function too large for the IR
 - **WHEN** a function needs more registers, constants or jump distance than an instruction can encode
 - **THEN** it is rejected with a diagnostic
+
+#### Scenario: Code-generation limits have no token
+- **WHEN** a function exceeds the register or jump limit
+- **THEN** the message has PUC-Rio's wording (`function or expression too complex`, `control structure too long`) without `near`, and a syntax error later in the source is reported instead (D-047)
