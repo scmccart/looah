@@ -1,0 +1,118 @@
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text;
+using Looah.Frontend;
+using Looah.Frontend.Ir;
+
+namespace Looah.Frontend.Tests;
+
+/// <summary>Reads a whole span as a number, as <see cref="LuaNumber.TryParse"/> does.</summary>
+public delegate bool NumberParser(ReadOnlySpan<byte> text, out double value);
+
+/// <summary>
+/// One build of the front end, seen through what both builds can answer: a compiled chunk's listing or its error
+/// message, and number parsing (pure-core R4: the builds must agree).
+/// </summary>
+public sealed class FrontendBuild
+{
+    private readonly Func<byte[], string, string> _describe;
+    private readonly Func<byte[], string, byte[]?> _renderError;
+
+    internal FrontendBuild(string name, Func<byte[], string, string> describe, Func<byte[], string, byte[]?> renderError, NumberParser parser)
+    {
+        Name = name;
+        _describe = describe;
+        _renderError = renderError;
+        TryParseNumber = parser;
+    }
+
+    public string Name { get; }
+
+    public NumberParser TryParseNumber { get; }
+
+    /// <summary>The listing of the compiled chunk, or <c>error: </c> and the message.</summary>
+    public string Describe(byte[] source, string chunkName) => _describe(source, chunkName);
+
+    /// <summary>The message's exact bytes if the chunk is rejected, or null if it compiles (no listing is made).</summary>
+    public byte[]? RenderError(byte[] source, string chunkName) => _renderError(source, chunkName);
+
+    public string Describe(string source, string chunkName = "=input") => Describe(Encoding.UTF8.GetBytes(source), chunkName);
+
+    public override string ToString() => Name;
+}
+
+/// <summary>The two builds of the front end the tests run against.</summary>
+public static class FrontendBuilds
+{
+    public const string Net10 = "net10.0";
+    public const string NetStandard = "netstandard2.0";
+
+    private static readonly Lazy<FrontendBuild> NetStandardBuild = new(LoadNetStandard);
+
+    public static TheoryData<string> Names => [Net10, NetStandard];
+
+    /// <summary>Both builds, for a test that checks the same thing in each.</summary>
+    public static FrontendBuild[] All => [Direct, NetStandardBuild.Value];
+
+    public static FrontendBuild Get(string name) => name switch
+    {
+        Net10 => Direct,
+        NetStandard => NetStandardBuild.Value,
+        _ => throw new ArgumentOutOfRangeException(nameof(name), name, null),
+    };
+
+    public static FrontendBuild Direct { get; } = new(
+        Net10,
+        DescribeDirect,
+        (source, chunkName) => LuaCompiler.Compile(source, chunkName) is CompileResult.Rejected r ? r.Error.Render() : null,
+        LuaNumber.TryParse);
+
+    internal static string DescribeDirect(byte[] source, string chunkName) =>
+        LuaCompiler.Compile(source, chunkName) switch
+        {
+            CompileResult.Compiled c => ProtoListing.Format(c.Main),
+            CompileResult.Rejected r => "error: " + r.Error.Message,
+            _ => throw new InvalidOperationException(),
+        };
+
+    private static FrontendBuild LoadNetStandard()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, NetStandard, "Looah.Frontend.dll");
+        var context = new AssemblyLoadContext("Looah.Frontend netstandard2.0");
+        var assembly = context.LoadFromAssemblyPath(path);
+        var compile = Method(assembly, "Looah.Frontend.LuaCompiler", "Compile");
+        var format = Method(assembly, "Looah.Frontend.Ir.ProtoListing", "Format");
+        var parse = Method(assembly, "Looah.Frontend.LuaNumber", "TryParse").CreateDelegate<NumberParser>();
+        string Describe(byte[] source, string chunkName)
+        {
+            var result = compile.Invoke(null, [new ReadOnlyMemory<byte>(source), chunkName])!;
+            var type = result.GetType();
+            return type.Name switch
+            {
+                "Compiled" => (string)format.Invoke(null, [type.GetProperty("Main")!.GetValue(result)])!,
+                "Rejected" => "error: " + (string)FindProperty(type.GetProperty("Error")!.GetValue(result)!, "Message"),
+                _ => throw new InvalidOperationException(type.Name),
+            };
+        }
+
+        byte[]? RenderError(byte[] source, string chunkName)
+        {
+            var result = compile.Invoke(null, [new ReadOnlyMemory<byte>(source), chunkName])!;
+            if (result.GetType().Name != "Rejected")
+            {
+                return null;
+            }
+
+            var error = result.GetType().GetProperty("Error")!.GetValue(result)!;
+            return (byte[])error.GetType().GetMethod("Render", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(error, null)!;
+        }
+
+        return new FrontendBuild(NetStandard, Describe, RenderError, parse);
+    }
+
+    private static MethodInfo Method(Assembly assembly, string type, string name) =>
+        assembly.GetType(type, throwOnError: true)!.GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    private static object FindProperty(object instance, string name) =>
+        instance.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(instance)!;
+}

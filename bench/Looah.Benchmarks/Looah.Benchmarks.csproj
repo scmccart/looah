@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <!-- BenchmarkDotNet's generated code trips analyzers; the product's own code is checked by its projects. -->
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Looah.Frontend\Looah.Frontend.csproj" />
+    <!-- The spike's span lexer, the baseline for D-037. Remove with spikes/ once M1 has replaced them. -->
+    <ProjectReference Include="..\..\spikes\mini-vm\src\MiniVm.Frontend\MiniVm.Frontend.csproj" SetTargetFramework="TargetFramework=net10.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Scripts\*.lua" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

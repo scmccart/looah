@@ -196,7 +196,8 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** the M1 front end (lexer, parser, compiler, IR) builds for `netstandard2.0` and `net10.0` from one source, because the build-time generator compiles those sources in rather than referencing an assembly: generator hosts (Visual Studio on .NET Framework, `dotnet build`) don't reliably load an analyzer's dependencies. It uses current C# throughout (records for the syntax tree, `LangVersion latest`, polyfills such as `IsExternalInit`) and spans through System.Memory, which Roslyn itself depends on and so is always loaded. APIs missing from `netstandard2.0` (`SearchValues`, generic math, `FrozenDictionary`) go behind `#if NET`. Only the front end carries this constraint; the runtime, interop and tiers are `net10.0` only. The IR's serialized form should be a compact data blob, not code.
 - **Alternatives:** `string` and `List<T>` without System.Memory, as the spike built it (gives up spans for no gain, since Roslyn loads System.Memory anyway); a `net10.0`-only front end run by an MSBuild step outside the compiler (full API, but generated code no longer updates live in the IDE); a separate front-end assembly packed beside the generator (fragile loading across hosts); a second, generator-only front end (two parsers to keep in agreement).
 - **Evidence:** `RESULTS-modelling.md`: a span lexer (`ReadOnlyMemory<char>` input, token offsets, names interned through a keyword-seeded table) allocates 13–23% less than the `string` one on real scripts and parses about 15–20% faster, on both targets alike. The generator's total time is unchanged (`gencost` clean build 29–31 ms either way), because lowering costs about six times as much as parsing. System.Memory is pinned to 4.6.0, the version Microsoft.CodeAnalysis 5.0.0 depends on, with `PrivateAssets="all"`: a design-time build passes the generator with no System.Memory beside it, and the host supplies it (Visual Studio's .NET Framework host not checked). The embedded IR built as code is about a third of the generated source. System.Memory chosen by the maintainer (2026-12-21).
-- **Revisit if:** the front end needs APIs that neither System.Memory nor `#if NET` can cover (share it as a source package instead).
+- **M1 measurement (byte lexer, `add-lua-front-end` design D1):** `bench/Looah.Benchmarks` `FrontEndBenchmarks`, full job, AMD Ryzen 7 8745HS, .NET 10.0.16, Linux. Lexing alone, looah's byte lexer against the spike's span lexer: `all` (about 20 KB) 91.2 against 62.7 µs and 11.9 against 10.8 KB; `nbody` 12.6 against 8.8 µs and 5.7 against 4.6 KB; `fib` 0.80 against 0.51 µs. Compiling: `all` 399 against 223 µs and 876 against 529 KB. The first measurement was 2.7× the time and 19× the bytes; copying each name and number, parsing long decimals with big integers, a wide token struct and reading through `ReadOnlyMemory.Span` per byte were the causes, and were fixed. The rest is the cost of following PUC-Rio's scanner exactly (its buffer, both line counters, messages' token text) and, in the compiler, of local-variable debug information and PUC-Rio's line rules, which the spike didn't keep. Byte input stays, because literals must keep arbitrary bytes.
+- **Revisit if:** the front end needs APIs that neither System.Memory nor `#if NET` can cover (share it as a source package instead); or load time shows up in a host's frame budget, since 20 KB of source takes about 0.4 ms.
 
 ## Allocation
 
@@ -244,3 +245,38 @@ These change how far the numbers in the results files can be trusted.
 - **Alternatives:** separate `Value[16]` arrays, as the spike built them (64 B more per coroutine); `params Value[]` (56 B per `Call(fn, a, b)`).
 - **Evidence:** `RESULTS-modelling.md`: `coroutine_create` 1,800 → 1,736 B per coroutine, `Call(fn, a, b)` 56 B → 0, with no measurable change in time on `Callbacks`, `CallStyles`, `fib`, `closures` or coroutines. Every test project passes with both layouts, including the conformance corpus on every tier.
 - **Revisit if:** the final thread layout makes `MiniUntyped`'s 6–8% slowdown with the flag on repeat (the spike reads it as layout noise).
+
+## Front end (M1)
+
+Decisions made while building `add-lua-front-end`, where the spec was silent or PUC-Rio's behaviour needed a choice.
+
+### D-044 The IR is Lua 5.1's instruction set, and the compiler mirrors PUC-Rio's code generator
+- **Decided:** the 38 opcodes of Lua 5.1 in its order and packed encoding (6-bit op, A 8, B and C 9, Bx 18, sBx biased), with `CLOSURE`'s upvalue pseudo-instructions replaced by descriptors on the child prototype. The parser mirrors `lparser.c`'s scoping, upvalue resolution and limit order, and the compiler mirrors `lcode.c`'s expression descriptors, jump lists and constant folding. The parser records the lines PUC-Rio's one pass would have seen (`lastline` snapshots) in the tree, so lines come out the same.
+- **Alternatives:** the spike's own instruction set plus what it lacked (design D3 as proposed): every difference from PUC-Rio's bytecode would then need its own oracle.
+- **Evidence:** `ListingTests`: the IR of 13 scripts equals `luac5.1 -l -l` exactly (instructions, constants, lines, locals, upvalues), on both builds.
+- **Revisit if:** a superinstruction or register-allocation change measures faster; the IR is internal, so it can diverge, with listings re-recorded as expectations of looah's own design rather than PUC-Rio's.
+
+### D-045 Keep LUA_COMPAT_VARARG's `arg` table
+- **Decided:** a vararg function that never mentions `...` gets a local `arg` holding its extra arguments, as PUC-Rio 5.1.5 is built by default (`VarargKind.VarargWithArgTable`). The register is reserved by the front end; the runtime fills it.
+- **Alternatives:** drop it, as the 5.1 manual's §7.1 deprecates it (smaller frames, but the official 5.1 suite's `vararg.lua` uses `arg`, and old mods do).
+- **Evidence:** luac listings of vararg functions with and without `...` match only with the local present.
+- **Revisit if:** LuaJIT compatibility is preferred over PUC-Rio here; LuaJIT doesn't build `arg`.
+
+### D-046 Syntax-level limit calibrated to PUC-Rio 5.1.5's C stack count
+- **Decided:** nesting is limited to `LUAI_MAXCCALLS` (200) minus a base of 2 that `loadstring` and the parser's entry use in PUC-Rio, so 198 levels are accepted. The assignment-target limit is `200 − (2 + level)`, as in `restassign`. Chunk names in messages are shortened to `LUA_IDSIZE` 80 as the lexer sees them, and a NUL token is reported without "near".
+- **Alternatives:** a clean 200 (the spec's wording): off by two from every recorded "too many syntax levels" message.
+- **Evidence:** the 87-script syntax-error corpus and `LimitTests` match PUC-Rio's text exactly at and around each limit.
+- **Revisit if:** code loaded from a coroutine or a metamethod (deeper C stack in PUC-Rio) is found to matter; PUC-Rio's limit then depends on the caller, which looah won't copy.
+
+### D-047 Register and jump limits are found after parsing
+- **Decided:** "function or expression too complex" and "control structure too long" are raised by the code generator, which runs after the parse. Their message has PUC-Rio's wording, but no "near" token, the line is where the construct's last token ended rather than the current token's, and a syntax error later in the source wins over them. "constant table overflow" has no position in PUC-Rio either, so only the order can differ there. The local, upvalue, assignment and nesting limits are checked in the parser and match PUC-Rio exactly.
+- **Alternatives:** record a token snapshot at every emission point, or compile in the same pass as PUC-Rio does: either doubles the parser's bookkeeping, or gives up design D2's tree and the build-time compiler's positions.
+- **Evidence:** `LimitTests` records PUC-Rio's messages and asserts the deviation for these cases. They need more than 250 live registers or a jump over 131,071 instructions, which real scripts don't reach.
+- **Revisit if:** a host shows these messages to users who compare them with PUC-Rio's, or a test suite checks them.
+
+### D-048 Number literals, hex overflow and `#!`
+- **Decided:** `LuaNumber.TryParse` gives the correctly rounded double for decimal and hexadecimal literals, including hex literals past 64 bits (`0xffffffffffffffffff` is the nearest double, not wrapped). It accepts what glibc's `strtod` accepts for Lua's purposes, binary exponents and hex fractions included (`tonumber("0x.8")` is 0.5 in PUC-Rio on Linux), while the lexer splits a numeral exactly as `read_numeral` does, so in source `0x1p4` is 16 but `0x.8` and `0x1P-2` are malformed and `0x1.8` is two tokens, as in PUC-Rio. A first line starting with `#` is not skipped by the compiler: as in PUC-Rio, that belongs to file loading (`luaL_loadfile`), so `loadstring("#!...")` is a syntax error.
+  Syntax is checked by looah's code in both builds; for long decimals the `net10.0` build then calls .NET's correctly rounded parser (identical result, much faster than the big-integer path), and `netstandard2.0` uses the exact path.
+- **Alternatives:** the spike's 64-bit accumulation (wraps); `double.Parse` on every target (not correctly rounded on .NET Framework, where generators may run).
+- **Evidence:** `NumberTests`: 1,000,000 random bit patterns, halfway cases and exact expansions over 700 digits equal .NET 10's correctly rounded parser, and both builds agree bit for bit. The random test found a rounding bug just above the subnormal range that the hand-written cases missed.
+- **Revisit if:** a platform's `strtod` behaviour (MSVC rejects hex) is found to matter for compatibility; looah keeps one behaviour everywhere.
