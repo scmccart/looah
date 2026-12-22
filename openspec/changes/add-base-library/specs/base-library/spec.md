@@ -1,0 +1,75 @@
+# Spec Delta
+
+## Purpose
+
+Defines the basic functions of Lua 5.1 (§5.1) that looah provides without file access, with the results and error messages of PUC-Rio 5.1.5.
+
+## ADDED Requirements
+
+### Requirement: The basic functions are available
+The system SHALL provide `_G`, `_VERSION`, `assert`, `collectgarbage`, `error`, `getfenv`, `getmetatable`, `ipairs`, `load`, `loadstring`, `next`, `pairs`, `pcall`, `print`, `rawequal`, `rawget`, `rawset`, `select`, `setfenv`, `setmetatable`, `tonumber`, `tostring`, `type`, `unpack` and `xpcall` as manual §5.1 describes them.
+
+#### Scenario: Version
+- **WHEN** a script reads `_VERSION`
+- **THEN** it is `Lua 5.1`
+
+#### Scenario: Reference corpus
+- **WHEN** the conformance scripts for each function run
+- **THEN** their output equals PUC-Rio 5.1.5's recorded output
+
+### Requirement: File loaders are absent
+The system SHALL NOT define `loadfile` or `dofile` while no file access has been granted.
+
+#### Scenario: Checking for a loader
+- **WHEN** a script reads the global `dofile`
+- **THEN** it is nil
+
+### Requirement: Argument errors use PUC-Rio's wording
+The system SHALL report a wrong argument as `bad argument #n to 'name' (reason)`, with PUC-Rio's reason.
+
+#### Scenario: Wrong argument
+- **WHEN** a script calls `setmetatable(1, {})`
+- **THEN** the message contains `bad argument #1 to 'setmetatable' (table expected, got number)`
+
+### Requirement: Protected calls return status and values
+The system SHALL make `pcall` return true and all results, or false and the error value, and `xpcall` pass the error through its handler while the failed calls are still on the stack.
+
+#### Scenario: Non-string error
+- **WHEN** `pcall(error, t)` is called with a table `t`
+- **THEN** it returns false and the same table
+
+### Requirement: Error positions follow the level
+The system SHALL add to a string error the position that its level names: the caller of `error` for 1, that function's caller for 2, and none for 0.
+
+#### Scenario: Level two
+- **WHEN** a function calls `error("m", 2)`
+- **THEN** the message has the position where that function was called
+
+### Requirement: Metatables can be protected
+The system SHALL make `getmetatable` return the `__metatable` field when there is one, and `setmetatable` refuse to replace such a metatable.
+
+#### Scenario: Protected metatable
+- **WHEN** a script sets a new metatable on a table whose metatable has `__metatable`
+- **THEN** the error is "cannot change a protected metatable"
+
+### Requirement: Loaded code is always source
+The system SHALL compile the text given to `load` and `loadstring`, return nil and a message when it is rejected, and refuse precompiled code.
+
+#### Scenario: Syntax error
+- **WHEN** `loadstring("x =", "=c")` is called
+- **THEN** it returns nil and `c:1: unexpected symbol near '<eof>'`
+
+#### Scenario: Precompiled code
+- **WHEN** `loadstring("\27Lua")` is called
+- **THEN** it returns nil and a message
+
+### Requirement: Collection requests are answered
+The system SHALL make `collectgarbage("collect")` run a full collection after which unreachable weak entries are gone, and `collectgarbage("count")` return the managed heap's size in KB. Tuning options SHALL be accepted without effect.
+
+#### Scenario: Weak entry
+- **WHEN** a script drops the last reference to a weak table's key and calls `collectgarbage()`
+- **THEN** the entry is gone
+
+#### Scenario: Unknown option
+- **WHEN** `collectgarbage("bad")` is called
+- **THEN** the message contains `invalid option 'bad'`
