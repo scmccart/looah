@@ -48,6 +48,37 @@ public static class LuaLibraries
     public static LuaLibrary Math { get; } = new MathLibrary();
 
     /// <summary>
+    /// The <c>io</c> table (§5.7) over <paramref name="files"/>, with <c>io.stdout</c> on the engine's output (add-host-libraries
+    /// D4). Not in <see cref="Safe"/>: a script reaches every file <paramref name="files"/> holds. There is no
+    /// <c>io.popen</c>. Files a script leaves open are flushed and closed when the engine is disposed (D6).
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="files"/> is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A limit in <paramref name="options"/> is out of range.</exception>
+    public static LuaLibrary Io(ILuaFileSystem files, LuaIoOptions? options = null) => new IoLibrary(files, options ?? new LuaIoOptions());
+
+    /// <summary>
+    /// <c>os.clock</c>, <c>date</c>, <c>difftime</c>, <c>time</c> and <c>setlocale</c> on <paramref name="clock"/> and its
+    /// time zone (add-host-libraries D5). Not in <see cref="Safe"/>: a script that can measure time has a timing channel.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="clock"/> is null.</exception>
+    public static LuaLibrary OsTime(TimeProvider clock) => new OsTimeLibrary(clock);
+
+    /// <summary><c>os.remove</c>, <c>rename</c> and <c>tmpname</c> on <paramref name="files"/> (add-host-libraries D5).</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="files"/> is null.</exception>
+    public static LuaLibrary OsFiles(ILuaFileSystem files) => new OsFilesLibrary(files);
+
+    /// <summary><c>os.getenv</c> on <paramref name="environment"/> (add-host-libraries D5).</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="environment"/> is null.</exception>
+    public static LuaLibrary OsEnvironment(ILuaEnvironment environment) => new OsEnvironmentLibrary(environment);
+
+    /// <summary>
+    /// <c>os.execute</c> and <c>os.exit</c> on <paramref name="process"/> (add-host-libraries D5, D7): apart from the other
+    /// pieces, so a host can grant time, files and the environment without granting the process.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="process"/> is null.</exception>
+    public static LuaLibrary OsProcess(ILuaProcess process) => new OsProcessLibrary(process);
+
+    /// <summary>
     /// Every library that reaches nothing outside the engine: no files, processes, environment, clock or engine
     /// internals. Safe for untrusted scripts, whose only output is through the host's <see cref="LuaEngineOptions.Output"/>.
     /// </summary>

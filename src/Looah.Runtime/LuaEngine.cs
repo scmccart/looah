@@ -11,12 +11,14 @@ namespace Looah;
 /// A new engine is empty: no standard library, and nothing that reaches outside it (safe by default). The base library
 /// and the other libraries are opted into by the host.
 /// </remarks>
-public sealed partial class LuaEngine
+public sealed partial class LuaEngine : IDisposable
 {
     /// <summary>Frames an error handler may use beyond <see cref="LuaEngineOptions.MaxCallDepth"/>, so it can run after a stack overflow.</summary>
     internal const int HandlerReserve = 256;
 
     private readonly LuaTable?[] _typeMetatables = new LuaTable?[8];
+    private readonly List<IDisposable> _owned = [];
+    private bool _disposed;
     private int _nesting;
     private int _owner;
     private int _entries;
@@ -34,6 +36,51 @@ public sealed partial class LuaEngine
         MainThread = new LuaThread(this);
         Current = MainThread;
         Random = new LuaRandom(Options.RandomSeed);
+    }
+
+    /// <summary>
+    /// Gives <paramref name="resource"/> to the engine, which disposes it in <see cref="Dispose"/> (add-host-libraries
+    /// D6). A library registers what outlives a call, such as the io library's open files, since nothing runs a
+    /// script's <c>__gc</c> yet (D-031).
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
+    public void Own(IDisposable resource)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _owned.Add(resource);
+    }
+
+    /// <summary>
+    /// Disposes everything given to <see cref="Own"/>, once each, the last given first. Disposing again does nothing.
+    /// </summary>
+    /// <remarks>If several throw, the first exception is rethrown after every resource has been disposed.</remarks>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        Exception? first = null;
+        for (var i = _owned.Count - 1; i >= 0; i--)
+        {
+            try
+            {
+                _owned[i].Dispose();
+            }
+            catch (Exception e)
+            {
+                first ??= e;
+            }
+        }
+
+        _owned.Clear();
+        if (first is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(first);
+        }
     }
 
     /// <summary>
@@ -389,6 +436,16 @@ public sealed partial class LuaEngine
     /// <param name="value">The number.</param>
     /// <param name="destination">At least <see cref="MaxNumberLength"/> bytes.</param>
     public static int FormatNumber(double value, Span<byte> destination) => NumberFormatter.Format(value, destination);
+
+    /// <summary>
+    /// Reads <paramref name="text"/> as a number, as <c>tonumber</c> reads a string (<see cref="LuaString.TryParseNumber"/>),
+    /// without creating a string: a decimal or hexadecimal numeral, <c>inf</c> or <c>nan</c>, with an optional sign and
+    /// white space around it. The text ends at its first zero byte, as in PUC-Rio.
+    /// </summary>
+    /// <param name="text">The bytes to read.</param>
+    /// <param name="value">The number, or 0 if <paramref name="text"/> isn't one.</param>
+    /// <returns>Whether <paramref name="text"/> is a number.</returns>
+    public static bool TryParseNumber(ReadOnlySpan<byte> text, out double value) => Frontend.LuaNumber.TryParseText(text, out value);
 
     /// <summary>
     /// The text Lua's <c>tostring</c> gives <paramref name="value"/> without a <c>__tostring</c> metamethod: numbers as

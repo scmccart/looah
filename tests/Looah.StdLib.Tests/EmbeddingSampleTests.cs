@@ -240,6 +240,42 @@ public sealed partial class EmbeddingSampleTests
         Assert.InRange(r, 0, 1);
     }
 
+    [Fact]
+    public void Give_scripts_files()
+    {
+        var Console = new Output();
+        var files = new LuaMemoryFileSystem(); // or new LuaFolder(modRoot) for a folder on disk
+        files.AddFile("config.txt", "speed=3\n"u8);
+        using var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        engine.Open(LuaLibraries.Io(files, new LuaIoOptions { MaxBytesWritten = 1 << 20 }));
+        var chunk = (LuaLoadResult.Loaded)engine.Load("""
+            local f = assert(io.open("config.txt"))
+            local speed = f:read("*l")
+            f:close()
+            local log = assert(io.open("log.txt", "w"))
+            log:write("loaded ", speed, "\n")
+            log:close()
+            return select(2, io.open("../secret.txt"))
+            """, "=sample");
+        Console.WriteLine(engine.Call(chunk.Function));            // ../secret.txt: path not allowed
+        Console.Write(Encoding.UTF8.GetString(files.GetFile("log.txt")!)); // loaded speed=3
+
+        Assert.Equal(["../secret.txt: path not allowed", "loaded speed=3\n"], Console.Lines);
+    }
+
+    [Fact]
+    public void Give_scripts_a_clock()
+    {
+        var Console = new Output();
+        using var engine = new LuaEngine();
+        engine.Open(LuaLibraries.OsTime(TimeProvider.System)); // or a clock that pauses with the game
+        var chunk = (LuaLoadResult.Loaded)engine.Load("return os.date('!%Y-%m-%d %H:%M', 86400 + 90)", "=sample");
+        Console.WriteLine(engine.Call(chunk.Function)); // 1970-01-02 00:01
+
+        Assert.Equal(["1970-01-02 00:01"], Console.Lines);
+    }
+
     [GeneratedRegex("```csharp\n(.*?)```", RegexOptions.Singleline)]
     private static partial Regex SampleBlock();
 

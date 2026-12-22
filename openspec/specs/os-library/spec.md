@@ -1,10 +1,10 @@
-# Spec Delta
+# os-library Specification
 
 ## Purpose
 
 Defines Lua 5.1's `os` library (manual §5.8) as looah provides it: in separate pieces, each opened with the host port it needs, so that granting the clock never grants files, the environment or the process.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: The os functions come in pieces with their ports
 The system SHALL provide `os.clock`, `date`, `difftime`, `time` and `setlocale` with a clock port; `os.remove`, `rename` and `tmpname` with a file system; `os.getenv` with an environment port; and `os.execute` and `os.exit` with a process port, and SHALL define no `os` function whose piece the host didn't open.
@@ -40,7 +40,7 @@ The system SHALL normalise the fields of `os.time(t)` as C's `mktime` does in th
 - **THEN** the fields are year 1970, month 1, day 1, hour 0, min 0, sec 0, wday 5, yday 1 and isdst false
 
 ### Requirement: Only the C locale exists
-The system SHALL accept only `"C"` and `""` in `os.setlocale`, returning `C`, and return nil for any other locale.
+The system SHALL accept only `"C"`, `"POSIX"` and `""` in `os.setlocale`, returning `C`, and return nil for any other locale.
 
 #### Scenario: Unknown locale
 - **WHEN** a script calls `os.setlocale("de_DE")`

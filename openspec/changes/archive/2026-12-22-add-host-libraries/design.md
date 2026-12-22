@@ -51,7 +51,7 @@ The rules are the same on every platform, so a mod that works on Linux works on 
 - **Alternatives:** the platform's own rules (`Path.GetFullPath` and a prefix check). That accepts different paths on each platform and is the classic source of escapes (`C:`, trailing dots, 8.3 names); and it decides policy inside the adapter (R5).
 
 ### D3. Adapters
-- **`LuaFolder(root)`** in `Host/`: maps a policy-approved path under `root`, resolves every existing component's link target (`FileSystemInfo.ResolveLinkTarget(returnFinalTarget: true)`; for a file being created, its parent's), refuses with `EACCES` when the result leaves the root's real path, then opens the file. `IOException` and its subclasses become `ENOENT`, `EACCES`, `EEXIST`, `EISDIR`, `ENOTDIR`, `ENOSPC` or `EIO`, with glibc's `strerror` texts ("No such file or directory"). `CreateTemporary` makes a uniquely named empty file under `root/.tmp/`.
+- **`LuaFolder(root)`** in `Host/`: maps a policy-approved path under `root` and resolves it one component at a time from the root's real path, following each link or junction it meets and applying `..` after a link physically (as built, D-073: `ResolveLinkTarget` resolves only an existing last component). It refuses with "path not allowed" and `EACCES` when the result leaves the root, then opens the file. `IOException` and its subclasses become `ENOENT`, `EACCES`, `EEXIST`, `EISDIR`, `ENOTDIR`, `ENOSPC`, `ELOOP`, `ENAMETOOLONG` or `EIO`, with glibc's `strerror` texts ("No such file or directory"); a stream's `IOException` whose `HResult` is a POSIX number keeps it. `CreateTemporary` makes a uniquely named empty file under `root/.tmp/`.
 - **`LuaMemoryFileSystem`** (outside `Host/`, since it touches nothing): a dictionary of byte arrays with the same results, for tests and for hosts that serve files from an archive.
 - **`LuaFileSystems.ReadOnly(inner)`**: refuses write modes, `Remove`, `Rename` and `CreateTemporary` with `EROFS` (30) "Read-only file system".
 - **`SystemEnvironment`** and **`SystemProcess`** in `Host/`: one-line translations to `Environment.GetEnvironmentVariable`, `Process` through the platform shell, and `Environment.Exit`. A host that wants an allow-list wraps them; the adapter decides nothing (R5).
@@ -60,7 +60,7 @@ The rules are the same on every platform, so a mod that works on Linux works on 
 - **Opening:** `LuaLibraries.Io(ILuaFileSystem files, LuaIoOptions? options)`. Options: `Input` (a `Stream` for `io.stdin`, default none), `ErrorOutput` (an `ILuaOutput` for `io.stderr`, default discard), `MaxOpenFiles` (default 64), `MaxBytesWritten` (per engine, default unlimited).
 - **Standard files:** `io.stdout` writes to `LuaEngineOptions.Output`, so `print` and `io.write` interleave as on a console. `io.stdin` without an input reads as an empty file. Closing a standard file returns nil and "cannot close standard file", as in 5.1.
 - **Handles** are userdata with one shared metatable per engine (`__index` with the methods, `__tostring` giving `file (0x…)` with the engine's id or `file (closed)`). `io.type` answers `file`, `closed file` or nil.
-- **Modes** `r w a r+ w+ a+` with an optional `b`, refused otherwise with 5.1's "invalid mode". Text and binary are the same: no line-ending translation on any platform. On Windows this differs from PUC-Rio's C library, and it's what makes files written on one platform read the same on another.
+- **Modes** `r w a r+ w+ a+` with an optional `b`, read as glibc's `fopen` reads them (as built, D-073): 5.1.5 doesn't check the mode, so an unknown one is `nil, "Invalid argument", 22`, `x` is an exclusive create, and `a+` reads from the start. Text and binary are the same: no line-ending translation on any platform. On Windows this differs from PUC-Rio's C library, and it's what makes files written on one platform read the same on another.
 - **Reading:** `*l`, `*a`, `*n` and a byte count, with 5.1's results at end of file (`*a` gives `""`, the others nil). `*n` reads the longest prefix that C's `fscanf("%lf")` would and converts it with the front end's number parser (D-049).
 - **Writing:** strings and numbers (as `%.14g`). `io.write` and `file:write` return true, as 5.1 does (checked); returning the file is a `LUAJIT_ENABLE_LUA52COMPAT` feature. Each write counts against `MaxBytesWritten`; past it the write fails with `ENOSPC` "No space left on device", so a script can't fill the host's disk.
 - **`io.lines(name)`** closes the file at the end; `io.lines()` reads the default input. `file:seek`, `file:setvbuf` (accepted; buffering is the stream's) and `file:flush`.
@@ -80,9 +80,9 @@ Each piece adds its functions to one `os` table, created by the first piece open
 - **`os.time()`** is the clock's UTC now in whole seconds since 1970. **`os.time(t)`** normalises fields as C's `mktime` does (month 13 is next January, day 0 the last of the month before) in the clock's `LocalTimeZone`, honouring `isdst` as glibc does at transitions; recorded from PUC-Rio under fixed `TZ` values.
 - **`os.date(format, t)`** formats C-locale `strftime` conversions, `*t` and `!` for UTC. Conversions glibc accepts but C89 doesn't (`%Ez`, checked to print itself) print as glibc does.
 - **`os.clock()`** is the seconds elapsed on the clock since the piece was opened, from `GetTimestamp`. PUC-Rio gives the process's CPU time; that leaks the host's work and doesn't pause with a game's clock. A divergence, recorded in the conformance scripts' headers.
-- **`os.setlocale`** accepts only `"C"`, `""` (meaning `"C"`) and a query, and returns nil for anything else, as a C library with no other locales does.
+- **`os.setlocale`** accepts only `"C"`, `"POSIX"`, `""` (meaning `"C"`) and a query, and returns nil for anything else, as a C library with no other locales does.
 - **`os.getenv`** returns the port's answer or nil.
-- **`os.execute(cmd)`** returns the port's exit status; `os.execute()` returns the port's answer for "is there a shell".
+- **`os.execute(cmd)`** returns C's wait status for the port's exit code (the code × 256, as on Linux; −1 stays −1, as built); `os.execute()` returns the port's answer for "is there a shell".
 
 ### D6. Handles that are never closed
 Until M3 brings `__gc` (D-031), the io library keeps each engine's open handles in a list owned by the engine. `LuaEngine` becomes `IDisposable`; `LuaEngine.Own(IDisposable)` lets a library register something the engine disposes, and the io library registers its handle list, which flushes and closes every open file. A script that opens more than `MaxOpenFiles` files gets nil, "Too many open files" and `EMFILE` (24).
@@ -94,7 +94,7 @@ Until M3 brings `__gc` (D-031), the io library keeps each engine's open handles 
 
 ### D8. Failures
 - **`nil, message, code`** (R7) for everything a file system can refuse: missing files, permissions, the path policy, quotas, too many open files. The message starts with the path as the script wrote it (`x.txt: No such file or directory`), as 5.1 does.
-- **Lua errors** for misuse: bad arguments, an invalid mode or format, "attempt to use a closed file", reading a file opened for writing.
+- **Lua errors** for misuse: bad arguments, an invalid read format or `seek` option, "attempt to use a closed file". As built (D-073), reading a file opened only for writing, or the reverse, is `nil, "Bad file descriptor", 9`, as 5.1.5 returns it, and so is opening a file after the engine is disposed.
 - **Host misuse:** a null port, or options out of range, throw `ArgumentNullException` or `ArgumentOutOfRangeException` when the library is created.
 - **Adapter failures that aren't IO** (a bug in a host's port) become Lua errors under D-061, with the exception as the inner error.
 
@@ -110,6 +110,6 @@ No reflection; `Process` and file APIs are trim-safe. Reading a line allocates i
 
 ## Open Questions
 
-1. **Should `LuaFolder` follow links inside the root at all?** Refusing every link is simpler and closes the race in open question 2, but breaks hosts that link asset folders. Decide with a host's use case; the default proposed here allows links that stay inside.
-2. **Can the race be closed portably?** .NET has no `openat` with `O_NOFOLLOW`. On Linux and macOS a P/Invoke could open each component without following links; on Windows, `FILE_FLAG_OPEN_REPARSE_POINT`. Spike the cost before deciding whether `LuaFolder` should use them.
+1. **Should `LuaFolder` follow links inside the root at all?** Refusing every link is simpler and closes the race in open question 2, but breaks hosts that link asset folders. Decide with a host's use case; the default proposed here allows links that stay inside. **Answered (D-073):** links that stay inside are followed.
+2. **Can the race be closed portably?** .NET has no `openat` with `O_NOFOLLOW`. On Linux and macOS a P/Invoke could open each component without following links; on Windows, `FILE_FLAG_OPEN_REPARSE_POINT`. Spike the cost before deciding whether `LuaFolder` should use them. **Answered (D-073):** not now. Linux's `openat2` with `RESOLVE_BENEATH` would close it in one call; the managed walk costs about 0.85 µs per component, and the race needs another writer in the folder.
 3. **What should `io.stdin` be for a game host?** Most have no console. An empty stream is the safe default; a host with a debug console can pass its own.

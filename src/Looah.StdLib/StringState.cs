@@ -42,6 +42,19 @@ internal sealed partial class StringState(LuaEngine engine)
         Used = end;
     }
 
+    // Room for count more bytes in one step, as far as the string limit allows, so a result whose size is known doesn't
+    // grow by doubling; the limit is still checked as each byte is appended.
+    internal void Reserve(int start, long count)
+    {
+        var end = Math.Min(Math.Min((long)Used + count, (long)start + Engine.Options.MaxStringLength), Array.MaxLength);
+        if (end > Scratch.Length)
+        {
+            var grown = new byte[end];
+            Scratch.AsSpan(0, Used).CopyTo(grown);
+            Scratch = grown;
+        }
+    }
+
     // D3: the result is refused the moment it would pass the string limit, before the buffer grows past it.
     private int EnsureRoom(int start, int count)
     {
@@ -88,6 +101,9 @@ internal readonly ref struct StringBuilderScope(StringState state, int start)
 
     /// <summary>Adds <paramref name="count"/> bytes for the caller to fill. Valid until the next append.</summary>
     public Span<byte> Extend(int count) => state.Extend(start, count);
+
+    /// <summary>Makes room for <paramref name="count"/> more bytes at once, up to the string limit; appends nothing.</summary>
+    public void Reserve(long count) => state.Reserve(start, count);
 
     /// <summary>The result as a Lua string: from the cache up to 40 bytes, else one copy (D5).</summary>
     public LuaString ToLuaString() => state.Engine.CreateString(Written);
