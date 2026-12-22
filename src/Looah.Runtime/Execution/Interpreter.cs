@@ -40,6 +40,7 @@ internal enum RunEntry : byte
 /// </remarks>
 internal static class Interpreter
 {
+
     /// <summary>Free slots a .NET function gets above its arguments (LUA_MINSTACK).</summary>
     public const int MinStack = 20;
 
@@ -59,7 +60,24 @@ internal static class Interpreter
     /// <remarks>Returns early, with the frames in place, when the thread yields (<see cref="LuaThread.Yielding"/>).</remarks>
     public static void Run(LuaThread thread, int stopDepth, RunEntry entry = RunEntry.Frame)
     {
+        var engine = thread.Engine;
+        var hookEpoch = engine.HookEpoch;
+        var interrupted = engine.Interrupted;
+        RunLoops(thread, stopDepth, entry);
+
+        // A hook changed while this ran, or before it started with the loop around it still to leave (this loop
+        // cleared the flag): the loops around this one chose their form before the change, and must leave at their
+        // next host-call return to choose again (design D6). Leaving needlessly costs a re-entry, nothing more.
+        if (interrupted || engine.HookEpoch != hookEpoch)
+        {
+            engine.Interrupted = true;
+        }
+    }
+
+    private static void RunLoops(LuaThread thread, int stopDepth, RunEntry entry)
+    {
         LuaException? pending = null;
+        var protectedReturn = false;
         while (true)
         {
             if (pending is not null)
@@ -83,10 +101,20 @@ internal static class Interpreter
 
                 // A call protected by a host function's continuation failed: continue the function with the error.
                 entry = resumeHost ? RunEntry.ContinueFailed : RunEntry.Frame;
+
+                // Otherwise pcall's level returned false and the error: its return event, inside the try, so an error
+                // in the hook unwinds like any other.
+                protectedReturn = !resumeHost && (thread.HookMask & LuaHookMask.Return) != 0;
             }
 
             try
             {
+                if (protectedReturn)
+                {
+                    protectedReturn = false;
+                    LuaHooks.Fire(thread, HookEvent.Return);
+                }
+
                 if (entry != RunEntry.Frame && !Start(thread, stopDepth, ref entry))
                 {
                     return;
@@ -96,7 +124,16 @@ internal static class Interpreter
                 engine.Interpreting++;
                 try
                 {
-                    Execute(thread, stopDepth);
+                    // The loop's form follows the thread's hook as it is now; a change while it runs makes it leave
+                    // and come back here (LuaThread.SetHook).
+                    if (thread.HookMask == LuaHookMask.None)
+                    {
+                        Execute<HooksOff>(thread, stopDepth);
+                    }
+                    else
+                    {
+                        Execute<HooksOn>(thread, stopDepth);
+                    }
                 }
                 finally
                 {
@@ -324,6 +361,23 @@ internal static class Interpreter
     /// </summary>
     public static LuaValue CallHandler(LuaThread thread, LuaValue handler, LuaValue error)
     {
+        // An error raised in a hook runs the handler while the hook's frames are still in place. PUC-Rio runs it with
+        // hooks off then; looah runs it with them on, so a handler can't escape a host's count hook (an instruction
+        // budget) by looping.
+        var inHook = thread.InHook;
+        thread.InHook = false;
+        try
+        {
+            return CallHandlerCore(thread, handler, error);
+        }
+        finally
+        {
+            thread.InHook = inHook;
+        }
+    }
+
+    private static LuaValue CallHandlerCore(LuaThread thread, LuaValue handler, LuaValue error)
+    {
         thread.HandlerDepth++;
         var depth = thread.Depth;
         var top = thread.Top;
@@ -447,8 +501,18 @@ internal static class Interpreter
         return @base;
     }
 
-    /// <summary>Pushes a frame for a call to a Lua function whose arguments are in place.</summary>
+    /// <summary>Pushes a frame for a call to a Lua function whose arguments are in place, and runs the call hook.</summary>
     public static int EnterLua(LuaThread thread, LuaClosure closure, int func, int nargs, int results, FrameKind kind)
+    {
+        var depth = PushLuaFrame(thread, closure, func, nargs, results, kind);
+        CallHook(thread);
+        return depth;
+    }
+
+    /// <summary>
+    /// <see cref="EnterLua"/> without the call hook, for the loop, which tests for hooks only in its hooked form.
+    /// </summary>
+    private static int PushLuaFrame(LuaThread thread, LuaClosure closure, int func, int nargs, int results, FrameKind kind)
     {
         var @base = PrepareFrame(thread, closure, func, nargs);
         var depth = thread.PushFrame();
@@ -480,8 +544,19 @@ internal static class Interpreter
             stack[func + 3] = c;
         }
 
-        var depth = EnterLua(thread, closure, func, nargs, results, FrameKind.Meta);
+        var depth = PushLuaFrame(thread, closure, func, nargs, results, FrameKind.Meta);
         thread.Frames[depth].Aux = aux;
+        CallHook(thread);
+    }
+
+    /// <summary>Runs the call hook for the frame just pushed, if the thread has one for calls.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void CallHook(LuaThread thread)
+    {
+        if ((thread.HookMask & LuaHookMask.Call) != 0)
+        {
+            LuaHooks.Call(thread);
+        }
     }
 
     /// <summary>
@@ -627,6 +702,7 @@ internal static class Interpreter
         var argsEnd = func + 1 + nargs;
         thread.Top = argsEnd;
         thread.EnsureStack(argsEnd + MinStack);
+        CallHook(thread);
         return depth;
     }
 
@@ -701,6 +777,12 @@ internal static class Interpreter
     // Moves the results of the host frame at depth, the last count values pushed, to its function slot, and pops it.
     private static void FinishHost(LuaThread thread, int depth, int count)
     {
+        if ((thread.HookMask & LuaHookMask.Return) != 0)
+        {
+            // Above the results, which are below the top (ScratchSlot).
+            LuaHooks.Return(thread, depth);
+        }
+
         ref var ci = ref thread.Frames[depth];
         var func = ci.Func;
         var argsEnd = ci.Top;
@@ -754,10 +836,11 @@ internal static class Interpreter
             }
             else if (function is LuaClosure closure)
             {
-                var d = EnterLua(thread, closure, func, nargs, -1, FrameKind.Continue);
+                var d = PushLuaFrame(thread, closure, func, nargs, -1, FrameKind.Continue);
                 ref var ci = ref thread.Frames[d];
                 ci.Protected = protect;
                 ci.Aux = handler ? 1 : 0;
+                CallHook(thread);
                 return true;
             }
             else
@@ -995,6 +1078,12 @@ internal static class Interpreter
     // calling instruction's function register, or -1 for a call from .NET.
     private static bool StartProtected(LuaThread thread, HostFunction host, int func, int nargs, int results, FrameKind kind, int register = -1)
     {
+        if ((thread.HookMask & LuaHookMask.Call) != 0)
+        {
+            // pcall's own level, which has no frame here (D-057): its call event, as PUC-Rio's C frame gives.
+            LuaHooks.Fire(thread, HookEvent.Call);
+        }
+
         if (host.Kind == HostFunctionKind.ProtectedCall)
         {
             if (nargs < 1)
@@ -1101,10 +1190,11 @@ internal static class Interpreter
             var function = ResolveCallable(thread, func, ref nargs, register: -1);
             if (function is LuaClosure closure)
             {
-                var d = EnterLua(thread, closure, func, nargs, results, kind);
+                var d = PushLuaFrame(thread, closure, func, nargs, results, kind);
                 ref var ci = ref thread.Frames[d];
                 ci.Protected = true;
                 ci.Aux = handler ? 1 : 0;
+                CallHook(thread);
                 return true;
             }
 
@@ -1120,6 +1210,11 @@ internal static class Interpreter
 
         var value = HandledValue(thread, early, handler ? thread.Stack[func - 1] : default, func);
         StoreStatus(thread, func - 1, results, false, value);
+        if ((thread.HookMask & LuaHookMask.Return) != 0)
+        {
+            LuaHooks.Fire(thread, HookEvent.Return);
+        }
+
         return false;
     }
 
@@ -1259,12 +1354,21 @@ internal static class Interpreter
         if (!stack[cb].IsNil)
         {
             stack[cb - 1] = stack[cb];
+            ci.Pc = ForInJump(closure.Proto.Code, ci.Pc);
         }
         else
         {
             ci.Pc++;
         }
     }
+
+    /// <summary>
+    /// Where a generic for continues: the target of the JMP at <paramref name="pc"/>, which the compiler always puts
+    /// after TFORLOOP. Taken here, as PUC-Rio's OP_TFORLOOP does, so the JMP is never an instruction of its own to
+    /// count or trace (design D6).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ForInJump(uint[] code, int pc) => pc + 1 + Instruction.GetSBx(code[pc]);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ref LuaValue RK(ref LuaValue regs, LuaValue[] k, int x) =>
@@ -1274,8 +1378,10 @@ internal static class Interpreter
     private static int RegisterOf(int rk) => Instruction.IsConstant(rk) ? -1 : rk;
 
     // The loop. Runs the frame at the thread's depth, and the frames it pushes, until the frame at stopDepth returns.
+    // THooks.Enabled is a constant in each instantiation: HooksOff's tests fold away (design D6).
     [SkipLocalsInit]
-    private static void Execute(LuaThread th, int stopDepth)
+    private static void Execute<THooks>(LuaThread th, int stopDepth)
+        where THooks : struct, IHookMode
     {
         int depth;
         LuaClosure cl;
@@ -1303,6 +1409,22 @@ internal static class Interpreter
 
         while (true)
         {
+            if (THooks.Enabled)
+            {
+                // Count and line events, as PUC-Rio's luaV_execute tests them: the countdown runs while either is set.
+                var mask = th.HookMask;
+                if ((mask & (LuaHookMask.Line | LuaHookMask.Count)) != 0
+                    && (--th.HookCountdown == 0 || (mask & LuaHookMask.Line) != 0))
+                {
+                    LuaHooks.Trace(th, pc);
+
+                    // The hook ran on this stack: it may have grown it and the frames.
+                    ci = ref th.Frames[depth];
+                    stack = th.Stack;
+                    regs = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(stack), @base);
+                }
+            }
+
             var i = Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(code), pc++);
             var a = Instruction.GetA(i);
             switch (Instruction.GetOp(i))
@@ -1706,7 +1828,12 @@ internal static class Interpreter
                     ci.Pc = pc;
                     if (Unsafe.Add(ref regs, a).AsObject() is LuaClosure callee)
                     {
-                        EnterLua(th, callee, func, nargs, nresults, FrameKind.Call);
+                        PushLuaFrame(th, callee, func, nargs, nresults, FrameKind.Call);
+                        if (THooks.Enabled)
+                        {
+                            CallHook(th);
+                        }
+
                         goto Enter;
                     }
 
@@ -1772,6 +1899,12 @@ internal static class Interpreter
                         code = callee.Proto.Code;
                         @base = newBase;
                         pc = 0;
+                        if (THooks.Enabled)
+                        {
+                            // A "call" event, as 5.1 gives for a tail call; its return adds "tail return".
+                            CallHook(th);
+                        }
+
                         goto Reload;
                     }
 
@@ -1797,6 +1930,13 @@ internal static class Interpreter
                     var b = Instruction.GetB(i);
                     var count = b != 0 ? b - 1 : th.Top - first;
                     th.CloseUpvalues(@base);
+                    if (THooks.Enabled && (th.HookMask & LuaHookMask.Return) != 0)
+                    {
+                        // The hook runs above the results (ScratchSlot), at this instruction's line.
+                        ci.Pc = pc;
+                        LuaHooks.Return(th, depth);
+                    }
+
                     switch (Return(th, depth, first, count, out var func, out var aux))
                     {
                         case FrameKind.Boundary:
@@ -1874,7 +2014,12 @@ internal static class Interpreter
                     th.Top = cb + 3;
                     if (Unsafe.Add(ref regs, a + 3).AsObject() is LuaClosure iterator)
                     {
-                        EnterLua(th, iterator, cb, 2, nresults, FrameKind.ForIn);
+                        PushLuaFrame(th, iterator, cb, 2, nresults, FrameKind.ForIn);
+                        if (THooks.Enabled)
+                        {
+                            CallHook(th);
+                        }
+
                         goto Enter;
                     }
 
@@ -1885,8 +2030,7 @@ internal static class Interpreter
 
                     if (th.Yielding)
                     {
-                        // A host iterator yielded: the resume completes this step (CompleteForIn). A collection waits
-                        // for the next call, so the step's test still runs here.
+                        // A host iterator yielded: the resume completes this step (CompleteForIn).
                         return;
                     }
 
@@ -1894,10 +2038,19 @@ internal static class Interpreter
                     if (!stack[cb].IsNil)
                     {
                         stack[cb - 1] = stack[cb];
+                        pc = ForInJump(code, pc);
                     }
                     else
                     {
                         pc++;
+                    }
+
+                    if (th.Engine.Interrupted)
+                    {
+                        // A collection or a hook change: Run handles it with this loop off the stack, and re-enters
+                        // after the step, whose registers are all live. (The call may have moved the frames.)
+                        th.Frames[depth].Pc = pc;
+                        return;
                     }
 
                     goto Reload;

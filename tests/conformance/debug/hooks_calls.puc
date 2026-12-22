@@ -1,0 +1,16 @@
+lua call: return, line 26, call, line 15, return, line 27, call
+library call: return, call, return, call
+tail call: return, line 36, call, line 18, call, line 15, return, tail return, line 37, call
+tail calls: return, call, call, call, call, return, tail return, tail return, tail return, call
+nested arguments: return, call, return, call, return, call, return, call
+metamethods: return, line 56, call, line 51, return, line 57, call, line 52, return, line 58, call
+lua iterator: return, line 65, call, line 62, return, line 66, line 65, call, line 62, return, line 66, line 65, call, line 62, line 63, return, line 68, call
+library iterator: return, call, return, call, return, call, return, call, return, call
+pcall: return, line 79, call, call, line 15, return, return, line 80, call
+pcall error: return, call, call, return, call
+pcall runtime error: return, call, call, return, call
+xpcall: return, call, call, call, call, return, return, call
+pcall of pcall: return, call, call, call, return, return, return, call
+varargs: return, line 107, call, line 104, call, return, return, line 108, call
+returns only: return, return
+calls only: call, call
