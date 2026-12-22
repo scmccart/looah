@@ -1,0 +1,30 @@
+-- Edge cases from review: luaL_checkint's conversion, argument check order, and messages that aren't UTF-8.
+local function try(...) print(pcall(...)) end
+
+try(select, 1/0, "a")
+try(select, -1/0, "a")
+try(select, 0/0, "a")
+try(select, 2^40, "a", "b")
+try(select, 2^32 + 1, "a", "b")
+try(unpack, { 1, 2 }, 2^32 + 1, 2^32 + 2)
+try(unpack, { 1, 2 }, 1, 1/0)
+
+local iter = ipairs({})
+try(iter, nil, "x")
+try(iter, {}, nil)
+try(load, 1, {})
+try(collectgarbage, "collect", "x")
+try(collectgarbage, "count", {})
+
+local ok, e = pcall(error, "\200\255")
+print(#e, e == "\200\255")
+ok, e = pcall(error, "\200", 1)
+print(#e)
+ok, e = pcall(function() error("\200") end)
+print(#e, e == "edges.lua:23: \200")
+ok, e = pcall(function() assert(false, "\254") end)
+print(#e, e == "edges.lua:25: \254")
+ok, e = pcall(error, 42.5, 0)
+print(type(e), e)
+ok, e = pcall(function() error(1e100) end)
+print(type(e), e)

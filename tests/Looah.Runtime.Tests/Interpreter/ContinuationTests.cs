@@ -22,6 +22,14 @@ public class ContinuationTests
         });
     }
 
+    // xprotect(f, h, ...): as protect, with h as the handler; what was pushed before the call stays below the results.
+    private static int XProtect(ref LuaCallContext c)
+    {
+        c.Push(true);
+        return c.CallProtectedThen(c[0], c.Arguments[2..], static (ref LuaCallContext c, bool ok, int count) =>
+            ok ? count + 1 : c.Return(false, c.Pushed(1)[0]), handler: c[1]);
+    }
+
     // twice(f, x): f(f(x)), as two calls in a row.
     private static int Twice(ref LuaCallContext c)
     {
@@ -38,7 +46,20 @@ public class ContinuationTests
         var engine = TestLua.Engine();
         engine.Globals[engine.CreateString("protect")] = engine.CreateFunction("protect", Protect);
         engine.Globals[engine.CreateString("twice")] = engine.CreateFunction("twice", Twice);
+        engine.Globals[engine.CreateString("xprotect")] = engine.CreateFunction("xprotect", XProtect);
         return engine;
+    }
+
+    [Fact]
+    public void A_handler_leaves_no_value_between_what_was_pushed_and_the_results()
+    {
+        var engine = Engine();
+        var h = "local function h(m) return 'handled' end ";
+        Assert.Equal("true\t5\t6", engine.Eval(h + "return xprotect(function() return 5, 6 end, h)"));
+        Assert.Equal("true", engine.Eval(h + "return xprotect(function() end, h)"));
+        Assert.Equal("false\thandled", engine.Eval(h + "return xprotect(function() error('x') end, h)"));
+        Assert.Equal("false\thandled", engine.Eval(h + "return xprotect(nil, h)"));
+        Assert.Equal("true\ttrue\t7", engine.Eval(h + "return xprotect(xprotect, h, function() return 7 end, h)"));
     }
 
     [Fact]

@@ -145,6 +145,18 @@ public ref struct LuaCallContext
         return double.IsNaN(number) ? 0 : (long)number;
     }
 
+    /// <summary>
+    /// The number at <paramref name="index"/> as a C <c>int</c>, as PUC-Rio's <c>luaL_checkint</c> on x86-64 gives
+    /// it: truncated to 64 bits (NaN, infinities and anything out of range become the smallest 64-bit value), then
+    /// to its low 32 bits. So <c>2^32 + 1</c> is 1 and <c>1/0</c> is 0, which the library's range checks then reject.
+    /// </summary>
+    public readonly int CheckInt(int index)
+    {
+        var number = CheckNumber(index);
+        var wide = number is >= -9223372036854775808.0 and < 9223372036854775808.0 ? (long)number : long.MinValue;
+        return unchecked((int)wide);
+    }
+
     /// <summary>Argument <paramref name="index"/> as a string, converting numbers.</summary>
     /// <exception cref="LuaException">"bad argument #n to 'name' (string expected, got T)".</exception>
     public readonly LuaString CheckString(int index)
@@ -208,6 +220,18 @@ public ref struct LuaCallContext
     /// <summary>Raises a Lua error with <paramref name="message"/>, prefixed by the calling Lua function's position (luaL_error).</summary>
     [DoesNotReturn]
     public readonly void Error(string message) => LuaErrors.FromHost(_thread, message);
+
+    /// <summary>
+    /// Raises <paramref name="message"/> as a Lua error, prefixed by the position <paramref name="level"/> names, as
+    /// <c>error(message, level)</c> does: 1 is the function that called this one, 0 adds nothing. The message keeps its
+    /// bytes, UTF-8 or not.
+    /// </summary>
+    [DoesNotReturn]
+    public readonly void Error(LuaString message, int level = 1)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        throw new LuaException(level > 0 ? LuaErrors.AtLevel(_thread, level, message) : message);
+    }
 
     /// <summary>Calls a Lua value from this function, passing results and errors through both ways.</summary>
     /// <remarks>

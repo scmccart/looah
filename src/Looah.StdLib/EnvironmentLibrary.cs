@@ -47,7 +47,7 @@ internal sealed class EnvironmentLibrary : LuaLibrary
             return function;
         }
 
-        var level = c[0].IsNil && defaultLevel > 0 ? defaultLevel : (int)c.CheckInteger(0);
+        var level = c[0].IsNil && defaultLevel > 0 ? defaultLevel : c.CheckInt(0);
         if (level < 0)
         {
             c.ArgumentError(0, "level must be non-negative");

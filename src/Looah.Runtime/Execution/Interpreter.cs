@@ -664,7 +664,9 @@ internal static class Interpreter
             thread.PendingThen = null;
             ref var waiting = ref thread.Frames[thread.Depth];
             waiting.Continuation = then;
-            waiting.Pc = func; // a host frame has no pc: this is where the call's results will start
+            // A host frame has no pc: this is where the call's results will start, complemented when an xpcall-style
+            // handler waits in the slot below, which ContinueHost then drops.
+            waiting.Pc = handler ? ~func : func;
             int count;
             var function = protect ? TryResolve(thread, func, ref nargs, handler) : ResolveCallable(thread, func, ref nargs, register: -1);
             if (function is null)
@@ -733,7 +735,21 @@ internal static class Interpreter
         var host = Unsafe.As<HostFunction>(ci.Function);
         var then = ci.Continuation!;
         ci.Continuation = null;
-        var count = thread.Top - ci.Pc;
+        var results = ci.Pc;
+        if (results < 0)
+        {
+            // CallProtectedThen's handler sits below the results: drop it, so the continuation sees only what it
+            // pushed and then the results, as the request promised.
+            results = ~results;
+            var stack = thread.Stack;
+            var top = thread.Top;
+            Array.Copy(stack, results, stack, results - 1, top - results);
+            stack[top - 1] = default;
+            thread.Top = top - 1;
+            results--;
+        }
+
+        var count = thread.Top - results;
         var context = new LuaCallContext(thread, ci.Func, ci.Top - ci.Func - 1, host);
         return Invoke(thread, then, ref context, succeeded, count);
     }

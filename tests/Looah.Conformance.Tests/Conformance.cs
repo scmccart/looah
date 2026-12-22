@@ -68,8 +68,17 @@ public static class Conformance
         }
         catch (LuaException e) when (e.InnerException is null)
         {
-            // lua.c's report: the message, or a placeholder for a non-string error object.
-            Append(output, "lua5.1: " + FirstLine(e.Value.IsString || e.Value.IsNumber ? e.Message : $"(error object is a {e.Value.TypeName} value)") + "\n");
+            // lua.c 5.1's report: nothing for nil, the message for a string or number, else a placeholder.
+            if (!e.Value.IsNil)
+            {
+                var message = e.Value.IsString || e.Value.IsNumber
+                    ? engine.ToText(e.Value).AsSpan()
+                    : "(error object is not a string)"u8;
+                var newline = message.IndexOf((byte)'\n');
+                Append(output, "lua5.1: ");
+                output.Write(newline < 0 ? message : message[..newline]);
+                Append(output, "\n");
+            }
         }
 
         return output.ToArray();
@@ -112,7 +121,6 @@ public static class Conformance
 
     private static string[] Lines(byte[] bytes) => Encoding.Latin1.GetString(bytes).Split('\n');
 
-    private static string FirstLine(string text) => text.Split('\n')[0];
 
     private static void Append(MemoryStream stream, string text) => stream.Write(Encoding.UTF8.GetBytes(text));
 }

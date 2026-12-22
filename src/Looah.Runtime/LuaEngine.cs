@@ -289,8 +289,10 @@ public sealed class LuaEngine
 
     /// <summary>
     /// Makes Lua's <c>pcall</c>, or <c>xpcall</c> with <paramref name="withHandler"/>. A Lua call to it runs its
-    /// argument as a protected frame of the same loop, with no .NET call (D-057, D-064); from anywhere else it runs as
-    /// a host function that protects its call the way <see cref="LuaCallContext.CallProtectedThen"/> does.
+    /// argument as a protected frame of the same loop, with no .NET call (D-057, D-064). From anywhere else (.NET, a
+    /// host metamethod, a continuation, <c>pcall(pcall, f)</c>) it runs as a host function with a nested loop of its
+    /// own, which counts against <see cref="LuaEngineOptions.MaxNesting"/>; a host wrapper that must not nest calls
+    /// <see cref="LuaCallContext.CallProtectedThen"/> instead.
     /// </summary>
     public LuaFunction CreateProtectedCall(bool withHandler) =>
         withHandler

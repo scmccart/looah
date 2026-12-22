@@ -26,6 +26,31 @@ internal static class LuaErrors
     public static void FromHost(LuaThread thread, string message) =>
         throw new LuaException(new LuaValue(thread.Engine.Strings.Get(WhereLevel(thread, 1) + message)));
 
+    /// <summary>
+    /// <paramref name="message"/> prefixed by the position <paramref name="level"/> names (luaL_where), as bytes: a
+    /// message that isn't UTF-8 keeps its bytes.
+    /// </summary>
+    public static LuaString AtLevel(LuaThread thread, int level, LuaString message)
+    {
+        var where = WhereLevel(thread, level);
+        if (where.Length == 0)
+        {
+            return message;
+        }
+
+        var prefix = System.Text.Encoding.UTF8.GetByteCount(where);
+        var length = (long)prefix + message.Length;
+        if (length > thread.Engine.Options.MaxStringLength)
+        {
+            LuaThrow.StringLengthOverflow();
+        }
+
+        var bytes = length <= 256 ? stackalloc byte[256] : new byte[length];
+        System.Text.Encoding.UTF8.GetBytes(where, bytes);
+        message.AsSpan().CopyTo(bytes[prefix..]);
+        return thread.Engine.Strings.Get(bytes[..(int)length]);
+    }
+
     /// <summary>An error with <paramref name="message"/> prefixed by the position of the Lua frame at <paramref name="depth"/>.</summary>
     public static LuaException Create(LuaThread thread, string message, int depth) =>
         new(new LuaValue(thread.Engine.Strings.Get(Where(thread, depth) + message)));

@@ -79,17 +79,18 @@ internal sealed class BaseLibrary : LuaLibrary
             return c.ArgumentCount; // all its arguments, which are the last values on the stack
         }
 
-        c.Error(c[1].IsNil && c.ArgumentCount < 2 ? "assertion failed!" : OptionalString(ref c, 1, "assertion failed!"));
+        c.Error(c[1].IsNil ? c.Engine.CreateString("assertion failed!") : c.CheckString(1));
         return 0;
     }
 
+    // error(message [, level]): a string or number gets the position its level names; any other value is raised as it is.
     private static int Error(ref LuaCallContext c)
     {
         var level = OptionalInt(ref c, 1, 1);
         var value = c[0];
         if ((value.IsString || value.IsNumber) && level > 0)
         {
-            value = c.Engine.CreateString(c.Where(level) + c.Engine.ToText(value));
+            c.Error(c.Engine.ToText(value), level);
         }
 
         throw new LuaException(value);
@@ -133,7 +134,7 @@ internal sealed class BaseLibrary : LuaLibrary
             return c.Return(n - 1);
         }
 
-        var i = (long)(int)c.CheckInteger(0);
+        var i = (long)c.CheckInt(0);
         if (i < 0)
         {
             i = n + i;
@@ -295,7 +296,7 @@ internal sealed class BaseLibrary : LuaLibrary
     {
         var t = c.CheckTable(0);
         var i = (long)OptionalInt(ref c, 1, 1);
-        var j = c[2].IsNil ? t.Length : (long)(int)c.CheckInteger(2);
+        var j = c[2].IsNil ? t.Length : (long)c.CheckInt(2);
         if (i > j)
         {
             return 0;
@@ -330,8 +331,8 @@ internal sealed class BaseLibrary : LuaLibrary
 
     private static int IpairsStep(ref LuaCallContext c)
     {
+        var i = c.CheckInt(1) + 1; // lbaselib checks the index first
         var t = c.CheckTable(0);
-        var i = (int)c.CheckInteger(1) + 1;
         var value = t.RawGet(i);
         return value.IsNil ? 0 : c.Return(i, value);
     }
@@ -426,8 +427,8 @@ internal sealed class BaseLibrary : LuaLibrary
     // stack as userdata no script can reach, and the source is capped at MaxStringLength like any string.
     private static int Load(ref LuaCallContext c)
     {
+        OptionalString(ref c, 1, "=(load)"); // lbaselib checks the chunk name first
         c.CheckFunction(0);
-        OptionalString(ref c, 1, "=(load)");
         c.Push(new LuaUserdata(new ArrayBufferWriter<byte>()));
         return LoadNext(ref c);
     }
@@ -489,6 +490,8 @@ internal sealed class BaseLibrary : LuaLibrary
             c.ArgumentError(0, $"invalid option '{option}'");
         }
 
+        OptionalInt(ref c, 1, 0); // checked for every option, as lbaselib does; no option uses it
+
         switch (option)
         {
             case "collect":
@@ -501,14 +504,13 @@ internal sealed class BaseLibrary : LuaLibrary
                 return c.Return(GC.GetTotalMemory(forceFullCollection: false) / 1024.0);
             default:
                 // Tuning options are accepted and have no effect: .NET's collector has no such settings.
-                OptionalInt(ref c, 1, 0);
                 return c.Return(0);
         }
     }
 
     // luaL_optint: an integer, or the default if the argument is nil or absent.
     private static int OptionalInt(ref LuaCallContext c, int index, int @default) =>
-        c[index].IsNil ? @default : (int)c.CheckInteger(index);
+        c[index].IsNil ? @default : c.CheckInt(index);
 
     // luaL_optstring: a string (numbers converted), or the default if the argument is nil or absent.
     private static string OptionalString(ref LuaCallContext c, int index, string @default) =>
