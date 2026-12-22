@@ -297,6 +297,34 @@ public sealed class FolderEscapeTests : IDisposable
     }
 
     [Fact]
+    public void Rename_of_a_directory_does_what_rename_2_does()
+    {
+        // lua5.1 in a temporary directory: os.rename("d1", "d2") with d2 empty is true and d2 is d1's; onto a directory
+        // with entries, nil, "e: Directory not empty", 39; into itself, nil, "d6: Invalid argument", 22.
+        var lua = new Lua();
+        lua.Engine.Open(LuaLibraries.OsFiles(Folder()));
+        foreach (var d in new[] { "d1", "d2", "e", "d3", "d5", "d6" })
+        {
+            Directory.CreateDirectory(Path.Join(_root, d));
+        }
+
+        File.WriteAllText(Path.Join(_root, "d1", "in.txt"), "q");
+        File.WriteAllText(Path.Join(_root, "d3", "f"), "x");
+        Assert.Equal(
+            "true\nnil\te: Directory not empty\t39\nnil\td6: Invalid argument\t22\ntrue\n",
+            lua.Run("""
+                print(os.rename("d1", "d2"))
+                print(os.rename("e", "d3"))
+                print(os.rename("d6", "d6/sub"))
+                print(os.rename("d5", "d5"))
+                """));
+        Assert.Equal("q", File.ReadAllText(Path.Join(_root, "d2", "in.txt")));
+        Assert.False(Directory.Exists(Path.Join(_root, "d1")));
+        Assert.True(Directory.Exists(Path.Join(_root, "e")));
+        Assert.True(Directory.Exists(Path.Join(_root, "d5")));
+    }
+
+    [Fact]
     public void Rename_replaces_a_file()
     {
         var folder = Folder();
