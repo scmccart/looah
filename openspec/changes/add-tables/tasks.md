@@ -23,5 +23,5 @@
 
 ## 5. Performance
 
-- [ ] 5.1 Benchmark array, record, dictionary, method-lookup and churn workloads against the spike's layouts and MoonSharp, NLua and Lua-CSharp tables, with a full job; verify results are recorded and no workload is more than 5% slower than the best spike layout, or the reason is explained
-- [ ] 5.2 Update D-021, D-023 and D-038 and the enforcement table; verify each cites the new numbers
+- [x] 5.1 Benchmark array, record, dictionary, method-lookup and churn workloads against the spike's layouts and MoonSharp, NLua and Lua-CSharp tables, with a full job; verify results are recorded and no workload is more than 5% slower than the best spike layout, or the reason is explained (NLua left out: its tables are native Lua behind P/Invoke, so it is compared on scripts in add-interpreter; D-021)
+- [x] 5.2 Update D-021, D-023 and D-038 and the enforcement table; verify each cites the new numbers

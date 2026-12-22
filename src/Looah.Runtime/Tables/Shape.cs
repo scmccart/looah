@@ -86,6 +86,8 @@ internal sealed class ShapeTree
 internal sealed class Shape
 {
     private Dictionary<LuaString, WeakReference<Shape>>? _transitions;
+    private LuaString? _lastKey;
+    private WeakReference<Shape>? _lastNext;
 
     internal Shape(ShapeTree tree, Shape? parent, LuaString[] keys)
     {
@@ -134,8 +136,22 @@ internal sealed class Shape
 
     internal bool TryGetTransition(LuaString key, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Shape? next)
     {
+        // Most shapes are followed by one key most of the time (records built the same way): try the last one taken
+        // before the dictionary. The memo holds the same weak reference, so it keeps nothing alive.
+        if (ReferenceEquals(key, _lastKey) && _lastNext!.TryGetTarget(out next))
+        {
+            return true;
+        }
+
         next = null;
-        return _transitions is not null && _transitions.TryGetValue(key, out var weak) && weak.TryGetTarget(out next);
+        if (_transitions is not null && _transitions.TryGetValue(key, out var weak) && weak.TryGetTarget(out next))
+        {
+            _lastKey = key;
+            _lastNext = weak;
+            return true;
+        }
+
+        return false;
     }
 
     // The root is bounded only by the tree's shape cap: its transitions are the first keys of every record type, and a
