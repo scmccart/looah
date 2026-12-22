@@ -107,6 +107,14 @@ public sealed class IoLibraryTests
     }
 
     [Fact]
+    public void A_disposed_engine_opens_nothing_more()
+    {
+        var (lua, _) = Open();
+        lua.Engine.Dispose();
+        Assert.Equal("nil\tx: Bad file descriptor\t9\nnil\n", lua.Run("print(io.open('x', 'w')) print((io.tmpfile()))"));
+    }
+
+    [Fact]
     public void A_missing_file_is_nil_a_message_and_2()
     {
         var (lua, _) = Open();

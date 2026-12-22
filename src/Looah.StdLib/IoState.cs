@@ -15,6 +15,9 @@ internal sealed class IoState : IDisposable
 
     private readonly List<IoFile> _open = [];
 
+    /// <summary>Whether the engine has disposed this state; it then opens nothing more (D6).</summary>
+    public bool Disposed { get; private set; }
+
     public IoState(LuaEngine engine, ILuaFileSystem files, LuaIoOptions options)
     {
         Engine = engine;
@@ -84,6 +87,11 @@ internal sealed class IoState : IDisposable
             return LuaPath.Refused;
         }
 
+        if (Disposed)
+        {
+            return LuaIoResult.Failure(LuaIoResult.BadFile); // the engine is disposed: nothing would close the file
+        }
+
         if (_open.Count >= Options.MaxOpenFiles)
         {
             return LuaIoResult.Failure(LuaIoResult.TooManyOpenFiles);
@@ -128,6 +136,11 @@ internal sealed class IoState : IDisposable
     public LuaIoResult OpenTemporary(out LuaUserdata? handle)
     {
         handle = null;
+        if (Disposed)
+        {
+            return LuaIoResult.Failure(LuaIoResult.BadFile);
+        }
+
         if (_open.Count >= Options.MaxOpenFiles)
         {
             return LuaIoResult.Failure(LuaIoResult.TooManyOpenFiles);
@@ -228,6 +241,7 @@ internal sealed class IoState : IDisposable
     /// <summary>Flushes and closes every file still open, then forgets them (D6); the first failure is rethrown at the end.</summary>
     public void Dispose()
     {
+        Disposed = true;
         Exception? first = null;
         while (_open.Count > 0)
         {

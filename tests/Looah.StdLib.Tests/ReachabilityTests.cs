@@ -109,6 +109,113 @@ public sealed class ReachabilityTests
         Assert.Equal(Reviewed.Order(StringComparer.Ordinal), Reachable(engine));
     }
 
+    // What each library that reaches outside adds to the safe set (add-host-libraries task 5.1, library-opt-in): exactly
+    // these, reviewed as the safe set's list is. io's handles share one metatable, reached first through io.stdin.
+    private static readonly Dictionary<string, string[]> HostAdditions = new()
+    {
+        ["io"] =
+        [
+            "(metatable of _G.io.stderr): table ((metatable of _G.io.stdin))",
+            "(metatable of _G.io.stdin).__gc: function",
+            "(metatable of _G.io.stdin).__index: table ((metatable of _G.io.stdin))",
+            "(metatable of _G.io.stdin).__tostring: function",
+            "(metatable of _G.io.stdin).close: function",
+            "(metatable of _G.io.stdin).flush: function",
+            "(metatable of _G.io.stdin).lines: function",
+            "(metatable of _G.io.stdin).read: function",
+            "(metatable of _G.io.stdin).seek: function",
+            "(metatable of _G.io.stdin).setvbuf: function",
+            "(metatable of _G.io.stdin).write: function",
+            "(metatable of _G.io.stdin): table",
+            "(metatable of _G.io.stdout): table ((metatable of _G.io.stdin))",
+            "_G.io.close: function",
+            "_G.io.flush: function",
+            "_G.io.input: function",
+            "_G.io.lines: function",
+            "_G.io.open: function",
+            "_G.io.output: function",
+            "_G.io.read: function",
+            "_G.io.stderr: userdata",
+            "_G.io.stdin: userdata",
+            "_G.io.stdout: userdata",
+            "_G.io.tmpfile: function",
+            "_G.io.type: function",
+            "_G.io.write: function",
+            "_G.io: table",
+        ],
+        ["os time"] = ["_G.os.clock: function", "_G.os.date: function", "_G.os.difftime: function", "_G.os.setlocale: function", "_G.os.time: function", "_G.os: table"],
+        ["os files"] = ["_G.os.remove: function", "_G.os.rename: function", "_G.os.tmpname: function", "_G.os: table"],
+        ["os environment"] = ["_G.os.getenv: function", "_G.os: table"],
+        ["os process"] = ["_G.os.execute: function", "_G.os.exit: function", "_G.os: table"],
+    };
+
+    public static TheoryData<string> HostLibraryNames() => [.. HostAdditions.Keys];
+
+    [Theory]
+    [MemberData(nameof(HostLibraryNames))]
+    public void Each_host_library_adds_only_its_reviewed_functions(string name)
+    {
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        engine.Open(HostLibrary(name, new LuaMemoryFileSystem()));
+        var found = Reachable(engine);
+        Assert.Empty(Reviewed.Except(found)); // the safe set is all still there
+        Assert.Equal(HostAdditions[name].Order(StringComparer.Ordinal), found.Except(Reviewed));
+    }
+
+    [Fact]
+    public void Everything_but_the_process_piece_grants_no_process()
+    {
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        var files = new LuaMemoryFileSystem();
+        engine.Open(HostLibrary("io", files), HostLibrary("os time", files), HostLibrary("os files", files), HostLibrary("os environment", files));
+        var found = Reachable(engine);
+        Assert.DoesNotContain("_G.os.execute: function", found);
+        Assert.DoesNotContain("_G.os.exit: function", found);
+        Assert.Contains("_G.os.getenv: function", found);
+    }
+
+    [Fact]
+    public void A_null_port_is_refused()
+    {
+        Assert.Throws<ArgumentNullException>(() => LuaLibraries.Io(null!));
+        Assert.Throws<ArgumentNullException>(() => LuaLibraries.OsTime(null!));
+        Assert.Throws<ArgumentNullException>(() => LuaLibraries.OsFiles(null!));
+        Assert.Throws<ArgumentNullException>(() => LuaLibraries.OsEnvironment(null!));
+        Assert.Throws<ArgumentNullException>(() => LuaLibraries.OsProcess(null!));
+    }
+
+    private static LuaLibrary HostLibrary(string name, LuaMemoryFileSystem files) => name switch
+    {
+        "io" => LuaLibraries.Io(files),
+        "os time" => LuaLibraries.OsTime(new FixedClock()),
+        "os files" => LuaLibraries.OsFiles(files),
+        "os environment" => LuaLibraries.OsEnvironment(new NoEnvironment()),
+        _ => LuaLibraries.OsProcess(new NoProcess()),
+    };
+
+    private sealed class FixedClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
+
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    }
+
+    private sealed class NoEnvironment : ILuaEnvironment
+    {
+        public string? Get(string name) => null;
+    }
+
+    private sealed class NoProcess : ILuaProcess
+    {
+        public int Execute(string? command) => 0;
+
+        public void Exit(int code)
+        {
+        }
+    }
+
     [Fact]
     public void An_added_function_is_found()
     {
@@ -173,6 +280,18 @@ public sealed class ReachabilityTests
                 if (engine.GetEnvironment(function) is { } env)
                 {
                     Walk($"(environment of {path})", env);
+                }
+
+                return;
+            }
+
+            if (value.TryGetUserdata(out var userdata))
+            {
+                seen[userdata] = path;
+                found.Add($"{path}: userdata");
+                if (userdata.Metatable is { } mt)
+                {
+                    Walk($"(metatable of {path})", mt);
                 }
 
                 return;
