@@ -41,6 +41,11 @@ internal sealed partial class StringLibrary
         var s = (int)init;
         do
         {
+            if (!anchor)
+            {
+                s = m.Skip(s);
+            }
+
             var e = m.Match(s);
             if (e >= 0)
             {
@@ -79,6 +84,7 @@ internal sealed partial class StringLibrary
             var m = new PatternMatcher(ic, state, src, PatternMatcher.Body(pattern.AsSpan()));
             for (var s = position; s <= src.Length; s++)
             {
+                s = m.Skip(s);
                 var e = m.Match(s);
                 if (e >= 0)
                 {
@@ -122,6 +128,11 @@ internal sealed partial class StringLibrary
         var copied = 0;
         while (n < max)
         {
+            if (!anchor)
+            {
+                s = m.Skip(s);
+            }
+
             var e = m.Match(s);
             if (e >= 0)
             {

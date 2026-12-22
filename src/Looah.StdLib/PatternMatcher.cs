@@ -44,6 +44,44 @@ internal ref struct PatternMatcher
         _pat = pattern;
         _steps = state.Engine.Options.MaxPatternSteps;
         _choices = state.Choices;
+        _literal = LiteralStart(pattern);
+    }
+
+    // The byte every match must start with, when the pattern begins with a plain character that must occur
+    // (not followed by '?', '*' or '-'); else -1.
+    private readonly int _literal;
+
+    private static int LiteralStart(ReadOnlySpan<byte> pattern)
+    {
+        if (pattern.IsEmpty || "^$*+?.([%-"u8.Contains(pattern[0]))
+        {
+            return -1;
+        }
+
+        return pattern.Length > 1 && pattern[1] is (byte)'?' or (byte)'*' or (byte)'-' ? -1 : pattern[0];
+    }
+
+    /// <summary>
+    /// The first position from <paramref name="s"/> where a match can start. A pattern that starts with a literal byte
+    /// skips ahead to it; each position skipped is charged the one step trying it would have cost, so the budget is
+    /// spent as without the skip.
+    /// </summary>
+    public int Skip(int s)
+    {
+        if (_literal < 0 || s >= _src.Length)
+        {
+            return s;
+        }
+
+        var at = _src[s..].IndexOf((byte)_literal);
+        var next = at < 0 ? _src.Length : s + at;
+        _steps -= next - s;
+        if (_steps < 0)
+        {
+            Fail("pattern too complex");
+        }
+
+        return next;
     }
 
     /// <summary>The subject.</summary>
