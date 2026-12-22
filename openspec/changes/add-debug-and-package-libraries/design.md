@@ -25,9 +25,10 @@ Tiers: `require` and the file loaders are library code. Hooks touch the interpre
 ```csharp
 public interface ILuaModuleSource
 {
-    bool TryRead(string path, out ReadOnlyMemory<byte> source);
+    bool TryRead(string path, int maxLength, out ReadOnlyMemory<byte> source);
 }
 ```
+As built, `maxLength` is the engine's `MaxStringLength`. A source need read no more than one byte past it, and the loader refuses a longer result with "memory allocation error: block too big", so a huge file costs at most that much (D-075).
 The Lua loader (loader 2) replaces each `?` in `package.path` with the module name, dots turned into `/`, passes each candidate through the path policy of `add-host-libraries` (`LuaPath.TryNormalize`), and asks the port. The first hit is compiled as source with the chunk name `@` plus the candidate, so errors read `mods/ui/button.lua:12: …`. Misses are listed in the error as 5.1 does (`no file 'mods/x.lua'`).
 - **`package.path`** defaults to `?.lua;?/init.lua`. `LUA_PATH` isn't read: that would be the environment (host-ports R2).
 - **Adapters:** `LuaModuleSources.FromFileSystem(ILuaFileSystem)` reads through any file port, so a host can reuse `LuaFolder` or an in-memory one; `LuaModuleSources.FromDictionary(…)` serves modules from memory.
@@ -99,6 +100,6 @@ No reflection. The hooked loop is a value-type instantiation. `require` of a cac
 
 ## Open Questions
 
-1. **What does the per-instruction hook test cost in one loop?** Build both forms and run `ScriptBenchmarks` with a full job. If the single loop is within 2% on every script, keep one loop (simpler), else the generic pair. Record in the decision log.
-2. **A host-level instruction budget.** Hosts want to stop a script after N instructions without opening `debug`. The `Hooks` instantiation could carry a host count hook. Is that M2 or M3? Proposed: note it here, design it with M3's scheduler.
-3. **A safe `require` without `module`.** Many sandboxes want `require` for their own modules but not `module`. Should `LuaLibraries.Require(…)` (require, `package.loaded`, `preload`, `path`, `loaders`) be in `Safe`, with `module` and `seeall` apart? Decide with the reachability review.
+1. **What does the per-instruction hook test cost in one loop?** Build both forms and run `ScriptBenchmarks` with a full job. If the single loop is within 2% on every script, keep one loop (simpler), else the generic pair. Record in the decision log. **Decided (D-075):** the generic pair. The single loop was 4–6% behind on `frame_events`, `tailcalls` and `frame_particles`.
+2. **A host-level instruction budget.** Hosts want to stop a script after N instructions without opening `debug`. The `Hooks` instantiation could carry a host count hook. Is that M2 or M3? Proposed: note it here, design it with M3's scheduler. **Decided (D-075):** M2, through the public `LuaThread.SetHook`. A host's hook is inherited by coroutines, and `xpcall`'s handler runs hooked, so a script can't escape a budget.
+3. **A safe `require` without `module`.** Many sandboxes want `require` for their own modules but not `module`. Should `LuaLibraries.Require(…)` (require, `package.loaded`, `preload`, `path`, `loaders`) be in `Safe`, with `module` and `seeall` apart? Decide with the reachability review. **Decided (D-075):** not now. `Package` stays opt-in, because its loaders need a host source anyway.

@@ -654,3 +654,62 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
     - Tiered compilation off: it still failed.
     - A retry that passes on any zero: testing R8 forbids it.
 - **Revisit if:** a test needs concurrent GC itself, or BenchmarkDotNet's allocation column shows the same noise. That column comes from a separate process, which this change doesn't touch.
+
+### D-075 debug, package and hooks: a generic loop pair, host hooks, and where 5.1 was silent
+- **Problem:** add-debug-and-package-libraries left three questions open, and building `debug` and `package` turned up places where the design and 5.1's manual say nothing.
+- **Open question 1, the hook loop: the generic pair (`Execute<HooksOff>` and `Execute<HooksOn>`).** The single loop was to be kept only if it stayed within 2% on every script.
+  - **How it was measured:** `ScriptBenchmarks`, looah only, on a Ryzen 7 8745HS under Ubuntu and .NET 10. It ran once with a full job per variant, and then in three interleaved rounds (main, single, generic, `--job medium`, pinned to one core). Other work shared the machine, with load averages from 0.1 to 12, so generic against main serves as the noise estimate.
+  - **Interleaved rounds, best of three, against main:**
+    - Generic: −1.3% to +2.7% on every script but `strings`, which was +4.8% and noisy in all three variants.
+    - Single: slower on 12 of 14 scripts: `frame_events` +6.4%, `tailcalls` +6.3%, `frame_particles` +4.8%, `frame_ai` +4.4%, and 2.0–3.3% on five more.
+  - **The full jobs** ran in sequence with main under the heaviest load, so they don't compare well with main. Single against generic agrees with the rounds, though: `frame_events` +6.9% (sd 0.7%) and `tailcalls` +3.5%.
+  - **NativeAOT harness size:** main 2,792,888 B, generic 2,821,560 B (+28,672, +1.0%), single 2,801,080 B.
+  - **Decided:** single fails the 2% bar in every data set, by more than the noise, on the same scripts each time, so the generic pair stays and the single variant is removed. The raw logs are under the task cache (`bench-hooks/`).
+  - **The cost:** a second instantiation of the loop.
+  - **How it works:** a thread with no hook runs `HooksOff`, whose hook tests fold away. `SetHook` makes the running loop leave and re-enter in the other form. A test checks that a thread whose hook is cleared returns to the unhooked loop and allocates nothing.
+- **Open question 2, a host instruction budget: in M2, through the public hook API.** The host calls `LuaThread.SetHook(function, LuaHookMask.Count, count)` and needs no `debug` library. `docs/embedding.md` shows the sample, and it runs as a test.
+  - **Inheritance:** a hook the host sets (`inherited: true`, the default) is inherited by every coroutine created after it, recycled `wrap` threads included, so a script can't escape a budget by running in a coroutine. One `debug.sethook` sets is not inherited, as in PUC-Rio.
+  - **`xpcall`'s handler runs with hooks on:** otherwise a handler that loops forever would escape the budget.
+- **Open question 3, a safe `require`: not now.** `Package` stays out of `Safe`, because every loader but `preload` needs a module source from the host anyway. A `Require` without `module` and `seeall` can be split out if a host asks for it.
+- **Debug, where 5.1 was silent or looah differs:**
+  - **The entry level:** the main thread has one .NET level below its bottom frame, standing for the host, as PUC's `pmain` C frame does. From a main chunk, `getinfo(2)` is a C record and `getinfo(3)` is nil, as in PUC. `getfenv(2)` there gives the globals, and `setfenv(2, t)` fails with "cannot change environment"; PUC succeeds there.
+  - **Negative levels** act as lost tail calls, as `lua_getstack` treats them. `traceback(msg, -k)` prints k "(tail call): ?" lines, capped at 100 (engine R4); PUC has no cap.
+  - **Traceback truncation counts absolute levels,** as `db_errorfb` does. An error's `LuaTraceback` is the view an `xpcall` handler gets (offset 1), so it is unchanged. A coroutine's traceback no longer ends in `[C]: ?`, because in PUC nothing is below a coroutine's function.
+  - **`pcall` and `xpcall` levels have no function** (`getinfo(n, 'f').func` is nil; PUC gives the function). `xpcall`'s handler overwrites the slot that would say it, and keeping it would cost a `CallInfo` field on the hot path.
+  - **.NET frames have no locals and .NET functions no upvalues:** PUC shows a C frame's slots as `(*temporary)`, and its `ipairs`, `pairs` and `gmatch` have C upvalues.
+  - **Environments:** only Lua functions have environments that can be changed. `debug.getfenv` of a thread or a userdata is nil, and `debug.setfenv` on a .NET function fails. PUC gives the globals and succeeds.
+  - **`getinfo` refuses a `>` option given with a level:** in PUC that form reads an arbitrary stack value; the probe crashed `lua5.1`.
+  - **`debug.setlocal` can't write an unnamed temporary** and returns nil. PUC allows it, but a script could then overwrite a register the interpreter is about to use as a table (`SETLIST`), and the fault escaped `pcall`. A temporary can still be read.
+  - **`debug.traceback` totals its message's length** against `MaxStringLength` before it builds the string.
+- **Package and file loading, where 5.1 was silent or looah differs:**
+  - **Fixtures:** `<script>.files/` beside a conformance script holds its files, and `<script>.stdin` its standard input. The recorder and the runner both honour them, and neither is a script.
+  - **Overrides** are source bytes by module name, compiled with chunk name `=name`. A syntax error reads `error loading module 'ai' from override:` and then the diagnostic, following the file form's wording.
+  - **A template candidate the path policy refuses** is listed as `no file '../x.lua'`, and the source is never asked for it.
+  - **`package.loaded`** gets the libraries already open when `Package` is opened, so it is opened last (documented). Libraries opened after it aren't added.
+  - **Raw writes:** `module` and the `findtable` walk write raw, where 5.1 honours `__newindex`. That differs only if the globals or a script's table has `__newindex`. Reads honour `__index`.
+  - **`loadfile()` with no standard input** returns nil and "cannot open stdin: No such file or directory".
+  - **Yielding:** `dofile` and `require` may yield, as in LuaJIT; PUC 5.1 raises the C-call boundary error.
+  - **Size limits:**
+    - A file or module longer than `MaxStringLength` fails with "memory allocation error: block too big". `ILuaModuleSource.TryRead` takes a `maxLength`, so a source never reads a whole oversized file (a public API change).
+    - `require`'s "not found" message and each `package.path` candidate are capped by the same limit before they grow.
+  - **`seeall` refuses a module whose metatable is protected** (`__metatable` set), where PUC replaces it. Otherwise a module could have a protected metatable taken over.
+  - **Directories:** opening one reads as `cannot read d: Is a directory`, and a refused `loadfile` path as `cannot open ../x.lua: path not allowed`.
+- **New public API:**
+  - **Runtime:**
+    - `LuaCallLevel` gains `What`, `Source`, `ShortSource`, `CurrentLine`, `LineDefined`, `LastLineDefined`, `UpvalueCount`, `Name`, `NameWhat`, `GetLocal` and `SetLocal`.
+    - `LuaThread.GetLevel`.
+    - `LuaFunction` gains `What`, `Source`, `LineDefined`, `InstructionLines`, `UpvalueCount`, `GetUpvalue` and `SetUpvalue`.
+    - `LuaEngine.Traceback(thread, message, level)` and `LuaEngine.MainThread`.
+    - Hooks: `LuaThread.SetHook(function, mask, count, inherited)`, `GetHook()`, the same two on `LuaCallContext`, `LuaHookMask` and `LuaHook`.
+  - **StdLib:**
+    - `ILuaModuleSource`, `LuaModuleSources.FromFileSystem` and `FromDictionary` (bytes or strings), and `LuaPackageOptions.Overrides`.
+    - `LuaLibraries.Package(source, options)`, `LuaLibraries.FileLoading(files, io)` and `LuaLibraries.Debug`.
+- **Proof:**
+  - The whole suite passes.
+  - The 17 new scripts under `tests/conformance/{debug,package,files}`, recorded from PUC-Rio 5.1.5, match on every tier, as does the corpus's `-- needs: debug` script.
+  - The NativeAOT harness prints what the JIT prints, with no trim or AOT warnings.
+- **Revisit if:**
+  - a dedicated-core machine puts the single loop within 2% (simpler code);
+  - M3's scheduler wants budgets per script rather than per thread;
+  - a host asks for `require` without `module`;
+  - a script needs `pcall`'s function from `getinfo`.
