@@ -120,18 +120,15 @@ internal sealed partial class IoLibrary
             var at = file.PrepareWrite();
             if (state.Options.MaxBytesWritten is { } quota && bytes.Length > 0)
             {
-                long charge = bytes.Length;
-                if (at >= 0)
-                {
-                    charge += Math.Max(0, at - file.Length);
-                }
-
-                if (charge > quota - state.Written)
+                // Compared without adding first: a seek near 2^63 would overflow the sum and slip under the quota.
+                var hole = at >= 0 ? Math.Max(0L, at - file.Length) : 0L;
+                var left = quota - state.Written;
+                if (bytes.Length > left || hole > left - bytes.Length)
                 {
                     return LuaIoResult.Failure(LuaIoResult.NoSpace);
                 }
 
-                state.Written += charge;
+                state.Written += bytes.Length + hole;
             }
 
             file.Write(bytes);

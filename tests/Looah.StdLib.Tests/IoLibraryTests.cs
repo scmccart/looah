@@ -300,6 +300,22 @@ public sealed class IoLibraryTests
         Assert.Equal(1001, files.GetFile("h2.txt")!.Length);
     }
 
+    // The hole plus the bytes would pass 2^63 and wrap negative if they were added before the check.
+    [Fact]
+    public void A_hole_near_the_largest_offset_cannot_wrap_the_quota()
+    {
+        var (lua, files) = Open(new LuaIoOptions { MaxBytesWritten = 1 << 20 });
+        Assert.Equal("nil\tNo space left on device\t28\n", lua.Run("""
+            local f = io.open('wrap.txt', 'w')
+            f:seek('set', 2^63 - 1024)
+            print(f:write(string.rep('x', 2048)))
+            f:close()
+            """));
+        Assert.Equal("true\tnil\tNo space left on device\t28\n", lua.Run(
+            "local f = io.open('after.txt', 'w') print(f:write(string.rep('y', 2^20)), f:write('z')) f:close()"));
+        Assert.Equal(1 << 20, files.GetFile("after.txt")!.Length);
+    }
+
     [Fact]
     public void Standard_output_does_not_count_against_the_quota()
     {
