@@ -1,4 +1,5 @@
 using System.Text;
+using static Looah.StdLib.Tests.FileSystemHelpers;
 
 namespace Looah.StdLib.Tests;
 
@@ -406,21 +407,5 @@ public sealed class MemoryFileSystemTests
         return files;
     }
 
-    private static Stream Opened(ILuaFileSystem files, string path, LuaFileMode mode)
-    {
-        var result = files.Open(path, mode, out var stream);
-        Assert.True(result.Succeeded, result.Message);
-        return stream!;
-    }
-
     private static string Contents(LuaMemoryFileSystem files, string path) => Encoding.UTF8.GetString(files.GetFile(path)!);
-
-    private static string ReadAll(Stream stream)
-    {
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return Encoding.UTF8.GetString(buffer.ToArray());
-    }
-
-    private static void Write(Stream stream, string text) => stream.Write(Encoding.UTF8.GetBytes(text));
 }

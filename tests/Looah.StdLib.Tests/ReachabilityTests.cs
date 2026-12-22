@@ -189,32 +189,11 @@ public sealed class ReachabilityTests
     private static LuaLibrary HostLibrary(string name, LuaMemoryFileSystem files) => name switch
     {
         "io" => LuaLibraries.Io(files),
-        "os time" => LuaLibraries.OsTime(new FixedClock()),
+        "os time" => LuaLibraries.OsTime(new TestClock(DateTimeOffset.UnixEpoch)),
         "os files" => LuaLibraries.OsFiles(files),
-        "os environment" => LuaLibraries.OsEnvironment(new NoEnvironment()),
-        _ => LuaLibraries.OsProcess(new NoProcess()),
+        "os environment" => LuaLibraries.OsEnvironment(new AllowList()),
+        _ => LuaLibraries.OsProcess(new RecordingProcess()),
     };
-
-    private sealed class FixedClock : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
-
-        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
-    }
-
-    private sealed class NoEnvironment : ILuaEnvironment
-    {
-        public string? Get(string name) => null;
-    }
-
-    private sealed class NoProcess : ILuaProcess
-    {
-        public int Execute(string? command) => 0;
-
-        public void Exit(int code)
-        {
-        }
-    }
 
     [Fact]
     public void An_added_function_is_found()

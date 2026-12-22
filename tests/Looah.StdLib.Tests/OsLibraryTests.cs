@@ -217,7 +217,7 @@ public sealed class OsLibraryTests
     [Fact]
     public void A_port_s_exception_is_a_lua_error()
     {
-        var output = With(LuaLibraries.OsEnvironment(new Throwing())).Run("print((pcall(os.getenv, 'x')))");
+        var output = With(LuaLibraries.OsEnvironment(new ThrowingEnvironment())).Run("print((pcall(os.getenv, 'x')))");
         Assert.Equal("false\n", output);
     }
 
@@ -353,53 +353,5 @@ public sealed class OsLibraryTests
 
         var refusing = With(LuaLibraries.OsFiles(LuaFileSystems.ReadOnly(files)));
         Assert.Equal("false\ttest:1: unable to generate a unique filename\n", refusing.Run("print(pcall(function() return os.tmpname() end))"));
-    }
-
-    private sealed class TestClock(DateTimeOffset now, TimeZoneInfo? zone = null) : TimeProvider
-    {
-        public DateTimeOffset Now { get; set; } = now;
-
-        public long Timestamp { get; set; }
-
-        public override DateTimeOffset GetUtcNow() => Now;
-
-        public override long GetTimestamp() => Timestamp;
-
-        public override long TimestampFrequency => 1000;
-
-        public override TimeZoneInfo LocalTimeZone => zone ?? TimeZoneInfo.Utc;
-    }
-
-    private sealed class AllowList : ILuaEnvironment
-    {
-        public List<string> Asked { get; } = [];
-
-        public string? Get(string name)
-        {
-            Asked.Add(name);
-            return name == "GAME_LANG" ? "fr" : null;
-        }
-    }
-
-    private sealed class Throwing : ILuaEnvironment
-    {
-        public string? Get(string name) => throw new InvalidOperationException("port failure");
-    }
-
-    private sealed class RecordingProcess : ILuaProcess
-    {
-        public int Answer { get; set; }
-
-        public List<string?> Commands { get; } = [];
-
-        public List<int> Exits { get; } = [];
-
-        public int Execute(string? command)
-        {
-            Commands.Add(command);
-            return Answer;
-        }
-
-        public void Exit(int code) => Exits.Add(code);
     }
 }

@@ -28,6 +28,28 @@ public sealed class IoAllocationTests
         Assert.True(output.Bytes > 0 || name == "io.stderr:write");
     }
 
+    // A file in memory: rewritten or reread from its start each time, so the file's own storage stops growing once warm.
+    [Theory]
+    [InlineData("f:write", "local f = io.open('a.txt', 'w') return function() local ok for i = 1, 100 do f:seek('set') ok = f:write('short text', 1.5) end return ok and 1 end")]
+    [InlineData("f:read *n", "local f = io.open('n.txt') return function() local a, b for i = 1, 100 do f:seek('set') a, b = f:read('*n', '*n') end return a + b end")]
+    public void Writing_and_reading_numbers_in_a_file_allocate_nothing_when_warm(string name, string source)
+    {
+        _ = name;
+        var files = new LuaMemoryFileSystem();
+        files.AddFile("n.txt", "  12345.5 -0x1f\n"u8);
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        engine.Open(LuaLibraries.Io(files));
+        var chunk = engine.Load(source, "=test") is LuaLoadResult.Loaded loaded ? loaded.Function : throw new InvalidOperationException();
+        var loop = engine.Call(chunk);
+        engine.Call(loop);
+        engine.Call(loop);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var result = engine.Call(loop);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(name == "f:write" ? 1 : 12345.5 - 31, result.AsNumber());
+    }
+
     private sealed class CountingOutput : ILuaOutput
     {
         public long Bytes { get; private set; }

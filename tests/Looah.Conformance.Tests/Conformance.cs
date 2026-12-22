@@ -23,23 +23,23 @@ public static class Conformance
     /// The names of <see cref="Libraries"/> and <see cref="HostLibraries"/>. A script that needs another, by its
     /// "-- needs:" line, is skipped.
     /// </summary>
-    public static IReadOnlySet<string> Available { get; } =
-        Libraries.Concat(HostLibraries("")).Select(library => library.Name).ToHashSet();
+    public static IReadOnlySet<string> Available { get; } = Libraries.Select(library => library.Name).Append("io").Append("os").ToHashSet();
 
     /// <summary>
-    /// The libraries that reach outside the engine, made for each script over in-memory ports (add-host-libraries): an
-    /// empty file system shared by <c>io</c> and <c>os</c>, a clock stopped at <see cref="ConformanceClock.Start"/> in the
-    /// time zone of the script's "-- tz:" line (UTC without one), fixed environment variables, and a process whose
-    /// <c>exit</c> returns, so <c>os.exit</c> ends the script as lua.c would. The recorder runs each script in an empty
-    /// temporary directory with the same <c>TZ</c> and variables.
+    /// The libraries that reach outside the engine (<c>io</c> and <c>os</c>), made for each script over in-memory ports
+    /// (add-host-libraries): an empty file system shared by <c>io</c> and <c>os</c>, a clock stopped at
+    /// <see cref="ConformanceClock.Start"/> in <paramref name="zone"/>, the time zone of the script's "-- tz:" line (UTC
+    /// without one), fixed environment variables, and a process whose <c>exit</c> returns, so <c>os.exit</c> ends the
+    /// script as lua.c would. The recorder runs each script in an empty temporary directory with the same <c>TZ</c> and
+    /// variables.
     /// </summary>
-    public static LuaLibrary[] HostLibraries(string script)
+    public static LuaLibrary[] HostLibraries(TimeZoneInfo zone)
     {
         var files = new LuaMemoryFileSystem();
         return
         [
             LuaLibraries.Io(files),
-            LuaLibraries.OsTime(new ConformanceClock(TimeZoneOf(script))),
+            LuaLibraries.OsTime(new ConformanceClock(zone)),
             LuaLibraries.OsFiles(files),
             LuaLibraries.OsEnvironment(new ConformanceEnvironment()),
             LuaLibraries.OsProcess(new ConformanceProcess()),
@@ -49,11 +49,6 @@ public static class Conformance
     // The zone named by the script's "-- tz:" line, among its first lines, or UTC.
     private static TimeZoneInfo TimeZoneOf(string script)
     {
-        if (script.Length == 0)
-        {
-            return TimeZoneInfo.Utc;
-        }
-
         const string prefix = "-- tz:";
         var line = File.ReadLines(Path.Combine(Root, script)).Take(3).FirstOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal));
         return line is null ? TimeZoneInfo.Utc : TimeZoneInfo.FindSystemTimeZoneById(line[prefix.Length..].Trim());
@@ -92,7 +87,7 @@ public static class Conformance
         var output = new MemoryStream();
         var engine = tier.Create(new LuaEngineOptions { Output = new StreamOutput(output) });
         engine.Open(Libraries);
-        engine.Open(HostLibraries(script));
+        engine.Open(HostLibraries(TimeZoneOf(script)));
         var path = Path.Combine(Root, script);
         try
         {

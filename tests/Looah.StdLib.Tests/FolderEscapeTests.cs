@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using static Looah.StdLib.Tests.FileSystemHelpers;
 
 namespace Looah.StdLib.Tests;
 
@@ -441,31 +442,5 @@ public sealed class FolderEscapeTests : IDisposable
     {
         Assert.False(result.Succeeded);
         Assert.Equal((code, message), (result.Code, result.Message));
-    }
-
-    private static Stream Opened(ILuaFileSystem files, string path, LuaFileMode mode)
-    {
-        var result = files.Open(path, mode, out var stream);
-        Assert.True(result.Succeeded, result.Message);
-        return stream!;
-    }
-
-    private static string Read(ILuaFileSystem files, string path)
-    {
-        using var stream = Opened(files, path, LuaFileMode.Read);
-        return ReadAll(stream);
-    }
-
-    private static void Write(ILuaFileSystem files, string path, string text)
-    {
-        using var stream = Opened(files, path, LuaFileMode.Write);
-        stream.Write(Encoding.UTF8.GetBytes(text));
-    }
-
-    private static string ReadAll(Stream stream)
-    {
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return Encoding.UTF8.GetString(buffer.ToArray());
     }
 }
