@@ -1,0 +1,23 @@
+-- LuaJIT 2.1.1795877850
+a
+b
+nil
+nil
+nil
+nil
+nil
+1
+false	bad argument #1 to '?' (number expected, got table)
+false	bad argument #2 to '?' (number expected, got no value)
+(*vararg)	p	(*vararg)	q	nil	nil	local
+nil	nil	nil	nil	nil	nil	local
+(*vararg)	nil	(*vararg)	nil	nil	nil	local
+(*vararg)	set	2
+nil	set	2
+(*vararg)	2
+nil	nil
+nil	nil
+(*vararg)	two
+(*vararg)	c1
+(*vararg)	c2
+nil

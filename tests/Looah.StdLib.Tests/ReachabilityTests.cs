@@ -218,6 +218,8 @@ public sealed class ReachabilityTests
         "_G.debug.setmetatable: function",
         "_G.debug.setupvalue: function",
         "_G.debug.traceback: function",
+        "_G.debug.upvalueid: function", // LuaJIT 2.1's (add-luajit-extensions D4)
+        "_G.debug.upvaluejoin: function",
         "_G.debug: table",
     ];
 

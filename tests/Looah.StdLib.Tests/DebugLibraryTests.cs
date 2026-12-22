@@ -140,4 +140,64 @@ public sealed class DebugLibraryTests
         lua.Engine.Open(LuaLibraries.Debug);
         Assert.Equal("false\tstring length overflow\n", lua.Run("print(pcall(debug.traceback, string.rep('x', 999)))"));
     }
+
+    [Fact]
+    public void Upvalueid_is_one_userdata_per_variable_across_1000_closures()
+    {
+        // add-luajit-extensions D4: 1,000 closures sharing one variable give one id; 1,000 with their own give 1,000.
+        var lua = WithDebug();
+        Assert.Equal("1\t1000\ttrue\n", lua.Run("""
+            local shared = 0
+            local same, own = {}, {}
+            for i = 1, 1000 do
+              same[i] = function() return shared end
+              own[i] = function() return i end
+            end
+            local function count(fs)
+              local seen, n = {}, 0
+              for _, f in ipairs(fs) do
+                local id = debug.upvalueid(f, 1)
+                if not seen[id] then seen[id] = true n = n + 1 end
+              end
+              return n
+            end
+            print(count(same), count(own), rawequal(debug.upvalueid(same[1], 1), debug.upvalueid(same[1000], 1)))
+            """));
+    }
+
+    [Fact]
+    public void Upvalueid_s_cache_keeps_no_variable_alive()
+    {
+        // The cache is weak (D6): a variable whose closures are gone is collected with its id.
+        var lua = WithDebug();
+        var weak = Collectable(lua);
+        lua.Engine.Collect();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.False(weak.TryGetTarget(out _));
+
+        static WeakReference<LuaFunction> Collectable(Lua lua)
+        {
+            var f = (LuaFunction)lua.Engine.Call(lua.Compile("local x = {} local f = function() return x end debug.upvalueid(f, 1) return f")).AsObject()!;
+            Assert.NotNull(f.GetUpvalueIdentity(1));
+            return new WeakReference<LuaFunction>(f);
+        }
+    }
+
+    [Fact]
+    public void Upvaluejoin_shares_the_variable_both_ways()
+    {
+        var lua = WithDebug();
+        Assert.Equal("2\t2\ttrue\n", lua.Run("""
+            local a, b = 1, 2
+            local function f() return a end
+            local function g() return b end
+            local function setg(v) b = v end
+            debug.upvaluejoin(f, 1, g, 1)
+            local before = f()
+            setg(2)
+            print(before, f(), debug.upvalueid(f, 1) == debug.upvalueid(setg, 1))
+            """));
+    }
 }

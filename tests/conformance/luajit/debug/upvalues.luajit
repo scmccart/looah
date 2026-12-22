@@ -1,0 +1,23 @@
+-- LuaJIT 2.1.1795877850
+true	false
+userdata	true
+false	bad argument #2 to '?' (index out of range)
+false	bad argument #2 to '?' (index out of range)
+false	bad argument #1 to '?' (function expected, got table)
+false	bad argument #2 to '?' (number expected, got no value)
+1000
+true	1
+true
+2	2
+true
+20	20
+0
+20	20
+false	bad argument #2 to '?' (index out of range)
+false	bad argument #4 to '?' (index out of range)
+false	bad argument #1 to '?' (Lua function expected)
+false	bad argument #3 to '?' (Lua function expected)
+false	bad argument #4 to '?' (number expected, got no value)
+1
+2
+written	written
