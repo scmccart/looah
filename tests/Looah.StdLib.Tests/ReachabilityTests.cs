@@ -176,6 +176,40 @@ public sealed class ReachabilityTests
         Assert.Contains("_G.os.getenv: function", found);
     }
 
+    // What the debug library adds (add-debug-and-package-libraries task 4.1, library-opt-in): its functions, and the
+    // registry table getregistry returns, walked as a root of its own since only a call reaches it.
+    private static readonly string[] DebugAdditions =
+    [
+        "(debug registry): table",
+        "(debug registry).stored: string",
+        "_G.debug.getfenv: function",
+        "_G.debug.getinfo: function",
+        "_G.debug.getlocal: function",
+        "_G.debug.getmetatable: function",
+        "_G.debug.getregistry: function",
+        "_G.debug.getupvalue: function",
+        "_G.debug.setfenv: function",
+        "_G.debug.setlocal: function",
+        "_G.debug.setmetatable: function",
+        "_G.debug.setupvalue: function",
+        "_G.debug.traceback: function",
+        "_G.debug: table",
+    ];
+
+    [Fact]
+    public void The_debug_library_adds_only_its_reviewed_functions_and_registry()
+    {
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        engine.Open(LuaLibraries.Debug);
+        var getRegistry = engine.Globals[engine.CreateString("debug")].AsTable()[engine.CreateString("getregistry")];
+        var registry = engine.Call(getRegistry).AsTable();
+        registry[engine.CreateString("stored")] = engine.CreateString("by a script");
+        var found = Reachable(engine, ("(debug registry)", registry));
+        Assert.Empty(Reviewed.Except(found));
+        Assert.Equal(DebugAdditions.Order(StringComparer.Ordinal), found.Except(Reviewed));
+    }
+
     [Fact]
     public void A_null_port_is_refused()
     {
@@ -223,7 +257,7 @@ public sealed class ReachabilityTests
     }
 
     // Every value reachable from the globals, as "path: type", once per path; a table seen before is named, not walked.
-    private static List<string> Reachable(LuaEngine engine)
+    private static List<string> Reachable(LuaEngine engine, params (string Path, LuaValue Value)[] roots)
     {
         var found = new List<string>();
         var seen = new Dictionary<LuaObject, string>(ReferenceEqualityComparer.Instance);
@@ -286,6 +320,11 @@ public sealed class ReachabilityTests
             {
                 Walk($"({type.ToString().ToLowerInvariant()} metatable)", mt);
             }
+        }
+
+        foreach (var (path, value) in roots)
+        {
+            Walk(path, value);
         }
 
         found.Sort(StringComparer.Ordinal);

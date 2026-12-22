@@ -23,7 +23,30 @@ public static class Conformance
     /// The names of <see cref="Libraries"/> and <see cref="HostLibraries"/>. A script that needs another, by its
     /// "-- needs:" line, is skipped.
     /// </summary>
-    public static IReadOnlySet<string> Available { get; } = Libraries.Select(library => library.Name).Append("io").Append("os").ToHashSet();
+    public static IReadOnlySet<string> Available => AvailableNames;
+
+    /// <summary>
+    /// Libraries opened only for the scripts whose "-- needs:" line names them, so every other script runs without
+    /// them, as a host that didn't opt in would.
+    /// </summary>
+    public static IReadOnlyDictionary<string, LuaLibrary> OptIn { get; } = new Dictionary<string, LuaLibrary>
+    {
+        ["debug"] = LuaLibraries.Debug,
+    };
+
+    // After OptIn, which static initializers need first.
+    private static readonly HashSet<string> AvailableNames =
+        Libraries.Select(library => library.Name).Append("io").Append("os").Concat(OptIn.Keys).ToHashSet();
+
+    // The libraries a script's "-- needs:" line names.
+    private static string[] Needs(string script)
+    {
+        var first = File.ReadLines(Path.Combine(Root, script)).FirstOrDefault() ?? "";
+        const string prefix = "-- needs:";
+        return first.StartsWith(prefix, StringComparison.Ordinal)
+            ? first[prefix.Length..].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            : [];
+    }
 
     /// <summary>
     /// The libraries that reach outside the engine (<c>io</c> and <c>os</c>), made for each script over in-memory ports
@@ -63,18 +86,12 @@ public static class Conformance
             .Order(StringComparer.Ordinal);
 
     /// <summary>Why a script can't run yet, or null if it can.</summary>
-    public static string? SkipReason(string script)
-    {
-        var first = File.ReadLines(Path.Combine(Root, script)).FirstOrDefault() ?? "";
-        const string prefix = "-- needs:";
-        if (!first.StartsWith(prefix, StringComparison.Ordinal))
-        {
-            return null;
-        }
+    public static string? SkipReason(string script) => SkipReasonOf(Needs(script));
 
-        var missing = first[prefix.Length..].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-            .Where(library => !Available.Contains(library))
-            .ToArray();
+    /// <summary>Why a script that needs <paramref name="needs"/> can't run yet, or null if it can.</summary>
+    public static string? SkipReasonOf(IEnumerable<string> needs)
+    {
+        var missing = needs.Where(library => !Available.Contains(library)).ToArray();
         return missing.Length == 0 ? null : $"needs the {string.Join(", ", missing)} library, not written yet";
     }
 
@@ -88,6 +105,14 @@ public static class Conformance
         var engine = tier.Create(new LuaEngineOptions { Output = new StreamOutput(output) });
         engine.Open(Libraries);
         engine.Open(HostLibraries(TimeZoneOf(script)));
+        foreach (var name in Needs(script))
+        {
+            if (OptIn.TryGetValue(name, out var library))
+            {
+                engine.Open(library);
+            }
+        }
+
         var path = Path.Combine(Root, script);
         try
         {

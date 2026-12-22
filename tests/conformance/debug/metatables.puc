@@ -1,0 +1,18 @@
+nil	nil	nil	nil
+true	true
+false	bad argument #1 to '?' (value expected)
+true
+foo!	true	true
+true	nil
+false	metatables.lua:10: attempt to index a number value
+true	y	y
+true	from nil
+true	fn	fn
+locked	table
+true	nil
+true	T
+false	bad argument #2 to '?' (nil or table expected)
+false	bad argument #2 to '?' (nil or table expected)
+false	bad argument #2 to '?' (nil or table expected)
+false	metatables.lua:26: attempt to call method 'upper' (a nil value)
+ABC

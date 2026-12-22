@@ -54,7 +54,8 @@ public sealed class ConformanceTests
     [Fact]
     public void A_script_needing_a_missing_library_is_skipped_with_its_reason()
     {
-        Assert.Equal("needs the debug library, not written yet", Conformance.SkipReason("tailcalls/traceback.lua"));
+        Assert.Equal("needs the nosuch library, not written yet", Conformance.SkipReasonOf(["debug", "nosuch"]));
+        Assert.Null(Conformance.SkipReason("tailcalls/traceback.lua"));
         Assert.Null(Conformance.SkipReason("tables/traversal.lua"));
         Assert.Null(Conformance.SkipReason("base/values.lua"));
     }

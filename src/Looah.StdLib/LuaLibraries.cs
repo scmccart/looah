@@ -79,6 +79,16 @@ public static class LuaLibraries
     public static LuaLibrary OsProcess(ILuaProcess process) => new OsProcessLibrary(process);
 
     /// <summary>
+    /// The <c>debug</c> table (§5.9): <c>traceback</c>, <c>getinfo</c>, <c>getlocal</c>, <c>setlocal</c>,
+    /// <c>getupvalue</c>, <c>setupvalue</c>, <c>getmetatable</c>, <c>setmetatable</c>, <c>getfenv</c>, <c>setfenv</c> and
+    /// <c>getregistry</c>, without <c>debug.debug</c>. Not in <see cref="Safe"/>: a script with it reads and changes
+    /// everything on its stack and every value's metatable and environment, including the metatables every string or
+    /// number shares, and the locals of any function that calls it. <c>getregistry</c> is a table of the library's own,
+    /// one per engine.
+    /// </summary>
+    public static LuaLibrary Debug { get; } = new DebugLibrary();
+
+    /// <summary>
     /// Every library that reaches nothing outside the engine: no files, processes, environment, clock or engine
     /// internals. Safe for untrusted scripts, whose only output is through the host's <see cref="LuaEngineOptions.Output"/>.
     /// </summary>

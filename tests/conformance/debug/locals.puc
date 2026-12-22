@@ -1,0 +1,32 @@
+1	1	a	1
+1	2	b	2
+1	3	arg	table
+1	4	x	2
+1	5	(for index)	1
+1	6	(for limit)	2
+1	7	(for step)	1
+1	8	i	1
+1	9	y	10
+2	1	a	1
+2	2	b	2
+2	3	arg	table
+2	4	x	2
+2	5	(for index)	2
+2	6	(for limit)	2
+2	7	(for step)	1
+2	8	i	2
+2	9	y	20
+x	99
+nil
+arg	nil
+n	3
+secret	s
+other	42
+other
+43
+1	(*temporary)	function
+x	1
+x	2
+(*temporary)	function
+out	1	1
+lua5.1: locals.lua:65: attempt to call local 'out' (a number value)
