@@ -1,3 +1,4 @@
+using Looah.Frontend.Diagnostics;
 using Looah.Frontend.Ir;
 using Looah.Frontend.Syntax;
 
@@ -12,6 +13,7 @@ internal sealed class CodeGenerator
 {
     private readonly string _chunkName;
     private FuncState _fs = null!;
+    private int _depth;
 
     private CodeGenerator(string chunkName) => _chunkName = chunkName;
 
@@ -46,6 +48,13 @@ internal sealed class CodeGenerator
 
     private void Statement(Stmt statement)
     {
+        Enter();
+        StatementAt(statement);
+        _depth--;
+    }
+
+    private void StatementAt(Stmt statement)
+    {
         switch (statement)
         {
             case LocalStmt s: Local(s); break;
@@ -68,6 +77,17 @@ internal sealed class CodeGenerator
             case ReturnStmt s: Return(s); break;
             case BreakStmt s: Break(s); break;
             default: throw new System.Diagnostics.UnreachableException();
+        }
+    }
+
+    // The tree's nesting is capped by the parser, but a small thread can still run out of stack compiling it (D-067).
+    // Statements and expressions nest through these two, so they count the depth. The line is the last one generated,
+    // close to the nesting that ran out.
+    private void Enter()
+    {
+        if (++_depth > StackGuard.UncheckedLevels && !StackGuard.HasRoom())
+        {
+            throw new CompileError(new LuaDiagnostic.Fixed(LuaDiagnosticKind.TooManySyntaxLevels, _chunkName, _fs.Line, 0, null));
         }
     }
 
@@ -460,6 +480,14 @@ internal sealed class CodeGenerator
     }
 
     private ExpDesc Expression(Expr expr)
+    {
+        Enter();
+        var e = ExpressionAt(expr);
+        _depth--;
+        return e;
+    }
+
+    private ExpDesc ExpressionAt(Expr expr)
     {
         switch (expr)
         {
