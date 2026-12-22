@@ -124,6 +124,11 @@ internal sealed class IoState : IDisposable
                 stream.Dispose();
                 return LuaIoResult.FromException(e);
             }
+            catch
+            {
+                stream.Dispose(); // a port's bug: the error goes on, but the stream doesn't leak
+                throw;
+            }
         }
 
         handle = Register(new IoFile(stream!, mode.Mode, temporaryPath: null));
@@ -146,7 +151,18 @@ internal sealed class IoState : IDisposable
             return created;
         }
 
-        var result = OpenPort(path, LuaFileMode.WriteUpdate, out var stream);
+        LuaIoResult result;
+        Stream? stream;
+        try
+        {
+            result = OpenPort(path, LuaFileMode.WriteUpdate, out stream);
+        }
+        catch
+        {
+            Files.Remove(path); // a port's bug: the error goes on, but the file it made doesn't stay behind
+            throw;
+        }
+
         if (!result.Succeeded)
         {
             Files.Remove(path);

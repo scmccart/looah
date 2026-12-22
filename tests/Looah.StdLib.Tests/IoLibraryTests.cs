@@ -393,6 +393,20 @@ public sealed class IoLibraryTests
     }
 
     [Fact]
+    public void A_port_bug_while_opening_leaks_neither_file_nor_stream()
+    {
+        var inner = new LuaMemoryFileSystem();
+        var files = new BuggyFileSystem(inner);
+        var lua = Open(files);
+        Assert.Throws<LuaException>(() => lua.Run("io.open('a.txt', 'a+')")); // the a+ seek to the start throws
+        Assert.True(Assert.Single(files.Streams).Disposed);
+
+        files.OpenThrows = true;
+        Assert.Throws<LuaException>(() => lua.Run("io.tmpfile()"));
+        Assert.Null(inner.GetFile(".tmp/lua_1")); // the temporary file the port made is removed
+    }
+
+    [Fact]
     public void A_long_path_in_a_failure_does_not_pin_its_scratch_buffer()
     {
         // The message is built in the engine's scratch space, which shrinks back once a result past 1 MiB is done.
@@ -562,6 +576,47 @@ public sealed class IoLibraryTests
             Flushed = true;
             base.Flush();
         }
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
+        }
+    }
+
+    // A port with bugs: Open throws once opening is broken, and its streams throw when seeking.
+    private sealed class BuggyFileSystem(LuaMemoryFileSystem inner) : ILuaFileSystem
+    {
+        public bool OpenThrows { get; set; }
+
+        public List<SeekThrowingStream> Streams { get; } = [];
+
+        public LuaIoResult Open(string path, LuaFileMode mode, out Stream? stream)
+        {
+            if (OpenThrows)
+            {
+                throw new InvalidOperationException("port bug");
+            }
+
+            var result = inner.Open(path, mode, out var opened);
+            var tracked = new SeekThrowingStream(opened!);
+            Streams.Add(tracked);
+            stream = tracked;
+            return result;
+        }
+
+        public LuaIoResult Remove(string path) => inner.Remove(path);
+
+        public LuaIoResult Rename(string from, string to) => inner.Rename(from, to);
+
+        public LuaIoResult CreateTemporary(out string path) => inner.CreateTemporary(out path);
+    }
+
+    private sealed class SeekThrowingStream(Stream inner) : DelegatingStream(inner)
+    {
+        public bool Disposed { get; private set; }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new InvalidOperationException("port bug");
 
         protected override void Dispose(bool disposing)
         {
