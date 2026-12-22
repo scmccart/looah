@@ -527,4 +527,17 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Step counts:** the largest single call takes 66 steps in the conformance scripts and 33 in `PatternTests`. 100,000 `a?` items take 100,001 steps. The deliberately expensive raised-budget test takes 12,582,911. Synthetic `gsub`, log-parser, template and scan workloads over 64 KB take 77k–147k.
   - **Differential fuzzing:** about 140,000 random `find`, `match`, `gsub` and `gmatch` cases, error messages included, gave the same results as lua5.1 (not committed).
   - **Tests:** `PatternTests`, `PatternContainmentTests`, `PatternAllocationTests`, `FormatPropertyTests`, and `AllocationTests` (zero bytes for warm `byte`, `len`, `sub`, `upper`, short `rep`, plain and capture-less `find`/`match`, and short `format` results); `tests/conformance/string/*.lua`.
+- **Benchmarks:** `StringBenchmarks`, a full default job, run on an AMD Ryzen 7 8745HS with .NET 10.0.16. Each figure is looah's time ÷ the other engine's.
+
+  | Script | looah | NLua | Lua-CSharp | MoonSharp | looah allocates |
+  |---|---|---|---|---|---|
+  | `str_gsub` | 2.57 ms | 1.48 | 0.58 | 0.30 | 131 KB, the two 64 KB results |
+  | `str_gmatch` | 1.34 ms | 1.34 | 0.64 | 0.16 | 304 B, the iterators |
+  | `str_format` | 4.49 ms | 0.89 | 1.02 | 0.10 | 78 B per result, each a new short string |
+  | `str_method` | 7.08 ms | 1.73 | 0.66 | 0.40 | 104 B per `upper`, since 43 bytes is past the cache |
+
+  - **Where looah is slower:** than NLua on every script except `format`, and than Lua-CSharp only on `format`, by 2%, within noise.
+  - **Open question 1, settled:** the pattern workloads are within 1.5 times NLua (gsub 1.48, gmatch 1.34), so patterns stay interpreted.
+  - **Open question 3, settled:** copying a 64 KB result out of the scratch buffer is one `memcpy` of a few microseconds, under 1% of `str_gsub`. So no direct-write string API is added.
+  - **Why `str_method` is the slowest against NLua:** each call through the string metatable runs a .NET host call, and `upper` allocates a long string.
 - **Revisit if:** the official suite's `pm.lua` or `strings.lua` (add-official-test-suite) needs more steps; a host reports an honest pattern refused; or the benchmarks (add-string-library 5.3) show the matcher needs compiling or a literal-prefix fast path.
