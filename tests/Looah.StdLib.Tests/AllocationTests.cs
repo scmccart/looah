@@ -43,6 +43,8 @@ public sealed class AllocationTests
     [Theory]
     [InlineData("format %d", "local f = string.format return function() for i = 1, 100 do f('%d', 5) end end")]
     [InlineData("format %5.2f", "local f, x = string.format, 3.14159 return function() for i = 1, 100 do f('%5.2f', x) end end")]
+    [InlineData("string.rep separator", "return function() for i = 1, 100 do local a = ('ab'):rep(4, ',') end end")]
+    [InlineData("format %a", "local f = string.format return function() for i = 1, 100 do f('%a|%.3A', 0.1, 1e300) end end")]
     [InlineData("format mixed", "local f = string.format return function() for i = 1, 100 do f('%s=%-4x|%+.3e|%g|%c|%q', 'k', 255, 1.5, 0.1, 65, 'a') end end")]
     public void String_functions_allocate_nothing_when_warm(string name, string source)
     {
