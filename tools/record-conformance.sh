@@ -14,8 +14,8 @@
 # standard input is the file named after the script with ".stdin", or empty. A script whose first line is "-- needs: lib, ..." is still
 # recorded; the runner skips it until those libraries exist.
 #
-# Usage: tools/record-conformance.sh [script.lua ...]   (all scripts without arguments; needs lua5.1 on PATH, e.g.
-#        Ubuntu's lua5.1 package)
+# Usage: tools/record-conformance.sh [script.lua ...]   (all scripts outside tests/conformance/luajit/ without
+#        arguments; needs lua5.1 on PATH, e.g. Ubuntu's lua5.1 package)
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 lua5.1 -v 2>&1 | grep -q 'Lua 5.1.5' || { echo "lua5.1 must be PUC-Rio Lua 5.1.5" >&2; exit 1; }
@@ -24,6 +24,9 @@ record() {
   local script name out tz work err stdin
   script="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
   name="$(basename "$script")"
+  case "$script" in
+    "$root/tests/conformance/luajit/"*) echo "$1 is recorded from LuaJIT: use tools/record-luajit.sh" >&2; exit 1 ;;
+  esac
   out="${script%.lua}.puc"
   tz="$(head -n 3 "$script" | sed -n 's/^-- tz:[[:space:]]*//p' | head -n 1)"
   work="$(mktemp -d)"
@@ -44,6 +47,8 @@ else
   while IFS= read -r -d '' script; do
     record "$script"
     count=$((count + 1))
-  done < <(find "$root/tests/conformance" -name '*.files' -prune -o -name '*.lua' -print0 | sort -z)
+  # tests/conformance/luajit/ is recorded from LuaJIT by tools/record-luajit.sh (add-luajit-extensions D1).
+  done < <(find "$root/tests/conformance" -path "$root/tests/conformance/luajit" -prune -o -name '*.files' -prune \
+             -o -name '*.lua' -print0 | sort -z)
 fi
 echo "recorded $count scripts"

@@ -110,8 +110,16 @@ public static class Conformance
             .Where(path => !path.Split('/').Any(segment => segment.EndsWith(".files", StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal);
 
-    /// <summary>Why a script can't run yet, or null if it can.</summary>
-    public static string? SkipReason(string script) => SkipReasonOf(Needs(script));
+    /// <summary>
+    /// Why a script can't run yet, or null if it can: a library its "-- needs:" line names isn't written, or one of its
+    /// first three lines is "-- pending: reason", naming the task that will make it pass (add-luajit-extensions D1).
+    /// </summary>
+    public static string? SkipReason(string script)
+    {
+        const string prefix = "-- pending:";
+        var pending = File.ReadLines(Path.Combine(Root, script)).Take(3).FirstOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal));
+        return pending is not null ? "pending: " + pending[prefix.Length..].Trim() : SkipReasonOf(Needs(script));
+    }
 
     /// <summary>Why a script that needs <paramref name="needs"/> can't run yet, or null if it can.</summary>
     public static string? SkipReasonOf(IEnumerable<string> needs)
@@ -120,11 +128,46 @@ public static class Conformance
         return missing.Length == 0 ? null : $"needs the {string.Join(", ", missing)} library, not written yet";
     }
 
+    /// <summary>The version string <c>tools/record-luajit.sh</c> pins and writes as the first line of every .luajit file.</summary>
+    public const string LuaJitVersion = "LuaJIT 2.1.1795877850";
+
+    /// <summary>
+    /// The recorded output a script is checked against: its .luajit file when it has one, without the header line, else
+    /// its .puc file (add-luajit-extensions D1), and the name the stand-alone interpreter that recorded it gives itself.
+    /// <paramref name="script"/> is relative to <see cref="Root"/>, or absolute.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The .luajit file doesn't start with the pinned version's header line.</exception>
+    public static (byte[] Output, string Interpreter) Expected(string script)
+    {
+        var stem = Path.ChangeExtension(Path.Combine(Root, script), null);
+        if (!File.Exists(stem + ".luajit"))
+        {
+            return (File.ReadAllBytes(stem + ".puc"), "lua5.1");
+        }
+
+        var bytes = File.ReadAllBytes(stem + ".luajit");
+        var header = Encoding.ASCII.GetBytes("-- " + LuaJitVersion + "\n");
+        if (!bytes.AsSpan().StartsWith(header))
+        {
+            var end = bytes.AsSpan().IndexOf((byte)'\n');
+            throw new InvalidDataException(
+                $"{script}: .luajit starts with \"{Encoding.Latin1.GetString(end < 0 ? bytes : bytes[..end])}\", not \"-- {LuaJitVersion}\"; re-record it with tools/record-luajit.sh");
+        }
+
+        return (bytes[header.Length..], "luajit");
+    }
+
     /// <summary>
     /// Runs <paramref name="script"/> on <paramref name="tier"/> as the stand-alone interpreter would, from the script's
     /// directory: what it prints, then the first line of an uncaught error.
     /// </summary>
-    public static byte[] Run(Tier tier, string script)
+    public static byte[] Run(Tier tier, string script) => Run(tier, script, Expected(script).Interpreter);
+
+    /// <summary>
+    /// <see cref="Run(Tier, string)"/> as <paramref name="interpreter"/> reports an uncaught error: <c>lua5.1</c>, or
+    /// <c>luajit</c>, which names itself so and first converts an error object with <c>__tostring</c> to its text.
+    /// </summary>
+    public static byte[] Run(Tier tier, string script, string interpreter)
     {
         var output = new MemoryStream();
         var engine = tier.Create(new LuaEngineOptions { Output = new StreamOutput(output) });
@@ -149,7 +192,7 @@ public static class Conformance
                     engine.Call(loaded.Function);
                     break;
                 case LuaLoadResult.Rejected rejected:
-                    Append(output, "lua5.1: " + rejected.Message + "\n");
+                    Append(output, interpreter + ": " + rejected.Message + "\n");
                     break;
             }
         }
@@ -159,14 +202,24 @@ public static class Conformance
         }
         catch (LuaException e) when (e.InnerException is null)
         {
-            // lua.c 5.1's report: nothing for nil, the message for a string or number, else a placeholder.
-            if (!e.Value.IsNil)
+            // lua.c 5.1's report: nothing for nil, the message for a string or number, else a placeholder. luajit.c's
+            // traceback handler first replaces a non-string with what its __tostring returns, if that is a string.
+            var value = e.Value;
+            if (interpreter == "luajit" && !value.IsNil && !value.IsString && !value.IsNumber
+                && engine.GetMetatable(value) is { } metatable
+                && metatable[engine.CreateString("__tostring")] is { IsNil: false } tostring
+                && engine.Call(tostring, value) is { } text && (text.IsString || text.IsNumber))
             {
-                var message = e.Value.IsString || e.Value.IsNumber
-                    ? engine.ToText(e.Value).AsSpan()
+                value = text;
+            }
+
+            if (!value.IsNil)
+            {
+                var message = value.IsString || value.IsNumber
+                    ? engine.ToText(value).AsSpan()
                     : "(error object is not a string)"u8;
                 var newline = message.IndexOf((byte)'\n');
-                Append(output, "lua5.1: ");
+                Append(output, interpreter + ": ");
                 output.Write(newline < 0 ? message : message[..newline]);
                 Append(output, "\n");
             }
@@ -176,8 +229,22 @@ public static class Conformance
     }
 
     /// <summary>Runs a script and compares its output with the recorded output: null if the bytes match, else the differing lines.</summary>
-    public static string? Check(Tier tier, string script) =>
-        Difference(File.ReadAllBytes(Path.ChangeExtension(Path.Combine(Root, script), ".puc")), Run(tier, script));
+    /// <remarks>The recorded output is <see cref="Expected"/>'s; a .luajit file without the pinned header is a difference.</remarks>
+    public static string? Check(Tier tier, string script)
+    {
+        byte[] output;
+        string interpreter;
+        try
+        {
+            (output, interpreter) = Expected(script);
+        }
+        catch (InvalidDataException e)
+        {
+            return e.Message;
+        }
+
+        return Difference(output, Run(tier, script, interpreter));
+    }
 
     /// <summary>Compares the output byte for byte: null if the same, else the differing lines.</summary>
     public static string? Difference(byte[] expected, byte[] actual)

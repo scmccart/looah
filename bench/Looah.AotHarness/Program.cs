@@ -36,7 +36,8 @@ foreach (var script in Conformance.Scripts())
 
         var difference = Conformance.Check(tier, script);
         failed += difference is null ? 0 : 1;
-        Console.WriteLine($"{label,-36} {(difference is null ? "matches PUC-Rio" : "DIFFERS from PUC-Rio")}");
+        // Against its .puc, or its .luajit when it has one (add-luajit-extensions D1).
+        Console.WriteLine($"{label,-36} {(difference is null ? "matches its recording" : "DIFFERS from its recording")}");
         if (difference is not null)
         {
             Console.WriteLine(difference);

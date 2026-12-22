@@ -36,7 +36,30 @@ public sealed class ConformanceTests
     public void Every_script_has_recorded_output()
     {
         Assert.NotEmpty(Conformance.Scripts());
-        Assert.All(Conformance.Scripts(), script => Assert.True(File.Exists(Path.ChangeExtension(Path.Combine(Conformance.Root, script), ".puc")), script));
+        // luajit/ is recorded from LuaJIT only, and everything else from PUC-Rio only (add-luajit-extensions D1).
+        Assert.Contains(Conformance.Scripts(), script => script.StartsWith("luajit/", StringComparison.Ordinal));
+        Assert.All(Conformance.Scripts(), script =>
+        {
+            var stem = Path.ChangeExtension(Path.Combine(Conformance.Root, script), null);
+            var luajit = script.StartsWith("luajit/", StringComparison.Ordinal);
+            Assert.True(File.Exists(stem + (luajit ? ".luajit" : ".puc")), script);
+            Assert.False(File.Exists(stem + (luajit ? ".puc" : ".luajit")), script);
+        });
+    }
+
+    [Fact]
+    public void A_pending_script_is_skipped_with_its_task()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"looah-pending-{Guid.NewGuid():N}.lua");
+        File.WriteAllText(path, "-- A test.\n-- pending: add-luajit-extensions 3.3\nprint(1)\n");
+        try
+        {
+            Assert.Equal("pending: add-luajit-extensions 3.3", Conformance.SkipReason(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Fact]
