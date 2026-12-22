@@ -161,6 +161,7 @@ internal ref struct PatternMatcher
                     }
 
                     ep = ClassEnd(p);
+                    ChargeSet(p, ep);
                     var previous = s == 0 ? (byte)0 : src[s - 1];
                     var current = s < src.Length ? src[s] : (byte)0;
                     if (MatchBracketClass(previous, p, ep - 1) || !MatchBracketClass(current, p, ep - 1))
@@ -183,8 +184,10 @@ internal ref struct PatternMatcher
                     continue;
             }
 
-            // A single-character item, maybe with a quantifier.
+            // A single-character item, maybe with a quantifier. Finding a set's end and testing it scans the set, so
+            // a set costs its length: a long set can't make a step take unbounded time.
             ep = ClassEnd(p);
+            ChargeSet(p, ep);
             var m = s < src.Length && SingleMatch(src[s], p, ep);
             switch (ep < pat.Length ? pat[ep] : (byte)0)
             {
@@ -266,6 +269,7 @@ internal ref struct PatternMatcher
                         break;
                     default:
                         // Lazy: one repetition more, if the item matches there.
+                        ChargeSet(e.Item, e.ItemEnd);
                         if (e.Subject < src.Length && SingleMatch(src[e.Subject], e.Item, e.ItemEnd))
                         {
                             e.Subject++;
@@ -296,6 +300,7 @@ internal ref struct PatternMatcher
         while (s + i < src.Length && SingleMatch(src[s + i], p, ep))
         {
             i++;
+            ChargeSet(p, ep);
         }
 
         _steps -= i;
@@ -310,6 +315,17 @@ internal ref struct PatternMatcher
         }
 
         return s + i;
+    }
+
+    // A set item ("[...]") costs its length in steps for each test, which scans it; single characters and classes cost
+    // nothing beyond their one step.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void ChargeSet(int p, int ep)
+    {
+        if (_pat[p] == '[' && (_steps -= ep - p) < 0)
+        {
+            Fail("pattern too complex");
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -534,6 +550,27 @@ internal ref struct PatternMatcher
         }
 
         return length == Position ? (LuaValue)(_start[i] + 1) : _state.Engine.CreateString(_src.Slice(_start[i], length));
+    }
+
+    /// <summary>
+    /// Appends capture <paramref name="i"/> as <see cref="Capture"/> gives it, copying a string capture straight from
+    /// the subject rather than making a Lua string of it.
+    /// </summary>
+    public readonly void AppendCapture(StringBuilderScope b, int i, int s, int e)
+    {
+        if (i < Level && _length[i] >= 0)
+        {
+            b.Append(_src.Slice(_start[i], _length[i]));
+        }
+        else if (i >= Level && i == 0)
+        {
+            b.Append(_src[s..e]);
+        }
+        else
+        {
+            // A position capture is a number; the others are errors.
+            b.Append(_state.Engine.ToText(Capture(i, s, e)).AsSpan());
+        }
     }
 
     /// <summary>Returns the match's values from the call (push_captures).</summary>

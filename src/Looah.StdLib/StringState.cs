@@ -28,6 +28,13 @@ internal sealed partial class StringState(LuaEngine engine)
         Used = end;
     }
 
+    internal Span<byte> Extend(int start, int count)
+    {
+        var at = Used;
+        Used = EnsureRoom(start, count);
+        return Scratch.AsSpan(at, count);
+    }
+
     internal void Append(int start, byte b)
     {
         var end = EnsureRoom(start, 1);
@@ -78,6 +85,9 @@ internal readonly ref struct StringBuilderScope(StringState state, int start)
     public void Append(ReadOnlySpan<byte> bytes) => state.Append(start, bytes);
 
     public void Append(byte b) => state.Append(start, b);
+
+    /// <summary>Adds <paramref name="count"/> bytes for the caller to fill. Valid until the next append.</summary>
+    public Span<byte> Extend(int count) => state.Extend(start, count);
 
     /// <summary>The result as a Lua string: from the cache up to 40 bytes, else one copy (D5).</summary>
     public LuaString ToLuaString() => state.Engine.CreateString(Written);

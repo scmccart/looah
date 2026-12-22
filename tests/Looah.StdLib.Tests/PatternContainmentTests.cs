@@ -28,6 +28,18 @@ public sealed class PatternContainmentTests
     }
 
     [Fact]
+    public void A_long_set_costs_its_length()
+    {
+        // Each test of a set scans it, so a 60,000-byte set over a 60,000-byte subject is quadratic work: it must run
+        // out of steps rather than run for seconds on few of them (review finding 1).
+        var lua = Create();
+        Assert.Equal(
+            "false\tpattern too complex\n",
+            lua.Run("""local set = "[" .. ("b"):rep(60000) .. "]" print(pcall(string.find, ("a"):rep(60000), set))"""));
+        Assert.Equal("false\tpattern too complex\n", lua.Run("""print(pcall(string.find, ("a"):rep(60000), "[" .. ("b"):rep(60000) .. "]*$"))"""));
+    }
+
+    [Fact]
     public void The_error_has_the_callers_position()
     {
         var lua = Create();

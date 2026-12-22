@@ -117,12 +117,17 @@ internal sealed partial class StringLibrary
         using var b = state.Begin();
         var s = 0;
         var n = 0;
+
+        // The subject up to here is in the result: unmatched bytes are copied a run at a time, before each match.
+        var copied = 0;
         while (n < max)
         {
             var e = m.Match(s);
             if (e >= 0)
             {
                 n++;
+                b.Append(src[copied..s]);
+                copied = Math.Max(e, s);
                 if (text is not null)
                 {
                     AppendReplacement(b, ref m, text.AsSpan(), s, e);
@@ -139,7 +144,7 @@ internal sealed partial class StringLibrary
             }
             else if (s < src.Length)
             {
-                b.Append(src[s++]);
+                s++;
             }
             else
             {
@@ -157,7 +162,7 @@ internal sealed partial class StringLibrary
             return c.Return(subject, 0);
         }
 
-        b.Append(src[s..]);
+        b.Append(src[copied..]);
         return c.Return(b.ToLuaString(), n);
     }
 
@@ -178,7 +183,7 @@ internal sealed partial class StringLibrary
             var next = escape + 1 < text.Length ? text[escape + 1] : (byte)0;
             if (next is >= (byte)'1' and <= (byte)'9')
             {
-                AppendText(b, m.Capture(next - '1', s, e), m);
+                m.AppendCapture(b, next - '1', s, e);
             }
             else if (next == '0')
             {

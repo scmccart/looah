@@ -7,6 +7,9 @@ namespace Looah;
 /// </summary>
 internal sealed partial class StringLibrary : LuaLibrary
 {
+    // PUC-Rio's LUAI_MAXCSTACK: the most slots one C function's arguments and results may take.
+    private const int CStackSlots = 8000;
+
     public override string Name => "string";
 
     public override void Install(LuaEngine engine)
@@ -17,19 +20,19 @@ internal sealed partial class StringLibrary : LuaLibrary
         void Set(string name, LuaHostFunction body) => s[engine.CreateString(name)] = engine.CreateFunction(name, body);
 
         Set("byte", Byte);
-        Set("char", Char);
+        Set("char", (ref LuaCallContext c) => Char(ref c, state));
         Set("find", (ref LuaCallContext c) => Find(ref c, state));
         Set("format", (ref LuaCallContext c) => Format(ref c, state));
         Set("gmatch", (ref LuaCallContext c) => GMatch(ref c, state));
         s[engine.CreateString("gfind")] = s[engine.CreateString("gmatch")]; // one function, as in PUC-Rio 5.1.5
         Set("gsub", (ref LuaCallContext c) => GSub(ref c, state));
         Set("len", static (ref LuaCallContext c) => c.Return(c.CheckString(0).Length));
-        Set("lower", static (ref LuaCallContext c) => MapCase(ref c, upper: false));
+        Set("lower", (ref LuaCallContext c) => MapCase(ref c, state, upper: false));
         Set("match", (ref LuaCallContext c) => Match(ref c, state));
-        Set("rep", Rep);
-        Set("reverse", Reverse);
+        Set("rep", (ref LuaCallContext c) => Rep(ref c, state));
+        Set("reverse", (ref LuaCallContext c) => Reverse(ref c, state));
         Set("sub", Sub);
-        Set("upper", static (ref LuaCallContext c) => MapCase(ref c, upper: true));
+        Set("upper", (ref LuaCallContext c) => MapCase(ref c, state, upper: true));
         engine.Globals[engine.CreateString("string")] = s;
 
         // D9: every string indexes the table just installed. Opening the library again replaces both.
@@ -79,7 +82,14 @@ internal sealed partial class StringLibrary : LuaLibrary
             return 0;
         }
 
+        // luaL_checkstack against LUAI_MAXCSTACK: the function's arguments and results share 8000 slots. The message
+        // has no position, as luaL_error's from a C function hasn't.
         var count = (int)(last - first + 1);
+        if (count > CStackSlots - c.ArgumentCount)
+        {
+            throw new LuaException("stack overflow (string slice too long)");
+        }
+
         var slots = c.ReturnSlots(count);
         var bytes = s.AsSpan().Slice((int)first - 1, count);
         for (var i = 0; i < count; i++)
@@ -90,11 +100,11 @@ internal sealed partial class StringLibrary : LuaLibrary
         return count;
     }
 
-    private static int Char(ref LuaCallContext c)
+    // The functions below build their result in the scratch buffer (D4), so it is copied once, into the string (D5).
+    private static int Char(ref LuaCallContext c, StringState state)
     {
-        var count = c.ArgumentCount;
-        var builder = count <= 256 ? stackalloc byte[count] : new byte[count];
-        for (var i = 0; i < count; i++)
+        using var result = state.Begin();
+        for (var i = 0; i < c.ArgumentCount; i++)
         {
             var value = c.CheckInt(i);
             if ((uint)value > 255)
@@ -102,13 +112,13 @@ internal sealed partial class StringLibrary : LuaLibrary
                 c.ArgumentError(i, "invalid value");
             }
 
-            builder[i] = (byte)value;
+            result.Append((byte)value);
         }
 
-        return c.Return(c.Engine.CreateString(builder));
+        return c.Return(result.ToLuaString());
     }
 
-    private static int Rep(ref LuaCallContext c)
+    private static int Rep(ref LuaCallContext c, StringState state)
     {
         var s = c.CheckString(0);
         var n = c.CheckInt(1);
@@ -124,38 +134,35 @@ internal sealed partial class StringLibrary : LuaLibrary
             throw new LuaException("string length overflow");
         }
 
-        var length = (int)total;
-        var bytes = length <= 256 ? stackalloc byte[length] : new byte[length];
+        // The source once, then the filled part doubled: log n copies.
+        using var result = state.Begin();
+        var bytes = result.Extend((int)total);
         var source = s.AsSpan();
-        if (source.Length == 1)
+        source.CopyTo(bytes);
+        for (var filled = source.Length; filled < bytes.Length; filled *= 2)
         {
-            bytes.Fill(source[0]);
-        }
-        else
-        {
-            for (var at = 0; at < length; at += source.Length)
-            {
-                source.CopyTo(bytes[at..]);
-            }
+            bytes[..Math.Min(filled, bytes.Length - filled)].CopyTo(bytes[filled..]);
         }
 
-        return c.Return(c.Engine.CreateString(bytes));
+        return c.Return(result.ToLuaString());
     }
 
-    private static int Reverse(ref LuaCallContext c)
+    private static int Reverse(ref LuaCallContext c, StringState state)
     {
         var s = c.CheckString(0);
-        var bytes = s.Length <= 256 ? stackalloc byte[s.Length] : new byte[s.Length];
+        using var result = state.Begin();
+        var bytes = result.Extend(s.Length);
         s.AsSpan().CopyTo(bytes);
         bytes.Reverse();
-        return c.Return(c.Engine.CreateString(bytes));
+        return c.Return(result.ToLuaString());
     }
 
     // D8: only ASCII letters change, as in the C locale.
-    private static int MapCase(ref LuaCallContext c, bool upper)
+    private static int MapCase(ref LuaCallContext c, StringState state, bool upper)
     {
         var s = c.CheckString(0);
-        var bytes = s.Length <= 256 ? stackalloc byte[s.Length] : new byte[s.Length];
+        using var result = state.Begin();
+        var bytes = result.Extend(s.Length);
         var source = s.AsSpan();
         var changed = false;
         for (var i = 0; i < source.Length; i++)
@@ -168,6 +175,6 @@ internal sealed partial class StringLibrary : LuaLibrary
             bytes[i] = mapped;
         }
 
-        return c.Return(changed ? c.Engine.CreateString(bytes) : s);
+        return c.Return(changed ? result.ToLuaString() : s);
     }
 }

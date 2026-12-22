@@ -50,3 +50,7 @@ try(string.rep, "x", "y")
 try(string.lower)
 try(string.upper, true)
 try(string.reverse, {})
+-- luaL_checkstack: arguments and results share LUAI_MAXCSTACK's 8000 slots.
+try(string.byte, ("x"):rep(9000), 1, -1)
+print(select("#", string.byte(("x"):rep(9000), 1, 7997)))
+print(pcall(string.byte, ("x"):rep(9000), 1, 7998))

@@ -54,6 +54,27 @@ public sealed class StringLibraryTests
         Assert.Equal("false\tstring length overflow\n", lua.Run("print(pcall(string.rep, 'abcd', 2^30))"));
     }
 
+    [Theory]
+    [InlineData("rep", "local s = ('x'):rep(1024)")]
+    [InlineData("reverse", "local s = src:reverse()")]
+    [InlineData("upper", "local s = src:upper()")]
+    [InlineData("char", "local s = string.char(unpack(codes))")]
+    [InlineData("gsub", "local s = src:gsub('(a)a', '%1b')")]
+    public void A_long_result_is_built_once(string name, string body)
+    {
+        // The result is built in the scratch buffer and copied once into the string (D4, D5): about 1 KB, not 2.
+        _ = name;
+        var lua = WithString();
+        var loop = lua.Engine.Call(lua.Compile($$"""
+            local src = ('a'):rep(1024) local codes = {} for i = 1, 200 do codes[i] = 97 end
+            return function() {{body}} end
+            """));
+        lua.Engine.Call(loop);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        lua.Engine.Call(loop);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 1, 1500);
+    }
+
     [Fact]
     public void Rep_wraps_a_count_past_int_as_PUC_Rio_does()
     {

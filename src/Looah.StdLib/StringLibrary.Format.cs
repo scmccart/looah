@@ -90,6 +90,14 @@ internal sealed partial class StringLibrary
                         continue;
                     }
 
+                    if (spec.Precision < 0 && spec.Width == 0)
+                    {
+                        // Nothing to pad: straight to the result, up to the zero byte sprintf stops at.
+                        var zero = s.IndexOf((byte)0);
+                        result.Append(zero < 0 ? s : s[..zero]);
+                        continue;
+                    }
+
                     length = FormatString(s, spec, item);
                     break;
                 default:
