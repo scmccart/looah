@@ -1104,12 +1104,15 @@ internal static class Interpreter
             MissingArgument(thread, 2, register);
         }
 
-        // xpcall(f, handler): the handler waits in xpcall's own slot, below f, which runs with no arguments.
+        // xpcall(f, handler, ...): the handler waits in xpcall's own slot, below f, and the arguments after it move down
+        // one to follow f, as LuaJIT 2.1 passes them (add-luajit-extensions D4).
         var stack = thread.Stack;
+        var extra = nargs - 2;
         stack[func] = stack[func + 2];
-        stack[func + 2] = default;
-        thread.Top = func + 2;
-        return CallProtected(thread, func + 1, 0, results, handler: true, kind);
+        stack.AsSpan(func + 3, extra).CopyTo(stack.AsSpan(func + 2));
+        stack[func + 2 + extra] = default;
+        thread.Top = func + 2 + extra;
+        return CallProtected(thread, func + 1, extra, results, handler: true, kind);
     }
 
     // "bad argument #n to 'name' (value expected)" for pcall or xpcall, which have no frame of their own: named and
@@ -1144,7 +1147,11 @@ internal static class Interpreter
         var handler = withHandler ? thread.Stack[func + 1] : default;
         if (withHandler)
         {
-            nargs = 1;
+            // f, then the arguments after the handler (LuaJIT 2.1, add-luajit-extensions D4).
+            var stack = thread.Stack;
+            stack.AsSpan(func + 2, nargs - 2).CopyTo(stack.AsSpan(func + 1));
+            nargs--;
+            stack[func + nargs] = default;
         }
 
         thread.Top = func + nargs;
