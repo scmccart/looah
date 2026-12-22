@@ -140,6 +140,25 @@ public sealed class LuaThread : LuaObject
         }
     }
 
+    /// <summary>
+    /// Drops the frames above <paramref name="depth"/> that an error abandoned: closes the upvalues open at or above
+    /// <paramref name="from"/>, clears every slot from there up to the highest any dropped frame used (engine R10), and
+    /// gives back the frame reserve if no handler needs it.
+    /// </summary>
+    internal void DropFrames(int depth, int from)
+    {
+        var end = Top;
+        for (var d = depth + 1; d <= Depth; d++)
+        {
+            end = Math.Max(end, Frames[d].Top);
+        }
+
+        CloseUpvalues(from);
+        Depth = depth;
+        ClearSlots(from, Math.Max(end, from + 1));
+        TrimFrames();
+    }
+
     /// <summary>The open upvalue for slot <paramref name="index"/>, created if there is none.</summary>
     internal Upvalue FindUpvalue(int index)
     {
@@ -199,7 +218,26 @@ public sealed class LuaThread : LuaObject
     {
         if (from < to)
         {
-            Stack.AsSpan(from, Math.Min(to, Stack.Length) - from).Clear();
+            Clear(Stack.AsSpan(from, Math.Min(to, Stack.Length) - from));
+        }
+    }
+
+    /// <summary>
+    /// Clears slots. A frame is usually a few slots, where a loop beats <see cref="Span{T}.Clear"/>'s call, which
+    /// cost fib about 10% on every call and return.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Clear(Span<LuaValue> slots)
+    {
+        if (slots.Length > 16)
+        {
+            slots.Clear();
+            return;
+        }
+
+        for (var i = 0; i < slots.Length; i++)
+        {
+            slots[i] = default;
         }
     }
 }
@@ -250,7 +288,8 @@ internal struct CallInfo
 
     /// <summary>
     /// For <see cref="FrameKind.Meta"/>: data the completion needs, such as the concatenation's progress or whether a
-    /// comparison is negated. For a protected frame: the slot of its error handler, or 0.
+    /// comparison is negated. For a protected frame: 1 if it has an error handler (<c>xpcall</c>'s, in the slot below
+    /// its function), else 0.
     /// </summary>
     public int Aux;
 

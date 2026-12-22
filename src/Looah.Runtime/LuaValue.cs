@@ -66,10 +66,14 @@ public readonly struct LuaValue : IEquatable<LuaValue>
     /// <summary>Creates a number. Every NaN becomes the same NaN; every other double keeps its bits.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LuaValue(double number)
+        : this(null, Encode(number))
     {
-        _ref = null;
-        _bits = (double.IsNaN(number) ? CanonicalNaN : BitConverter.DoubleToUInt64Bits(number)) ^ Key;
     }
+
+    // A number's stored bits: every NaN as the one NaN, then the key.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong Encode(double number) =>
+        (double.IsNaN(number) ? CanonicalNaN : BitConverter.DoubleToUInt64Bits(number)) ^ Key;
 
     /// <summary>Creates a boolean.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -257,6 +261,19 @@ public readonly struct LuaValue : IEquatable<LuaValue>
 
     /// <summary>Gets the userdata if the value is one.</summary>
     public bool TryGetUserdata([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out LuaUserdata? value) => TryGet(StoredUserdata, out value);
+
+    /// <summary>
+    /// Stores a number into <paramref name="slot"/> field by field. Assigning a new value goes through a stack
+    /// temporary in the interpreter's large loop, where the JIT doesn't promote it.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void StoreNumber(ref LuaValue slot, double number)
+    {
+        // Sound: a null reference with a number's stored bits is exactly what the double constructor makes, so the
+        // invariant above holds after both writes, and nothing reads the slot between them.
+        Unsafe.AsRef(in slot._ref) = null;
+        Unsafe.AsRef(in slot._bits) = Encode(number);
+    }
 
     /// <summary>The number without a type check, for callers that have just checked <see cref="IsNumber"/>.</summary>
     internal double NumberUnchecked

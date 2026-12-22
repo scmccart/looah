@@ -94,12 +94,8 @@ internal static class Interpreter
         var forIn = ci.Kind == FrameKind.ForIn;
         var value = HandledValue(thread, error, hasHandler ? thread.Stack[func - 1] : default, func);
 
-        var end = HighestUsedSlot(thread, d);
-        thread.CloseUpvalues(func - 1);
-        thread.Depth = d - 1;
-        var resultsEnd = StoreStatus(thread, func - 1, wanted, false, value);
-        thread.ClearSlots(resultsEnd, end);
-        thread.TrimFrames();
+        thread.DropFrames(d - 1, func - 1);
+        StoreStatus(thread, func - 1, wanted, false, value);
         if (forIn)
         {
             // A protected iterator (for ... in pcall, f) failed: the loop still takes the status as its control value.
@@ -194,10 +190,7 @@ internal static class Interpreter
                 {
                     // The error stops here, so drop what the handler left: its frames, the upvalues they opened (which
                     // would otherwise alias slots reused later) and their values.
-                    var end = HighestUsedSlot(thread, depth + 1);
-                    thread.CloseUpvalues(scratch);
-                    thread.Depth = depth;
-                    thread.ClearSlots(scratch, end);
+                    thread.DropFrames(depth, scratch);
                     thread.Top = top;
                     if (e.InHandler || attempt >= thread.Engine.Options.MaxNesting)
                     {
@@ -240,20 +233,8 @@ internal static class Interpreter
             return status + 2;
         }
 
-        stack.AsSpan(status + 2, wanted - 2).Clear();
+        LuaThread.Clear(stack.AsSpan(status + 2, wanted - 2));
         return status + wanted;
-    }
-
-    // The highest slot that frames from depth upward may have used.
-    private static int HighestUsedSlot(LuaThread thread, int depth)
-    {
-        var end = thread.Top;
-        for (var d = depth; d <= thread.Depth; d++)
-        {
-            end = Math.Max(end, thread.Frames[d].Top);
-        }
-
-        return Math.Min(end, thread.Stack.Length);
     }
 
     /// <summary>
@@ -275,7 +256,7 @@ internal static class Interpreter
 
             // Arguments past the parameters are dead, and may lie above the frame's top, where no return would clear
             // them (engine R10): clear them too.
-            thread.Stack.AsSpan(from, Math.Max(top, @base + nargs) - from).Clear();
+            LuaThread.Clear(thread.Stack.AsSpan(from, Math.Max(top, @base + nargs) - from));
             return @base;
         }
 
@@ -291,14 +272,14 @@ internal static class Interpreter
         var top = @base + p.MaxStack;
         thread.EnsureStack(top);
         var stack = thread.Stack;
-        stack.AsSpan(func + 1 + nargs, actual - nargs).Clear();
+        LuaThread.Clear(stack.AsSpan(func + 1 + nargs, actual - nargs));
         for (var i = 0; i < numParams; i++)
         {
             stack[@base + i] = stack[func + 1 + i];
             stack[func + 1 + i] = default;
         }
 
-        stack.AsSpan(@base + numParams, top - @base - numParams).Clear();
+        LuaThread.Clear(stack.AsSpan(@base + numParams, top - @base - numParams));
         if (p.Varargs == VarargKind.VarargWithArgTable)
         {
             // Lua 5.1's compatibility 'arg': a table of the extra arguments, with their count in n.
@@ -508,25 +489,9 @@ internal static class Interpreter
         }
 
         thread.Depth = depth - 1;
-        int end;
-        if (protect)
-        {
-            // The status goes where the protected call's results go: the slot below the function.
-            end = MoveResults(thread, top - count, count, func, results < 0 ? -1 : Math.Max(results - 1, 0));
-            if (results != 0)
-            {
-                thread.Stack[func - 1] = true;
-            }
-            else
-            {
-                end = func - 1;
-            }
-        }
-        else
-        {
-            end = MoveResults(thread, top - count, count, func, results);
-        }
-
+        var end = protect
+            ? ReturnProtected(thread, top - count, count, func, results)
+            : MoveResults(thread, top - count, count, func, results);
         thread.ClearSlots(end, top);
     }
 
@@ -695,11 +660,7 @@ internal static class Interpreter
 
         // The frames the error abandoned are still in place for the handler.
         var value = HandledValue(thread, error, handler, func);
-        var end = HighestUsedSlot(thread, depth + 1);
-        thread.CloseUpvalues(func);
-        thread.Depth = depth;
-        thread.ClearSlots(func, end);
-        thread.TrimFrames();
+        thread.DropFrames(depth, func);
         thread.Top = func;
         context.Push(false);
         context.Push(value);
@@ -983,14 +944,7 @@ internal static class Interpreter
                         }
                     }
 
-                    ci.Pc = pc;
-                    if (!LuaOps.Index(th, t, key, b, frames: true, out var result))
-                    {
-                        goto Enter;
-                    }
-
-                    th.Stack[@base + a] = result;
-                    goto Reload;
+                    goto IndexSlow;
                 }
 
                 case OpCode.SetTable:
@@ -1037,14 +991,7 @@ internal static class Interpreter
                         }
                     }
 
-                    ci.Pc = pc;
-                    if (!LuaOps.Index(th, obj, key, b, frames: true, out var result))
-                    {
-                        goto Enter;
-                    }
-
-                    th.Stack[@base + a] = result;
-                    goto Reload;
+                    goto IndexSlow;
                 }
 
                 case OpCode.Add:
@@ -1053,7 +1000,7 @@ internal static class Interpreter
                     ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
-                        Unsafe.Add(ref regs, a) = rb.NumberUnchecked + rc.NumberUnchecked;
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), rb.NumberUnchecked + rc.NumberUnchecked);
                         break;
                     }
 
@@ -1066,7 +1013,7 @@ internal static class Interpreter
                     ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
-                        Unsafe.Add(ref regs, a) = rb.NumberUnchecked - rc.NumberUnchecked;
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), rb.NumberUnchecked - rc.NumberUnchecked);
                         break;
                     }
 
@@ -1079,7 +1026,7 @@ internal static class Interpreter
                     ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
-                        Unsafe.Add(ref regs, a) = rb.NumberUnchecked * rc.NumberUnchecked;
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), rb.NumberUnchecked * rc.NumberUnchecked);
                         break;
                     }
 
@@ -1092,7 +1039,7 @@ internal static class Interpreter
                     ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
-                        Unsafe.Add(ref regs, a) = rb.NumberUnchecked / rc.NumberUnchecked;
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), rb.NumberUnchecked / rc.NumberUnchecked);
                         break;
                     }
 
@@ -1105,7 +1052,7 @@ internal static class Interpreter
                     ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
-                        Unsafe.Add(ref regs, a) = LuaOps.Mod(rb.NumberUnchecked, rc.NumberUnchecked);
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), LuaOps.Mod(rb.NumberUnchecked, rc.NumberUnchecked));
                         break;
                     }
 
@@ -1118,7 +1065,7 @@ internal static class Interpreter
                     ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
-                        Unsafe.Add(ref regs, a) = Math.Pow(rb.NumberUnchecked, rc.NumberUnchecked);
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), Math.Pow(rb.NumberUnchecked, rc.NumberUnchecked));
                         break;
                     }
 
@@ -1131,7 +1078,7 @@ internal static class Interpreter
                     var rb = Unsafe.Add(ref regs, b);
                     if (rb.IsNumber)
                     {
-                        Unsafe.Add(ref regs, a) = -rb.NumberUnchecked;
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), -rb.NumberUnchecked);
                         break;
                     }
 
@@ -1344,9 +1291,15 @@ internal static class Interpreter
                         th.CloseUpvalues(@base);
                         var destination = ci.Func;
                         var oldTop = ci.Top;
-                        th.Stack.AsSpan(func, nargs + 1).CopyTo(th.Stack.AsSpan(destination));
+                        // A loop: a few values, where CopyTo's bulk move is a call. Forward is safe, as the frame's
+                        // function slot is below func.
+                        var moving = th.Stack;
+                        for (var j = 0; j <= nargs; j++)
+                        {
+                            moving[destination + j] = moving[func + j];
+                        }
+
                         var newBase = PrepareFrame(th, callee, destination, nargs);
-                        ci = ref th.Frames[depth];
                         ci.Function = callee;
                         ci.Base = newBase;
                         ci.Top = newBase + callee.Proto.MaxStack;
@@ -1360,7 +1313,14 @@ internal static class Interpreter
 
                         // What the replaced frame used above the new one, including open arguments past its top.
                         th.ClearSlots(ci.Top, Math.Max(oldTop, func + 1 + nargs));
-                        goto Enter;
+
+                        // The same frame, so Enter's reads would give exactly these.
+                        cl = callee;
+                        k = callee.Proto.Constants;
+                        code = callee.Proto.Code;
+                        @base = newBase;
+                        pc = 0;
+                        goto Reload;
                     }
 
                     // A .NET function: an ordinary call for all its results, which the RETURN after this instruction
@@ -1403,8 +1363,8 @@ internal static class Interpreter
                     if (step > 0 ? index <= limit : limit <= index)
                     {
                         pc += Instruction.GetSBx(i);
-                        ra = index;
-                        Unsafe.Add(ref regs, a + 3) = index;
+                        LuaValue.StoreNumber(ref ra, index);
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a + 3), index);
                     }
 
                     break;
@@ -1557,6 +1517,21 @@ internal static class Interpreter
                 var c = Instruction.GetC(i);
                 ci.Pc = pc;
                 if (!LuaOps.Arith(th, Instruction.GetOp(i), RK(ref regs, k, b), RegisterOf(b), RK(ref regs, k, c), RegisterOf(c), frames: true, out var result))
+                {
+                    goto Enter;
+                }
+
+                th.Stack[@base + a] = result;
+                goto Reload;
+            }
+
+        // GETTABLE and SELF when the raw lookup isn't the answer: R(A) = R(B)[RK(C)] through metamethods. SELF has
+        // already copied R(B) to R(A+1), and the compiler never makes B or C that register.
+        IndexSlow:
+            {
+                var b = Instruction.GetB(i);
+                ci.Pc = pc;
+                if (!LuaOps.Index(th, Unsafe.Add(ref regs, b), RK(ref regs, k, Instruction.GetC(i)), b, frames: true, out var result))
                 {
                     goto Enter;
                 }

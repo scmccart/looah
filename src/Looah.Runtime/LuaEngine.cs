@@ -238,17 +238,8 @@ public sealed class LuaEngine
     // Drops what a call from .NET left above its entry: frames an error abandoned, open upvalues, and dead values.
     private static void Reset(LuaThread thread, int depth, int top, int func)
     {
-        var end = thread.Top;
-        for (var d = depth + 1; d <= thread.Depth; d++)
-        {
-            end = Math.Max(end, thread.Frames[d].Top);
-        }
-
-        thread.CloseUpvalues(func);
-        thread.Depth = depth;
-        thread.ClearSlots(func, Math.Max(end, func + 1));
+        thread.DropFrames(depth, func);
         thread.Top = top;
-        thread.TrimFrames();
         if (depth < 0)
         {
             thread.Fault = null;

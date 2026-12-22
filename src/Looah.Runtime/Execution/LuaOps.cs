@@ -438,23 +438,34 @@ internal static class LuaOps
             LuaErrors.Run(thread, "string length overflow");
         }
 
-        Span<byte> small = stackalloc byte[LuaString.ShortLength];
-        var buffer = length <= LuaString.ShortLength ? small[..(int)length] : new byte[length];
-        var at = 0;
-        foreach (var part in parts)
+        if (length <= LuaString.ShortLength)
         {
-            if (part.IsString)
-            {
-                part.StringUnchecked.AsSpan().CopyTo(buffer[at..]);
-                at += part.StringUnchecked.Length;
-            }
-            else
-            {
-                at += NumberFormatter.Format(part.NumberUnchecked, buffer[at..]);
-            }
+            Span<byte> small = stackalloc byte[LuaString.ShortLength];
+            Fill(parts, small[..(int)length]);
+            return strings.Get(small[..(int)length]);
         }
 
-        return strings.Get(buffer);
+        // Too long to share, so the buffer becomes the string, with no second copy.
+        var bytes = new byte[length];
+        Fill(parts, bytes);
+        return new LuaString(bytes);
+
+        static void Fill(ReadOnlySpan<LuaValue> parts, Span<byte> buffer)
+        {
+            var at = 0;
+            foreach (var part in parts)
+            {
+                if (part.IsString)
+                {
+                    part.StringUnchecked.AsSpan().CopyTo(buffer[at..]);
+                    at += part.StringUnchecked.Length;
+                }
+                else
+                {
+                    at += NumberFormatter.Format(part.NumberUnchecked, buffer[at..]);
+                }
+            }
+        }
     }
 
     /// <summary>A value as a string for concatenation or <c>tostring</c> of numbers: strings as they are, numbers formatted.</summary>

@@ -116,7 +116,7 @@ public ref struct LuaCallContext
 
         thread.EnsureStack(top + count);
         var slots = thread.Stack.AsSpan(top, count);
-        slots.Clear();
+        LuaThread.Clear(slots);
         thread.Top = top + count;
         return slots;
     }
