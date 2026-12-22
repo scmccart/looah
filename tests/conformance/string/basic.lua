@@ -1,0 +1,52 @@
+-- string.byte, char, len, lower, upper, reverse, sub and rep: positions, negative and out-of-range arguments, and
+-- argument errors (add-string-library task 2.1).
+local function show(...)
+  local t = {}
+  for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end
+  print(select("#", ...), unpack(t))
+end
+local function try(f, ...)
+  print(pcall(f, ...))
+end
+
+local s = "hello world"
+print(string.len(s), #s, string.len(""), string.len(123))
+print(string.sub(s, 1, 5), string.sub(s, 7), string.sub(s, -5), string.sub(s, -5, -2))
+print("[" .. string.sub(s, 0) .. "]", "[" .. string.sub(s, 5, 3) .. "]", "[" .. string.sub(s, 100) .. "]")
+print("[" .. string.sub(s, -100, 3) .. "]", "[" .. string.sub(s, 3, 100) .. "]", "[" .. string.sub(s, 2.7, 4.2) .. "]")
+print(string.sub(12345, 2, 3), string.sub(s, 1, -1) == s, ("x"):sub(1, 0) == "")
+show(string.byte(s))
+show(string.byte(s, 1, -1))
+show(string.byte(s, -3, -1))
+show(string.byte(s, 0))
+show(string.byte(s, 100))
+show(string.byte(s, 5, 3))
+show(string.byte("", 1))
+show(string.byte("\0\255", 1, 2))
+print(string.char(), string.char(72, 105), #string.char(0, 0, 0), string.char(255):byte())
+print(string.char("65", 66.9))
+print(string.lower("Hello WORLD 123 \200"), string.upper("Hello world 123 \200"), string.lower(42))
+print(string.reverse("abc"), string.reverse(""), string.reverse(123))
+print(string.rep("ab", 3), "[" .. string.rep("ab", 0) .. "]", "[" .. string.rep("ab", -1) .. "]", string.rep("", 5) == "")
+print(#string.rep("x", 1000), string.rep(1, 3), string.rep("a", 2.9))
+print(("abc"):upper(), ("%d"):len(), s:byte(-1), ("x"):rep(3))
+print(getmetatable("").__index == string)
+
+try(string.len)
+try(string.len, {})
+try(string.sub)
+try(string.sub, "x")
+try(string.sub, "x", "a")
+try(string.sub, "x", 1, {})
+try(string.byte, nil)
+try(string.byte, "x", {})
+try(string.char, 256)
+try(string.char, -1)
+try(string.char, "x")
+try(string.char, 65, nil)
+try(string.rep)
+try(string.rep, "x")
+try(string.rep, "x", "y")
+try(string.lower)
+try(string.upper, true)
+try(string.reverse, {})
