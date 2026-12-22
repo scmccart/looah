@@ -32,6 +32,24 @@ public sealed class AllocationTests
     {
         _ = name;
         var lua = new Lua();
+        Run(lua, source);
+    }
+
+    // Results of 40 bytes or less come from the string cache (add-string-library D5), so a warm format allocates nothing.
+    [Theory]
+    [InlineData("format %d", "local f = string.format return function() for i = 1, 100 do f('%d', 5) end end")]
+    [InlineData("format %5.2f", "local f, x = string.format, 3.14159 return function() for i = 1, 100 do f('%5.2f', x) end end")]
+    [InlineData("format mixed", "local f = string.format return function() for i = 1, 100 do f('%s=%-4x|%+.3e|%g|%c|%q', 'k', 255, 1.5, 0.1, 65, 'a') end end")]
+    public void String_functions_allocate_nothing_when_warm(string name, string source)
+    {
+        _ = name;
+        var lua = new Lua();
+        lua.Engine.Open(LuaLibraries.String);
+        Run(lua, source);
+    }
+
+    private static void Run(Lua lua, string source)
+    {
         var loop = lua.Engine.Call(lua.Compile(source));
         lua.Engine.Call(loop);
         lua.Engine.Call(loop);
