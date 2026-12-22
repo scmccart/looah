@@ -47,6 +47,18 @@ internal static class LuaThrow
     [DoesNotReturn]
     public static void StringLengthOverflow() => throw new LuaException("string length overflow");
 
+    /// <summary>A Lua error: a table was written with a nil key.</summary>
+    [DoesNotReturn]
+    public static void TableIndexIsNil() => throw new LuaException("table index is nil");
+
+    /// <summary>A Lua error: a table was written with a NaN key.</summary>
+    [DoesNotReturn]
+    public static void TableIndexIsNaN() => throw new LuaException("table index is NaN");
+
+    /// <summary>A Lua error: <c>next</c> was given a key that isn't in the table.</summary>
+    [DoesNotReturn]
+    public static void InvalidKeyToNext() => throw new LuaException("invalid key to 'next'");
+
     /// <summary>Host misuse, not a Lua error: a value was read as a type it doesn't have (design D5).</summary>
     [DoesNotReturn]
     public static void WrongType(LuaType expected, LuaType actual) =>

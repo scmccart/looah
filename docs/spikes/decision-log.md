@@ -301,3 +301,37 @@ Decisions made while building `add-values-and-strings`. Its measurements for the
 - **Alternatives:** `Equals` following Lua (it would break .NET's reflexivity contract, and a `HashSet` couldn't find a NaN); no `==` on `LuaString` (`==` would then silently compare references).
 - **Evidence:** `LuaValueTests.NaN_equals_itself_only_for_dotnet_equality`, and `LuaStringTests`, which run with sharing on and off.
 - **Revisit if:** hosts find the split confusing in practice.
+
+## Tables (M1)
+
+Decisions made while building `add-tables`. Its measurements for layouts, shapes and the metamethod cache are under D-021, D-023 and D-038.
+
+### D-051 A host's `new LuaTable()` has no shapes; engine tables share the engine's tree
+- **Decided:** shapes belong to an engine (D-038), but `LuaTable` has a public constructor that hosts can call without one. A table made that way uses the array part and nodes only. The internal constructor takes the engine's `ShapeTree`; `add-interpreter` gives every table a script creates the tree of its engine. Results are the same either way: every table test runs with shapes on and off.
+- **Alternatives:** a process-wide default tree (a static that scripts can grow, against engine R9); no public constructor (hosts couldn't build arguments before M3's interop).
+- **Evidence:** `TableTests`, `MetatableCacheTests` and the model test, each run with and without a tree.
+- **Revisit if:** host-built records turn out to be hot; an engine-level factory can then hand out shaped tables.
+
+### D-052 A shaped table's integer keys go to the array part by Lua's counting rule, else to nodes
+- **Decided:** design D1 lets a table hold array items and a shape together. An integer key past the array part of a shaped table is counted against the array part as a rehash would count it; if Lua 5.1's rule ("more than half the slots used") would place the key there, the array grows and the shape stays. Otherwise the table leaves its shape for nodes, for good. So `{ n = 0 }` followed by appends keeps its shape, and a stray `t[1000] = x` doesn't make a huge array.
+- **Alternatives:** any non-string key leaves the shape, as in the spike (a counted list like `{ n = 3, 1, 2, 3 }` would lose its shape at the first append); always growing the array (one large index allocates it all).
+- **Evidence:** `ShapeTests.Array_items_and_a_shape_live_together` and `Non_string_keys_move_the_table_to_nodes`; borders match PUC-Rio with shapes on.
+- **Revisit if:** profiles show the count (a scan of the array part, done only when it would grow) on a hot path.
+
+### D-053 Weak mode is read at `setmetatable`; the handle count exists in Debug builds only
+- **Decided:** as design D5 says, `__mode` takes effect when the metatable is set, not at each collection as in PUC-Rio. Writing `__mode` into a metatable already in use changes nothing; setting a metatable with another mode, or none, moves the entries into storage for the new mode and frees the old store's handles at once. Two further differences from PUC-Rio 5.1 are deliberate: a weak-keyed entry's value doesn't keep its key alive (an ephemeron, as in Lua 5.2; in 5.1 such a key is never collected), and a weak-valued table used as a metatable keeps its cached metamethods alive until its next write. The live-handle counter that checks handles are freed is compiled only into Debug builds, so Release pays no interlocked increment per handle; CI runs `WeakTableTests` in Debug as a separate step.
+- **Alternatives:** rereading the mode on every access (a branch on every weak-table operation, for a pattern programs don't use); a Release counter (a static the tests read, and a cost on every handle).
+- **Evidence:** `WeakTableTests` (each `weak-tables` scenario; handles freed after sweeping and after dropping 100,000 weak tables).
+- **Revisit if:** a real program changes `__mode` after `setmetatable`.
+
+### D-054 A removed entry keeps its key until the next rehash
+- **Decided:** removing a key leaves a dead node or weak-store entry that still refers to the key, so `next` can continue from it (D-021). The key object stays reachable until a rehash drops the entry. PUC-Rio's collector can free such a key at once. The memory held is bounded by the table's size: inserts reuse dead nodes and rehash when the free list runs out, so a long-lived table keyed by entity tables holds at most one table's worth of dropped entities, not an unbounded number.
+- **Alternatives:** clearing the key on removal (breaks `next` from a key just cleared, which `pairs` loops that clear entries rely on); holding dead keys through weak references (an allocation per removal).
+- **Evidence:** `TableTests.Clearing_during_traversal_visits_every_key_once_and_empties_the_table`; the review of `add-tables`.
+- **Revisit if:** a host needs prompt release, for example an entity table that is cleared and then never written again.
+
+### D-055 Hash flooding is an open question for a spike, not solved in `add-tables`
+- **Decided:** string hashes use a fixed seed (values-and-strings D3) so that traversal order is the same in every run, which replays and lockstep games rely on. A script that knows the hash can therefore build many keys with one main position, and each lookup in that table then walks a long chain: quadratic work that one Lua instruction hides. `add-tables` ships without a defence, as PUC-Rio 5.1 does. Bounding it is left to a spike before M2 completes containment (engine R3, R4): candidates are a per-table fallback once a chain passes a length no honest hash reaches (rehash that table's strings with a random seed, giving up deterministic order only for an attacked table), or a seed the host sets through `LuaEngineOptions`.
+- **Alternatives:** a random seed per process (loses deterministic order everywhere); capping chain length with an error (an honest program could hit it by bad luck, however rarely).
+- **Evidence:** none yet; the security review of `add-values-and-strings` raised it.
+- **Revisit if:** the spike lands, or containment tests in M2 need it sooner.
