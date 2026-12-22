@@ -623,6 +623,155 @@ public class TableTests
         Assert.Equal(model.Count, t.Count());
     }
 
+    // Clear (add-luajit-extensions 3.2, design D4): every entry goes, the storage stays, so refilling allocates nothing.
+    [Fact]
+    public void Clearing_a_shaped_table_returns_it_to_the_empty_shape_and_keeps_its_slots()
+    {
+        var tree = new ShapeTree();
+        var t = new LuaTable(tree);
+        var keys = Enumerable.Range(0, 8).Select(i => LuaString.FromString("k" + i)).ToArray();
+        Fill(t, keys);
+        Assert.True(t.IsShaped);
+        t.Clear();
+        Assert.True(t.IsShaped);
+        Assert.Same(tree.Root, t.Shape);
+        AssertEmpty(t);
+
+        Fill(t, keys); // the shapes on the way exist now
+        t.Clear();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Fill(t, keys);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(7, t[keys[7]].AsNumber());
+
+        static void Fill(LuaTable t, LuaString[] keys)
+        {
+            for (var i = 0; i < keys.Length; i++)
+            {
+                t[keys[i]] = i;
+            }
+        }
+    }
+
+    [Theory, MemberData(nameof(Tables.Shapes), MemberType = typeof(Tables))]
+    public void Clearing_an_array_keeps_its_array_part(bool shapes)
+    {
+        var t = Tables.New(shapes);
+        Fill(t);
+        Assert.Equal(1000, t.Length);
+        t.Clear();
+        AssertEmpty(t);
+        Assert.Equal(0, t.Length);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Fill(t);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(1000, t.Length);
+
+        static void Fill(LuaTable t)
+        {
+            for (var i = 1; i <= 1000; i++)
+            {
+                t[i] = i;
+            }
+        }
+    }
+
+    [Theory, MemberData(nameof(Tables.Shapes), MemberType = typeof(Tables))]
+    public void Clearing_a_hash_part_removes_every_key_and_keeps_its_nodes(bool shapes)
+    {
+        var t = Tables.New(shapes);
+        var objects = Enumerable.Range(0, 50).Select(_ => new LuaTable()).ToArray();
+        Fill(t, objects);
+        Assert.False(t.IsShaped);
+        t.Clear();
+        AssertEmpty(t);
+        foreach (var o in objects)
+        {
+            Assert.True(t[o].IsNil);
+        }
+
+        Assert.True(t[2.5].IsNil);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Fill(t, objects);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(150, t.Count());
+
+        static void Fill(LuaTable t, LuaTable[] objects)
+        {
+            for (var i = 0; i < objects.Length; i++)
+            {
+                t[objects[i]] = i;
+                t[i + 0.5] = i;
+                t[-i - 1] = i;
+            }
+        }
+    }
+
+    [Theory, MemberData(nameof(Tables.Shapes), MemberType = typeof(Tables))]
+    public void Clearing_keeps_the_metatable_and_drops_the_metamethod_cache(bool shapes)
+    {
+        var mt = Tables.New(shapes);
+        var handler = new LuaTable();
+        mt[S("__index")] = handler;
+        var meta = new LuaTable();
+        mt.Metatable = meta;
+        Assert.Same(handler, mt.GetMetamethod(MetaMethod.Index).AsTable());
+        Assert.NotEqual(0u, mt.CachedMetamethods);
+
+        mt.Clear();
+        Assert.Equal(0u, mt.CachedMetamethods);
+        Assert.True(mt.GetMetamethod(MetaMethod.Index).IsNil);
+        Assert.Same(meta, mt.Metatable);
+        mt[S("__index")] = 5;
+        Assert.Equal(5, mt.GetMetamethod(MetaMethod.Index).AsNumber());
+    }
+
+    [Theory]
+    [InlineData("k")]
+    [InlineData("v")]
+    [InlineData("kv")]
+    public void Clearing_a_weak_table_leaves_it_weak_and_empty(string mode)
+    {
+        var t = new LuaTable { Metatable = Mode(mode) };
+        var objects = Enumerable.Range(0, 20).Select(_ => new LuaTable()).ToArray();
+        for (var i = 0; i < objects.Length; i++)
+        {
+            t[objects[i]] = objects[(i + 1) % objects.Length];
+            t[i + 1] = objects[i];
+            t[S("s" + i)] = i;
+        }
+
+        t.Clear();
+        Assert.True(t.IsWeak);
+        AssertEmpty(t);
+        Assert.True(t[objects[0]].IsNil);
+        Assert.True(t[1].IsNil);
+
+        t[objects[0]] = objects[1];
+        t[S("again")] = 1;
+        Assert.Same(objects[1], t[objects[0]].AsTable());
+        Assert.Equal(2, t.Count());
+        GC.KeepAlive(objects);
+    }
+
+    [Fact]
+    public void Clearing_an_empty_table_is_harmless()
+    {
+        var t = new LuaTable();
+        t.Clear();
+        t.Clear();
+        AssertEmpty(t);
+        t[1] = 1;
+        Assert.Equal(1, t.Length);
+    }
+
+    private static void AssertEmpty(LuaTable t)
+    {
+        var key = LuaValue.Nil;
+        Assert.False(t.Next(ref key, out _));
+        Assert.Empty(t);
+    }
+
     [Fact]
     public void Tables_text_is_their_type_and_identity() =>
         Assert.StartsWith("table: 0x", new LuaTable().ToString());

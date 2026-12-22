@@ -422,6 +422,13 @@ public ref struct LuaCallContext
         return thread;
     }
 
+    /// <summary>
+    /// Whether <see cref="Yield"/> called here would suspend rather than raise "attempt to yield across a .NET call
+    /// boundary": this thread is a coroutine, and no .NET code on it waits for a Lua call to return (D-069). LuaJIT's
+    /// <c>coroutine.isyieldable</c>.
+    /// </summary>
+    public readonly bool IsYieldable => !_thread.IsMain && _thread.NativeCalls == 0;
+
     /// <summary>How many values this function has pushed (above its arguments).</summary>
     public readonly int PushedCount => _thread.Top - _args - ArgumentCount;
 

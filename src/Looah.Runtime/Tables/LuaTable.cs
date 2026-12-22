@@ -312,6 +312,47 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         }
     }
 
+    /// <summary>
+    /// Removes every entry and keeps the storage, as LuaJIT's <c>table.clear</c> does: the array part, the shaped slots,
+    /// the nodes and a weak table's store keep their sizes, so refilling the table to the same size allocates nothing.
+    /// The metatable stays. A shaped table goes back to the empty shape (D-038), and the cached metamethods are dropped
+    /// as by any raw write (D-023).
+    /// </summary>
+    /// <remarks>
+    /// A table that had left its shape for nodes keeps its nodes: leaving a shape is one-way. Clearing during a traversal
+    /// removes the keys themselves, not only their values, so continuing it from a key outside the array part raises
+    /// "invalid key to 'next'".
+    /// </remarks>
+    public void Clear()
+    {
+        if (_meta is { } meta)
+        {
+            meta.Valid = 0;
+            Array.Clear(meta.Values);
+        }
+
+        Array.Clear(_array);
+        if (_shape is { } shape)
+        {
+            Array.Clear(_slots);
+            _shape = shape.Tree.Root;
+        }
+        else if (_weak is { } weak)
+        {
+            weak.Clear();
+        }
+        else if (_nodes.Length > 0)
+        {
+            var nodes = _nodes;
+            for (var i = 0; i < nodes.Length; i++)
+            {
+                nodes[i] = new Node { Next = -1 };
+            }
+
+            _lastFree = nodes.Length;
+        }
+    }
+
     /// <summary>Enumerates the entries in traversal order, without allocating.</summary>
     public Enumerator GetEnumerator() => new(this);
 
