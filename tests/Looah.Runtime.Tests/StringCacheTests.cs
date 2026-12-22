@@ -87,6 +87,32 @@ public class StringCacheTests
     }
 
     [Fact]
+    public void A_sweep_releases_unloaded_constants_and_shrinks_the_pinned_part()
+    {
+        var cache = new StringCache();
+        var kept = cache.Pin("kept"u8, null);
+        var weak = PinManyForDroppedOwner(cache, 10_000);
+        Assert.True(cache.PinnedCount > 10_000);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        cache.Sweep();
+        Assert.Equal(1, cache.PinnedCount);
+        Assert.Same(kept, cache.Get("kept"));
+        GC.Collect();
+        Assert.False(weak.IsAlive);
+    }
+
+    [Fact]
+    public void Pinning_an_empty_constant_gives_the_empty_string() =>
+        Assert.Same(LuaString.Empty, new StringCache().Pin(""u8, new object()));
+
+    [Fact]
+    public void The_default_limit_stops_doubling_well_before_memory_runs_out() =>
+        Assert.Equal(256 * 1024 * 1024, new StringCache().MaxLength);
+
+    [Fact]
     public void Host_names_stay_pinned_for_the_engine_life()
     {
         var cache = new StringCache(recentSize: 1);
@@ -159,6 +185,19 @@ public class StringCacheTests
     {
         var constants = new object();
         return new WeakReference(cache.Pin("dropped"u8, constants));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference PinManyForDroppedOwner(StringCache cache, int count)
+    {
+        var constants = new object();
+        LuaString? last = null;
+        for (var i = 0; i < count; i++)
+        {
+            last = cache.Pin(System.Text.Encoding.ASCII.GetBytes("c" + i), constants);
+        }
+
+        return new WeakReference(last);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

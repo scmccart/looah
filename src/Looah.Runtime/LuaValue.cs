@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 
 namespace Looah;
 
@@ -24,7 +23,6 @@ namespace Looah;
 /// works as a .NET dictionary key.
 /// </para>
 /// </remarks>
-[StructLayout(LayoutKind.Sequential)]
 public readonly struct LuaValue : IEquatable<LuaValue>
 {
     // Decoded tags: negative quiet NaNs, which a number never has after canonicalisation. The low bits are the tag code.
@@ -308,8 +306,8 @@ public readonly struct LuaValue : IEquatable<LuaValue>
     {
         if (IsNumber)
         {
-            var d = NumberUnchecked;
-            return d == 0 ? 0 : BitConverter.DoubleToUInt64Bits(d).GetHashCode();
+            // double.GetHashCode hashes 0 and -0 alike, and every NaN alike.
+            return NumberUnchecked.GetHashCode();
         }
 
         return _bits switch
@@ -369,6 +367,7 @@ public readonly struct LuaValue : IEquatable<LuaValue>
         return false;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private T Wrong<T>(LuaType expected)
     {
         LuaThrow.WrongType(expected, Type);

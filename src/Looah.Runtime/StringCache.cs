@@ -1,5 +1,3 @@
-using System.Text;
-
 namespace Looah;
 
 /// <summary>
@@ -10,11 +8,12 @@ namespace Looah;
 /// <remarks>
 /// <para>Strings of up to <see cref="LuaString.ShortLength"/> bytes are looked up in two parts:</para>
 /// <list type="bullet">
-/// <item><b>pinned</b>: constants of loaded functions and names the host registers. A constant is held while the
-/// object that owns it (a loaded function's constant array) is alive. The part holds each owner weakly and drops dead
-/// owners' strings when it would otherwise grow, so unloading a mod frees its strings.</item>
+/// <item><b>pinned</b>: constants of loaded functions and names the host registers. A constant is held while its
+/// owner is alive. The part holds each owner weakly and drops dead owners' strings when it would otherwise grow, so
+/// unloading a mod frees its strings.</item>
 /// <item><b>recent</b>: a fixed-size table indexed by hash, in which a new string replaces the one in its slot. It
-/// bounds what scripts can make the engine keep, whatever they create (engine R4, R9).</item>
+/// bounds what scripts can make the engine keep, whatever they create (engine R4, R9). A pinned string found on a
+/// miss is copied into its slot, so a hot constant costs one probe.</item>
 /// </list>
 /// <para>Not thread-safe: it belongs to one engine (engine R8).</para>
 /// </remarks>
@@ -24,7 +23,11 @@ internal sealed class StringCache
     /// <summary>The recent part's default size, in entries (D-010).</summary>
     public const int DefaultRecentSize = 4096;
 
-    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+    /// <summary>
+    /// The default string length limit, 256 MiB (D-050). A script that doubles a string then gets a catchable "string
+    /// length overflow" rather than an <see cref="OutOfMemoryException"/>, which <c>pcall</c> can't catch (engine R4).
+    /// </summary>
+    public const int DefaultMaxLength = 256 * 1024 * 1024;
 
     private readonly LuaString?[] _recent;
     private readonly int _recentMask;
@@ -35,13 +38,13 @@ internal sealed class StringCache
     private WeakReference?[] _owners = new WeakReference?[16];
     private int _pinnedCount;
 
-    // The weak reference made for the last owner, reused while consecutive pins share it (one handle per load).
+    // The weak reference made for the last owner, reused while consecutive pins share it.
     private WeakReference? _lastOwner;
 
     /// <summary>Creates a cache.</summary>
     /// <param name="recentSize">Entries in the recent part: 0, which disables all sharing, or a power of two.</param>
     /// <param name="maxLength">The longest string the engine may create.</param>
-    public StringCache(int recentSize = DefaultRecentSize, int maxLength = int.MaxValue)
+    public StringCache(int recentSize = DefaultRecentSize, int maxLength = DefaultMaxLength)
     {
         if (recentSize < 0 || (recentSize & (recentSize - 1)) != 0)
         {
@@ -68,30 +71,8 @@ internal sealed class StringCache
     /// <exception cref="LuaException">"string length overflow": the string would pass <see cref="MaxLength"/>.</exception>
     public LuaString Get(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length > LuaString.ShortLength || !_enabled || bytes.Length > MaxLength)
-        {
-            return CreateUnshared(bytes);
-        }
-
-        // The recent part first: a pinned string found below is put there too, so a hot constant costs one probe.
-        var hash = LuaString.Hash(bytes);
-        ref var slot = ref _recent[hash & _recentMask];
-        var recent = slot;
-        if (recent is not null && recent.ContentEquals(bytes, hash))
-        {
-            return recent;
-        }
-
-        if (_pinnedCount > 0)
-        {
-            var pinned = FindPinned(bytes, hash);
-            if (pinned >= 0)
-            {
-                return slot = _pinned[pinned]!;
-            }
-        }
-
-        return slot = bytes.IsEmpty ? LuaString.Empty : new LuaString(bytes.ToArray(), hash);
+        CheckLength(bytes.Length);
+        return Shareable(bytes.Length) ? GetShort(bytes) : LuaString.Create(bytes);
     }
 
     /// <summary>Gets a string holding <paramref name="text"/> as UTF-8, shared if short.</summary>
@@ -103,16 +84,16 @@ internal sealed class StringCache
         {
             // At most three bytes per UTF-16 unit, so 120 bytes always hold a 40-unit string.
             Span<byte> buffer = stackalloc byte[LuaString.ShortLength * 3];
-            return Get(buffer[..Utf8.GetBytes(text, buffer)]);
+            return Get(buffer[..LuaString.Utf8.GetBytes(text, buffer)]);
         }
 
-        if (Utf8.GetMaxByteCount(text.Length) > MaxLength && Utf8.GetByteCount(text) > MaxLength)
+        // More than 40 units is more than 40 bytes, so this string is never shared.
+        if ((long)text.Length * 3 > MaxLength)   // GetMaxByteCount would overflow for very long text
         {
-            LuaThrow.StringLengthOverflow();
+            CheckLength(LuaString.Utf8.GetByteCount(text));
         }
 
-        var bytes = Utf8.GetBytes(text);
-        return bytes.Length <= LuaString.ShortLength ? Get(bytes) : new LuaString(bytes);
+        return new LuaString(LuaString.Utf8.GetBytes(text));
     }
 
     /// <summary>Concatenates two strings, as Lua's <c>..</c> does for strings.</summary>
@@ -130,17 +111,13 @@ internal sealed class StringCache
         }
 
         var length = (long)a.Length + b.Length;
-        if (length > MaxLength)
-        {
-            LuaThrow.StringLengthOverflow();
-        }
-
-        if (length <= LuaString.ShortLength)
+        CheckLength(length);
+        if (Shareable((int)length))
         {
             Span<byte> buffer = stackalloc byte[LuaString.ShortLength];
             a.AsSpan().CopyTo(buffer);
             b.AsSpan().CopyTo(buffer[a.Length..]);
-            return Get(buffer[..(int)length]);
+            return GetShort(buffer[..(int)length]);
         }
 
         var bytes = new byte[length];
@@ -150,15 +127,17 @@ internal sealed class StringCache
     }
 
     /// <summary>
-    /// Gets a string for a constant of <paramref name="owner"/>, normally a loaded function's constant array, and keeps
-    /// it shared while the owner is alive. Pass null to pin for the engine's life, as for names the host registers.
+    /// Gets a string for a constant and keeps it shared while <paramref name="owner"/> is alive. Pass one owner per
+    /// loaded chunk (the loader's root object, not each function's constants), since each distinct owner costs a weak
+    /// handle. Pass null to pin for the engine's life, as for names the host registers.
     /// </summary>
     /// <exception cref="LuaException">"string length overflow".</exception>
     public LuaString Pin(ReadOnlySpan<byte> bytes, object? owner)
     {
-        if (bytes.Length > LuaString.ShortLength || !_enabled || bytes.Length > MaxLength)
+        CheckLength(bytes.Length);
+        if (!Shareable(bytes.Length))
         {
-            return CreateUnshared(bytes);
+            return LuaString.Create(bytes);
         }
 
         var hash = LuaString.Hash(bytes);
@@ -177,24 +156,52 @@ internal sealed class StringCache
 
         if ((_pinnedCount + 1) * 2 > _pinned.Length)
         {
-            Rebuild();
+            Rebuild(minimumSize: _pinned.Length);
         }
 
         // A string the recent part already holds is reused, so a constant and a runtime string can be one object.
-        ref var slot = ref _recent[hash & _recentMask];
-        var str = slot is not null && slot.ContentEquals(bytes, hash) ? slot : new LuaString(bytes.ToArray(), hash);
+        var recent = _recent[hash & _recentMask];
+        var str = recent is not null && recent.ContentEquals(bytes, hash) ? recent : LuaString.CreateShort(bytes, hash);
         Insert(str, hash, OwnerReference(owner));
         return str;
     }
 
-    private LuaString CreateUnshared(ReadOnlySpan<byte> bytes)
+    /// <summary>
+    /// Drops pinned strings whose owners have died and shrinks the pinned part to fit what is left. The engine calls
+    /// it after a full collection, so unloading code frees its constants without waiting for more code to load.
+    /// </summary>
+    public void Sweep() => Rebuild(minimumSize: 16);
+
+    private bool Shareable(int length) => length <= LuaString.ShortLength && _enabled;
+
+    private void CheckLength(long length)
     {
-        if (bytes.Length > MaxLength)
+        if (length > MaxLength)
         {
             LuaThrow.StringLengthOverflow();
         }
+    }
 
-        return LuaString.Create(bytes);
+    private LuaString GetShort(ReadOnlySpan<byte> bytes)
+    {
+        var hash = LuaString.Hash(bytes);
+        ref var slot = ref _recent[hash & _recentMask];
+        var recent = slot;
+        if (recent is not null && recent.ContentEquals(bytes, hash))
+        {
+            return recent;
+        }
+
+        if (_pinnedCount > 0)
+        {
+            var pinned = FindPinned(bytes, hash);
+            if (pinned >= 0)
+            {
+                return slot = _pinned[pinned]!;
+            }
+        }
+
+        return slot = LuaString.CreateShort(bytes, hash);
     }
 
     private int FindPinned(ReadOnlySpan<byte> bytes, int hash)
@@ -229,8 +236,8 @@ internal sealed class StringCache
         _pinnedCount++;
     }
 
-    // Drops strings whose owners have died, then doubles the table only if what is left would still fill half of it.
-    private void Rebuild()
+    // Drops strings whose owners have died, then sizes the table so what is left fills at most a quarter of it.
+    private void Rebuild(int minimumSize)
     {
         var oldPinned = _pinned;
         var oldOwners = _owners;
@@ -247,7 +254,7 @@ internal sealed class StringCache
             }
         }
 
-        var size = oldPinned.Length;
+        var size = minimumSize;
         while ((live + 1) * 4 > size)
         {
             size *= 2;

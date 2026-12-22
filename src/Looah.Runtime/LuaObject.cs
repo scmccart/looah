@@ -82,6 +82,7 @@ public sealed class LuaUserdata : LuaObject
 
 internal static class LuaObjectText
 {
-    // An identity hash, not an address: .NET moves objects. It is stable for the object's life, as Lua's %p is.
+    // An identity hash, not an address: .NET moves objects. It is stable for the object's life but not unique, so
+    // the base library's tostring must use an engine-assigned id instead (scripts use it as a key).
     public static string Address(object o) => "0x" + RuntimeHelpers.GetHashCode(o).ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
 }

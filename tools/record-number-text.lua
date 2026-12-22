@@ -1,4 +1,4 @@
--- Records how PUC-Rio Lua 5.1.5 converts between numbers and text (testing R1), for Looah.Runtime.Tests.
+-- Records how PUC-Rio Lua 5.1.5 converts between numbers and text (testing R1), for Looah.Frontend.Tests (Fixtures/NumberText).
 --
 --   NumberFormat.txt   input as %.17g (which reads back exactly), a tab, then tostring(input), which is %.14g
 --   ToNumber.txt       input as hex bytes ("-" for the empty string), a tab, then tonumber(input) as %.17g, or nil

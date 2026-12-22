@@ -104,64 +104,143 @@ internal static class LuaNumber
     /// <summary>Formats a number as C's <c>%.14g</c> does, which is how Lua 5.1 and <c>luac -l</c> print numbers.</summary>
     public static string FormatForListing(double value)
     {
-        if (double.IsNaN(value))
+        Span<byte> buffer = stackalloc byte[MaxFormattedLength];
+        return ByteText.FromUtf8(buffer.Slice(0, Format(value, buffer)));
+    }
+
+    /// <summary>The most bytes <see cref="Format"/> writes: <c>-1.2345678901234e-308</c> is 21.</summary>
+    public const int MaxFormattedLength = 24;
+
+    /// <summary>
+    /// Formats a number as Lua 5.1's <c>tostring</c> does: C's <c>%.14g</c>, without regard to culture. Infinities are
+    /// <c>inf</c> and <c>-inf</c>, and every NaN is <c>nan</c>, as in LuaJIT (D-049). This is the one implementation:
+    /// <c>luac</c>-style listings and the runtime both call it, and it doesn't allocate on <c>net10.0</c>.
+    /// </summary>
+    /// <param name="value">The number.</param>
+    /// <param name="destination">At least <see cref="MaxFormattedLength"/> bytes.</param>
+    /// <returns>The number of bytes written.</returns>
+    public static int Format(double value, Span<byte> destination)
+    {
+        const int Precision = 14;
+        if (double.IsNaN(value) || double.IsInfinity(value))
         {
-            return BitConverter.DoubleToInt64Bits(value) < 0 ? "-nan" : "nan";
+            var text = double.IsNaN(value) ? "nan" : value > 0 ? "inf" : "-inf";
+            return WriteAscii(text, destination);
         }
 
-        if (double.IsInfinity(value))
+        var pos = 0;
+        if (value < 0 || (value == 0 && BitConverter.DoubleToInt64Bits(value) < 0))
         {
-            return value < 0 ? "-inf" : "inf";
+            destination[pos++] = (byte)'-';
         }
 
-        if (value == 0)
+        // An integer of up to 14 digits prints as itself; this covers most numbers scripts print.
+        var magnitude = Math.Abs(value);
+        if (magnitude < 1e14 && magnitude == Math.Floor(magnitude))
         {
-            return BitConverter.DoubleToInt64Bits(value) < 0 ? "-0" : "0";
+            return pos + WriteInteger((long)magnitude, destination.Slice(pos));
         }
 
-        const int precision = 14;
-        var e = value.ToString("E13", CultureInfo.InvariantCulture);   // "-d.dddddddddddddE+ddd"
-        var negative = e[0] == '-';
-        var mantissaStart = negative ? 1 : 0;
-        var ePos = e.IndexOf('E');
-        var digits = e.Substring(mantissaStart, 1) + e.Substring(mantissaStart + 2, ePos - mantissaStart - 2);
-        var exponent = int.Parse(e.Substring(ePos + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
-        var sb = new StringBuilder(24);
-        if (negative)
+        // E13 gives the 14 significant digits correctly rounded: "d.dddddddddddddE+ddd".
+        Span<byte> e = stackalloc byte[32];
+#if NET
+        magnitude.TryFormat(e, out var length, "E13", CultureInfo.InvariantCulture);
+#else
+        var length = WriteAscii(magnitude.ToString("E13", CultureInfo.InvariantCulture), e);
+#endif
+        Span<byte> digits = stackalloc byte[Precision];
+        digits[0] = e[0];
+        e.Slice(2, Precision - 1).CopyTo(digits.Slice(1));
+        var exponent = 0;
+        for (var i = Precision + 3; i < length; i++)
         {
-            sb.Append('-');
+            exponent = (exponent * 10) + (e[i] - '0');
         }
 
-        if (exponent < -4 || exponent >= precision)
+        if (e[Precision + 2] == '-')
         {
-            var mantissa = digits.TrimEnd('0');
-            sb.Append(mantissa[0]);
-            if (mantissa.Length > 1)
+            exponent = -exponent;
+        }
+
+        // %g drops trailing zeros of the significand.
+        var significant = Precision;
+        while (significant > 1 && digits[significant - 1] == '0')
+        {
+            significant--;
+        }
+
+        if (exponent < -4 || exponent >= Precision)
+        {
+            destination[pos++] = digits[0];
+            if (significant > 1)
             {
-                sb.Append('.').Append(mantissa, 1, mantissa.Length - 1);
+                destination[pos++] = (byte)'.';
+                digits.Slice(1, significant - 1).CopyTo(destination.Slice(pos));
+                pos += significant - 1;
             }
 
-            sb.Append('e').Append(exponent < 0 ? '-' : '+');
+            destination[pos++] = (byte)'e';
+            destination[pos++] = exponent < 0 ? (byte)'-' : (byte)'+';
             var abs = Math.Abs(exponent);
-            sb.Append(abs.ToString(abs < 10 ? "D2" : "D", CultureInfo.InvariantCulture));
-        }
-        else if (exponent >= 0)
-        {
-            var intPart = digits.Substring(0, exponent + 1);
-            var frac = digits.Substring(exponent + 1).TrimEnd('0');
-            sb.Append(intPart);
-            if (frac.Length > 0)
+            if (abs < 10)
             {
-                sb.Append('.').Append(frac);
+                destination[pos++] = (byte)'0';
             }
-        }
-        else
-        {
-            var frac = (new string('0', -exponent - 1) + digits).TrimEnd('0');
-            sb.Append("0.").Append(frac);
+
+            return pos + WriteInteger(abs, destination.Slice(pos));
         }
 
-        return sb.ToString();
+        if (exponent >= 0)
+        {
+            var integerDigits = exponent + 1;
+            digits.Slice(0, integerDigits).CopyTo(destination.Slice(pos));
+            pos += integerDigits;
+            if (significant > integerDigits)
+            {
+                destination[pos++] = (byte)'.';
+                digits.Slice(integerDigits, significant - integerDigits).CopyTo(destination.Slice(pos));
+                pos += significant - integerDigits;
+            }
+
+            return pos;
+        }
+
+        destination[pos++] = (byte)'0';
+        destination[pos++] = (byte)'.';
+        for (var i = -1; i > exponent; i--)
+        {
+            destination[pos++] = (byte)'0';
+        }
+
+        digits.Slice(0, significant).CopyTo(destination.Slice(pos));
+        return pos + significant;
+    }
+
+    private static int WriteInteger(long n, Span<byte> destination)
+    {
+        var count = 1;
+        for (var rest = n / 10; rest != 0; rest /= 10)
+        {
+            count++;
+        }
+
+        for (var i = count - 1; i >= 0; i--)
+        {
+            destination[i] = (byte)('0' + (n % 10));
+            n /= 10;
+        }
+
+        return count;
+    }
+
+    private static int WriteAscii(string text, Span<byte> destination)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            destination[i] = (byte)text[i];
+        }
+
+        return text.Length;
     }
 
     /// <summary>

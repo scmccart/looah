@@ -19,7 +19,7 @@ What the build and tests check today, and what relies on review. When a rule gai
 | engine R4 and testing R11, for hostile source | `HostileSourceTests`: long chains and deep nesting on a 256 KB stack |
 | engine R5 and testing R5, for values and shared strings | `AllocationTests` in `Looah.Runtime.Tests`: zero bytes for scalar work, cache hits and number text |
 | engine R4, R9, for strings | `StringCacheTests`: memory stays bounded after 10 million dropped strings, and a dropped function's constants are released |
-| types-and-errors R4, for number text | `NumberFormatTests`, `ToNumberTests`: `tostring` and `tonumber` results recorded from PUC-Rio 5.1.5 |
+| types-and-errors R4, for number text | `NumberTextTests` in `Looah.Frontend.Tests`: `tostring` and `tonumber` results recorded from PUC-Rio 5.1.5, on both builds |
 
 Suppressing one of these in code needs a comment that names the rule and an entry under "Exceptions in force" in the [README](README.md).
 

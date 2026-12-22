@@ -11,5 +11,8 @@
   <ItemGroup>
     <PackageReference Include="xunit.v3.mtp-v2" />
     <Using Include="Xunit" />
+    <!-- Helpers every test project shares, such as TestThread (testing R7). -->
+    <Compile Include="$(MSBuildThisFileDirectory)Shared/**/*.cs" Link="Shared/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Using Include="Looah.Tests" />
   </ItemGroup>
 </Project>

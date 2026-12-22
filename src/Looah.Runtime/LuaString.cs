@@ -14,7 +14,8 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
     /// <summary>The longest string whose hash is computed when it is made, and which an engine's cache may share.</summary>
     public const int ShortLength = 40;
 
-    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+    /// <summary>UTF-8 without a byte-order mark, replacing what can't be encoded or decoded with U+FFFD.</summary>
+    internal static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
 
     private readonly byte[] _bytes;
 
@@ -48,6 +49,9 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
     /// <summary>Creates a string with a copy of <paramref name="bytes"/>. An engine can share short strings instead.</summary>
     public static LuaString Create(ReadOnlySpan<byte> bytes) => bytes.IsEmpty ? Empty : new(bytes.ToArray());
 
+    /// <summary>A new short string whose hash is already known, or <see cref="Empty"/>.</summary>
+    internal static LuaString CreateShort(ReadOnlySpan<byte> bytes, int hash) => bytes.IsEmpty ? Empty : new(bytes.ToArray(), hash);
+
     /// <summary>Creates a string holding <paramref name="text"/> as UTF-8. A lone surrogate becomes U+FFFD.</summary>
     public static LuaString FromString(string text)
     {
@@ -80,9 +84,10 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
             return true;
         }
 
+        // Hashes are compared only when both are known: computing one would read the bytes as often as comparing them.
         return other is not null
             && _bytes.Length == other._bytes.Length
-            && GetHashCode() == other.GetHashCode()
+            && (_hash == 0 || other._hash == 0 || _hash == other._hash)
             && _bytes.AsSpan().SequenceEqual(other._bytes);
     }
 
@@ -110,8 +115,9 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
     public override LuaType Type => LuaType.String;
 
     /// <summary>Whether this string holds exactly <paramref name="bytes"/>, given their hash.</summary>
+    /// <remarks>Only for short strings, whose hash is always set: the hash is checked before the bytes are touched.</remarks>
     internal bool ContentEquals(ReadOnlySpan<byte> bytes, int hash) =>
-        _bytes.Length == bytes.Length && GetHashCode() == hash && bytes.SequenceEqual(_bytes);
+        _hash == hash && _bytes.Length == bytes.Length && bytes.SequenceEqual(_bytes);
 
     /// <summary>
     /// The string hash: every byte, eight at a time, with fixed constants (design D3). It never returns 0, which marks
@@ -129,13 +135,11 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
 
         if (i < bytes.Length)
         {
-            ulong tail = 0;
-            for (var j = bytes.Length - 1; j >= i; j--)
-            {
-                tail = (tail << 8) | bytes[j];
-            }
-
-            h = Mix(h ^ tail, Multiplier);
+            // The last 1 to 7 bytes as a little-endian word, zero-filled: one read instead of a loop per byte.
+            Span<byte> word = stackalloc byte[8];
+            word.Clear();
+            bytes.Slice(i).CopyTo(word);
+            h = Mix(h ^ BinaryPrimitives.ReadUInt64LittleEndian(word), Multiplier);
         }
 
         h ^= h >> 31;

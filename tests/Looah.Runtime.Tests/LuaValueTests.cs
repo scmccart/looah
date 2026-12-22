@@ -7,17 +7,8 @@ public class LuaValueTests
 {
     private sealed class NativeFunction : LuaFunction;
 
-    public static TheoryData<string, string> Kinds => new()
-    {
-        { "nil", "nil" },
-        { "boolean", "boolean" },
-        { "number", "number" },
-        { "string", "string" },
-        { "table", "table" },
-        { "function", "function" },
-        { "thread", "thread" },
-        { "userdata", "userdata" },
-    };
+    // Each kind by the name Lua's type() gives it.
+    public static TheoryData<string> Kinds => ["nil", "boolean", "number", "string", "table", "function", "thread", "userdata"];
 
     private static LuaValue Make(string kind) => kind switch
     {
@@ -36,17 +27,16 @@ public class LuaValueTests
     public void A_value_is_16_bytes() => Assert.Equal(16, Unsafe.SizeOf<LuaValue>());
 
     [Theory, MemberData(nameof(Kinds))]
-    public void Every_type_reports_its_name(string kind, string name)
+    public void Every_type_reports_its_name(string name)
     {
-        var value = Make(kind);
+        var value = Make(name);
         Assert.Equal(name, value.TypeName);
         Assert.Equal(name, value.Type.Name());
     }
 
     [Theory, MemberData(nameof(Kinds))]
-    public void A_value_made_from_its_object_has_the_same_type(string kind, string name)
+    public void A_value_made_from_its_object_has_the_same_type(string kind)
     {
-        _ = name;
         var value = Make(kind);
         if (value.AsObject() is { } obj)
         {

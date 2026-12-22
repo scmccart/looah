@@ -2,7 +2,4 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Looah.Runtime/Looah.Runtime.csproj" />
   </ItemGroup>
-  <ItemGroup>
-    <None Include="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
-  </ItemGroup>
 </Project>
