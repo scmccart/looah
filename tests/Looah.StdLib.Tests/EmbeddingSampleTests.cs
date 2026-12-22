@@ -59,6 +59,44 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void Run_coroutines()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        var script = (LuaLoadResult.Loaded)engine.Load("for i = 1, 3 do coroutine.yield(i * 10) end return 'done'", "=sample");
+        LuaThread thread = engine.CreateThread(script.Function);
+        Span<LuaValue> results = new LuaValue[1];
+        while (thread.Status == LuaThreadStatus.Suspended)
+        {
+            LuaResumeResult r = thread.Resume([], results);
+            Console.WriteLine($"{r.Kind} {results[0]}"); // Yielded 10, Yielded 20, Yielded 30, Completed done
+        }
+
+        Assert.Equal(["Yielded 10", "Yielded 20", "Yielded 30", "Completed done"], Console.Lines);
+    }
+
+    [Fact]
+    public void Yield_from_a_NET_function()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        engine.Globals[engine.CreateString("ask")] = engine.CreateFunction("ask", static (ref LuaCallContext c) =>
+            c.Yield([c[0]], static (ref LuaCallContext c, bool succeeded, int count) =>
+                c.Return(c.Pushed(count)[0])));
+        var script = (LuaLoadResult.Loaded)engine.Load("return 'hello, ' .. ask('name?')", "=sample");
+        LuaThread thread = engine.CreateThread(script.Function);
+        Span<LuaValue> results = new LuaValue[1];
+        thread.Resume([], results);
+        Console.WriteLine(results[0]); // name?
+        thread.Resume([engine.CreateString("Ada")], results);
+        Console.WriteLine(results[0]); // hello, Ada
+
+        Assert.Equal(["name?", "hello, Ada"], Console.Lines);
+    }
+
+    [Fact]
     public void Call_Lua_and_continue()
     {
         var Console = new Output();

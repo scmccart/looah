@@ -33,6 +33,8 @@ What the build and tests check today, and what relies on review. When a rule gai
 | host-ports R1 | `ReachabilityTests`: everything reachable from the safe set's globals, through tables, metatables, the types' metatables and environments, equals a reviewed list; `LibraryTests`: a new engine has no globals, and file loaders are absent |
 | engine R5 and testing R5, for the base library | `AllocationTests` in `Looah.StdLib.Tests`: zero bytes for warm `pcall`, `xpcall`, `select`, `next`, `pairs`, `ipairs`, `rawget`, `unpack`, `tostring` and `assert` |
 | engine R10, for collections a script asks for | `CollectionTests`: what a script dropped, including what the loop last touched, is collected by a collection it asks for (D-065) |
+| engine R3, R5, R10, for coroutines | `CoroutineTests`: yields inside every metamethod and iterator kind change nothing else, yields across .NET fail, nested resumes stop at "C stack overflow", warm resume and yield allocate nothing; `CoroutineMemoryTests`: dropped coroutines are collected, 100,000 suspended ones stay under 2 KB each; `ThreadReuseTests`: a pooled thread is never one code can hold, and carries nothing over (D-069) |
+| engine R5, for frame workloads | `FrameWorkloadTests`: each of the spike's frame scripts stays within its bytes-per-frame budget, and a host-to-Lua call allocates nothing (D-041, D-070) |
 
 Suppressing one of these in code needs a comment that names the rule and an entry under "Exceptions in force" in the [README](README.md).
 
