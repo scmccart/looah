@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Reads the project files, so it needs no reference to the projects it checks. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="RepoRoot" Value="$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)../../'))" />
+  </ItemGroup>
+</Project>

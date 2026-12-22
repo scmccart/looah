@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Lua standard library, host ports and their default adapters. Uses only Looah.Runtime's public API. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Looah.Runtime/Looah.Runtime.csproj" />
+  </ItemGroup>
+</Project>

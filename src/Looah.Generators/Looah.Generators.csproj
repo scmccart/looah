@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Roslyn generators and analyzers. Hosts don't reliably load an analyzer's dependencies, so it ships none:
+       the front end is compiled in from source, and Roslyn supplies System.Memory (D-037). -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" PrivateAssets="all" />
+    <PackageReference Include="System.Memory" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../Looah.Frontend/**/*.cs" Exclude="../Looah.Frontend/obj/**;../Looah.Frontend/bin/**" LinkBase="Frontend" />
+  </ItemGroup>
+</Project>
