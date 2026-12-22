@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Runs the interpreter's PUC-Rio fixtures, the bench scripts and the containment checks as a NativeAOT binary (engine R6,
+    add-interpreter 6.1). CI publishes it with warnings as errors and compares its output with a JIT run's.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Looah.AotHarness</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Looah.Runtime\Looah.Runtime.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The test functions the fixtures use (print, pcall, error, ...), shared with the runtime tests. -->
+    <Compile Include="..\..\tests\Looah.Runtime.Tests\Interpreter\TestLua.cs" Link="TestLua.cs" />
+    <None Include="..\..\tests\Looah.Runtime.Tests\Fixtures\Interpreter\*" LinkBase="Fixtures" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\Looah.Benchmarks\Scripts\*.lua" LinkBase="Scripts" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

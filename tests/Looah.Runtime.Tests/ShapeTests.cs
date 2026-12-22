@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 namespace Looah.Runtime.Tests;
 
 /// <summary>Shared record layouts and their limits (add-tables design D2, D-038).</summary>
+[Collection(nameof(ProcessMemory))]
 public class ShapeTests
 {
     [Fact]

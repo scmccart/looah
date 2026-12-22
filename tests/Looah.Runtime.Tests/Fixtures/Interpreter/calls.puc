@@ -1,0 +1,39 @@
+done
+false
+3
+done	1
+1	2	3	nil
+1
+1	1	2	3
+1
+false	msg
+false	msg
+false	nil
+2	table
+true	1	2
+false	attempt to call a nil value
+false	bad argument #1 to '?' (value expected)
+2
+false	calls.lua:35: lvl1
+false	lvl2
+false	calls.lua:37: attempt to index local 't' (a nil value)
+true	false	x
+true	after	false	inner
+false	handled: calls.lua:47: boom
+true	1	2
+false	7
+false	H:calls.lua:50: attempt to perform arithmetic on a nil value
+kept
+true	b
+false	bad argument #1 to '?' (index out of range)
+50005000
+false	s	string
+false	1	string
+false	true	boolean
+false	false	boolean
+false	nil
+false	error in error handling
+captured
+init,false,false,	3
+false	handled b
+false	error in error handling

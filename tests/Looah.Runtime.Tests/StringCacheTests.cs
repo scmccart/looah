@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 namespace Looah.Runtime.Tests;
 
 /// <summary>Sharing, replacement and release in an engine's string cache (design D2).</summary>
+[Collection(nameof(ProcessMemory))]
 public class StringCacheTests
 {
     [Fact]

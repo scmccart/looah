@@ -1,0 +1,36 @@
+3	11	11	-1	4	-1
+mul	div	mod	pow
+V1|V2	V1|s	s|V1	1|V1	V1|V2|end
+0	1	2
+true	false	false	false
+mul eq eq eq
+false
+true
+same
+false
+true	false	true	false	false	false
+lt lt le le lt le
+true	false
+onlylt onlylt
+false	metatables.lua:55: attempt to compare table with number
+false	metatables.lua:56: attempt to compare two table values
+yes	m	nil	nil
+hello!	1!
+true
+false	metatables.lua:69: loop in gettable
+nil	1
+5	1
+false	metatables.lua:83: loop in settable
+3
+3	1	2	3
+false	metatables.lua:91: attempt to call local 't' (a table value)
+nil
+late
+nil
+3
+12T34
+TT
+false	metatables.lua:116: in add
+false	in index
+false	metatables.lua:121: attempt to index local 'n' (a number value)
+false	metatables.lua:122: attempt to index local 'b' (a boolean value)

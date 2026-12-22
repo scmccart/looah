@@ -23,6 +23,12 @@ What the build and tests check today, and what relies on review. When a rule gai
 | engine R5 and testing R5, for tables | `TableTests` and `AllocationTests.Records`: no allocation for reads, writes into presized storage and enumeration; at most 176 bytes per 3-key record |
 | engine R4, R9, for tables | `ShapeTests`: per-engine shape limits, layouts no table uses are collected; `WeakTableTests`: dependent handles are freed after sweeping and after dropping 100,000 weak tables (a Debug-build test, which CI runs separately) |
 | types-and-errors R4, for number text | `NumberTextTests` in `Looah.Frontend.Tests`: `tostring` and `tonumber` results recorded from PUC-Rio 5.1.5, on both builds |
+| engine R1, R2; testing R1, for the interpreter | `FixtureTests`: execution, calls, metatables, an error corpus of 112 snippets and tracebacks, all recorded from PUC-Rio 5.1.5; `MetamethodInstructionTests`: every instruction that allows a metamethod, with one written in Lua and one in .NET |
+| engine R3, R4; testing R11, for running scripts | `ContainmentTests` on a 256 KB thread: unbounded recursion, recursion through `__index`, .NET↔Lua nesting, errors in handlers, 100 million results; nothing reachable from globals exposes the engine |
+| engine R5 and testing R5, for the interpreter and calls | `EngineTests`: zero bytes for `fib(25)`, 1,000 host→Lua calls and 10,000 Lua→host calls |
+| engine R6, for the interpreter | CI's `aot` job: `Looah.AotHarness` published as NativeAOT with warnings as errors; its output (the PUC-Rio fixtures, bench results, containment on 256 KB) must equal the JIT's |
+| engine R10 | `DeadSlotTests`: tables left only in a returned, tail-called, unwound or host-called frame's slots are collected; the control case shows a live register keeps them |
+| types-and-errors R4–R6, for the runtime | `FixtureTests` (messages), `EngineTests` (any value as an error, host exceptions as inner, internal faults and out-of-memory pass `pcall`) |
 
 Suppressing one of these in code needs a comment that names the rule and an entry under "Exceptions in force" in the [README](README.md).
 
@@ -30,13 +36,11 @@ Suppressing one of these in code needs a comment that names the rule and an entr
 
 | Rule | Check | When |
 | --- | --- | --- |
-| engine R1, R2, R13; testing R1, R2 | conformance corpus and official suite, run on every tier | M1 for the interpreter; each tier as it lands |
-| engine R3, R4; testing R11, for running scripts | recursion, nesting and memory attack tests | M1 |
-| engine R5; testing R5 | allocation tests for the interpreter and calls | M1 |
-| engine R6 | NativeAOT publish in CI, with no warnings and matching output | M1 |
+| engine R1, R2, R13; testing R1, R2 | the official Lua 5.1 suite, and the conformance corpus run on every tier | M2 for the suite; each tier as it lands |
+| engine R4, for memory | memory attack tests (huge tables and strings under a budget) | M2 |
 | host-ports R1, R6 | tests of a default state's globals, and path-escape tests | M2 |
 | pure-core R5, R7; testing R6 | generator caching and determinism tests | M3 |
 
 ## Review only
 
-engine R8–R12 and R14; pure-core R3 for the syntax tree, and R6; types-and-errors R1, R4 for the runtime, and R5–R9; host-ports R3, R4, R7, R8 and R10; testing R3, R4, R7–R10 and R12.
+engine R8, R9, R11, R12 and R14; pure-core R3 for the syntax tree, and R6; types-and-errors R1, and R7–R9; host-ports R3, R4, R7, R8 and R10; testing R3, R4, R7–R10 and R12.

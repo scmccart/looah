@@ -1,0 +1,157 @@
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Looah.Runtime.Tests;
+
+/// <summary>
+/// The C# samples of <c>docs/embedding.md</c>, each copied verbatim into a test here and run, with its printed lines
+/// checked. <see cref="Every_sample_in_the_guide_is_tested"/> fails if the guide and these copies drift apart.
+/// </summary>
+public sealed partial class EmbeddingSampleTests
+{
+    [Fact]
+    public void Every_sample_in_the_guide_is_tested()
+    {
+        var guide = File.ReadAllText(Path.Combine(RepositoryRoot(), "docs", "embedding.md")).ReplaceLineEndings("\n");
+        var here = File.ReadAllText(ThisFile()).ReplaceLineEndings("\n");
+        var samples = SampleBlock().Matches(guide).Select(m => m.Groups[1].Value).ToList();
+        Assert.NotEmpty(samples);
+        foreach (var sample in samples)
+        {
+            // The copies here are indented by eight spaces, inside a test method.
+            var indented = string.Join("\n", sample.TrimEnd('\n').Split('\n').Select(l => l.Length == 0 ? l : "        " + l));
+            Assert.True(here.Contains(indented, StringComparison.Ordinal), "Not tested verbatim:\n" + sample);
+        }
+    }
+
+    [Fact]
+    public void Run_a_script()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        switch (engine.Load("return 6 * 7", "@answer.lua"))
+        {
+            case LuaLoadResult.Loaded loaded:
+                LuaValue result = engine.Call(loaded.Function);
+                Console.WriteLine(result.AsNumber()); // 42
+                break;
+            case LuaLoadResult.Rejected rejected:
+                Console.WriteLine(rejected.Message);  // e.g. answer.lua:1: unexpected symbol near '*'
+                break;
+        }
+
+        Assert.Equal(["42"], Console.Lines);
+    }
+
+    [Fact]
+    public void Call_Lua_from_NET()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        var chunk = (LuaLoadResult.Loaded)engine.Load("function add(a, b) return a + b, a - b end", "=sample");
+        engine.Call(chunk.Function);
+
+        LuaValue add = engine.Globals[engine.CreateString("add")];
+        LuaValue[] results = new LuaValue[2]; // allocate once, reuse for every call
+        int count = engine.Call(add, [10, 4], results);
+        Console.WriteLine($"{count}: {results[0].AsNumber()}, {results[1].AsNumber()}"); // 2: 14, 6
+
+        Assert.Equal(["2: 14, 6"], Console.Lines);
+    }
+
+    [Fact]
+    public void Expose_a_NET_function()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        engine.Globals[engine.CreateString("spawn")] = engine.CreateFunction("spawn", static (ref LuaCallContext c) =>
+        {
+            double x = c.CheckNumber(0);
+            double y = c.OptionalNumber(1, 0);
+            return c.Return(x + y); // the number of results
+        });
+
+        var good = (LuaLoadResult.Loaded)engine.Load("return spawn(1, 2)", "=sample");
+        Console.WriteLine(engine.Call(good.Function).AsNumber()); // 3
+
+        var bad = (LuaLoadResult.Loaded)engine.Load("spawn('x')", "=sample");
+        try
+        {
+            engine.Call(bad.Function);
+        }
+        catch (LuaException e)
+        {
+            Console.WriteLine(e.Message); // sample:1: bad argument #1 to 'spawn' (number expected, got string)
+        }
+
+        Assert.Equal(["3", "sample:1: bad argument #1 to 'spawn' (number expected, got string)"], Console.Lines);
+    }
+
+    [Fact]
+    public void Handle_errors()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        var chunk = (LuaLoadResult.Loaded)engine.Load("local t = nil\nreturn t.x", "@mod.lua");
+        try
+        {
+            engine.Call(chunk.Function);
+        }
+        catch (LuaException e)
+        {
+            Console.WriteLine(e.Message);       // mod.lua:2: attempt to index local 't' (a nil value)
+            Console.WriteLine(e.LuaTraceback);  // stack traceback: ...
+        }
+
+        Assert.Equal("mod.lua:2: attempt to index local 't' (a nil value)", Console.Lines[0]);
+        Assert.Equal("stack traceback:\n\tmod.lua:2: in main chunk\n\t[C]: ?", Console.Lines[1]);
+    }
+
+    [Fact]
+    public void Handle_errors_with_TryCall()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        var chunk = (LuaLoadResult.Loaded)engine.Load("local t = nil return t.x", "=sample");
+        Span<LuaValue> results = new LuaValue[1];
+        LuaCallResult r = engine.TryCall(chunk.Function, [], results);
+        Console.WriteLine(r.Succeeded);           // False
+        Console.WriteLine(r.Error.AsString());    // sample:1: attempt to index local 't' (a nil value)
+
+        Assert.Equal(["False", "sample:1: attempt to index local 't' (a nil value)"], Console.Lines);
+    }
+
+    [Fact]
+    public void Limits()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine(new LuaEngineOptions
+        {
+            MaxCallDepth = 10_000,   // frames per thread (default 200,000)
+            MaxNesting = 100,        // .NET-to-Lua re-entries (default 200)
+            CheckedMode = true,      // throw if two .NET threads use the engine at once
+        });
+        var chunk = (LuaLoadResult.Loaded)engine.Load("local function f() return 1 + f() end f()", "=sample");
+        LuaCallResult r = engine.TryCall(chunk.Function, [], []);
+        Console.WriteLine(r.Error.AsString()); // sample:1: stack overflow
+
+        Assert.Equal(["sample:1: stack overflow"], Console.Lines);
+    }
+
+    [GeneratedRegex("```csharp\n(.*?)```", RegexOptions.Singleline)]
+    private static partial Regex SampleBlock();
+
+    private static string ThisFile([CallerFilePath] string path = "") => path;
+
+    private static string RepositoryRoot() =>
+        Path.GetFullPath(Path.Combine(Path.GetDirectoryName(ThisFile())!, "..", ".."));
+
+    // Stands in for System.Console in the samples, so the test reads what they print.
+    private sealed class Output
+    {
+        public List<string> Lines { get; } = [];
+
+        public void WriteLine(object? value) => Lines.Add(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? "");
+    }
+}

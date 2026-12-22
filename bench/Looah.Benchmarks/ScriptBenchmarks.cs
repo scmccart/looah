@@ -1,0 +1,103 @@
+using BenchmarkDotNet.Attributes;
+
+namespace Looah.Benchmarks;
+
+/// <summary>
+/// The interpreter on the spike's bench scripts (add-interpreter 6.2): looah against the spike's resumable interpreter,
+/// the baseline whose design it implements (D-017, D-018, D-025), and against MoonSharp, NLua and Lua-CSharp. Each
+/// engine loads the script once in setup; an op is one call of the script's global <c>bench()</c>.
+/// </summary>
+/// <remarks>
+/// Gate (design, risks): no script more than 10% slower than the spike, or the cause is explained and logged. The
+/// scripts need only <c>math.sqrt</c> and <c>math.pi</c> from the standard library, supplied to looah here until the
+/// math library lands.
+/// </remarks>
+[MemoryDiagnoser]
+public class ScriptBenchmarks
+{
+    public static readonly string[] Names = ["fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls"];
+
+    private LuaEngine _looah = null!;
+    private LuaValue _looahBench;
+    private MiniVm.LuaEngine _spike = null!;
+    private MiniVm.LuaFunction _spikeBench = null!;
+    private global::MoonSharp.Interpreter.Script _moon = null!;
+    private global::MoonSharp.Interpreter.DynValue _moonBench = null!;
+    private global::NLua.Lua _nlua = null!;
+    private global::NLua.LuaFunction _nluaBench = null!;
+    private Lua.LuaState _luaCs = null!;
+    private Lua.LuaValue _luaCsBench;
+
+    [Params("fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls")]
+    public string Script { get; set; } = "";
+
+    public static string Read(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Scripts", name + ".lua"));
+
+    /// <summary>A looah engine with the script loaded, and its bench function.</summary>
+    public static (LuaEngine Engine, LuaValue Bench) LoadLooah(string source)
+    {
+        var engine = new LuaEngine();
+        var math = engine.CreateTable();
+        math[engine.CreateString("sqrt")] = engine.CreateFunction("sqrt", static (ref LuaCallContext c) => c.Return(Math.Sqrt(c.CheckNumber(0))));
+        math[engine.CreateString("pi")] = Math.PI;
+        engine.Globals[engine.CreateString("math")] = math;
+        var loaded = (LuaLoadResult.Loaded)engine.Load(source, "=bench");
+        engine.Call(loaded.Function);
+        return (engine, engine.Globals[engine.CreateString("bench")]);
+    }
+
+    [GlobalSetup]
+    public void Setup()
+    {
+        var source = Read(Script);
+        (_looah, _looahBench) = LoadLooah(source);
+
+        _spike = new MiniVm.LuaEngine(MiniVm.Variant.Resumable);
+        _spike.Run(source);
+        _spikeBench = (MiniVm.LuaFunction)_spike.Globals["bench"].Ref!;
+
+        _moon = new global::MoonSharp.Interpreter.Script(global::MoonSharp.Interpreter.CoreModules.Preset_SoftSandbox);
+        _moon.DoString(source);
+        _moonBench = _moon.Globals.Get("bench");
+
+        _nlua = new global::NLua.Lua();
+        _nlua.DoString(source);
+        _nluaBench = _nlua.GetFunction("bench");
+
+        _luaCs = Lua.LuaState.Create();
+        Lua.Standard.OpenLibsExtensions.OpenStandardLibraries(_luaCs);
+        Lua.LuaStateExtensions.DoStringAsync(_luaCs, source, "bench", default).AsTask().GetAwaiter().GetResult();
+        _luaCsBench = _luaCs.Environment["bench"];
+    }
+
+    [GlobalCleanup]
+    public void Cleanup() => _nlua.Dispose();
+
+    [Benchmark(Baseline = true)]
+    public double Spike() => _spike.Call(_spikeBench).Number;
+
+    [Benchmark]
+    public double Looah() => _looah.Call(_looahBench).AsNumber();
+
+    [Benchmark]
+    public double MoonSharp() => _moon.Call(_moonBench).Number;
+
+    [Benchmark]
+    public double NLua() => Convert.ToDouble(_nluaBench.Call()[0], System.Globalization.CultureInfo.InvariantCulture);
+
+    [Benchmark]
+    public double LuaCSharp() =>
+        Lua.LuaStateExtensions.CallAsync(_luaCs, _luaCsBench, [], default).AsTask().GetAwaiter().GetResult()[0].Read<double>();
+
+    /// <summary>Prints every engine's result for every script: they must agree, or the comparison is meaningless.</summary>
+    public static void Check()
+    {
+        foreach (var name in Names)
+        {
+            var b = new ScriptBenchmarks { Script = name };
+            b.Setup();
+            Console.WriteLine($"{name,-9} looah={b.Looah():R} spike={b.Spike():R} moon={b.MoonSharp():R} nlua={b.NLua():R} luacs={b.LuaCSharp():R}");
+            b.Cleanup();
+        }
+    }
+}
