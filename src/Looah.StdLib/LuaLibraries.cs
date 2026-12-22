@@ -1,0 +1,27 @@
+namespace Looah;
+
+/// <summary>
+/// The standard libraries, to pass to <see cref="LuaEngine.Open"/> (add-base-library D1). A new engine has none; open
+/// the ones a script should have.
+/// </summary>
+/// <example>
+/// <code>
+/// var engine = new LuaEngine(new LuaEngineOptions { Output = new ConsoleOutput() });
+/// engine.Open(LuaLibraries.Safe);
+/// </code>
+/// </example>
+public static class LuaLibraries
+{
+    /// <summary>
+    /// The basic functions (§5.1): <c>print</c>, <c>pcall</c>, <c>pairs</c>, <c>tostring</c> and the rest, without
+    /// <c>loadfile</c> and <c>dofile</c>, which need file access.
+    /// </summary>
+    public static LuaLibrary Base { get; } = new BaseLibrary();
+
+    /// <summary>
+    /// Every library that reaches nothing outside the engine: no files, processes, environment, clock or engine
+    /// internals. Safe for untrusted scripts, whose only output is through the host's <see cref="LuaEngineOptions.Output"/>.
+    /// </summary>
+    /// <remarks>A new array each time, so a caller can't change what others get.</remarks>
+    public static LuaLibrary[] Safe => [Base];
+}

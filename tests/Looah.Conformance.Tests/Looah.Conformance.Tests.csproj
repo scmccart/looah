@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs tests/conformance on every tier and compares the bytes with PUC-Rio's (testing R1, R2). -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Looah.StdLib/Looah.StdLib.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../conformance/**/*.lua;../conformance/**/*.puc" Link="conformance/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -284,6 +284,41 @@ public ref struct LuaCallContext
         return Continue;
     }
 
+    /// <summary>How many values this function has pushed (above its arguments).</summary>
+    public readonly int PushedCount => _thread.Top - _args - ArgumentCount;
+
+    /// <summary>Removes the last <paramref name="count"/> values pushed.</summary>
+    public readonly void Pop(int count)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, PushedCount);
+        var top = _thread.Top - count;
+        _thread.ClearSlots(top, _thread.Top);
+        _thread.Top = top;
+    }
+
+    /// <summary>
+    /// The position of the function at <paramref name="level"/> as a message prefix, such as <c>"chunk:3: "</c>, or ""
+    /// if it isn't a Lua function (luaL_where). Level 0 is this function, 1 its caller.
+    /// </summary>
+    public readonly string Where(int level) => LuaErrors.WhereLevel(_thread, level);
+
+    /// <summary>
+    /// The function running at <paramref name="level"/> of this thread's calls: level 0 is this function, 1 its caller
+    /// (lua_getstack). Levels count tail calls, and the <c>pcall</c> below each protected call, as Lua 5.1's do.
+    /// </summary>
+    public readonly LuaCallLevel GetLevel(int level)
+    {
+        var depth = LuaErrors.FrameAtLevel(_thread, level);
+        return depth switch
+        {
+            LuaErrors.NoLevel => default,
+            LuaErrors.TailCallLevel => new LuaCallLevel(null, isTailCall: true),
+            LuaErrors.ProtectedCallLevel => new LuaCallLevel(null, isTailCall: false),
+            _ => new LuaCallLevel(_thread.Frames[depth].Function, isTailCall: false),
+        };
+    }
+
     /// <summary>The last <paramref name="count"/> values pushed: in a continuation, the results of the call.</summary>
     public readonly ReadOnlySpan<LuaValue> Pushed(int count)
     {
@@ -292,6 +327,29 @@ public ref struct LuaCallContext
         ArgumentOutOfRangeException.ThrowIfGreaterThan(count, top - _args);
         return _thread.Stack.AsSpan(top - count, count);
     }
+}
+
+/// <summary>A level of a thread's calls, from <see cref="LuaCallContext.GetLevel"/>.</summary>
+public readonly struct LuaCallLevel
+{
+    internal LuaCallLevel(LuaFunction? function, bool isTailCall)
+    {
+        Exists = true;
+        Function = function;
+        IsTailCall = isTailCall;
+    }
+
+    /// <summary>Whether the level is on the stack; false past the bottom.</summary>
+    public bool Exists { get; }
+
+    /// <summary>
+    /// The function running there. Null for a tail call, and for a <c>pcall</c> or <c>xpcall</c>, which the
+    /// interpreter runs as a flag on the frame it protects (D-057).
+    /// </summary>
+    public LuaFunction? Function { get; }
+
+    /// <summary>Whether the level is a call that a tail call replaced.</summary>
+    public bool IsTailCall { get; }
 }
 
 /// <summary>

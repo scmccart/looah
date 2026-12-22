@@ -85,7 +85,28 @@ internal static class Interpreter
                     }
                 }
 
-                Execute(thread, stopDepth);
+                var engine = thread.Engine;
+                engine.Interpreting++;
+                try
+                {
+                    Execute(thread, stopDepth);
+                }
+                finally
+                {
+                    engine.Interpreting--;
+                }
+
+                if (engine.CollectRequested)
+                {
+                    // Execute left early for a collection (or finished with one asked for): run it now that the loop's
+                    // locals are off the stack, then continue where it left off.
+                    engine.CollectNow();
+                    if (thread.Depth > stopDepth)
+                    {
+                        continue;
+                    }
+                }
+
                 return;
             }
             catch (LuaException e)
@@ -1075,6 +1096,31 @@ internal static class Interpreter
         }
     }
 
+    // NEWTABLE and CLOSURE build their object here, not in Execute, and store it straight into the register: the JIT
+    // spills a new object to an untracked temporary in a method as large as Execute, which kept the last one alive for
+    // as long as Execute ran, past collectgarbage() and through weak tables (D-065).
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void NewTable(LuaThread thread, ref LuaValue register, uint i) =>
+        register = new LuaTable(
+            thread.Engine.Shapes,
+            Instruction.FloatingByteToInt(Instruction.GetB(i)),
+            Instruction.FloatingByteToInt(Instruction.GetC(i)));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void NewClosure(LuaThread thread, LuaClosure parent, int @base, ref LuaValue register, int index)
+    {
+        var proto = parent.Proto.Protos[index];
+        var descriptors = proto.Upvalues;
+        var upvalues = descriptors.Length == 0 ? [] : new Upvalue[descriptors.Length];
+        for (var j = 0; j < descriptors.Length; j++)
+        {
+            var desc = descriptors[j];
+            upvalues[j] = desc.InStack ? thread.FindUpvalue(@base + desc.Index) : parent.Upvalues[desc.Index];
+        }
+
+        register = new LuaClosure(proto, parent.Env, upvalues);
+    }
+
     // A generic for's iterator returned: continue the loop with its first result, or leave it on nil.
     private static void CompleteForIn(LuaThread thread)
     {
@@ -1243,10 +1289,7 @@ internal static class Interpreter
                 }
 
                 case OpCode.NewTable:
-                    Unsafe.Add(ref regs, a) = new LuaTable(
-                        th.Engine.Shapes,
-                        Instruction.FloatingByteToInt(Instruction.GetB(i)),
-                        Instruction.FloatingByteToInt(Instruction.GetC(i)));
+                    NewTable(th, ref Unsafe.Add(ref regs, a), i);
                     break;
 
                 case OpCode.Self:
@@ -1545,6 +1588,15 @@ internal static class Interpreter
                         goto Enter;
                     }
 
+                    if (th.Engine.CollectRequested)
+                    {
+                        // Run collects with this loop off the stack, then re-enters at ci.Pc (D-065). Every register
+                        // from a call's base up is a temporary, so above its results they are dead, as PUC-Rio's
+                        // collector, which marks only up to the C function's top, treats them.
+                        th.ClearSlots(nresults >= 0 ? func + nresults : th.Top, ci.Top);
+                        return;
+                    }
+
                     goto Reload;
                 }
 
@@ -1602,6 +1654,12 @@ internal static class Interpreter
                     if (CallOther(th, func, nargs, -1, a, FrameKind.Call))
                     {
                         goto Enter;
+                    }
+
+                    if (th.Engine.CollectRequested)
+                    {
+                        th.ClearSlots(th.Top, ci.Top);
+                        return;
                     }
 
                     goto Reload;
@@ -1744,19 +1802,8 @@ internal static class Interpreter
                     break;
 
                 case OpCode.Closure:
-                {
-                    var proto = cl.Proto.Protos[Instruction.GetBx(i)];
-                    var descriptors = proto.Upvalues;
-                    var upvalues = descriptors.Length == 0 ? [] : new Upvalue[descriptors.Length];
-                    for (var j = 0; j < descriptors.Length; j++)
-                    {
-                        var desc = descriptors[j];
-                        upvalues[j] = desc.InStack ? th.FindUpvalue(@base + desc.Index) : cl.Upvalues[desc.Index];
-                    }
-
-                    Unsafe.Add(ref regs, a) = new LuaClosure(proto, cl.Env, upvalues);
+                    NewClosure(th, cl, @base, ref Unsafe.Add(ref regs, a), Instruction.GetBx(i));
                     break;
-                }
 
                 case OpCode.VarArg:
                 {

@@ -49,6 +49,21 @@ public sealed class LuaEngine
     /// <summary>The string "n", the count field of <c>arg</c> tables.</summary>
     internal LuaString NameN { get; }
 
+    /// <summary>Installs each library, in order (add-base-library D1).</summary>
+    /// <exception cref="ArgumentNullException">A library is null.</exception>
+    public void Open(params ReadOnlySpan<LuaLibrary> libraries)
+    {
+        foreach (var library in libraries)
+        {
+            ArgumentNullException.ThrowIfNull(library, nameof(libraries));
+        }
+
+        foreach (var library in libraries)
+        {
+            library.Install(this);
+        }
+    }
+
     /// <summary>Loads Lua source text, encoded as UTF-8.</summary>
     /// <inheritdoc cref="Load(ReadOnlyMemory{byte}, string, LuaTable?)"/>
     public LuaLoadResult Load(string source, string chunkName, LuaTable? environment = null)
@@ -272,11 +287,115 @@ public sealed class LuaEngine
 
     internal void LeaveNested() => _nesting--;
 
-    /// <summary>Makes <c>pcall</c> or <c>xpcall</c>, which the interpreter runs as protected frames rather than .NET calls.</summary>
-    internal LuaFunction CreateProtectedCall(bool withHandler) =>
+    /// <summary>
+    /// Makes Lua's <c>pcall</c>, or <c>xpcall</c> with <paramref name="withHandler"/>. A Lua call to it runs its
+    /// argument as a protected frame of the same loop, with no .NET call (D-057, D-064); from anywhere else it runs as
+    /// a host function that protects its call the way <see cref="LuaCallContext.CallProtectedThen"/> does.
+    /// </summary>
+    public LuaFunction CreateProtectedCall(bool withHandler) =>
         withHandler
             ? new HostFunction("xpcall", static (ref c) => Interpreter.ProtectedCallBody(ref c, withHandler: true), HostFunctionKind.ProtectedCallWithHandler)
             : new HostFunction("pcall", static (ref c) => Interpreter.ProtectedCallBody(ref c, withHandler: false), HostFunctionKind.ProtectedCall);
+
+    /// <summary>
+    /// The metatable of <paramref name="value"/>: a table's or userdata's own, or the one shared by its type (strings,
+    /// numbers and so on). Raw: <c>__metatable</c> isn't consulted.
+    /// </summary>
+    public LuaTable? GetMetatable(LuaValue value) => LuaOps.GetMetatable(this, value);
+
+    /// <summary>
+    /// The text Lua's <c>tostring</c> gives <paramref name="value"/> without a <c>__tostring</c> metamethod: numbers as
+    /// <c>%.14g</c>, and objects as their type and an id unique within this engine, such as <c>table: 0x0000002a</c>.
+    /// </summary>
+    public LuaString ToText(LuaValue value)
+    {
+        if (value.TryGetString(out var s))
+        {
+            return s;
+        }
+
+        if (value.AsObject() is { } o)
+        {
+            return Strings.Get(string.Concat(value.TypeName, ": 0x", ObjectId(o).ToString("x8", System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
+        // Numbers, booleans and nil: the text the value gives itself.
+        return Strings.Get(value.ToString());
+    }
+
+    // Ids for objects that tostring shows, assigned on first use. Weak, so an id keeps nothing alive.
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<LuaObject, System.Runtime.CompilerServices.StrongBox<long>> _ids = new();
+    private long _nextId;
+
+    private long ObjectId(LuaObject o)
+    {
+        if (!_ids.TryGetValue(o, out var id))
+        {
+            id = new System.Runtime.CompilerServices.StrongBox<long>(++_nextId);
+            _ids.Add(o, id);
+        }
+
+        return id.Value;
+    }
+
+    /// <summary>The environment of a Lua function (its globals), or null for a .NET function, which has none.</summary>
+    public LuaTable? GetEnvironment(LuaFunction function) => function is LuaClosure closure ? closure.Env : null;
+
+    /// <summary>Sets the environment of a Lua function. Returns false for a .NET function, whose isn't changeable.</summary>
+    public bool TrySetEnvironment(LuaFunction function, LuaTable environment)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        if (function is not LuaClosure closure)
+        {
+            return false;
+        }
+
+        closure.Env = environment;
+        return true;
+    }
+
+    /// <summary>
+    /// Lets the .NET collector reclaim what scripts dropped: clears the thread's unused slots, then, if
+    /// <see cref="LuaEngineOptions.AllowCollect"/>, runs a full blocking collection and gives back cached strings.
+    /// </summary>
+    /// <remarks>
+    /// Called from a .NET function a script called, the collection runs as that function returns, before the script's
+    /// next instruction: the interpreter's loop leaves the .NET stack first, so nothing it last touched survives in its
+    /// locals (D-065).
+    /// </remarks>
+    public void Collect()
+    {
+        if (Interpreting > 0)
+        {
+            CollectRequested = true;
+            return;
+        }
+
+        CollectNow();
+    }
+
+    /// <summary>The interpreter loops on the .NET stack; while there are any, <see cref="Collect"/> is deferred.</summary>
+    internal int Interpreting;
+
+    /// <summary>A collection was asked for while the interpreter ran; it runs when the innermost loop next leaves.</summary>
+    internal bool CollectRequested;
+
+    internal void CollectNow()
+    {
+        CollectRequested = false;
+        var thread = MainThread;
+        var used = Interpreter.ScratchSlot(thread);
+        thread.ClearSlots(used, thread.Stack.Length);
+        if (!Options.AllowCollect)
+        {
+            return;
+        }
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Strings.Sweep();
+    }
 
     private void EnterChecked()
     {

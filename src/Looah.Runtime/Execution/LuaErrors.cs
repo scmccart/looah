@@ -87,6 +87,56 @@ internal static class LuaErrors
         return "";
     }
 
+    /// <summary>
+    /// The frame at <paramref name="level"/>, counted as <see cref="WhereLevel"/> counts (lua_getstack): its depth, or
+    /// <see cref="NoLevel"/> past the bottom, <see cref="TailCallLevel"/> for a level a tail call replaced, or
+    /// <see cref="ProtectedCallLevel"/> for the <c>pcall</c> below a protected frame (D-057).
+    /// </summary>
+    public static int FrameAtLevel(LuaThread thread, int level)
+    {
+        if (level < 0)
+        {
+            return NoLevel;
+        }
+
+        for (var d = thread.Depth; d >= 0; d--)
+        {
+            if (level == 0)
+            {
+                return d;
+            }
+
+            ref var ci = ref thread.Frames[d];
+            var tailCalls = ci.Function is LuaClosure ? ci.TailCalls : 0;
+            if (level <= tailCalls)
+            {
+                return TailCallLevel;
+            }
+
+            level -= 1 + tailCalls;
+            if (ci.HasProtectedCallLevel)
+            {
+                if (level == 0)
+                {
+                    return ProtectedCallLevel;
+                }
+
+                level--;
+            }
+        }
+
+        return NoLevel;
+    }
+
+    /// <summary>A level past the bottom of the stack.</summary>
+    public const int NoLevel = -1;
+
+    /// <summary>A level a tail call replaced: it has no function.</summary>
+    public const int TailCallLevel = -2;
+
+    /// <summary>The <c>pcall</c> or <c>xpcall</c> below a protected frame, which has no frame of its own.</summary>
+    public const int ProtectedCallLevel = -3;
+
     /// <summary>"stack overflow", from too many frames or stack slots.</summary>
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
     public static void StackOverflow(LuaThread thread) => Run(thread, "stack overflow");

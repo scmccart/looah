@@ -1,0 +1,132 @@
+namespace Looah.StdLib.Tests;
+
+/// <summary>
+/// The sandbox, read from the outside (host-ports R1): everything a script can reach from the globals of an engine with
+/// the safe set, through tables, metatables, the types' metatables and functions' environments, against a reviewed list.
+/// A change to this list is a change to what untrusted scripts can do; review it as one.
+/// </summary>
+public sealed class ReachabilityTests
+{
+    private static readonly string[] Reviewed =
+    [
+        "_G: table (the globals)",
+        "_G._G: table (the globals)",
+        "_G._VERSION: string",
+        "_G.assert: function",
+        "_G.collectgarbage: function",
+        "_G.error: function",
+        "_G.getfenv: function",
+        "_G.getmetatable: function",
+        "_G.ipairs: function",
+        "_G.load: function",
+        "_G.loadstring: function",
+        "_G.next: function",
+        "_G.pairs: function",
+        "_G.pcall: function",
+        "_G.print: function",
+        "_G.rawequal: function",
+        "_G.rawget: function",
+        "_G.rawset: function",
+        "_G.select: function",
+        "_G.setfenv: function",
+        "_G.setmetatable: function",
+        "_G.tonumber: function",
+        "_G.tostring: function",
+        "_G.type: function",
+        "_G.unpack: function",
+        "_G.xpcall: function",
+    ];
+
+    [Fact]
+    public void The_safe_set_reaches_only_the_reviewed_functions()
+    {
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        Assert.Equal(Reviewed.Order(StringComparer.Ordinal), Reachable(engine));
+    }
+
+    [Fact]
+    public void An_added_function_is_found()
+    {
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        var hidden = engine.CreateTable();
+        hidden[engine.CreateString("escape")] = engine.CreateFunction("escape", static (ref LuaCallContext c) => 0);
+        var mt = engine.CreateTable();
+        mt[engine.CreateString("__index")] = hidden;
+        engine.SetTypeMetatable(LuaType.String, mt);
+        var found = Reachable(engine);
+        Assert.NotEqual(Reviewed.Order(StringComparer.Ordinal), found);
+        Assert.Contains("(string metatable).__index.escape: function", found);
+    }
+
+    [Fact]
+    public void A_function_environment_is_walked()
+    {
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        var env = engine.CreateTable();
+        env[engine.CreateString("secret")] = engine.CreateFunction("secret", static (ref LuaCallContext c) => 0);
+        var function = ((LuaLoadResult.Loaded)engine.Load("return 1", "=f", env)).Function;
+        engine.Globals[engine.CreateString("f")] = function;
+        Assert.Contains("(environment of _G.f).secret: function", Reachable(engine));
+    }
+
+    // Every value reachable from the globals, as "path: type", once per path; a table seen before is named, not walked.
+    private static List<string> Reachable(LuaEngine engine)
+    {
+        var found = new List<string>();
+        var seen = new Dictionary<LuaObject, string>(ReferenceEqualityComparer.Instance);
+        void Walk(string path, LuaValue value)
+        {
+            if (value.AsObject() is { } obj && seen.TryGetValue(obj, out var name))
+            {
+                found.Add($"{path}: {value.TypeName} ({name})");
+                return;
+            }
+
+            if (value.TryGetTable(out var table))
+            {
+                seen[table] = path == "_G" ? "the globals" : path;
+                found.Add(path == "_G" ? "_G: table (the globals)" : $"{path}: table");
+                foreach (var (k, v) in table)
+                {
+                    Walk($"{path}.{(k.IsString ? k.AsString().ToString() : "[" + k.TypeName + "]")}", v);
+                }
+
+                if (table.Metatable is { } mt)
+                {
+                    Walk($"(metatable of {path})", mt);
+                }
+
+                return;
+            }
+
+            if (value.TryGetFunction(out var function))
+            {
+                seen[function] = path;
+                found.Add($"{path}: function");
+                if (engine.GetEnvironment(function) is { } env)
+                {
+                    Walk($"(environment of {path})", env);
+                }
+
+                return;
+            }
+
+            found.Add($"{path}: {value.TypeName}");
+        }
+
+        Walk("_G", engine.Globals);
+        foreach (var type in Enum.GetValues<LuaType>())
+        {
+            if (engine.GetTypeMetatable(type) is { } mt)
+            {
+                Walk($"({type.ToString().ToLowerInvariant()} metatable)", mt);
+            }
+        }
+
+        found.Sort(StringComparer.Ordinal);
+        return found;
+    }
+}

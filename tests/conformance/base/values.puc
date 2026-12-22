@@ -1,0 +1,38 @@
+nil	boolean	number	string	table	function	function
+false	bad argument #1 to '?' (value expected)
+nil	false	12	1.5	x	inf
+-0	true	9.2233720368548e+18	0.33333333333333
+false	bad argument #1 to '?' (value expected)
+string	string
+custom
+42
+1
+false	values.lua:13: in tostring
+table
+10	31	100	nil	nil	nil
+7	nil	nil	nil	5
+255	255	255	511	1295
+5	nil	3	1.844674407371e+19	1.5
+nil	nil	nil	36	16
+4294967295	2147483647	nil	nil
+false	bad argument #1 to '?' (value expected)
+false	bad argument #2 to '?' (base out of range)
+false	bad argument #2 to '?' (base out of range)
+false	bad argument #1 to '?' (string expected, got table)
+false	bad argument #2 to '?' (number expected, got string)
+meta	nil	true	false	true	true
+true	1	1
+false	bad argument #1 to '?' (table expected, got number)
+false	bad argument #2 to '?' (value expected)
+false	table index is nil
+false	table index is NaN
+false	bad argument #3 to '?' (value expected)
+false	bad argument #2 to '?' (value expected)
+1	2	3
+3
+false	assertion failed!
+false	custom message
+false	42
+false	bad argument #2 to '?' (string expected, got table)
+false	bad argument #1 to '?' (value expected)
+false	assertion failed!

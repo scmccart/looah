@@ -1,0 +1,36 @@
+namespace Looah.StdLib.Tests;
+
+/// <summary>
+/// The base functions a script calls in its loops allocate nothing once warm (engine R5, testing R5, add-base-library
+/// "Allocation" risk). Each chunk returns the loop to measure, so its setup is not counted. Raising an error allocates
+/// its exception, so the failing pcall is measured by the benchmark instead.
+/// </summary>
+public sealed class AllocationTests
+{
+    [Theory]
+    [InlineData("pcall", "local f = function(a, b) return a + b end return function() for i = 1, 100 do pcall(f, i, 1) end end")]
+    [InlineData("xpcall", "local h = function(m) return m end local f = function() return 1 end return function() for i = 1, 100 do xpcall(f, h) end end")]
+    [InlineData("select", "local function n(...) return select('#', ...), select(2, ...) end return function() for i = 1, 100 do n(1, 2, 3) end end")]
+    [InlineData("next", "local t = { a = 1, b = 2, 3 } return function() for i = 1, 100 do local k, v = next(t) while k do k, v = next(t, k) end end end")]
+    [InlineData("pairs", "local t = { a = 1, b = 2, 3 } return function() for i = 1, 100 do for k, v in pairs(t) do end end end")]
+    [InlineData("ipairs", "local t = { 1, 2, 3 } return function() for i = 1, 100 do for k, v in ipairs(t) do end end end")]
+    [InlineData("rawget", "local t = setmetatable({ 1 }, {}) return function() for i = 1, 100 do rawset(t, 1, rawget(t, 1)) rawequal(t, t) end end")]
+    [InlineData("type", "return function() for i = 1, 100 do local s = type(i) end end")]
+    [InlineData("unpack", "local t = { 1, 2, 3 } local f = function(a, b, c) end return function() for i = 1, 100 do f(unpack(t)) end end")]
+    // A vararg function that doesn't use "..." gets 5.1's compatibility "arg" table, so these use it.
+    [InlineData("unpack vararg", "local t = { 1, 2, 3 } local f = function(...) return ... end return function() for i = 1, 100 do f(unpack(t)) end end")]
+    [InlineData("select vararg", "local f = function(...) return select('#', ...) end return function() for i = 1, 100 do f(1, 2, 3) end end")]
+    [InlineData("tostring", "local s = 'x' return function() for i = 1, 100 do tostring(s) end end")]
+    [InlineData("assert", "return function() for i = 1, 100 do assert(i, 'm') end end")]
+    public void Allocates_nothing_when_warm(string name, string source)
+    {
+        _ = name;
+        var lua = new Lua();
+        var loop = lua.Engine.Call(lua.Compile(source));
+        lua.Engine.Call(loop);
+        lua.Engine.Call(loop);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        lua.Engine.Call(loop);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+}

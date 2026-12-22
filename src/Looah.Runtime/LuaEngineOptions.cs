@@ -27,6 +27,15 @@ public sealed record LuaEngineOptions
     /// </summary>
     public bool CheckedMode { get; init; }
 
+    /// <summary>Where <c>print</c> writes. Null, the default, discards the text: nothing reaches the console unasked.</summary>
+    public ILuaOutput? Output { get; init; }
+
+    /// <summary>
+    /// Whether <c>collectgarbage("collect")</c> and <c>("step")</c> run a full, blocking .NET collection. With false,
+    /// they only clear dead stack slots, so a script can't stall the host with collections (add-base-library D5).
+    /// </summary>
+    public bool AllowCollect { get; init; } = true;
+
     internal void Validate()
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxCallDepth, 16, nameof(MaxCallDepth));
