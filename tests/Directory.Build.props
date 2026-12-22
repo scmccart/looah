@@ -7,6 +7,13 @@
     <IsPackable>false</IsPackable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!--
+      Zero-byte allocation tests (testing R5) read GC.GetAllocatedBytesForCurrentThread. A background GC's pauses retire
+      every thread's allocation context and charge its unused remainder (up to one 8 KB quantum) to that thread's
+      count, although nothing was allocated, and the parallel test hosts trigger background GCs. Blocking GCs keep the
+      count exact.
+    -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3.mtp-v2" />

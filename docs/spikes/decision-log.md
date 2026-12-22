@@ -635,3 +635,22 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **CI gains a `windows` job** for the path policy, junctions and line endings. It first ran on this change's PR.
 - **Proof:** the whole suite passes, and the NativeAOT harness prints what the JIT prints for the io and os scripts over a memory file system and a fixed clock, with no trim or AOT warnings (2,727,048 B).
 - **Revisit if:** a host shares a mod folder with other writers (close the race with `openat2` and its kin); M3 brings `__gc` (close handles with it); or a host needs locales or exact zone abbreviations.
+
+### D-074 Test hosts run without concurrent GC, so zero-byte allocation tests are exact
+- **Problem:** zero-byte and budgeted allocation tests (testing R5) failed now and then, by 72–8,168 bytes, in tests nothing had changed. Locally that was 3 of 20 full runs, and CI failed for it on main twice and on #40's first run, on Linux and Windows. testing R8 forbids retries, so it needed a cause.
+- **Cause:**
+  - **Not an allocation:** the bytes come from background (concurrent) gen2 GCs. Their pauses retire every thread's allocation context. `GC.GetAllocatedBytesForCurrentThread` then jumps by up to one 8 KB allocation quantum, the context's unused rest as we read it, though the measured code allocated nothing.
+  - **Evidence:**
+    - Interpreter instrumented per instruction: each jump fell between two instructions, whatever they were, an empty loop included.
+    - Every jump came with `GC.GetTotalPauseDuration` rising by 288–3,000 µs while `GC.CollectionCount(0)` stayed the same, which is a background GC's pause.
+    - A console program without xUnit or looah reproduced it under background GCs. With blocking gen2 GCs, or `DOTNET_gcConcurrent=0`, the count stayed exact.
+  - **Why earlier checks missed it:** they made only gen0 GCs, which are blocking.
+  - **Ruled out:** JIT tiering, PGO and OSR, the cast cache, event listeners and the synchronization context.
+- **Decided:** `tests/Directory.Build.props` sets `<ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>` for every test project. testing R5 says why.
+  - Product code and hosts keep whatever GC mode they choose; only the measuring changes.
+  - There is no retry and no measuring helper: with only blocking GCs the count is exact.
+  - **Proof:** 30 full runs in a row were green on Linux, against 3 failures in 20 before (logs under the task cache). CI's Windows job confirms it on this PR.
+  - **Rejected:**
+    - Tiered compilation off: it still failed.
+    - A retry that passes on any zero: testing R8 forbids it.
+- **Revisit if:** a test needs concurrent GC itself, or BenchmarkDotNet's allocation column shows the same noise. That column comes from a separate process, which this change doesn't touch.

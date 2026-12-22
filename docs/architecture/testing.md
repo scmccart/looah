@@ -27,7 +27,7 @@ How looah proves it is accurate and fast. Governs `tests/`, `bench/` and what ea
 - **R2. Conformance scripts MUST run on every tier** in one parameterised test. A tier that skips a script lists it with a reason. A difference between tiers is a bug even when no test expected otherwise.
 - **R3. The official test suites are vendored as data, unmodified, with their licences.** Lines that can't pass go in a skip list with a reason; the files aren't edited.
 - **R4. CI MUST NOT need a Lua binary or the network** beyond package restore. Reference output is committed.
-- **R5. A path claimed to be allocation-free MUST have a test asserting zero bytes** in steady state, with `GC.GetAllocatedBytesForCurrentThread`.
+- **R5. A path claimed to be allocation-free MUST have a test asserting zero bytes** in steady state, with `GC.GetAllocatedBytesForCurrentThread`. Test projects turn concurrent GC off, since a background GC's pause adds the unused rest of each thread's allocation context (up to 8 KB) to its count.
 - **R6. A generator change MUST test three things:** the snapshot, that the output compiles and runs, and that an unrelated edit reuses cached steps.
 - **R7. Tests MUST be parallel-safe and hermetic:** no sleeps, wall clock, shared mutable statics or files outside a temporary directory. Time comes from a fake `TimeProvider`.
 - **R8. A flaky test is a bug with a cause.** No retries or skips. Capture the failing test's name and output before rerunning.
