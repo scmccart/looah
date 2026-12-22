@@ -361,8 +361,10 @@ internal sealed partial class StringLibrary
         {
             sign[0] = (byte)'-';
         }
-        else if (spec.Plus)
+        else if (spec.Plus && !double.IsNaN(value))
         {
+            // LuaJIT 2.1 writes every NaN as "nan", even with '+' ("tostring() etc. canonicalize NaN"); the space
+            // flag still gives " nan" (recorded in luajit/number/nan.lua).
             sign[0] = (byte)'+';
         }
         else if (spec.Space)
