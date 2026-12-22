@@ -42,35 +42,18 @@ public class HostileSourceTests
     public void Compiles_or_rejects_on_a_small_stack(string name)
     {
         var source = Encoding.ASCII.GetBytes(Source(name));
-        foreach (var build in FrontendBuilds.Names)
+        foreach (var frontEnd in FrontendBuilds.All)
         {
-            var frontEnd = FrontendBuilds.Get(build.Data);
-            string? result = null;
-            Exception? failure = null;
-            var thread = new Thread(
-                () =>
-                {
-                    try
-                    {
-                        result = frontEnd.Describe(source, "=hostile");
-                    }
-                    catch (Exception e)
-                    {
-                        failure = e;
-                    }
-                },
-                StackSize);
-            thread.Start();
-            thread.Join();
-            Assert.Null(failure);
-            Assert.NotNull(result);
-            if (Rejected.TryGetValue(name, out var message))
+            var error = TestThread.Run(() => frontEnd.RenderError(source, "=hostile"), StackSize);
+            var message = error is null ? null : Encoding.Latin1.GetString(error);
+            if (Rejected.TryGetValue(name, out var expected))
             {
-                Assert.StartsWith("error: hostile:1: " + message, result, StringComparison.Ordinal);
+                Assert.NotNull(message);
+                Assert.StartsWith("hostile:1: " + expected, message, StringComparison.Ordinal);
             }
             else
             {
-                Assert.False(result.StartsWith("error:", StringComparison.Ordinal), result[..Math.Min(result.Length, 200)]);
+                Assert.True(message is null, message);
             }
         }
     }

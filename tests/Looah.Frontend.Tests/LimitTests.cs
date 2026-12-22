@@ -51,9 +51,9 @@ public class LimitTests
             expected = deviation;
         }
 
-        foreach (var build in FrontendBuilds.Names)
+        foreach (var build in FrontendBuilds.All)
         {
-            var actual = FrontendBuilds.Get(build.Data).Describe(Source(name), "=limit");
+            var actual = build.Describe(Source(name), "=limit");
             Assert.Equal(expected == "ok" ? "ok" : "error: " + expected, actual.StartsWith("error: ", StringComparison.Ordinal) ? actual : "ok");
         }
     }

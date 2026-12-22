@@ -131,9 +131,7 @@ internal abstract record LuaDiagnostic
         {
             result.AddRange(Encoding.ASCII.GetBytes(" near '"));
 
-            // PUC-Rio formats the token with %s, so its text stops at a zero byte; Near keeps every byte.
-            var end = Array.IndexOf(Near, (byte)0);
-            result.AddRange(end < 0 ? Near : Near.AsSpan(0, end).ToArray());
+            result.AddRange(ByteText.CString(Near).ToArray());   // PUC-Rio formats it with %s; Near keeps every byte
             result.Add((byte)'\'');
         }
 
@@ -148,12 +146,7 @@ internal abstract record LuaDiagnostic
     /// <param name="size">The buffer size PUC-Rio uses: 80 in the lexer, 60 (LUA_IDSIZE) at run time.</param>
     public static byte[] ChunkId(string chunkName, int size)
     {
-        var source = ByteText.Utf8(chunkName);
-        var nul = Array.IndexOf(source, (byte)0);
-        if (nul >= 0)
-        {
-            Array.Resize(ref source, nul);   // a C string ends at its first NUL
-        }
+        var source = ByteText.CString(ByteText.Utf8(chunkName)).ToArray();
 
         if (source.Length > 0 && source[0] == '=')
         {

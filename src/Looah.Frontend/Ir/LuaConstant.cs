@@ -69,16 +69,7 @@ internal abstract record LuaConstant
         public bool Equals(String? other) => other is not null && Bytes.SequenceEqual(other.Bytes);
 
         /// <inheritdoc/>
-        public override int GetHashCode()
-        {
-            var h = (uint)_bytes.Length;
-            foreach (var b in _bytes)
-            {
-                h = (h ^ b) * 16777619u;
-            }
-
-            return (int)h;
-        }
+        public override int GetHashCode() => ByteText.Hash(_bytes);
 
         /// <inheritdoc/>
         public override string ToString() => "\"" + ByteText.Escape(_bytes) + "\"";

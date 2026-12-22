@@ -42,6 +42,25 @@ internal static class ByteText
     /// <summary>Encodes text as UTF-8.</summary>
     public static byte[] Utf8(string text) => Encoding.UTF8.GetBytes(text);
 
+    /// <summary>The bytes as C's <c>%s</c> sees them: up to the first zero byte.</summary>
+    public static ReadOnlySpan<byte> CString(ReadOnlySpan<byte> bytes)
+    {
+        var end = bytes.IndexOf((byte)0);
+        return end < 0 ? bytes : bytes.Slice(0, end);
+    }
+
+    /// <summary>FNV-1a over the bytes: fixed, so the front end's tables behave the same in every process.</summary>
+    public static int Hash(ReadOnlySpan<byte> bytes)
+    {
+        var h = 2166136261u;
+        foreach (var b in bytes)
+        {
+            h = (h ^ b) * 16777619u;
+        }
+
+        return (int)h;
+    }
+
     /// <summary>Decodes UTF-8, replacing invalid sequences.</summary>
     public static string FromUtf8(ReadOnlySpan<byte> bytes) => Encoding.UTF8.GetString(bytes.ToArray());
 }

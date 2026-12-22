@@ -19,7 +19,9 @@ internal static class LuaNumber
 {
     // Up to 15 digits fit a double exactly, as do the powers of ten up to 1e22 (Clinger's fast path).
     private const int FastDigits = 15;
+#if !NET
     private const int MaxDecimalDigits = 800;   // beyond ~768 significant digits only "nonzero or not" matters
+#endif
     private const int MaxHexDigits = 300;
     private const int ExponentCap = 1_000_000;
 
@@ -283,8 +285,7 @@ internal static class LuaNumber
 
         return true;
     }
-#endif
-
+#else
     private static bool TryParseDecimalExactly(ReadOnlySpan<byte> s, out double value)
     {
         value = 0;
@@ -369,19 +370,25 @@ internal static class LuaNumber
             return true;
         }
 
-        if (n <= FastDigits && Math.Abs(e) <= 22)
-        {
-            double d = long.Parse(digits.ToString(), NumberStyles.None, CultureInfo.InvariantCulture);
-            value = e >= 0 ? d * PowersOfTen[e] : d / PowersOfTen[-e];
-            return true;
-        }
-
         var big = BigInteger.Parse(digits.ToString(), NumberStyles.None, CultureInfo.InvariantCulture);
         value = e >= 0
             ? RoundRatio(big * BigInteger.Pow(10, e), BigInteger.One)
             : RoundRatio(big, BigInteger.Pow(10, -e));
         return true;
     }
+
+    private static void Append(StringBuilder digits, byte digit, int max, ref bool sticky)
+    {
+        if (digits.Length < max)
+        {
+            digits.Append((char)digit);
+        }
+        else
+        {
+            sticky |= digit != '0';
+        }
+    }
+#endif
 
     private static bool TryParseHex(ReadOnlySpan<byte> s, out double value)
     {
@@ -511,18 +518,6 @@ internal static class LuaNumber
             {
                 binaryExponent += 4;
             }
-        }
-    }
-
-    private static void Append(StringBuilder digits, byte digit, int max, ref bool sticky)
-    {
-        if (digits.Length < max)
-        {
-            digits.Append((char)digit);
-        }
-        else
-        {
-            sticky |= digit != '0';
         }
     }
 

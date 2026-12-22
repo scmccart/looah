@@ -116,9 +116,8 @@ public class NumberTests
     [InlineData("0x10000000000000801", 0x43F0000000000001L)]   // 2^64 + 2049: above it
     public void Known_values(string text, long bits)
     {
-        foreach (var name in FrontendBuilds.Names)
+        foreach (var parse in FrontendBuilds.All)
         {
-            var parse = FrontendBuilds.Get(name.Data);
             Assert.True(parse.TryParseNumber(Encoding.ASCII.GetBytes(text), out var value), text);
             Assert.Equal(bits, BitConverter.DoubleToInt64Bits(value));
         }
@@ -144,9 +143,9 @@ public class NumberTests
     [InlineData("1_000")]
     public void Rejects_what_is_not_a_number(string text)
     {
-        foreach (var name in FrontendBuilds.Names)
+        foreach (var build in FrontendBuilds.All)
         {
-            Assert.False(FrontendBuilds.Get(name.Data).TryParseNumber(Encoding.ASCII.GetBytes(text), out var value), text);
+            Assert.False(build.TryParseNumber(Encoding.ASCII.GetBytes(text), out var value), text);
             Assert.Equal(0, value);
         }
     }
@@ -155,9 +154,9 @@ public class NumberTests
     public void Hex_matches_the_exact_value()
     {
         var random = new Random(54);
-        foreach (var name in FrontendBuilds.Names)
+        foreach (var build in FrontendBuilds.All)
         {
-            var parse = FrontendBuilds.Get(name.Data).TryParseNumber;
+            var parse = build.TryParseNumber;
             for (var i = 0; i < 20_000; i++)
             {
                 // A random integer of up to 128 bits, possibly with a binary exponent, rounded by BigInteger's own

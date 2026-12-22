@@ -53,7 +53,10 @@ public class FuzzTests
             {
                 compiled++;
                 var errors = IrVerifier.Verify(c.Main);
-                Assert.True(errors.Count == 0, $"input {i}: {string.Join("; ", errors)}\n{Convert.ToBase64String(input)}");
+                if (errors.Count > 0)
+                {
+                    Assert.Fail($"input {i}: {string.Join("; ", errors)}\n{Convert.ToBase64String(input)}");
+                }
             }
             else
             {

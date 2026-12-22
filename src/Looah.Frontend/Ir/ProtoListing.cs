@@ -125,7 +125,7 @@ internal static class ProtoListing
                     sb.Append("\t; to ").Append(I(sbx + pc + 2));
                     break;
                 case OpCode.SetList:
-                    sb.Append("\t; ").Append(I(c == 0 ? (int)code[++pc] : c));
+                    sb.Append("\t; ").Append(I(Instruction.HasDataWord(i) ? (int)code[++pc] : c));
                     break;
             }
 

@@ -78,12 +78,11 @@ public class ParserTests
             local x = function() end
             local y = {1, 2, 3; x = 1, ['y'] = 2, [3] = 3; f(), ...}
             local z = #y + -a * (not b and 1 or 2) .. "s" .. 1.5e3 .. 0x10
-            ;;;
             return
             """;
-        foreach (var build in FrontendBuilds.Names)
+        foreach (var build in FrontendBuilds.All)
         {
-            Assert.DoesNotContain("error:", FrontendBuilds.Get(build.Data).Describe(chunk.Replace(";;;", ""), "=spec"));
+            Assert.DoesNotContain("error:", build.Describe(chunk, "=spec"));
         }
     }
 
@@ -112,9 +111,9 @@ public class ParserTests
     [InlineData("x = 1 2", "spec:1: unexpected symbol near '2'")]
     public void Statements_end_where_Lua_51_says(string source, string? error)
     {
-        foreach (var build in FrontendBuilds.Names)
+        foreach (var build in FrontendBuilds.All)
         {
-            var result = FrontendBuilds.Get(build.Data).Describe(source, "=spec");
+            var result = build.Describe(source, "=spec");
             if (error is null)
             {
                 Assert.DoesNotContain("error:", result);

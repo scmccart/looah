@@ -121,16 +121,7 @@ internal sealed class NameTable
         return true;
     }
 
-    private static int Hash(ReadOnlySpan<byte> bytes)
-    {
-        var h = 2166136261u;
-        foreach (var b in bytes)
-        {
-            h = (h ^ b) * 16777619u;
-        }
-
-        return (int)(h & 0x7FFFFFFF);
-    }
+    private static int Hash(ReadOnlySpan<byte> bytes) => ByteText.Hash(bytes) & 0x7FFFFFFF;
 
     private readonly record struct Entry(int Hash, string? Name, TokenKind Kind);
 }

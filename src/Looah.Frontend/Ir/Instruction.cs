@@ -78,13 +78,12 @@ internal static class Instruction
     {
         CheckOp(op, OpMode.AsBx);
         Check(a, MaxA, nameof(a));
-        if (sbx is < -MaxSBx or > MaxSBx + 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(sbx), sbx, "Operand out of range.");
-        }
-
+        CheckSBx(sbx);
         return (uint)op | ((uint)a << PosA) | ((uint)(sbx + MaxSBx) << PosBx);
     }
+
+    /// <summary>Whether the next word is not an instruction but this <see cref="OpCode.SetList"/>'s batch number.</summary>
+    public static bool HasDataWord(uint i) => GetOp(i) == OpCode.SetList && GetC(i) == 0;
 
     /// <summary>Gets the opcode. A word that is not an instruction (after a <see cref="OpCode.SetList"/> with C = 0) may give any value.</summary>
     public static OpCode GetOp(uint i) => (OpCode)(i & 0x3F);
@@ -128,12 +127,17 @@ internal static class Instruction
     /// <summary>Replaces sBx, keeping the rest.</summary>
     public static uint WithSBx(uint i, int sbx)
     {
+        CheckSBx(sbx);
+        return (i & ((1u << PosBx) - 1)) | ((uint)(sbx + MaxSBx) << PosBx);
+    }
+
+    // sBx + MaxSBx must fit 18 bits, so sBx may reach MaxSBx + 1, as in PUC-Rio's encoding.
+    private static void CheckSBx(int sbx)
+    {
         if (sbx is < -MaxSBx or > MaxSBx + 1)
         {
             throw new ArgumentOutOfRangeException(nameof(sbx), sbx, "Operand out of range.");
         }
-
-        return (i & ((1u << PosBx) - 1)) | ((uint)(sbx + MaxSBx) << PosBx);
     }
 
     /// <summary>Replaces the opcode, keeping the operands.</summary>

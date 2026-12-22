@@ -34,9 +34,6 @@ public static partial class LuacListing
         public List<Function> Children { get; } = [];
         public int ChildCount;
         public int UpvalueCount;
-        public int Slots;
-        public int Params;
-        public bool Vararg;
     }
 
     private sealed record Instr(int Line, string Op, string Args, string Comment, bool Hidden = false);
@@ -59,9 +56,6 @@ public static partial class LuacListing
         {
             Header = header.Groups[1].Value,
             Counts = counts.Value,
-            Params = int.Parse(counts.Groups[1].Value, CultureInfo.InvariantCulture),
-            Vararg = counts.Groups[2].Value == "+",
-            Slots = int.Parse(counts.Groups[3].Value, CultureInfo.InvariantCulture),
             UpvalueCount = int.Parse(counts.Groups[4].Value, CultureInfo.InvariantCulture),
             ChildCount = int.Parse(counts.Groups[7].Value, CultureInfo.InvariantCulture),
         };

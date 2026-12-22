@@ -180,9 +180,9 @@ public class LexerTests
     [InlineData("x = 1 'z'", "c:1: unexpected symbol near ''z''")]
     public void A_string_is_quoted_as_PUC_Rio_buffered_it(string source, string expected)
     {
-        foreach (var build in FrontendBuilds.Names)
+        foreach (var build in FrontendBuilds.All)
         {
-            Assert.Equal("error: " + expected, FrontendBuilds.Get(build.Data).Describe(source, "=c"));
+            Assert.Equal("error: " + expected, build.Describe(source, "=c"));
         }
     }
 

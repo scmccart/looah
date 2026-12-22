@@ -232,9 +232,9 @@ internal sealed class Lexer
 
     private Token Scan()
     {
-        _buffer.Clear();
         while (true)
         {
+            _buffer.Clear();
             while (IsSpace(_current))
             {
                 Advance();
@@ -263,7 +263,6 @@ internal sealed class Lexer
                         if (sep >= 0)
                         {
                             ReadLongString(isString: false, sep);
-                            _buffer.Clear();
                             continue;
                         }
                     }
@@ -346,12 +345,6 @@ internal sealed class Lexer
                 case Eoz:
                     return Simple(TokenKind.Eof);
                 default:
-                    if (IsSpace(_current))
-                    {
-                        Advance();
-                        continue;
-                    }
-
                     if (IsDigit(_current))
                     {
                         return ReadNumeral(_pos);
@@ -380,6 +373,8 @@ internal sealed class Lexer
     }
 
     private Token Simple(TokenKind kind) => Token.Simple(kind, _tokenLine, _tokenColumn);
+
+    private static byte[] EofText() => ByteText.Utf8(KindText(TokenKind.Eof));
 
     private static TokenKind SingleByteKind(byte c) => c switch
     {
@@ -441,7 +436,7 @@ internal sealed class Lexer
             switch (_current)
             {
                 case Eoz:
-                    throw LexError(LuaDiagnosticKind.UnfinishedString, NearText(Simple(TokenKind.Eof)));
+                    throw LexError(LuaDiagnosticKind.UnfinishedString, EofText());
                 case '\n':
                 case '\r':
                     throw LexError(LuaDiagnosticKind.UnfinishedString, [.. _buffer]);
@@ -523,7 +518,7 @@ internal sealed class Lexer
                 case Eoz:
                     throw LexError(
                         isString ? LuaDiagnosticKind.UnfinishedLongString : LuaDiagnosticKind.UnfinishedLongComment,
-                        NearText(Simple(TokenKind.Eof)));
+                        EofText());
                 case '[':
                     if (SkipSeparator() == sep)
                     {

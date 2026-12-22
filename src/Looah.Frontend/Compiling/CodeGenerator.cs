@@ -514,7 +514,7 @@ internal sealed class CodeGenerator
     {
         LocalVar l => ExpDesc.Of(ExpKind.Local, l.Register),
         UpvalueVar u => ExpDesc.Of(ExpKind.Upvalue, u.Index),
-        GlobalVar g => ExpDesc.Of(ExpKind.Global, _fs.StringConstant(ByteText.Utf8(g.Name))),
+        GlobalVar g => ExpDesc.Of(ExpKind.Global, _fs.NameConstant(g.Name)),
         _ => throw new System.Diagnostics.UnreachableException(),
     };
 
@@ -543,7 +543,7 @@ internal sealed class CodeGenerator
                 case MethodSuffix m:
                 {
                     _fs.Line = m.NameLine;
-                    var key = ExpDesc.Of(ExpKind.Constant, _fs.StringConstant(ByteText.Utf8(m.Name)));
+                    var key = ExpDesc.Of(ExpKind.Constant, _fs.NameConstant(m.Name));
                     _fs.Self(ref v, ref key);
                     Call(ref v, m.Args);
                     break;
@@ -566,7 +566,7 @@ internal sealed class CodeGenerator
     {
         _fs.Line = f.PrevLine;
         _fs.ToAnyRegister(ref v);
-        var key = ExpDesc.Of(ExpKind.Constant, _fs.StringConstant(ByteText.Utf8(f.Name)));
+        var key = ExpDesc.Of(ExpKind.Constant, _fs.NameConstant(f.Name));
         _fs.Line = f.NameLine;
         _fs.Indexed(ref v, ref key);
     }
@@ -662,7 +662,7 @@ internal sealed class CodeGenerator
                 case NamedItem item:
                 {
                     var reg = _fs.FreeReg;
-                    var key = ExpDesc.Of(ExpKind.Constant, _fs.StringConstant(ByteText.Utf8(item.Name)));
+                    var key = ExpDesc.Of(ExpKind.Constant, _fs.NameConstant(item.Name));
                     hashCount++;
                     _fs.Line = item.EqLine;
                     var rkKey = _fs.ToRK(ref key);

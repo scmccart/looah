@@ -743,8 +743,7 @@ internal sealed class Parser
 
         if (fs.LocalNames.Count >= MaxLocalVarEntries)
         {
-            throw new CompileError(new LuaDiagnostic.Fixed(
-                LuaDiagnosticKind.TooManyLocalVariables, _lx.ChunkName, _lx.LineNumber, _lx.Current.Column, null));
+            _lx.ErrorWithoutToken(LuaDiagnosticKind.TooManyLocalVariables);
         }
 
         fs.LocalNames.Add(name);

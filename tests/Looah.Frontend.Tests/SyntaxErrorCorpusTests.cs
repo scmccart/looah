@@ -30,18 +30,9 @@ public class SyntaxErrorCorpusTests
     {
         var path = Path.Combine(Fixtures.Path("SyntaxErrors"), script);
         var expected = File.ReadAllBytes(Path.ChangeExtension(path, ".puc"));
-        if (build == FrontendBuilds.Net10)
-        {
-            var result = LuaCompiler.Compile(File.ReadAllBytes(path), "=input");
-            var rejected = Assert.IsType<CompileResult.Rejected>(result);
-            Assert.Equal(Latin1(expected), Latin1(rejected.Error.Render()));
-        }
-        else
-        {
-            // The other build is seen through .NET strings, which decode the message as UTF-8.
-            var described = FrontendBuilds.Get(build).Describe(File.ReadAllBytes(path), "=input");
-            Assert.Equal("error: " + Encoding.UTF8.GetString(expected), described);
-        }
+        var actual = FrontendBuilds.Get(build).RenderError(File.ReadAllBytes(path), "=input");
+        Assert.NotNull(actual);
+        Assert.Equal(Latin1(expected), Latin1(actual));
     }
 
     private static string Latin1(byte[] bytes) => Encoding.Latin1.GetString(bytes);

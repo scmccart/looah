@@ -26,7 +26,8 @@ internal sealed class FuncState
     private readonly List<Proto> _protos = [];
     private readonly int[] _startPc;
     private readonly int[] _endPc;
-    private readonly int[] _actVar = new int[256];
+    private int[] _actVar = new int[16];   // grows up to the 200-local limit
+    private Dictionary<string, int>? _nameConstants;
     private readonly string _chunkName;
     private int _lastTarget = -1;
 
@@ -88,6 +89,11 @@ internal sealed class FuncState
 
     public void ActivateLocals(int firstLocal, int count)
     {
+        if (NActVars + count > _actVar.Length)
+        {
+            Array.Resize(ref _actVar, Math.Max(_actVar.Length * 2, NActVars + count));
+        }
+
         for (var i = 0; i < count; i++)
         {
             _actVar[NActVars + i] = firstLocal + i;
@@ -363,9 +369,30 @@ internal sealed class FuncState
         return _constants.Count - 1;
     }
 
-    public int StringConstant(byte[] bytes) => AddConstant(ConstantKey.ForString(bytes), new LuaConstant.String(bytes));
+    public int StringConstant(byte[] bytes)
+    {
+        var key = ConstantKey.ForString(bytes);
+        return _constantIndex.TryGetValue(key, out var index) ? index : AddConstant(key, new LuaConstant.String(bytes));
+    }
 
-    public int NumberConstant(double value) => AddConstant(ConstantKey.ForNumber(value), new LuaConstant.Number(value));
+    /// <summary>The constant for a name, encoded once per function: names are interned, so they key a cache by reference.</summary>
+    public int NameConstant(string name)
+    {
+        _nameConstants ??= new Dictionary<string, int>(StringComparer.Ordinal);
+        if (!_nameConstants.TryGetValue(name, out var index))
+        {
+            index = StringConstant(ByteText.Utf8(name));
+            _nameConstants.Add(name, index);
+        }
+
+        return index;
+    }
+
+    public int NumberConstant(double value)
+    {
+        var key = ConstantKey.ForNumber(value);
+        return _constantIndex.TryGetValue(key, out var index) ? index : AddConstant(key, new LuaConstant.Number(value));
+    }
 
     private int BoolConstant(bool value) => AddConstant(ConstantKey.ForBool(value), value ? LuaConstant.True : LuaConstant.False);
 
@@ -1012,13 +1039,7 @@ internal sealed class FuncState
         {
             if (_kind == 3)
             {
-                var h = 2166136261u;
-                foreach (var b in _bytes!)
-                {
-                    h = (h ^ b) * 16777619u;
-                }
-
-                return (int)h;
+                return ByteText.Hash(_bytes);
             }
 
             return _kind ^ (_number == 0 ? 0 : _number.GetHashCode());

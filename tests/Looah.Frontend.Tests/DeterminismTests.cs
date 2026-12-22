@@ -105,18 +105,6 @@ public class DeterminismTests
 
     private static string Name(FieldInfo f) => f.DeclaringType!.FullName + "." + f.Name;
 
-    private static string[] DescribeAll(CultureInfo culture)
-    {
-        // On a thread of its own, so that changing the culture can't leak into other tests (testing R7).
-        string[] result = [];
-        var thread = new Thread(() =>
-        {
-            CultureInfo.CurrentCulture = culture;
-            CultureInfo.CurrentUICulture = culture;
-            result = Scripts.Select(s => FrontendBuilds.Direct.Describe(s.Source, s.Name)).ToArray();
-        });
-        thread.Start();
-        thread.Join();
-        return result;
-    }
+    private static string[] DescribeAll(CultureInfo culture) =>
+        TestThread.Run(() => Scripts.Select(s => FrontendBuilds.Direct.Describe(s.Source, s.Name)).ToArray(), culture: culture);
 }

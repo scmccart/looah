@@ -302,9 +302,8 @@ internal static class IrVerifier
             }
 
             // A SETLIST with C = 0 has moved pc past its data word; these checks are about the instruction itself.
-            var at = op == OpCode.SetList && c == 0 ? pc - 1 : pc;
-            var opens = (op == OpCode.Call && c == 0) || op == OpCode.TailCall || (op == OpCode.VarArg && b == 0);
-            if (opens && !(at + 1 < n && ConsumesOpen(code[at + 1])))
+            var at = Instruction.HasDataWord(i) ? pc - 1 : pc;
+            if (ProducesOpen(i) && !(at + 1 < n && ConsumesOpen(code[at + 1])))
             {
                 Problem(at, $"{ProtoListing.NameOf(op)} leaves open results that the next instruction doesn't take");
             }
@@ -332,6 +331,5 @@ internal static class IrVerifier
         _ => false,
     };
 
-    private static bool IsSetListData(ReadOnlySpan<uint> code, int pc) =>
-        pc > 0 && Instruction.GetOp(code[pc - 1]) == OpCode.SetList && Instruction.GetC(code[pc - 1]) == 0;
+    private static bool IsSetListData(ReadOnlySpan<uint> code, int pc) => pc > 0 && Instruction.HasDataWord(code[pc - 1]);
 }
