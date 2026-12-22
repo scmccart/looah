@@ -83,12 +83,25 @@ These change how far the numbers in the results files can be trusted.
 - **Evidence:** `spikes/mini-vm/RESULTS-tables.md`: `LayoutsFull` (default job), `Layouts` (ShortRun), `TableSemanticsTests` including a 40,000-operation random model test, conformance on every layout, NativeAOT checksum match. B picks the same border as PUC-Rio 5.1.5 in all 20 border cases, and the traversal and metatable fixtures match PUC-Rio's output exactly (`corpus/tables/*.puc`, from `spikes/mini-vm/tools/puc-lua.ps1`).
 - **One table class:** the interpreter calls it directly or through one virtual call, not through a per-layout generic type argument; the specialised variant measured no gain (`NodeVirtual` row in `Layouts`).
 - **Revisit if:** interned strings with cached hashes (D-010) change the balance on string-key workloads; rerun `LayoutsFull` then.
+- **M1 (`add-tables`):** built as one class whose storage is chosen at the first key (design D1). `TableBenchmarks` measures each implementation through its .NET table API (full job, on the machine in "How the results were measured", 2026-12-22). Mean time, with the fastest spike layout for comparison:
+
+  | Workload | looah | looah, no shapes | best spike | MoonSharp | Lua-CSharp |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | array (fill and read 1..1000, ×100) | 824 µs | 901 µs | 842 µs | 3,578 µs | 819 µs |
+  | record (10,000 3-key records) | 340 µs | 697 µs | 455 µs | 1,349 µs | 766 µs |
+  | hash_str (1,000 string keys) | 71 µs | 77 µs | 146 µs | 97 µs | 182 µs |
+  | hash_num (1,000 fractional keys) | 84 µs | 84 µs | 103 µs | 176 µs | 5,219 µs |
+  | method (two-level `__index`, ×100,000) | 747 µs | 1,487 µs | 1,003 µs | 2,926 µs | 4,317 µs |
+  | churn (300-key window, ×100,000) | 5.7 ms | 5.7 ms | 10.5 ms | 8.4 ms | 3.7 ms |
+
+  The record row comes from a second full run, after a shape began remembering its last transition (it was 487 µs, 6% slower than the spike, without that). No workload is slower than the best spike layout; the array row is within noise (its standard deviation was 66 µs). NLua isn't included, since its tables live in native Lua behind P/Invoke; scripts are compared against every competitor in `add-interpreter`. Churn allocates about 7 MB per 100,000 operations, because a rehash at an unchanged size allocates a new node array (Lua-CSharp allocates 0.1 MB); reusing it needs scratch owned by the engine and is left to `add-interpreter`.
 
 ### D-023 Metatables cache `__index`/`__newindex`, cleared on any raw write
 - **Decided:** a table used as a metatable caches the values (or absence) of `__index` and `__newindex`, with validity bits. Any raw write to such a table clears the bits. Further metamethods M1 adds join the same cache as extra bits.
 - **Alternatives:** no cache (6–20% slower OOP method calls and instance writes); Lua 5.1's absence-only flags, invalidated by `__`-prefixed writes (doesn't help the common case where `__index` is present).
 - **Evidence:** `MetaCache` benchmark and `MetatableCacheTests` (late `__index`, host writes, `rawset`, cache on and off give identical output) in `RESULTS-tables.md`.
 - **Revisit if:** metatables get written in hot loops (the cache would thrash; measure).
+- **M1 (`add-tables`):** one cache of 17 entries, one per metamethod the interpreter knows (`__mode` included, so `setmetatable` reads it once per metatable), allocated the first time a table is used as a metatable. In `TableBenchmarks.method` (D-021), a two-level `__index` lookup through the cache takes 747 µs per 100,000, against 1,003 µs for the spike's shaped layout and 2,926 µs for MoonSharp.
 
 ### D-024 Weak tables on `DependentHandle`; the VM must clear dead stack slots
 - **Decided:** `__mode` switches a table to a separate store built on `DependentHandle`: an ephemeron for weak keys, a weak handle for weak values. Strings and scalars are never weak. Hot paths never see weak tables. Because .NET collects the whole Lua heap, cycles through .NET objects need no special handling. The M1 VM must clear thread-stack slots above the live frames (on return or at a safepoint before collection), or objects referenced only from those slots stay alive.
@@ -211,6 +224,7 @@ These change how far the numbers in the results files can be trusted.
 - **Alternatives:** layout B for everything (280 B against 168 B for a 3-key record, and 42% slower to build); shapes with per-table dictionaries above 8 keys (no workload needed one).
 - **Evidence:** `RESULTS-flyweights.md`: `particles` −24% bytes and −24% collections, the copy form of interop −40% bytes, field reads and writes about 30% faster. `TableSemanticsTests` and the conformance corpus pass on shaped tables.
 - **Revisit if:** the caps make real scripts fall back to layout B often, or shapes slow `pairs` on large records.
+- **M1 (`add-tables`):** shapes are per engine with weak transitions (design D2). Limits are 16 keys, 64 transitions per shape below the root (the root is bounded only by the shape cap, so many record types with different first keys don't turn shapes off), and 4,096 live shapes, recounted at most once per collection when the cap is reached. Each shape remembers its last transition. In `TableBenchmarks` (D-021) a 3-key record takes 34 ns and 152 B to build, against 46 ns and 168 B for the spike's shaped layout and 70 ns and 264 B with shapes off. Method lookups are twice as fast with shapes as without (747 against 1,487 µs per 100,000). **Order:** a shaped table's string keys traverse in insertion order, a node table's in hash order. Below the shape cap that's the same in every run. At the cap, whether a new layout gets a shape depends on which layouts collections have freed, so a script that exceeds 4,096 live layouts can see a different `pairs` order between runs.
 
 ### D-039 No run-time string cache; closures are never shared
 - **Decided:** M1 doesn't cache concatenation or `tostring` results at run time; it relies on D-010's interned strings with a precomputed hash, plus a static table for integer `tostring`. Closures are created fresh on every evaluation, as PUC-Rio does.
@@ -301,3 +315,43 @@ Decisions made while building `add-values-and-strings`. Its measurements for the
 - **Alternatives:** `Equals` following Lua (it would break .NET's reflexivity contract, and a `HashSet` couldn't find a NaN); no `==` on `LuaString` (`==` would then silently compare references).
 - **Evidence:** `LuaValueTests.NaN_equals_itself_only_for_dotnet_equality`, and `LuaStringTests`, which run with sharing on and off.
 - **Revisit if:** hosts find the split confusing in practice.
+
+## Tables (M1)
+
+Decisions made while building `add-tables`. Its measurements for layouts, shapes and the metamethod cache are under D-021, D-023 and D-038.
+
+### D-051 A host's `new LuaTable()` has no shapes; engine tables share the engine's tree
+- **Decided:** shapes belong to an engine (D-038), but `LuaTable` has a public constructor that hosts can call without one. A table made that way uses the array part and nodes only. The internal constructor takes the engine's `ShapeTree`; `add-interpreter` gives every table a script creates the tree of its engine. Results are the same either way: every table test runs with shapes on and off.
+- **Alternatives:** a process-wide default tree (a static that scripts can grow, against engine R9); no public constructor (hosts couldn't build arguments before M3's interop).
+- **Evidence:** `TableTests`, `MetatableCacheTests` and the model test, each run with and without a tree.
+- **Revisit if:** host-built records turn out to be hot; an engine-level factory can then hand out shaped tables.
+
+### D-052 A shaped table's integer keys go to the array part by Lua's counting rule, else to nodes
+- **Decided:** design D1 lets a table hold array items and a shape together. An integer key past the array part of a shaped table is counted against the array part as a rehash would count it; if Lua 5.1's rule ("more than half the slots used") would place the key there, the array grows and the shape stays. Otherwise the table leaves its shape for nodes, for good. So `{ n = 0 }` followed by appends keeps its shape, and a stray `t[1000] = x` doesn't make a huge array.
+- **Alternatives:** any non-string key leaves the shape, as in the spike (a counted list like `{ n = 3, 1, 2, 3 }` would lose its shape at the first append); always growing the array (one large index allocates it all).
+- **Evidence:** `ShapeTests.Array_items_and_a_shape_live_together` and `Non_string_keys_move_the_table_to_nodes`; borders match PUC-Rio with shapes on.
+- **Revisit if:** profiles show the count (a scan of the array part, done only when it would grow) on a hot path.
+
+### D-053 Weak mode is read at `setmetatable`; the handle count exists in Debug builds only
+- **Decided:** as design D5 says, `__mode` takes effect when the metatable is set, not at each collection as in PUC-Rio. Writing `__mode` into a metatable already in use changes nothing; setting a metatable with another mode, or none, moves the entries into storage for the new mode and frees the old store's handles at once. Two further differences from PUC-Rio 5.1 are deliberate: a weak-keyed entry's value doesn't keep its key alive (an ephemeron, as in Lua 5.2; in 5.1 such a key is never collected), and a weak-valued table used as a metatable keeps its cached metamethods alive until its next write. The live-handle counter that checks handles are freed is compiled only into Debug builds, so Release pays no interlocked increment per handle; CI runs `WeakTableTests` in Debug as a separate step.
+- **Alternatives:** rereading the mode on every access (a branch on every weak-table operation, for a pattern programs don't use); a Release counter (a static the tests read, and a cost on every handle).
+- **Evidence:** `WeakTableTests` (each `weak-tables` scenario; handles freed after sweeping and after dropping 100,000 weak tables).
+- **Revisit if:** a real program changes `__mode` after `setmetatable`.
+
+### D-054 A removed entry keeps its key until the next rehash
+- **Decided:** removing a key leaves a dead node or weak-store entry that still refers to the key, so `next` can continue from it (D-021). The key object stays reachable until a rehash drops the entry. PUC-Rio's collector can free such a key at once. The memory held is bounded by the table's size: inserts reuse dead nodes and rehash when the free list runs out, so a long-lived table keyed by entity tables holds at most one table's worth of dropped entities, not an unbounded number.
+- **Alternatives:** clearing the key on removal (breaks `next` from a key just cleared, which `pairs` loops that clear entries rely on); holding dead keys through weak references (an allocation per removal).
+- **Evidence:** `TableTests.Clearing_during_traversal_visits_every_key_once_and_empties_the_table`; the review of `add-tables`.
+- **Revisit if:** a host needs prompt release, for example an entity table that is cleared and then never written again.
+
+### D-055 Hash flooding is an open question for a spike, not solved in `add-tables`
+- **Decided:** string hashes use a fixed seed (values-and-strings D3) so that traversal order is the same in every run, which replays and lockstep games rely on. A script that knows the hash can therefore build many keys with one main position, and each lookup in that table then walks a long chain: quadratic work that one Lua instruction hides. `add-tables` ships without a defence, as PUC-Rio 5.1 does. Bounding it is left to a spike before M2 completes containment (engine R3, R4): candidates are a per-table fallback once a chain passes a length no honest hash reaches (rehash that table's strings with a random seed, giving up deterministic order only for an attacked table), or a seed the host sets through `LuaEngineOptions`.
+- **Alternatives:** a random seed per process (loses deterministic order everywhere); capping chain length with an error (an honest program could hit it by bad luck, however rarely).
+- **Evidence:** none yet; the security review of `add-values-and-strings` raised it.
+- **Revisit if:** the spike lands, or containment tests in M2 need it sooner.
+
+### D-056 Hot paths pass `LuaValue` by value, not `in`
+- **Decided:** table lookups and the helpers under them take `LuaValue` by value. A 16-byte struct with two fields is passed in two registers and promoted by the JIT; taking `in` (its address) makes the JIT keep it on the stack, and the mixed-width reads and writes then stall store forwarding. The interpreter's helpers follow the same rule: `in` or `ref` only for a frame slot that is written through.
+- **Alternatives:** `in` everywhere, which looks cheaper and isn't (measured below).
+- **Evidence:** with the key passed `in`, 1,000 lookups of fractional number keys took 15.0 µs against the spike's 7.2 µs; by value, 5.5 µs. String keys went to 4.9 µs, against 9.9 µs (ShortRun probe on the machine in "How the results were measured"; the full `TableBenchmarks` numbers are under D-021).
+- **Revisit if:** a JIT release promotes address-exposed structs.

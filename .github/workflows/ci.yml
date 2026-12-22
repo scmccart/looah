@@ -25,3 +25,5 @@ jobs:
           global-json-file: global.json
       - run: dotnet build Looah.slnx -c Release
       - run: dotnet test --solution Looah.slnx -c Release --no-build
+      # Debug-only checks, such as the weak tables' handle count.
+      - run: dotnet test --project tests/Looah.Runtime.Tests -c Debug -- --filter-class '*WeakTableTests'

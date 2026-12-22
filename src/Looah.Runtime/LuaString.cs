@@ -85,9 +85,10 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
         }
 
         // Hashes are compared only when both are known: computing one would read the bytes as often as comparing them.
+        // They go first, since they are in the string objects and the lengths are behind another load.
         return other is not null
-            && _bytes.Length == other._bytes.Length
             && (_hash == 0 || other._hash == 0 || _hash == other._hash)
+            && _bytes.Length == other._bytes.Length
             && _bytes.AsSpan().SequenceEqual(other._bytes);
     }
 
@@ -114,6 +115,12 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
     /// <inheritdoc/>
     public override LuaType Type => LuaType.String;
 
+    /// <summary>
+    /// 2^64 divided by the golden ratio: the odd multiplier the string hash and the table hash (for other keys) mix with.
+    /// Fixed, so hashes and traversal order are the same in every run (design D3).
+    /// </summary>
+    internal const ulong Multiplier = 0x9E37_79B9_7F4A_7C15UL;
+
     /// <summary>Whether this string holds exactly <paramref name="bytes"/>, given their hash.</summary>
     /// <remarks>Only for short strings, whose hash is always set: the hash is checked before the bytes are touched.</remarks>
     internal bool ContentEquals(ReadOnlySpan<byte> bytes, int hash) =>
@@ -125,7 +132,6 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
     /// </summary>
     internal static int Hash(ReadOnlySpan<byte> bytes)
     {
-        const ulong Multiplier = 0x9E37_79B9_7F4A_7C15UL;
         var h = 0x243F_6A88_85A3_08D3UL ^ ((ulong)bytes.Length * Multiplier);
         var i = 0;
         for (; i + 8 <= bytes.Length; i += 8)

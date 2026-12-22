@@ -25,7 +25,8 @@ Layer: Runtime only. Constrained by engine R2, R4, R5, R9 and R12.
 - **weak:** D-024's store.
 
 The first key decides: a string makes it shaped, an integer in sequence uses the array part, and anything else makes nodes. Leaving "shaped" is one-way.
-- **Array items and a shape together:** unlike the spike, a table may have both, since `{ n = 3, 1, 2, 3 }` is common.
+- **Array items and a shape together:** unlike the spike, a table may have both, since `{ n = 3, 1, 2, 3 }` is common. An integer key past a shaped table's array part grows the array if Lua's counting rule would put it there; any other key leaves the shape (D-052).
+- **Host-built tables:** the public constructor makes a table with no shapes; the engine passes its tree to an internal constructor (D-051).
 - **Alternative:** subclasses per storage. A table's identity can't change class, so that needs a wrapper object, an extra 24 bytes or more per table.
 
 ### D2. Shapes: per engine, capped, held weakly by the engine
@@ -44,7 +45,7 @@ A table used as a metatable has one cached value and one validity bit for each m
 
 ### D5. Weak store
 The store is a separate class reached through one branch on the slow path. An entry holds a `DependentHandle` for a weak key and a weak handle for a weak value. Handles are freed when their entry is swept, and by the store's finalizer if the table itself is dropped.
-- **`__mode` changes after `setmetatable`:** the mode is read when the metatable is set, as LuaJIT and PUC-Rio programs do in practice. PUC-Rio rereads it at each collection; that difference is documented.
+- **`__mode` changes after `setmetatable`:** the mode is read when the metatable is set, as LuaJIT and PUC-Rio programs do in practice. PUC-Rio rereads it at each collection; that difference is documented (D-053).
 
 ### D6. Failures
 Invalid keys and a bad `next` key are Lua errors through the throw helpers. A host presizing with a negative number is misuse: `ArgumentOutOfRangeException`. Table memory as a whole isn't limited: a script can still exhaust memory with tables it keeps, as in PUC-Rio.

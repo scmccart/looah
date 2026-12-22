@@ -17,21 +17,6 @@ public abstract class LuaObject
     public abstract LuaType Type { get; }
 }
 
-/// <summary>A Lua table. Its contents and operations arrive with the table change; this is the type values refer to.</summary>
-public sealed class LuaTable : LuaObject
-{
-    /// <summary>Creates an empty table.</summary>
-    public LuaTable()
-    {
-    }
-
-    /// <inheritdoc/>
-    public override LuaType Type => LuaType.Table;
-
-    /// <inheritdoc/>
-    public override string ToString() => "table: " + LuaObjectText.Address(this);
-}
-
 /// <summary>A Lua function, written in Lua or in .NET. Only the runtime defines kinds of function.</summary>
 public abstract class LuaFunction : LuaObject
 {
