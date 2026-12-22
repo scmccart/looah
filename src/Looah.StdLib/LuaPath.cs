@@ -95,25 +95,55 @@ public static class LuaPath
     /// </summary>
     /// <param name="root">The root's real path.</param>
     /// <param name="path">The real path to check.</param>
-    /// <param name="comparison">How the file system compares names; ordinal unless the adapter knows better.</param>
+    /// <param name="comparison">
+    /// How names are compared. Ordinal by default, which is the safe choice everywhere: on a case-insensitive volume it
+    /// can only refuse a path spelt in another case, while an ignore-case comparison on a case-sensitive volume (Linux,
+    /// or a Windows folder with case sensitivity turned on) would accept a sibling such as <c>/Root</c> for <c>/root</c>.
+    /// </param>
+    /// <remarks>
+    /// A name that merely starts with the root's (<c>/rootx</c> for <c>/root</c>) is not inside it. A <c>.</c> or
+    /// <c>..</c> segment after the root, which no resolved path has, makes the answer <see langword="false"/> rather
+    /// than a guess.
+    /// </remarks>
     public static bool IsWithin(string root, string path, StringComparison comparison = StringComparison.Ordinal)
     {
         ArgumentNullException.ThrowIfNull(root);
         ArgumentNullException.ThrowIfNull(path);
         var r = Path.TrimEndingDirectorySeparator(root);
         var p = Path.TrimEndingDirectorySeparator(path);
-        if (!p.StartsWith(r, comparison))
+        if (r.Length == 0 || !p.StartsWith(r, comparison))
         {
             return false;
         }
 
-        return p.Length == r.Length || IsSeparator(p[r.Length]) || (r.Length > 0 && IsSeparator(r[^1]));
+        if (p.Length == r.Length)
+        {
+            return true;
+        }
+
+        // r keeps its separator only when it is a file system root ("/", "C:\").
+        if (!IsSeparator(r[^1]) && !IsSeparator(p[r.Length]))
+        {
+            return false;
+        }
+
+        foreach (var range in p.AsSpan(r.Length).SplitAny('/', Path.DirectorySeparatorChar))
+        {
+            var segment = p.AsSpan(r.Length)[range];
+            if (segment is "." or "..")
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool IsSeparator(char c) => c == '/' || c == Path.DirectorySeparatorChar || c == Path.AltDirectorySeparatorChar;
 
     // CON, PRN, AUX, NUL, COM0-9, LPT0-9 and COM/LPT with a superscript 1, 2 or 3, before any extension and trailing
-    // spaces, in any case: Windows opens the device for each of them in any folder.
+    // spaces, in any case: Windows opens the device for each of them in any folder. CONIN$ and CONOUT$ name the
+    // console's buffers, which newer Windows also opens in any folder.
     private static bool IsDeviceName(string segment)
     {
         var name = segment.AsSpan();
@@ -124,6 +154,11 @@ public static class LuaPath
         }
 
         name = name.TrimEnd(' ');
+        if (name.Equals("CONIN$", StringComparison.OrdinalIgnoreCase) || name.Equals("CONOUT$", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
         if (name.Length == 3)
         {
             return name.Equals("CON", StringComparison.OrdinalIgnoreCase)

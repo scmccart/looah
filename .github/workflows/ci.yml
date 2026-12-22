@@ -28,6 +28,17 @@ jobs:
       # Debug-only checks, such as the weak tables' handle count, and the dead-slot checks in a build whose locals live longer.
       - run: dotnet test --project tests/Looah.Runtime.Tests -c Debug -- --filter-class '*WeakTableTests' --filter-class '*DeadSlotTests'
 
+  # The path policy, the folder adapter's links and junctions, and line endings must behave the same on Windows
+  # (add-host-libraries 2.1, 2.3, 3.3).
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet test --solution Looah.slnx -c Release
+
   # engine R6: the interpreter as a NativeAOT binary, published with warnings as errors, must print what the JIT prints.
   aot:
     runs-on: ubuntu-26.04

@@ -5,10 +5,18 @@ namespace Looah;
 /// It touches nothing outside the process, so it lives outside <c>Host/</c>.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Directories are explicit, as on disk: a file can be created only in a directory that exists, and the root always
 /// does. <see cref="AddFile"/> creates the directories above a file. Each open stream has its own position over the
 /// file's shared bytes, as C's <c>FILE</c>s over one file do. Not thread-safe: use it from one thread at a time, as an
 /// engine is used.
+/// </para>
+/// <para>
+/// The files' lengths together, holes left by seeking past the end included, can't pass the capacity, so a script
+/// can't make the host allocate without bound. A write that would is an <see cref="IOException"/> whose
+/// <see cref="Exception.HResult"/> is <see cref="LuaIoResult.NoSpace"/>, as <see cref="ILuaFileSystem.Open"/> describes.
+/// A removed file still open counts until its last stream is closed, as on disk.
+/// </para>
 /// </remarks>
 public sealed class LuaMemoryFileSystem : ILuaFileSystem
 {
@@ -16,10 +24,25 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
 
     private readonly Dictionary<string, Content> _files = new(StringComparer.Ordinal);
     private readonly HashSet<string> _directories = new(StringComparer.Ordinal);
+    private readonly long _capacity;
+    private long _used;
     private long _temporaries;
 
+    /// <summary>An empty file system holding at most <paramref name="capacity"/> bytes, 64 MiB unless given.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="capacity"/> is negative.</exception>
+    public LuaMemoryFileSystem(long capacity = 64 * 1024 * 1024)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(capacity);
+        _capacity = capacity;
+    }
+
+    /// <summary>The bytes the files hold, holes and removed files still open included.</summary>
+    public long Used => _used;
+
     /// <summary>Stores <paramref name="contents"/> (copied) at <paramref name="path"/>, creating the directories above it.</summary>
-    /// <exception cref="ArgumentException">The path policy refuses <paramref name="path"/>, or a directory is there.</exception>
+    /// <exception cref="ArgumentException">
+    /// The path policy refuses <paramref name="path"/>, a directory is there, or the contents don't fit in the capacity.
+    /// </exception>
     public void AddFile(string path, ReadOnlySpan<byte> contents)
     {
         var normalized = Normalize(path);
@@ -28,8 +51,21 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             throw new ArgumentException($"'{path}' is a directory.", nameof(path));
         }
 
+        _files.TryGetValue(normalized, out var old);
+        var freed = old is { OpenStreams: 0 } ? old.Length : 0;
+        if (contents.Length > _capacity - _used + freed)
+        {
+            throw new ArgumentException($"'{path}' doesn't fit in the file system's capacity.", nameof(contents));
+        }
+
         AddParents(normalized);
+        if (old is not null)
+        {
+            Unlink(old);
+        }
+
         _files[normalized] = new Content(contents.ToArray());
+        _used += contents.Length;
     }
 
     /// <summary>Creates the directory <paramref name="path"/> and those above it.</summary>
@@ -65,7 +101,8 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
         var exists = _files.TryGetValue(path, out var content);
         if (!exists && mode is LuaFileMode.Read or LuaFileMode.ReadUpdate)
         {
-            return LuaIoResult.Failure(LuaIoResult.NotFound);
+            var parent = ParentResult(path);
+            return parent.Succeeded ? LuaIoResult.Failure(LuaIoResult.NotFound) : parent;
         }
 
         if (!exists)
@@ -82,13 +119,15 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
 
         if (mode is LuaFileMode.Write or LuaFileMode.WriteUpdate)
         {
-            content!.Length = 0;
+            _used -= content!.Length;
+            content.Bytes = [];
+            content.Length = 0;
         }
 
         var readable = mode is not (LuaFileMode.Write or LuaFileMode.Append);
         var writable = mode is not LuaFileMode.Read;
         var append = mode is LuaFileMode.Append or LuaFileMode.AppendUpdate;
-        stream = new ContentStream(content!, readable, writable, append);
+        stream = new ContentStream(this, content!, readable, writable, append, startAtEnd: mode == LuaFileMode.Append);
         return LuaIoResult.Success;
     }
 
@@ -96,14 +135,16 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
     public LuaIoResult Remove(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
-        if (_files.Remove(path))
+        if (_files.Remove(path, out var content))
         {
+            Unlink(content);
             return LuaIoResult.Success;
         }
 
         if (!_directories.Contains(path))
         {
-            return LuaIoResult.Failure(LuaIoResult.NotFound);
+            var parent = ParentResult(path);
+            return parent.Succeeded ? LuaIoResult.Failure(LuaIoResult.NotFound) : parent;
         }
 
         var prefix = path + "/";
@@ -123,8 +164,14 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
         ArgumentNullException.ThrowIfNull(to);
         if (!_files.TryGetValue(from, out var content))
         {
-            // Renaming directories isn't supported: a host that serves files rarely needs it.
-            return LuaIoResult.Failure(_directories.Contains(from) ? LuaIoResult.AccessDenied : LuaIoResult.NotFound);
+            if (_directories.Contains(from))
+            {
+                // Renaming directories isn't supported: a host that serves files rarely needs it.
+                return LuaIoResult.Failure(LuaIoResult.AccessDenied);
+            }
+
+            var parent = ParentResult(from);
+            return parent.Succeeded ? LuaIoResult.Failure(LuaIoResult.NotFound) : parent;
         }
 
         if (_directories.Contains(to))
@@ -132,10 +179,20 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             return LuaIoResult.Failure(LuaIoResult.IsADirectory);
         }
 
-        var parent = ParentResult(to);
-        if (!parent.Succeeded)
+        var target = ParentResult(to);
+        if (!target.Succeeded)
         {
-            return parent;
+            return target;
+        }
+
+        if (from == to)
+        {
+            return LuaIoResult.Success;
+        }
+
+        if (_files.Remove(to, out var replaced))
+        {
+            Unlink(replaced);
         }
 
         _files.Remove(from);
@@ -146,12 +203,18 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
     /// <inheritdoc/>
     public LuaIoResult CreateTemporary(out string path)
     {
+        if (_files.ContainsKey(TemporaryFolder))
+        {
+            path = "";
+            return LuaIoResult.Failure(LuaIoResult.NotADirectory);
+        }
+
         _directories.Add(TemporaryFolder);
         do
         {
             path = $"{TemporaryFolder}/lua_{++_temporaries}";
         }
-        while (_files.ContainsKey(path));
+        while (_files.ContainsKey(path) || _directories.Contains(path));
 
         _files[path] = new Content([]);
         return LuaIoResult.Success;
@@ -165,6 +228,8 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             : throw new ArgumentException($"The path policy refuses '{path}'.", nameof(path));
     }
 
+    private static IOException NoSpace() => new(LuaIoResult.Describe(LuaIoResult.NoSpace), LuaIoResult.NoSpace);
+
     private void AddParents(string path)
     {
         for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
@@ -174,8 +239,11 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             {
                 throw new ArgumentException($"'{parent}' is a file.", nameof(path));
             }
+        }
 
-            _directories.Add(parent);
+        for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
+        {
+            _directories.Add(path[..slash]);
         }
     }
 
@@ -205,26 +273,87 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
         return LuaIoResult.Failure(_files.ContainsKey(parent) ? LuaIoResult.NotADirectory : LuaIoResult.NotFound);
     }
 
+    // The file is no longer reachable by name; its bytes stop counting once no stream has it open.
+    private void Unlink(Content content)
+    {
+        content.Linked = false;
+        if (content.OpenStreams == 0)
+        {
+            _used -= content.Length;
+        }
+    }
+
+    private void Closed(Content content)
+    {
+        if (--content.OpenStreams == 0 && !content.Linked)
+        {
+            _used -= content.Length;
+        }
+    }
+
+    // Makes room for content to reach length bytes: counts the growth against the capacity, then grows the buffer,
+    // doubling while that stays within what the capacity still allows.
+    private void Reserve(Content content, long length)
+    {
+        var growth = length - content.Length;
+        if (growth <= 0)
+        {
+            return;
+        }
+
+        if (growth > _capacity - _used || length > Array.MaxLength)
+        {
+            throw NoSpace();
+        }
+
+        _used += growth;
+        content.Length = (int)length;
+        if (length > content.Bytes.Length)
+        {
+            var limit = Math.Min(Array.MaxLength, length + (_capacity - _used));
+            var size = Math.Clamp(content.Bytes.Length * 2L, length, limit);
+            Array.Resize(ref content.Bytes, (int)size);
+        }
+    }
+
     private sealed class Content(byte[] bytes)
     {
         public byte[] Bytes = bytes;
         public int Length = bytes.Length;
+        public int OpenStreams;
+        public bool Linked = true;
     }
 
     // A view of one file with its own position. Writes grow the shared bytes; in an append mode every write goes to the
     // end first, as C's append modes do.
-    private sealed class ContentStream(Content content, bool readable, bool writable, bool append) : Stream
+    private sealed class ContentStream : Stream
     {
-        private long _position = append ? content.Length : 0;
+        private readonly LuaMemoryFileSystem _owner;
+        private readonly Content _content;
+        private readonly bool _readable;
+        private readonly bool _writable;
+        private readonly bool _append;
+        private long _position;
         private bool _closed;
 
-        public override bool CanRead => !_closed && readable;
+        public ContentStream(LuaMemoryFileSystem owner, Content content, bool readable, bool writable, bool append, bool startAtEnd)
+        {
+            _owner = owner;
+            _content = content;
+            _readable = readable;
+            _writable = writable;
+            _append = append;
+            _position = startAtEnd ? content.Length : 0;
+            content.OpenStreams++;
+        }
+
+        public override bool CanRead => !_closed && _readable;
 
         public override bool CanSeek => !_closed;
 
-        public override bool CanWrite => !_closed && writable;
+        public override bool CanWrite => !_closed && _writable;
 
-        public override long Length => content.Length;
+        public override long Length => _content.Length;
 
         public override long Position
         {
@@ -241,18 +370,18 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
         public override int Read(Span<byte> buffer)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
-            if (!readable)
+            if (!_readable)
             {
                 throw new NotSupportedException("The file isn't open for reading.");
             }
 
-            if (_position >= content.Length)
+            if (_position >= _content.Length)
             {
                 return 0;
             }
 
-            var n = (int)Math.Min(buffer.Length, content.Length - _position);
-            content.Bytes.AsSpan((int)_position, n).CopyTo(buffer);
+            var n = (int)Math.Min(buffer.Length, _content.Length - _position);
+            _content.Bytes.AsSpan((int)_position, n).CopyTo(buffer);
             _position += n;
             return n;
         }
@@ -262,35 +391,26 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
         public override void Write(ReadOnlySpan<byte> buffer)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
-            if (!writable)
+            if (!_writable)
             {
                 throw new NotSupportedException("The file isn't open for writing.");
             }
 
-            if (append)
+            if (_append)
             {
-                _position = content.Length;
+                _position = _content.Length;
             }
 
+            var oldLength = _content.Length;
             var end = _position + buffer.Length;
-            if (end > Array.MaxLength)
+            _owner.Reserve(_content, end);
+            if (_position > oldLength)
             {
-                throw new IOException("The file is too large.");
+                _content.Bytes.AsSpan(oldLength, (int)_position - oldLength).Clear(); // a hole reads as zeros
             }
 
-            if (end > content.Bytes.Length)
-            {
-                Array.Resize(ref content.Bytes, (int)Math.Min(Array.MaxLength, Math.Max(end, content.Bytes.Length * 2L)));
-            }
-
-            if (_position > content.Length)
-            {
-                content.Bytes.AsSpan(content.Length, (int)_position - content.Length).Clear(); // a hole reads as zeros
-            }
-
-            buffer.CopyTo(content.Bytes.AsSpan((int)_position));
+            buffer.CopyTo(_content.Bytes.AsSpan((int)_position));
             _position = end;
-            content.Length = Math.Max(content.Length, (int)end);
         }
 
         public override long Seek(long offset, SeekOrigin origin)
@@ -300,11 +420,11 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             {
                 SeekOrigin.Begin => offset,
                 SeekOrigin.Current => _position + offset,
-                _ => content.Length + offset,
+                _ => _content.Length + offset,
             };
             if (target < 0)
             {
-                throw new IOException("An attempt was made to move the position before the beginning of the stream.");
+                throw new IOException(LuaIoResult.Describe(LuaIoResult.InvalidArgument), LuaIoResult.InvalidArgument);
             }
 
             return _position = target;
@@ -318,7 +438,12 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
 
         protected override void Dispose(bool disposing)
         {
-            _closed = true;
+            if (!_closed)
+            {
+                _closed = true;
+                _owner.Closed(_content);
+            }
+
             base.Dispose(disposing);
         }
     }

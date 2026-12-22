@@ -17,9 +17,18 @@ public interface ILuaFileSystem
     /// <param name="path">The policy-approved path.</param>
     /// <param name="mode">What C's <c>fopen</c> mode asks for.</param>
     /// <param name="stream">
-    /// The open file, positioned at its start (at its end for the append modes), readable and writable as the mode
-    /// says, and seekable; <see langword="null"/> on failure.
+    /// The open file, readable and writable as the mode says, and seekable; <see langword="null"/> on failure. It starts
+    /// at the file's start, except for <see cref="LuaFileMode.Append"/>, which starts at its end, as glibc's
+    /// <c>fopen</c> does (<c>a+</c> reads from the start). The stream need not append by itself: in the append modes the
+    /// io library seeks to the end before each write, as C does.
     /// </param>
+    /// <remarks>
+    /// A directory at <paramref name="path"/> is <see cref="LuaIoResult.IsADirectory"/> in every mode. Once open, a
+    /// failure the script should see as a result (a full disk, a quota) is an <see cref="IOException"/> from the stream
+    /// whose <see cref="Exception.HResult"/> is the POSIX error number, such as
+    /// <c>new IOException(LuaIoResult.Describe(LuaIoResult.NoSpace), LuaIoResult.NoSpace)</c>; the io library reports
+    /// any other <see cref="IOException"/> as <see cref="LuaIoResult.IoError"/>.
+    /// </remarks>
     LuaIoResult Open(string path, LuaFileMode mode, out Stream? stream);
 
     /// <summary>Removes the file, or the empty directory, at <paramref name="path"/>.</summary>
@@ -50,7 +59,7 @@ public enum LuaFileMode
     /// <summary><c>w+</c>: created or emptied, for reading and writing.</summary>
     WriteUpdate,
 
-    /// <summary><c>a+</c>: created if missing, for reading anywhere and writing at its end.</summary>
+    /// <summary><c>a+</c>: created if missing, for reading anywhere, from its start, and writing at its end.</summary>
     AppendUpdate,
 }
 
@@ -65,9 +74,14 @@ public interface ILuaEnvironment
 public interface ILuaProcess
 {
     /// <summary>
-    /// Runs <paramref name="command"/> through a shell and returns its exit status, as C's <c>system</c> does; for
-    /// <see langword="null"/>, returns nonzero if there is a shell.
+    /// Runs <paramref name="command"/> through a shell and returns the shell's exit code (0–255 on POSIX systems), or −1
+    /// if it couldn't be started; for <see langword="null"/>, returns nonzero if there is a shell, as C's <c>system</c>
+    /// does.
     /// </summary>
+    /// <remarks>
+    /// The exit code, not C's wait status: on Linux, PUC-Rio's <c>os.execute("exit 3")</c> returns <c>system</c>'s raw
+    /// status, 768, and converting is the os library's business, the same on every platform.
+    /// </remarks>
     int Execute(string? command);
 
     /// <summary>

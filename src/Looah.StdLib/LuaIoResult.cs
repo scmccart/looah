@@ -39,6 +39,12 @@ public readonly struct LuaIoResult
     /// <summary>Directory not empty.</summary>
     public const int NotEmpty = 39;
 
+    /// <summary>File name too long.</summary>
+    public const int NameTooLong = 36;
+
+    /// <summary>Too many levels of symbolic links.</summary>
+    public const int TooManyLinks = 40;
+
     private LuaIoResult(int code, string? message)
     {
         Code = code;
@@ -84,6 +90,8 @@ public readonly struct LuaIoResult
         NoSpace => "No space left on device",
         ReadOnly => "Read-only file system",
         NotEmpty => "Directory not empty",
+        NameTooLong => "File name too long",
+        TooManyLinks => "Too many levels of symbolic links",
         _ => $"Unknown error {code}",
     };
 }
