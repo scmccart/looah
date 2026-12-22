@@ -33,5 +33,10 @@ public sealed record LuaEngineOptions
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxStackSlots, 1024, nameof(MaxStackSlots));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxNesting, 4, nameof(MaxNesting));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxStringLength, 64, nameof(MaxStringLength));
+
+        // Upper bounds keep the growth arithmetic (doubling, the handler reserve) clear of int overflow.
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(MaxCallDepth, 1 << 24, nameof(MaxCallDepth));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(MaxStackSlots, 1 << 28, nameof(MaxStackSlots));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(MaxNesting, 1 << 16, nameof(MaxNesting));
     }
 }

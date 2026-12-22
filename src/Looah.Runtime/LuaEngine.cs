@@ -153,9 +153,9 @@ public sealed class LuaEngine
             thread.Stack.AsSpan(func, Math.Min(count, results.Length)).CopyTo(results);
             return count;
         }
-        catch (LuaException e) when (AttachTraceback(thread, e))
+        catch (LuaException e) when (AttachTraceback(thread, depth, e))
         {
-            throw;
+            throw; // not reached: the filter only records
         }
         finally
         {
@@ -190,19 +190,14 @@ public sealed class LuaEngine
                 thread.Stack.AsSpan(func, Math.Min(count, results.Length)).CopyTo(results);
                 return new LuaCallResult(count);
             }
-            catch (LuaException e)
+            catch (LuaException e) when (!AttachTraceback(thread, depth, e))
             {
                 error = e;
             }
 
-            // The frames are still in place, so the handler sees where the error happened.
-            var value = error.InHandler ? new LuaValue(Strings.Get("error in error handling")) : error.Value;
-            AttachTraceback(thread, error);
-            if (!handler.IsNil)
-            {
-                value = Interpreter.CallHandler(thread, handler, value);
-            }
-
+            // This call's frames are still in place, so the handler sees where the error happened. (Frames of a nested
+            // call from .NET inside it are gone by now; an xpcall inside Lua sees those too.)
+            var value = Interpreter.HandledValue(thread, error, handler, func);
             return new LuaCallResult(error, value);
         }
         finally
@@ -224,12 +219,21 @@ public sealed class LuaEngine
         return thread.Top - func;
     }
 
-    // An exception filter: runs before the stack unwinds, while the frames that raised the error are in place.
-    private static bool AttachTraceback(LuaThread thread, LuaException e)
+    // An exception filter, so it runs before anything unwinds, while every frame the error passed is in place. Only the
+    // outermost entry makes the traceback: an error caught inside the engine never pays for one (design D3).
+    private static bool AttachTraceback(LuaThread thread, int depth, LuaException e)
     {
-        e.LuaTraceback ??= LuaErrors.Traceback(thread);
+        if (depth < 0)
+        {
+            e.LuaTraceback ??= LuaErrors.Traceback(thread);
+        }
+
         return false;
     }
+
+    // A stack this large is given back when the outermost call returns (engine R4): one deep recursion shouldn't keep
+    // its peak for the engine's life.
+    private const int ShrinkAbove = 64 * 1024;
 
     // Drops what a call from .NET left above its entry: frames an error abandoned, open upvalues, and dead values.
     private static void Reset(LuaThread thread, int depth, int top, int func)
@@ -245,6 +249,14 @@ public sealed class LuaEngine
         thread.ClearSlots(func, Math.Max(end, func + 1));
         thread.Top = top;
         thread.TrimFrames();
+        if (depth < 0)
+        {
+            thread.Fault = null;
+            if (thread.Stack.Length > ShrinkAbove && thread.OpenUpvalues is null)
+            {
+                thread.ShrinkStack(top);
+            }
+        }
     }
 
     /// <summary>

@@ -81,3 +81,14 @@ print(xpcall(error, function(m) local v = "captured" leaked = function() return 
 local function reuse(a, b, c, d, e, f) local g, h = "x", "y" return a end
 reuse(1, 2, 3, 4, 5, 6)
 print(leaked())
+
+-- A protected iterator that fails still steps the loop: the status becomes the control value (review B1)
+local seen = ""
+local function it(c) seen = seen .. tostring(c) .. "," error("e", 0) end
+local k = 0
+for st, msg in pcall, it, "init" do k = k + 1 if k == 3 then break end end
+print(seen, k)
+
+-- A handler that fails is called again with its own error (review B5)
+print(xpcall(function() error("a", 0) end, function(m) if m == "a" then error("b", 0) end return "handled " .. tostring(m) end))
+print(xpcall(function() error("a", 0) end, function(m) error(m .. "!", 0) end))

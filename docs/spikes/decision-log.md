@@ -355,3 +355,41 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Alternatives:** `in` everywhere, which looks cheaper and isn't (measured below).
 - **Evidence:** with the key passed `in`, 1,000 lookups of fractional number keys took 15.0 µs against the spike's 7.2 µs; by value, 5.5 µs. String keys went to 4.9 µs, against 9.9 µs (ShortRun probe on the machine in "How the results were measured"; the full `TableBenchmarks` numbers are under D-021).
 - **Revisit if:** a JIT release promotes address-exposed structs.
+
+## Interpreter (M1)
+
+### D-057 `pcall` is a flag on the frame it protects, and levels count it as PUC-Rio's C frame
+- **Decided:** as D-025 chose, `pcall` and `xpcall` called from a Lua instruction push no frame of their own. The protected frame carries the flag, and `xpcall`'s handler waits in the slot below it. PUC-Rio has a C frame there, and messages and tracebacks show it. So everything that counts levels counts one more level below each protected frame: `error(msg, 2)` from a function `pcall` called gives no position; `bad argument` says `'?'` for a function `pcall` called; tracebacks print `[C]: in function 'pcall'`. Tail calls count as levels the same way. One helper does the counting (`LuaErrors.WhereLevel`, after `lua_getstack`), and the traceback uses the same walk. When something other than a Lua instruction calls `pcall` (`pcall(pcall, f)`, or a host), it runs as an ordinary .NET function with a nested loop and its own `catch`. That path is rare, and it counts against the nesting limit like any re-entry.
+- **Alternatives:** a real frame per `pcall` (a frame push on every protected call, for messages only); levels that skip `pcall` (messages differ from PUC-Rio's).
+- **Evidence:** `FixtureTests` (`calls`, `errors`, `tracebacks`), recorded from PUC-Rio 5.1.5; `EngineTests.Pcall_called_from_NET_protects_its_function`.
+- **Revisit if:** coroutines (add-coroutines-and-host-calls) need `pcall` across a yield on the .NET path; that path would then need a continuation.
+
+### D-058 Recursion through a Lua metamethod is "stack overflow", not PUC-Rio's "C stack overflow"
+- **Decided:** a metamethod written in Lua runs as a frame of the same loop (design D2), so an `__index` function that reads its own missing key recurses on frames, and fails at `MaxCallDepth` with "stack overflow", as the `script-containment` spec states. PUC-Rio calls metamethods through C and fails at its C-call limit (200) with "C stack overflow". This is the one recorded message that differs. Recursion that really nests .NET (a host function calling Lua that calls it back) still gives "C stack overflow", with no position, as PUC-Rio does.
+- **Alternatives:** count metamethod frames against the nesting limit to copy the message (it would cap honest metamethod chains at 200 for no safety gain, since they don't use the .NET stack).
+- **Evidence:** `ContainmentTests.Recursion_through_index_is_a_stack_overflow_error` (PUC-Rio's own output was checked by hand); `Mutual_recursion_between_NET_and_Lua_is_a_C_stack_overflow` against `string.gsub` recursion in PUC-Rio.
+- **Revisit if:** the official suite (M2) tests the message.
+
+### D-059 A host function is named in messages as its caller named it
+- **Decided:** `bad argument #n to 'name'` takes the name from the calling instruction, as `luaL_argerror` does (global, local, field, method or upvalue), not from the name the function was created with. A method call doesn't count `self`, and a bad `self` gives `calling 'name' on bad self`. A function called from .NET, by `pcall` or as a metamethod is `'?'`. The created name is used in tracebacks only where the caller doesn't name it.
+- **Alternatives:** always the created name (simpler, but every recorded PUC-Rio message through a local or `pcall` would differ).
+- **Evidence:** `FixtureTests.errors` (snippets 87–95), `EngineTests.Host_argument_errors_use_PUC_wording`.
+- **Revisit if:** hosts find `'?'` unhelpful; a debug option could append the created name.
+
+### D-060 Dead slots are cleared on return and unwind; the loop's own locals may hold a few values
+- **Decided:** design D4: returning from a frame clears the slots from the end of its results to the frame's top. A tail call clears what the replaced frame used above the new one, and unwinding clears everything above the protected frame's results. The values a running loop copied into its .NET locals (an operand, a table it indexed) can stay reachable until that loop overwrites them or returns. Each loop holds a bounded handful, and they don't accumulate. So a weak table can see such an object survive one collection that runs while the loop is still on the stack. The cost of clearing is measured under D-024.
+- **Alternatives:** clearing at a safepoint before collections (needs a GC callback, and the window between collection and safepoint is the same); nulling the loop's locals after each slow path (a store per slow path, for a bounded effect).
+- **Evidence:** `DeadSlotTests`: tables left only in a returned, tail-called, unwound or host-called frame are collected, and with the clearing removed all four fail; the control keeps a live register's table.
+- **Revisit if:** a host relies on prompt collection of values a still-running script just dropped.
+
+### D-061 Host exceptions become Lua errors, except failures of the process
+- **Decided:** an exception from a host function, other than a `LuaException`, becomes a Lua error whose value is the exception wrapped in userdata (D-028), and `LuaException.Message` is the exception's message. `OutOfMemoryException`, `InsufficientExecutionStackException` and `AccessViolationException` aren't converted: `pcall` doesn't catch them (types-and-errors R6). Nor are looah's own invariant failures, which are thrown outside host code, such as a host function claiming more results than it pushed.
+- **Alternatives:** convert everything (a script could swallow out-of-memory and keep allocating); convert nothing (one bad host function breaks a script's error handling).
+- **Evidence:** `EngineTests.A_host_exception_becomes_a_Lua_error_with_the_original_inside`, `An_internal_fault_passes_through_protected_calls`, `Out_of_memory_is_not_caught_by_pcall`.
+- **Revisit if:** generated interop (M3) needs its own exception types to pass through.
+
+### D-062 Loading refuses precompiled code with LuaJIT's wording
+- **Decided:** source starting with byte 1B is rejected with `chunk: attempt to load a binary chunk`, a `Rejected` result like a syntax error. PUC-Rio 5.1 loads such chunks. Its message for a refused one (from 5.2's mode argument and LuaJIT) is the closest established wording.
+- **Alternatives:** an exception (loading reports bad input as a result, types-and-errors R4); 5.2's longer "(mode is 't')" text (there is no mode argument to name yet).
+- **Evidence:** `EngineTests.Precompiled_code_is_refused`.
+- **Revisit if:** `load` gains a mode argument in the base library.

@@ -34,3 +34,6 @@ false	false	boolean
 false	nil
 false	error in error handling
 captured
+init,false,false,	3
+false	handled b
+false	error in error handling

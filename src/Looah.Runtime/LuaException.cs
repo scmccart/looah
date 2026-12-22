@@ -40,6 +40,15 @@ public class LuaException : Exception
     internal bool InHandler { get; init; }
 
     /// <summary>
+    /// The stack slot of the xpcall frame whose handler has already run for this error, while its frames were in place;
+    /// -1 if none has. A slot rather than a flag, so an error rethrown into another xpcall gets that one's handler.
+    /// </summary>
+    internal int HandledAt { get; set; } = -1;
+
+    /// <summary>What the handler returned, for the frame at <see cref="HandledAt"/>.</summary>
+    internal LuaValue HandledValue { get; set; }
+
+    /// <summary>
     /// The error object as text, made only when asked for: a script that catches the error with <c>pcall</c> never
     /// pays for it.
     /// </summary>

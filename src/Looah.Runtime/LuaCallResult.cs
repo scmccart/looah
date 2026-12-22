@@ -7,10 +7,12 @@ namespace Looah;
 public readonly struct LuaCallResult
 {
     private readonly LuaException? _error;
+    private readonly bool _succeeded;
 
     internal LuaCallResult(int count)
     {
         Count = count;
+        _succeeded = true;
     }
 
     internal LuaCallResult(LuaException error, LuaValue value)
@@ -19,8 +21,8 @@ public readonly struct LuaCallResult
         Error = value;
     }
 
-    /// <summary>Whether the call completed.</summary>
-    public bool Succeeded => _error is null;
+    /// <summary>Whether the call completed. False for <c>default</c>, which no call returns.</summary>
+    public bool Succeeded => _succeeded;
 
     /// <summary>The number of results, which may be more than the buffer held; 0 if the call failed.</summary>
     public int Count { get; }

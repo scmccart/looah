@@ -25,5 +25,19 @@ jobs:
           global-json-file: global.json
       - run: dotnet build Looah.slnx -c Release
       - run: dotnet test --solution Looah.slnx -c Release --no-build
-      # Debug-only checks, such as the weak tables' handle count.
-      - run: dotnet test --project tests/Looah.Runtime.Tests -c Debug -- --filter-class '*WeakTableTests'
+      # Debug-only checks, such as the weak tables' handle count, and the dead-slot checks in a build whose locals live longer.
+      - run: dotnet test --project tests/Looah.Runtime.Tests -c Debug -- --filter-class '*WeakTableTests' --filter-class '*DeadSlotTests'
+
+  # engine R6: the interpreter as a NativeAOT binary, published with warnings as errors, must print what the JIT prints.
+  aot:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet publish bench/Looah.AotHarness -c Release -r linux-x64 -o artifacts/aot
+      - run: dotnet run --project bench/Looah.AotHarness -c Release > jit.txt
+      - run: artifacts/aot/Looah.AotHarness > aot.txt
+      - run: diff jit.txt aot.txt
+      - run: cat aot.txt

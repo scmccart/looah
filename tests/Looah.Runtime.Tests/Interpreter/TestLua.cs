@@ -4,7 +4,8 @@ namespace Looah.Runtime.Tests.Interpreter;
 /// Helpers for interpreter tests: running a chunk, and the few base functions the tests use, written here because the
 /// base library is a later change. They behave as PUC-Rio 5.1's for the cases the tests exercise.
 /// </summary>
-internal static class TestLua
+/// <remarks>The NativeAOT harness compiles this file too, so it must not use xunit; assertions go in TestLua.Assertions.cs.</remarks>
+internal static partial class TestLua
 {
     /// <summary>An engine with the test base functions.</summary>
     public static LuaEngine Engine(LuaEngineOptions? options = null) => Engine(new System.Text.StringBuilder(), options);
@@ -82,13 +83,6 @@ internal static class TestLua
     {
         var results = engine.Run(source, chunkName);
         return results.Length == 0 ? "" : string.Join("\t", results.Select(Show));
-    }
-
-    /// <summary>Runs a chunk that should fail, and returns the error message.</summary>
-    public static string Fail(this LuaEngine engine, string source, string chunkName = "=test")
-    {
-        var e = Assert.Throws<LuaException>(() => engine.Run(source, chunkName));
-        return e.Message;
     }
 
     /// <summary>A value as Lua's <c>tostring</c> shows it, with addresses replaced by the type name.</summary>

@@ -44,7 +44,10 @@ internal static class Interpreter
                 // once per level of .NET-Lua nesting (D-025).
                 if (!Unwind(thread, stopDepth, pending))
                 {
-                    pending.LuaTraceback ??= LuaErrors.Traceback(thread);
+                    // Leaving this loop: frames below it may hold the xpcall whose handler must see these frames, which
+                    // the .NET code between here and there drops on the way out. The traceback is made by the
+                    // outermost entry's exception filter, which runs while every frame is still in place.
+                    RunOuterHandler(thread, stopDepth, pending);
                     ExceptionDispatchInfo.Throw(pending);
                 }
 
@@ -83,15 +86,13 @@ internal static class Interpreter
             return false;
         }
 
+        // Read the frame before the handler runs: it can push frames and reallocate the array.
         ref var ci = ref thread.Frames[d];
         var func = ci.Func;
         var wanted = ci.Results;
         var hasHandler = ci.Aux != 0;
-        var value = error.InHandler ? new LuaValue(thread.Engine.Strings.Get("error in error handling")) : error.Value;
-        if (hasHandler && !error.InHandler)
-        {
-            value = CallHandler(thread, thread.Stack[func - 1], value);
-        }
+        var forIn = ci.Kind == FrameKind.ForIn;
+        var value = HandledValue(thread, error, hasHandler ? thread.Stack[func - 1] : default, func);
 
         var end = HighestUsedSlot(thread, d);
         thread.CloseUpvalues(func - 1);
@@ -99,10 +100,82 @@ internal static class Interpreter
         var resultsEnd = StoreStatus(thread, func - 1, wanted, false, value);
         thread.ClearSlots(resultsEnd, end);
         thread.TrimFrames();
+        if (forIn)
+        {
+            // A protected iterator (for ... in pcall, f) failed: the loop still takes the status as its control value.
+            CompleteForIn(thread);
+        }
+
         return true;
     }
 
-    /// <summary>Calls an error handler with the error, as <c>xpcall</c>'s; an error inside it gives "error in error handling".</summary>
+    /// <summary>
+    /// The value a protected call reports for <paramref name="error"/>: the error itself, what the handler made of it
+    /// (run now, or already run while the frames were in place), or "error in error handling".
+    /// </summary>
+    /// <param name="thread">The thread.</param>
+    /// <param name="error">The error.</param>
+    /// <param name="handler">The protected frame's handler, or nil for pcall.</param>
+    /// <param name="frame">The protected frame's function slot, which identifies it.</param>
+    public static LuaValue HandledValue(LuaThread thread, LuaException error, LuaValue handler, int frame)
+    {
+        if (error.InHandler)
+        {
+            return new LuaValue(thread.Engine.Strings.Get("error in error handling"));
+        }
+
+        if (handler.IsNil)
+        {
+            return error.Value;
+        }
+
+        if (error.HandledAt != frame)
+        {
+            error.HandledValue = CallHandler(thread, handler, error.Value);
+            error.HandledAt = frame;
+        }
+
+        return error.HandledValue;
+    }
+
+    // An error is leaving the loop at stopDepth without meeting a protected frame. If the innermost protected frame below
+    // it belongs to xpcall, run the handler now, while the frames where the error happened are still in place (design
+    // D3); the frame's Unwind then reports its result. Stops at pcall run as a .NET function, which catches the error
+    // itself.
+    private static void RunOuterHandler(LuaThread thread, int stopDepth, LuaException error)
+    {
+        // Inside a handler, an error belongs to CallHandler, which retries the handler itself; running the xpcall's
+        // handler from here as well would recurse.
+        if (error.InHandler || thread.HandlerDepth > 0)
+        {
+            return;
+        }
+
+        for (var d = Math.Min(stopDepth, thread.Depth); d >= 0; d--)
+        {
+            ref var ci = ref thread.Frames[d];
+            if (ci.Function is HostFunction { Kind: not HostFunctionKind.Plain })
+            {
+                return;
+            }
+
+            if (ci.Protected)
+            {
+                if (ci.Aux != 0)
+                {
+                    HandledValue(thread, error, thread.Stack[ci.Func - 1], ci.Func);
+                }
+
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Calls an error handler with the error, as <c>xpcall</c>'s. If the handler fails, it is called again with its own
+    /// error, as PUC-Rio's <c>luaG_errormsg</c> does, until it succeeds or the nesting limit is reached; then the result
+    /// is "error in error handling".
+    /// </summary>
     public static LuaValue CallHandler(LuaThread thread, LuaValue handler, LuaValue error)
     {
         thread.HandlerDepth++;
@@ -111,22 +184,36 @@ internal static class Interpreter
         var scratch = ScratchSlot(thread);
         try
         {
-            return CallNow(thread, handler, error, default, default, nargs: 1, results: 1);
-        }
-        catch (LuaException)
-        {
-            // The error stops here, so drop what the handler left: its frames, the upvalues they opened (which would
-            // otherwise alias slots reused later) and their values.
-            var end = HighestUsedSlot(thread, depth + 1);
-            thread.CloseUpvalues(scratch);
-            thread.Depth = depth;
-            thread.ClearSlots(scratch, end);
-            thread.Top = top;
-            return new LuaValue(thread.Engine.Strings.Get("error in error handling"));
+            for (var attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    return CallNow(thread, handler, error, default, default, nargs: 1, results: 1);
+                }
+                catch (LuaException e)
+                {
+                    // The error stops here, so drop what the handler left: its frames, the upvalues they opened (which
+                    // would otherwise alias slots reused later) and their values.
+                    var end = HighestUsedSlot(thread, depth + 1);
+                    thread.CloseUpvalues(scratch);
+                    thread.Depth = depth;
+                    thread.ClearSlots(scratch, end);
+                    thread.Top = top;
+                    if (e.InHandler || attempt >= thread.Engine.Options.MaxNesting)
+                    {
+                        return new LuaValue(thread.Engine.Strings.Get("error in error handling"));
+                    }
+
+                    error = e.Value;
+                }
+            }
         }
         finally
         {
-            thread.HandlerDepth--;
+            if (--thread.HandlerDepth == 0)
+            {
+                thread.TrimFrames();
+            }
         }
     }
 
@@ -185,7 +272,10 @@ internal static class Interpreter
             var top = @base + p.MaxStack;
             thread.EnsureStack(top);
             var from = @base + Math.Min(nargs, numParams);
-            thread.Stack.AsSpan(from, top - from).Clear();
+
+            // Arguments past the parameters are dead, and may lie above the frame's top, where no return would clear
+            // them (engine R10): clear them too.
+            thread.Stack.AsSpan(from, Math.Max(top, @base + nargs) - from).Clear();
             return @base;
         }
 
@@ -319,6 +409,10 @@ internal static class Interpreter
             // pcall and xpcall too: called from .NET they run as ordinary functions (ProtectedCallBody).
             CallHost(thread, Unsafe.As<HostFunction>(function), func, nargs, results, protect: false, kind: FrameKind.Boundary);
         }
+        catch (Exception e) when (MarkFault(thread, e))
+        {
+            throw; // not reached: the filter only records
+        }
         finally
         {
             engine.LeaveNested();
@@ -396,7 +490,7 @@ internal static class Interpreter
         {
             count = function.Body(ref context);
         }
-        catch (Exception e) when (e is not LuaException && IsHostError(e))
+        catch (Exception e) when (e is not LuaException && IsHostError(thread, e))
         {
             hostError = e;
             count = 0;
@@ -436,9 +530,23 @@ internal static class Interpreter
         thread.ClearSlots(end, top);
     }
 
-    // Exceptions from host code that become Lua errors. Out-of-memory and other failures of the process aren't.
-    private static bool IsHostError(Exception e) =>
-        e is not (OutOfMemoryException or InsufficientExecutionStackException or AccessViolationException);
+    // Exceptions from host code that become Lua errors. Out-of-memory and other failures of the process aren't, and nor
+    // is a fault of looah's own that left a nested call and is passing back out through the host function (R6).
+    private static bool IsHostError(LuaThread thread, Exception e) =>
+        e is not (OutOfMemoryException or InsufficientExecutionStackException or AccessViolationException)
+        && !ReferenceEquals(e, thread.Fault);
+
+    // An exception filter: records a non-Lua exception leaving a call into Lua, so the host functions it passes through
+    // don't wrap it as their own error. Never catches.
+    private static bool MarkFault(LuaThread thread, Exception e)
+    {
+        if (e is not LuaException)
+        {
+            thread.Fault = e;
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Moves <paramref name="count"/> results from <paramref name="source"/> to <paramref name="destination"/>, adjusted
@@ -586,12 +694,7 @@ internal static class Interpreter
         }
 
         // The frames the error abandoned are still in place for the handler.
-        var value = error.InHandler ? new LuaValue(thread.Engine.Strings.Get("error in error handling")) : error.Value;
-        if (withHandler)
-        {
-            value = CallHandler(thread, handler, value);
-        }
-
+        var value = HandledValue(thread, error, handler, func);
         var end = HighestUsedSlot(thread, depth + 1);
         thread.CloseUpvalues(func);
         thread.Depth = depth;
@@ -621,7 +724,10 @@ internal static class Interpreter
                 return true;
             }
 
-            CallHost(thread, Unsafe.As<HostFunction>(function), func, nargs, results, protect: true, handler);
+            // A host iterator keeps the ForIn kind, so an error in it still completes the loop step (Unwind).
+            CallHost(
+                thread, Unsafe.As<HostFunction>(function), func, nargs, results, protect: true, handler,
+                kind == FrameKind.ForIn ? FrameKind.ForIn : FrameKind.Host);
             return false;
         }
         catch (LuaException e) when (thread.Depth == depth)
@@ -629,12 +735,7 @@ internal static class Interpreter
             early = e;
         }
 
-        var value = early.Value;
-        if (handler)
-        {
-            value = CallHandler(thread, thread.Stack[func - 1], value);
-        }
-
+        var value = HandledValue(thread, early, handler ? thread.Stack[func - 1] : default, func);
         StoreStatus(thread, func - 1, results, false, value);
         return false;
     }
@@ -686,6 +787,9 @@ internal static class Interpreter
         var i = closure.Proto.Code[ci.Pc - 1];
         var stack = thread.Stack;
         var value = stack[func];
+
+        // Cleared first: a CONCAT continuation may push the next metamethod frame into this same slot.
+        stack[func] = default;
         var a = Instruction.GetA(i);
         switch (Instruction.GetOp(i))
         {
@@ -734,8 +838,6 @@ internal static class Interpreter
             default:
                 throw new System.Diagnostics.UnreachableException($"A metamethod frame returned to {Instruction.GetOp(i)}.");
         }
-
-        stack[func] = default;
     }
 
     // A generic for's iterator returned: continue the loop with its first result, or leave it on nil.
@@ -947,8 +1049,8 @@ internal static class Interpreter
 
                 case OpCode.Add:
                 {
-                    var rb = RK(ref regs, k, Instruction.GetB(i));
-                    var rc = RK(ref regs, k, Instruction.GetC(i));
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
                         Unsafe.Add(ref regs, a) = rb.NumberUnchecked + rc.NumberUnchecked;
@@ -960,8 +1062,8 @@ internal static class Interpreter
 
                 case OpCode.Sub:
                 {
-                    var rb = RK(ref regs, k, Instruction.GetB(i));
-                    var rc = RK(ref regs, k, Instruction.GetC(i));
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
                         Unsafe.Add(ref regs, a) = rb.NumberUnchecked - rc.NumberUnchecked;
@@ -973,8 +1075,8 @@ internal static class Interpreter
 
                 case OpCode.Mul:
                 {
-                    var rb = RK(ref regs, k, Instruction.GetB(i));
-                    var rc = RK(ref regs, k, Instruction.GetC(i));
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
                         Unsafe.Add(ref regs, a) = rb.NumberUnchecked * rc.NumberUnchecked;
@@ -986,8 +1088,8 @@ internal static class Interpreter
 
                 case OpCode.Div:
                 {
-                    var rb = RK(ref regs, k, Instruction.GetB(i));
-                    var rc = RK(ref regs, k, Instruction.GetC(i));
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
                         Unsafe.Add(ref regs, a) = rb.NumberUnchecked / rc.NumberUnchecked;
@@ -999,8 +1101,8 @@ internal static class Interpreter
 
                 case OpCode.Mod:
                 {
-                    var rb = RK(ref regs, k, Instruction.GetB(i));
-                    var rc = RK(ref regs, k, Instruction.GetC(i));
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
                         Unsafe.Add(ref regs, a) = LuaOps.Mod(rb.NumberUnchecked, rc.NumberUnchecked);
@@ -1012,8 +1114,8 @@ internal static class Interpreter
 
                 case OpCode.Pow:
                 {
-                    var rb = RK(ref regs, k, Instruction.GetB(i));
-                    var rc = RK(ref regs, k, Instruction.GetC(i));
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
                         Unsafe.Add(ref regs, a) = Math.Pow(rb.NumberUnchecked, rc.NumberUnchecked);
@@ -1086,8 +1188,8 @@ internal static class Interpreter
 
                 case OpCode.Eq:
                 {
-                    var rb = RK(ref regs, k, Instruction.GetB(i));
-                    var rc = RK(ref regs, k, Instruction.GetC(i));
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     bool result;
                     if (rb.IsNumber && rc.IsNumber)
                     {
@@ -1127,8 +1229,8 @@ internal static class Interpreter
 
                 case OpCode.Lt:
                 {
-                    var rb = RK(ref regs, k, Instruction.GetB(i));
-                    var rc = RK(ref regs, k, Instruction.GetC(i));
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
                         if ((rb.NumberUnchecked < rc.NumberUnchecked) != (a != 0))
@@ -1155,8 +1257,8 @@ internal static class Interpreter
 
                 case OpCode.Le:
                 {
-                    var rb = RK(ref regs, k, Instruction.GetB(i));
-                    var rc = RK(ref regs, k, Instruction.GetC(i));
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
                     if (rb.IsNumber && rc.IsNumber)
                     {
                         if ((rb.NumberUnchecked <= rc.NumberUnchecked) != (a != 0))
@@ -1249,8 +1351,15 @@ internal static class Interpreter
                         ci.Base = newBase;
                         ci.Top = newBase + callee.Proto.MaxStack;
                         ci.Pc = 0;
-                        ci.TailCalls++;
-                        th.ClearSlots(ci.Top, oldTop);
+
+                        // Saturates, so a very long chain of tail calls can't wrap the count (it only feeds tracebacks).
+                        if (ci.TailCalls != int.MaxValue)
+                        {
+                            ci.TailCalls++;
+                        }
+
+                        // What the replaced frame used above the new one, including open arguments past its top.
+                        th.ClearSlots(ci.Top, Math.Max(oldTop, func + 1 + nargs));
                         goto Enter;
                     }
 
@@ -1380,6 +1489,12 @@ internal static class Interpreter
                         table.RawSet(offset + j, Unsafe.Add(ref regs, a + j));
                     }
 
+                    if (b == 0)
+                    {
+                        // Open values past the frame's top are dead now; nothing else would clear them (engine R10).
+                        th.ClearSlots(Math.Max(@base + a + 1, ci.Top), @base + a + 1 + n);
+                    }
+
                     break;
                 }
 
@@ -1411,6 +1526,7 @@ internal static class Interpreter
                     if (b == 0)
                     {
                         n = available;
+                        ci.Pc = pc; // growing the stack can raise "stack overflow"
                         th.EnsureStack(@base + a + n);
                         th.Top = @base + a + n;
                         stack = th.Stack;

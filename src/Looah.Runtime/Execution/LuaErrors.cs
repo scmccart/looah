@@ -298,46 +298,90 @@ internal static class LuaErrors
     /// </summary>
     /// <param name="thread">The thread.</param>
     /// <param name="level">Levels to leave out from the top, as <c>debug.traceback</c>'s level counts them.</param>
+    /// <remarks>
+    /// Levels are counted first and only the printed ones are formatted, so the cost doesn't grow with the depth or
+    /// with the number of tail calls a frame has replaced (engine R4): a script can make both very large.
+    /// </remarks>
     public static string Traceback(LuaThread thread, int level = 0)
     {
-        var lines = new List<string>();
+        // Each frame is a level, then each tail call it replaced, then the pcall that protects it; then lua.c's C caller,
+        // whose part the host that entered the engine plays.
+        long total = 1;
         for (var d = thread.Depth; d >= 0; d--)
         {
             ref var ci = ref thread.Frames[d];
-            lines.Add(FrameLine(thread, d));
+            total += 1 + (ci.Function is LuaClosure ? ci.TailCalls : 0) + (ci.Protected ? 1 : 0);
+        }
+
+        long index = -Math.Min(level, total);
+        var count = total + index;
+        var truncate = count > 22;
+        var dots = false;
+        var sb = new StringBuilder("stack traceback:");
+
+        for (var d = thread.Depth; d >= 0; d--)
+        {
+            if (Wanted(1) > 0)
+            {
+                sb.Append("\n\t").Append(FrameLine(thread, d));
+            }
+
+            ref var ci = ref thread.Frames[d];
             if (ci.Function is LuaClosure)
             {
-                for (var t = 0; t < ci.TailCalls; t++)
+                for (long n = ci.TailCalls; n > 0; n--)
                 {
-                    lines.Add("(tail call): ?");
+                    var take = Wanted(n);
+                    if (take > 0)
+                    {
+                        sb.Append("\n\t(tail call): ?");
+                    }
+
+                    n -= Math.Abs(take) - 1;
                 }
             }
 
-            if (ci.Protected)
+            if (ci.Protected && Wanted(1) > 0)
             {
                 // pcall or xpcall, which looah runs as a flag on the frame it protects.
-                lines.Add(ProtectedCallLine(thread, d));
+                sb.Append("\n\t").Append(ProtectedCallLine(thread, d));
             }
         }
 
-        // The host that entered the engine plays the part of lua.c's C caller.
-        lines.Add("[C]: ?");
-        lines.RemoveRange(0, Math.Min(level, lines.Count));
-
-        var sb = new StringBuilder("stack traceback:");
-        for (var i = 0; i < lines.Count; i++)
+        if (Wanted(1) > 0)
         {
-            if (lines.Count > 22 && i == 11)
-            {
-                sb.Append("\n\t...");
-                i = lines.Count - 11;
-                continue;
-            }
-
-            sb.Append("\n\t").Append(lines[i]);
+            sb.Append("\n\t[C]: ?");
         }
 
         return sb.ToString();
+
+        // Consumes levels from a run of up to n: returns 1 if the next level is printed (consuming it), or minus the
+        // number of levels skipped (skipped by the level argument, or between the first 11 and the last 10).
+        long Wanted(long n)
+        {
+            if (index < 0)
+            {
+                var skip = Math.Min(n, -index);
+                index += skip;
+                return -skip;
+            }
+
+            if (truncate && index >= 11 && index < count - 10)
+            {
+                if (!dots)
+                {
+                    sb.Append("\n\t...");
+                    dots = true;
+                }
+
+                var skip = Math.Min(n, count - 10 - index);
+                index += skip;
+                return -skip;
+            }
+
+            index++;
+            return 1;
+        }
     }
 
     private static string FrameLine(LuaThread thread, int depth)

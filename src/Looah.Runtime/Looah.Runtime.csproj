@@ -13,5 +13,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Looah.Runtime.Tests" />
     <InternalsVisibleTo Include="Looah.Benchmarks" />
+    <InternalsVisibleTo Include="Looah.AotHarness" />
   </ItemGroup>
 </Project>

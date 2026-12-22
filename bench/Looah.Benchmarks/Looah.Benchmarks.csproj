@@ -11,6 +11,7 @@
     <PackageReference Include="BenchmarkDotNet" />
     <PackageReference Include="MoonSharp" />
     <PackageReference Include="LuaCSharp" />
+    <PackageReference Include="NLua" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Looah.Frontend\Looah.Frontend.csproj" />

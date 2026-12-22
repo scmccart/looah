@@ -9,29 +9,13 @@ public sealed class ContainmentTests
     private const int SmallStack = 256 * 1024;
 
     // Runs the test body on a thread with a 256 KB stack, as a game's worker thread might have.
-    private static void OnSmallStack(Action body)
-    {
-        Exception? failure = null;
-        var thread = new Thread(
-            () =>
-            {
-                try
-                {
-                    body();
-                }
-                catch (Exception e)
-                {
-                    failure = e;
-                }
-            },
-            SmallStack);
-        thread.Start();
-        thread.Join();
-        if (failure is not null)
+    private static void OnSmallStack(Action body) => TestThread.Run(
+        () =>
         {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
-        }
-    }
+            body();
+            return 0;
+        },
+        SmallStack);
 
     [Fact]
     public void Unbounded_recursion_is_a_stack_overflow_error() => OnSmallStack(() =>

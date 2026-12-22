@@ -99,6 +99,10 @@ public ref struct LuaCallContext
     /// <summary>
     /// Reserves <paramref name="count"/> result slots, all nil, and returns them to fill; return <paramref name="count"/>.
     /// </summary>
+    /// <remarks>
+    /// The span points into the thread's stack. Fill it before anything else that can grow the stack (<see cref="Push"/>,
+    /// <see cref="Call"/>, another <c>ReturnSlots</c>): after that, writes through it would go to a stale array.
+    /// </remarks>
     /// <exception cref="LuaException">"stack overflow": more than the engine's stack limit allows. Nothing is allocated.</exception>
     public readonly Span<LuaValue> ReturnSlots(int count)
     {

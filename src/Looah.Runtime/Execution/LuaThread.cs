@@ -47,6 +47,12 @@ public sealed class LuaThread : LuaObject
     /// <summary>How many error handlers are running; errors inside them raise "error in error handling".</summary>
     internal int HandlerDepth;
 
+    /// <summary>
+    /// The last non-Lua exception seen leaving a call into Lua: a fault of looah's own, or a failure of the process,
+    /// that host functions it passes through must not turn into a Lua error. Cleared when the outermost call returns.
+    /// </summary>
+    internal Exception? Fault;
+
     /// <inheritdoc/>
     public override string ToString() => "thread: " + LuaObjectText.Address(this);
 
@@ -110,6 +116,19 @@ public sealed class LuaThread : LuaObject
         }
 
         Array.Resize(ref Frames, Math.Min(Math.Max(Frames.Length * 2, depth + 1), FrameLimit));
+    }
+
+    /// <summary>
+    /// Gives back a stack and frame array grown by a deep call, once nothing is running on the thread (engine R4).
+    /// </summary>
+    /// <param name="top">The thread's top, below which values are kept.</param>
+    internal void ShrinkStack(int top)
+    {
+        Array.Resize(ref Stack, Math.Max(InitialStack, top * 2));
+        if (Depth < 0 && Frames.Length > InitialFrames * 64)
+        {
+            Frames = new CallInfo[InitialFrames];
+        }
     }
 
     /// <summary>Gives back frame slots beyond the normal limit once no error handler needs the reserve.</summary>
