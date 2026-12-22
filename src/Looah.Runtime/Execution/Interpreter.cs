@@ -917,10 +917,11 @@ internal static class Interpreter
         }
     }
 
-    // Exceptions from host code that become Lua errors. Out-of-memory and other failures of the process aren't, and nor
-    // is a fault of looah's own that left a nested call and is passing back out through the host function (R6).
+    // Exceptions from host code that become Lua errors. Out-of-memory and other failures of the process aren't, nor is a
+    // script's exit (add-host-libraries D7), nor a fault of looah's own that left a nested call and is passing back out
+    // through the host function (R6).
     private static bool IsHostError(LuaThread thread, Exception e) =>
-        e is not (OutOfMemoryException or InsufficientExecutionStackException or AccessViolationException)
+        e is not (OutOfMemoryException or InsufficientExecutionStackException or AccessViolationException or LuaExitException)
         && !ReferenceEquals(e, thread.Fault);
 
     // An exception filter: records a non-Lua exception leaving a call into Lua, so the host functions it passes through

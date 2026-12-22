@@ -19,8 +19,45 @@ public static class Conformance
     /// <summary>The libraries every script runs with: those written so far.</summary>
     public static LuaLibrary[] Libraries { get; } = [.. LuaLibraries.Safe, LuaLibraries.Environments];
 
-    /// <summary>The names of <see cref="Libraries"/>. A script that needs another, by its "-- needs:" line, is skipped.</summary>
-    public static IReadOnlySet<string> Available { get; } = Libraries.Select(library => library.Name).ToHashSet();
+    /// <summary>
+    /// The names of <see cref="Libraries"/> and <see cref="HostLibraries"/>. A script that needs another, by its
+    /// "-- needs:" line, is skipped.
+    /// </summary>
+    public static IReadOnlySet<string> Available { get; } =
+        Libraries.Concat(HostLibraries("")).Select(library => library.Name).ToHashSet();
+
+    /// <summary>
+    /// The libraries that reach outside the engine, made for each script over in-memory ports (add-host-libraries): an
+    /// empty file system shared by <c>io</c> and <c>os</c>, a clock stopped at <see cref="ConformanceClock.Start"/> in the
+    /// time zone of the script's "-- tz:" line (UTC without one), fixed environment variables, and a process whose
+    /// <c>exit</c> returns, so <c>os.exit</c> ends the script as lua.c would. The recorder runs each script in an empty
+    /// temporary directory with the same <c>TZ</c> and variables.
+    /// </summary>
+    public static LuaLibrary[] HostLibraries(string script)
+    {
+        var files = new LuaMemoryFileSystem();
+        return
+        [
+            LuaLibraries.Io(files),
+            LuaLibraries.OsTime(new ConformanceClock(TimeZoneOf(script))),
+            LuaLibraries.OsFiles(files),
+            LuaLibraries.OsEnvironment(new ConformanceEnvironment()),
+            LuaLibraries.OsProcess(new ConformanceProcess()),
+        ];
+    }
+
+    // The zone named by the script's "-- tz:" line, among its first lines, or UTC.
+    private static TimeZoneInfo TimeZoneOf(string script)
+    {
+        if (script.Length == 0)
+        {
+            return TimeZoneInfo.Utc;
+        }
+
+        const string prefix = "-- tz:";
+        var line = File.ReadLines(Path.Combine(Root, script)).Take(3).FirstOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal));
+        return line is null ? TimeZoneInfo.Utc : TimeZoneInfo.FindSystemTimeZoneById(line[prefix.Length..].Trim());
+    }
 
     public static string Root => Path.Combine(AppContext.BaseDirectory, "conformance");
 
@@ -55,6 +92,7 @@ public static class Conformance
         var output = new MemoryStream();
         var engine = tier.Create(new LuaEngineOptions { Output = new StreamOutput(output) });
         engine.Open(Libraries);
+        engine.Open(HostLibraries(script));
         var path = Path.Combine(Root, script);
         try
         {
@@ -67,6 +105,10 @@ public static class Conformance
                     Append(output, "lua5.1: " + rejected.Message + "\n");
                     break;
             }
+        }
+        catch (LuaExitException)
+        {
+            // os.exit: lua.c ends without a word.
         }
         catch (LuaException e) when (e.InnerException is null)
         {
@@ -125,4 +167,33 @@ public static class Conformance
 
 
     private static void Append(MemoryStream stream, string text) => stream.Write(Encoding.UTF8.GetBytes(text));
+}
+
+/// <summary>A clock stopped at <see cref="Start"/>, in a given zone: what the recorder's scripts may rely on.</summary>
+public sealed class ConformanceClock(TimeZoneInfo zone) : TimeProvider
+{
+    /// <summary>2026-01-01 00:00:00 UTC. Scripts mustn't print the current time, which PUC-Rio takes from the system.</summary>
+    public static readonly DateTimeOffset Start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    public override TimeZoneInfo LocalTimeZone => zone;
+
+    public override DateTimeOffset GetUtcNow() => Start;
+
+    public override long GetTimestamp() => 0;
+}
+
+/// <summary>The variables the recorder sets: <c>LOOAH_CONFORMANCE=1</c>, and nothing else is visible.</summary>
+public sealed class ConformanceEnvironment : ILuaEnvironment
+{
+    public string? Get(string name) => name == "LOOAH_CONFORMANCE" ? "1" : null;
+}
+
+/// <summary>A process with no shell, whose <c>exit</c> returns so the script unwinds to the runner.</summary>
+public sealed class ConformanceProcess : ILuaProcess
+{
+    public int Execute(string? command) => 0;
+
+    public void Exit(int code)
+    {
+    }
 }
