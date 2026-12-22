@@ -1,0 +1,19 @@
+[one][two][][four]
+one	two		four
+0
+false	lines.lua:22: file is already closed
+one
+<two><><four>
+file	nil	
+0
+two
+false	lines.lua:36: file is already closed
+one	t	wo	
+four
+5000 4096 0 3 
+false	lines.lua:50: bad argument #1 to 'lines' (missing.txt: No such file or directory)
+false	lines.lua:51: bad argument #1 to 'lines' (FILE* expected, got nil)
+false	lines.lua:52: bad argument #1 to 'lines' (string expected, got table)
+false	lines.lua:53: attempt to use a closed file
+false	lines.lua:54: bad argument #1 to 'lines' (FILE* expected, got number)
+false	lines.lua:58: Bad file descriptor

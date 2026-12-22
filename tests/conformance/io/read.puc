@@ -1,0 +1,161 @@
+12.5	 	x	line2	nil
+""	nil	nil	nil	nil	nil
+		last	nil
+nil		nil	nil
+2
+	def
+2
+ab		c	nil	nil
+abc	nil
+abc		nil
+3	97	0	98
+3	255	13	10
+10000	xxx
+5000	y	4000
+12345.75	6
+4095	b
+"12"	12	""
+"  	\
+ 12"	12	""
+"\r12"	12	""
+"-12"	-12	""
+"+12"	12	""
+"- 12"	nil	" 12"
+"-"	nil	""
+"+"	nil	""
+"."	nil	""
+".5"	0.5	""
+"5."	5	""
+"+.5"	0.5	""
+"1e5"	100000	""
+"1e05"	100000	""
+"1.5e+05"	150000	""
+"1E-2x"	0.01	"x"
+"1e"	nil	""
+"1e+"	nil	""
+"1ex"	nil	"x"
+"1e+x"	nil	"x"
+"12ee"	nil	"e"
+"1e5.5"	100000	".5"
+"1.5.5"	1.5	".5"
+"1..2"	1	".2"
+"00012"	12	""
+"0.x"	0	"x"
+"1.x"	1	"x"
+"-.x"	nil	"x"
+".x"	nil	"x"
+".e1"	nil	"e1"
+"0x"	nil	""
+"0X"	nil	""
+"0x1A"	26	""
+"0X1p4"	16	""
+"0x.8"	0.5	""
+"0x1."	1	""
+"0x."	nil	""
+"0x.p1"	nil	"p1"
+"0x.x"	nil	"x"
+"0x1p"	nil	""
+"0x1px"	nil	"x"
+"0x1p+x"	nil	"x"
+"0xg"	nil	"g"
+"0xp1"	nil	"p1"
+"0x1g"	1	"g"
+"0x1e"	30	""
+"-0x10"	-16	""
+"+0x1.8"	1.5	""
+"0x1.8p1"	3	""
+"0x1P-2"	0.25	""
+"0x0p0"	0	""
+"0x1.8p+1z"	3	"z"
+"-0xx"	nil	"x"
+"00x1"	0	"x1"
+"0x0x1"	0	"x1"
+"0x+1"	nil	"+1"
+"inf"	inf	""
+"-inf"	-inf	""
+"Inf"	inf	""
+"infinity"	inf	""
+"INFINITY"	inf	""
+"infinityx"	inf	"x"
+"infx"	inf	"x"
+"infinit"	nil	""
+"infin"	nil	""
+"infinix"	nil	""
+"infix"	nil	""
+"in"	nil	""
+"inx"	nil	""
+"i"	nil	""
+"ix"	nil	""
+"-ix"	nil	""
+"i n f"	nil	"n f"
+"- inf"	nil	" inf"
+"-infx"	-inf	"x"
+"nan"	nan	""
+"NaN"	nan	""
+"nAn"	nan	""
+"nanx"	nan	"x"
+"nana"	nan	"a"
+"nan(123)"	nan	""
+"nan()"	nan	""
+"nan(_Z9)"	nan	""
+"nan(1)x"	nan	"x"
+"nan)"	nan	")"
+"nan(12"	nil	""
+"nan("	nil	""
+"nan(x"	nil	""
+"nan(12 x"	nil	"x"
+"nan(a b)"	nil	"b)"
+"n"	nil	""
+"nx"	nil	""
+"nax"	nil	""
+"n a"	nil	"a"
+"-nx"	nil	""
+"abc"	nil	"abc"
+""	nil	""
+"  "	nil	""
+"1,5"	1	",5"
+"12abc"	12	"abc"
+"1_000"	1	"_000"
+"--1"	nil	"-1"
+"+-1"	nil	"-1"
+"e5"	nil	"e5"
+"0e"	nil	""
+"0e5"	0	""
+"0b1"	0	"b1"
+"1e0x"	1	"x"
+"\0001"	nil	"\0001"
+"ÿ1"	nil	"ÿ1"
+"1ÿ"	1	"ÿ"
+"1\
+2"	1	"\
+2"
+"-0"	-0	""
+"1e500"	inf	""
+"-1e500"	-inf	""
+"1e-400"	0	""
+"1e-5000x"	0	"x"
+"4.9e-324"	4.9406564584125e-324	""
+"2.4e-324"	0	""
+"9007199254740993"	9.007199254741e+15	""
+"0.1234567890123456789012345"	0.12345678901235	""
+"123456789012345678901234567890"	1.2345678901235e+29	""
+"0x1p99999"	inf	""
+"0xfffffffffffffffffffffffffffff	inf	""
+"1111111111111111111111111111111	inf	"x"
+1	2	3	4	nil
+1	nil
+x 3
+nil	Bad file descriptor	9
+nil	Bad file descriptor	9
+nil	Bad file descriptor	9
+nil
+false	read.lua:106: bad argument #1 to 'read' (invalid format)
+false	read.lua:111: bad argument #1 to 'read' (invalid option)
+false	read.lua:112: bad argument #1 to 'read' (invalid format)
+false	read.lua:113: bad argument #1 to 'read' (invalid format)
+false	read.lua:114: bad argument #1 to 'read' (invalid option)
+false	read.lua:115: bad argument #1 to 'read' (invalid option)
+false	read.lua:116: bad argument #1 to 'read' (invalid option)
+false	read.lua:117: bad argument #2 to 'read' (invalid format)
+b
+false	read.lua:119: bad argument #1 to 'read' (invalid format)
