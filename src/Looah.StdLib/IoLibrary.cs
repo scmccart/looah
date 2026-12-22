@@ -80,9 +80,9 @@ internal sealed partial class IoLibrary : LuaLibrary
         {
             state.Close(file);
         }
-        catch (IOException e)
+        catch (Exception e) when (IoState.IsStreamFailure(e))
         {
-            return Fail(ref c, LuaIoResult.FromException(e));
+            return Fail(ref c, IoState.StreamFailure(e));
         }
 
         return c.Return(true);

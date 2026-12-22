@@ -95,12 +95,14 @@ internal sealed class IoState : IDisposable
 
         if (mode.Exclusive && mode.Mode is not (LuaFileMode.Read or LuaFileMode.ReadUpdate))
         {
-            // glibc's "x": O_EXCL, so an existing file is refused. The port has no such mode, so look first.
+            // glibc's "x": O_EXCL, so an existing file is refused. The port has no such mode, so look first, by reading.
+            // Only "nothing there" lets the open go on: a file that can't be read (write-only, locked) still exists,
+            // and opening it to write would empty it. A path the policy or the port's link checks refuse stays refused.
             var probe = OpenPort(normalized, LuaFileMode.Read, out var existing);
             existing?.Dispose();
-            if (probe.Succeeded)
+            if (probe.Code is not (LuaIoResult.NotFound or LuaIoResult.NotADirectory))
             {
-                return LuaIoResult.Failure(LuaIoResult.Exists);
+                return probe.Message == LuaPath.NotAllowed ? probe : LuaIoResult.Failure(LuaIoResult.Exists);
             }
         }
 
@@ -121,6 +123,11 @@ internal sealed class IoState : IDisposable
             {
                 stream.Dispose();
                 return LuaIoResult.FromException(e);
+            }
+            catch
+            {
+                stream.Dispose(); // a port's bug: the error goes on, but the stream doesn't leak
+                throw;
             }
         }
 
@@ -144,7 +151,18 @@ internal sealed class IoState : IDisposable
             return created;
         }
 
-        var result = OpenPort(path, LuaFileMode.WriteUpdate, out var stream);
+        LuaIoResult result;
+        Stream? stream;
+        try
+        {
+            result = OpenPort(path, LuaFileMode.WriteUpdate, out stream);
+        }
+        catch
+        {
+            Files.Remove(path); // a port's bug: the error goes on, but the file it made doesn't stay behind
+            throw;
+        }
+
         if (!result.Succeeded)
         {
             Files.Remove(path);
@@ -170,11 +188,23 @@ internal sealed class IoState : IDisposable
         {
             Close(file);
         }
-        catch (IOException)
+        catch (Exception e) when (IsStreamFailure(e))
         {
             // dropped, as in 5.1
         }
     }
+
+    /// <summary>
+    /// Whether <paramref name="e"/>, from a file's stream, is a failure the script sees as <c>nil, message, code</c>: an
+    /// <see cref="IOException"/>, or the <see cref="ArgumentOutOfRangeException"/> a <c>FileStream</c> throws on
+    /// Linux for EFBIG, a write past the largest file the file system holds. Anything else is a port's bug, which
+    /// becomes a Lua error (D-061).
+    /// </summary>
+    public static bool IsStreamFailure(Exception e) => e is IOException or ArgumentOutOfRangeException;
+
+    /// <summary>The result for a stream failure (<see cref="IsStreamFailure"/>).</summary>
+    public static LuaIoResult StreamFailure(Exception e) =>
+        e is ArgumentOutOfRangeException ? LuaIoResult.Failure(LuaIoResult.FileTooLarge) : LuaIoResult.FromException(e);
 
     /// <summary>
     /// Closes <paramref name="file"/>, which must be a regular file that is open: flushes it, disposes its stream,
@@ -206,7 +236,11 @@ internal sealed class IoState : IDisposable
         }
     }
 
-    /// <summary>Flushes and closes every file still open, then forgets them (D6); the first failure is rethrown at the end.</summary>
+    /// <summary>
+    /// Flushes and closes every file still open, then forgets them (D6). A stream's failure is dropped, as 5.1's
+    /// <c>io_gc</c> drops <c>fclose</c>'s result, so a file a script left in a bad state can't make the host's dispose
+    /// throw; a port's bug (any other exception) is rethrown at the end, the first one.
+    /// </summary>
     public void Dispose()
     {
         Disposed = true;
@@ -216,6 +250,10 @@ internal sealed class IoState : IDisposable
             try
             {
                 Close(_open[^1]);
+            }
+            catch (Exception e) when (IsStreamFailure(e))
+            {
+                // dropped, as in 5.1
             }
             catch (Exception e)
             {

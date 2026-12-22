@@ -189,6 +189,29 @@ public sealed class IoLibraryTests
     }
 
     [Fact]
+    public void Empty_files_and_temporary_names_fill_a_memory_file_system()
+    {
+        // Each entry costs the host memory, so a loop of empty files with long names stops at the capacity.
+        var files = new LuaMemoryFileSystem(1 << 20);
+        var lua = Open(files);
+        lua.Engine.Open(LuaLibraries.OsFiles(files));
+        Assert.Equal("nil\tNo space left on device\t28\t127\nunable to generate a unique filename\n", lua.Run("""
+            local pad = string.rep("x", 4000)
+            local i, f, message, code = 0, true
+            repeat
+              i = i + 1
+              f, message, code = io.open(pad .. i, "w")
+              if f then f:close() end
+            until not f or i > 10000
+            print(f, message:sub(-23), code, i)
+            for j = 1, i - 1 do os.remove(pad .. j) end
+            local ok, e = pcall(function() for j = 1, 100000 do os.tmpname() end end)
+            print(e:match("unable.*"))
+            """));
+        Assert.InRange(files.Used, 0, 1 << 20);
+    }
+
+    [Fact]
     public void Disposing_the_engine_flushes_and_closes_every_open_file()
     {
         var files = new RecordingFileSystem(new LuaMemoryFileSystem());
@@ -370,6 +393,87 @@ public sealed class IoLibraryTests
     }
 
     [Fact]
+    public void A_port_bug_while_opening_leaks_neither_file_nor_stream()
+    {
+        var inner = new LuaMemoryFileSystem();
+        var files = new BuggyFileSystem(inner);
+        var lua = Open(files);
+        Assert.Throws<LuaException>(() => lua.Run("io.open('a.txt', 'a+')")); // the a+ seek to the start throws
+        Assert.True(Assert.Single(files.Streams).Disposed);
+
+        files.OpenThrows = true;
+        Assert.Throws<LuaException>(() => lua.Run("io.tmpfile()"));
+        Assert.Null(inner.GetFile(".tmp/lua_1")); // the temporary file the port made is removed
+    }
+
+    [Fact]
+    public void A_long_path_in_a_failure_does_not_pin_its_scratch_buffer()
+    {
+        // The message is built in the engine's scratch space, which shrinks back once a result past 1 MiB is done.
+        var engine = new LuaEngine(new LuaEngineOptions { MaxStringLength = 8 << 20 });
+        var text = new StringState(engine);
+        var path = new byte[4 << 20];
+        path.AsSpan().Fill((byte)'a');
+        var fail = engine.CreateFunction("fail", (ref LuaCallContext c) =>
+            IoResults.PushFailure(ref c, text, path, LuaIoResult.Failure(LuaIoResult.NotFound)));
+        var message = engine.Call(fail);
+        Assert.True(message.IsNil);
+        Assert.Equal(4096, text.Scratch.Length);
+        Assert.Equal(0, text.Used);
+    }
+
+    [Fact]
+    public void Exclusive_creation_refuses_a_file_it_cannot_read()
+    {
+        // lua5.1 on a mode 0200 file: nil, "wo: File exists", 17, and the file keeps its bytes.
+        var inner = new LuaMemoryFileSystem();
+        inner.AddFile("wo", "8 bytes!"u8);
+        inner.AddFile("file", "x"u8);
+        var lua = Open(new WriteOnlyFileSystem(inner));
+        Assert.Equal("nil\two: File exists\t17\nnil\tmissing/x: No such file or directory\t2\nnil\tfile/x: Not a directory\t20\nfile\n", lua.Run("""
+            print(io.open("wo", "wx"))
+            print(io.open("missing/x", "wx"))
+            print(io.open("file/x", "wx"))
+            print(io.type(io.open("new", "wx")))
+            """));
+        Assert.Equal("8 bytes!"u8.ToArray(), inner.GetFile("wo"));
+    }
+
+    [Fact]
+    public void A_file_too_large_is_a_result_and_disposing_drops_it()
+    {
+        // .NET's FileStream reports Linux's EFBIG (a write past the largest file, say after seek("set", 2^45)) as
+        // ArgumentOutOfRangeException, at the write or at the flush when the file closes.
+        var lua = Open(new FailingFileSystem(new ArgumentOutOfRangeException("value", "Specified file length was too large for the file system.")));
+        Assert.Equal("nil\tFile too large\t27\n", lua.Run("print(io.open('a.txt', 'w'):write('x'))"));
+        Assert.Equal("nil\tFile too large\t27\n", lua.Run("print(io.open('a.txt', 'w'):flush())"));
+        Assert.Equal("nil\tFile too large\t27\nclosed file\n", lua.Run("local f = io.open('a.txt', 'w') print(f:close()) print(io.type(f))"));
+        lua.Run("left = io.open('a.txt', 'w')");
+        lua.Engine.Dispose(); // as 5.1's io_gc, a file's close failure is dropped, so the host's dispose doesn't throw
+    }
+
+    [Fact]
+    public void Disposing_drops_a_failure_to_flush()
+    {
+        var lua = Open(new FailingFileSystem(new IOException("disk full", 28)));
+        lua.Run("left = io.open('a.txt', 'w')");
+        lua.Engine.Dispose();
+    }
+
+    [Fact]
+    public void A_memory_file_written_past_what_an_array_holds_is_too_large()
+    {
+        var (lua, files) = Open();
+        Assert.Equal("9.2233720368548e+18\nnil\tFile too large\t27\ntrue\n", lua.Run("""
+            local f = io.open('big', 'w')
+            print(f:seek('set', 9223372036854774784))
+            print(f:write(('y'):rep(2000)))
+            print(f:close())
+            """));
+        Assert.Empty(files.GetFile("big")!);
+    }
+
+    [Fact]
     public void A_port_exception_that_is_not_IO_is_a_Lua_error()
     {
         var lua = Open(new FailingFileSystem(new InvalidOperationException("port bug")));
@@ -478,6 +582,68 @@ public sealed class IoLibraryTests
             Disposed = true;
             base.Dispose(disposing);
         }
+    }
+
+    // A port with bugs: Open throws once opening is broken, and its streams throw when seeking.
+    private sealed class BuggyFileSystem(LuaMemoryFileSystem inner) : ILuaFileSystem
+    {
+        public bool OpenThrows { get; set; }
+
+        public List<SeekThrowingStream> Streams { get; } = [];
+
+        public LuaIoResult Open(string path, LuaFileMode mode, out Stream? stream)
+        {
+            if (OpenThrows)
+            {
+                throw new InvalidOperationException("port bug");
+            }
+
+            var result = inner.Open(path, mode, out var opened);
+            var tracked = new SeekThrowingStream(opened!);
+            Streams.Add(tracked);
+            stream = tracked;
+            return result;
+        }
+
+        public LuaIoResult Remove(string path) => inner.Remove(path);
+
+        public LuaIoResult Rename(string from, string to) => inner.Rename(from, to);
+
+        public LuaIoResult CreateTemporary(out string path) => inner.CreateTemporary(out path);
+    }
+
+    private sealed class SeekThrowingStream(Stream inner) : DelegatingStream(inner)
+    {
+        public bool Disposed { get; private set; }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new InvalidOperationException("port bug");
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
+        }
+    }
+
+    // Every existing file is write-only: opening one to read is "Permission denied", as for a mode 0200 file.
+    private sealed class WriteOnlyFileSystem(LuaMemoryFileSystem inner) : ILuaFileSystem
+    {
+        public LuaIoResult Open(string path, LuaFileMode mode, out Stream? stream)
+        {
+            if (mode.CanRead && inner.GetFile(path) is not null)
+            {
+                stream = null;
+                return LuaIoResult.Failure(LuaIoResult.AccessDenied);
+            }
+
+            return inner.Open(path, mode, out stream);
+        }
+
+        public LuaIoResult Remove(string path) => inner.Remove(path);
+
+        public LuaIoResult Rename(string from, string to) => inner.Rename(from, to);
+
+        public LuaIoResult CreateTemporary(out string path) => inner.CreateTemporary(out path);
     }
 
     // Opens every file, as a stream whose every operation throws the given exception.

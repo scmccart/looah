@@ -53,9 +53,9 @@ internal sealed partial class IoLibrary
         {
             file.Flush();
         }
-        catch (IOException e)
+        catch (Exception e) when (IoState.IsStreamFailure(e))
         {
-            return Fail(ref c, LuaIoResult.FromException(e));
+            return Fail(ref c, IoState.StreamFailure(e));
         }
 
         return c.Return(true);
@@ -121,9 +121,9 @@ internal sealed partial class IoLibrary
 
             file.Write(bytes);
         }
-        catch (IOException e)
+        catch (Exception e) when (IoState.IsStreamFailure(e))
         {
-            return LuaIoResult.FromException(e);
+            return IoState.StreamFailure(e);
         }
 
         return LuaIoResult.Success;
@@ -158,9 +158,9 @@ internal sealed partial class IoLibrary
             file.Seek(target);
             return c.Return(target);
         }
-        catch (IOException e)
+        catch (Exception e) when (IoState.IsStreamFailure(e))
         {
-            return Fail(ref c, LuaIoResult.FromException(e));
+            return Fail(ref c, IoState.StreamFailure(e));
         }
     }
 

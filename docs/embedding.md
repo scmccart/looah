@@ -318,7 +318,8 @@ and they outlive the engine. Give a mod a folder on a volume with a quota, clear
 against its capacity, so it has no such gap.
 
 `LuaMemoryFileSystem` holds files as byte arrays, up to its capacity (64 MiB by default), past which writes fail with
-"No space left on device". It suits tests and hosts that serve files from an archive. `LuaFileSystems.ReadOnly(inner)`
+"No space left on device". Each file and directory also takes `LuaMemoryFileSystem.EntrySize(path)` from it (256 bytes
+plus two per character of its path), so a script can't fill the host's memory with empty files or long names either. It suits tests and hosts that serve files from an archive. `LuaFileSystems.ReadOnly(inner)`
 refuses every write, removal and rename with "Read-only file system".
 
 ### io
@@ -336,7 +337,9 @@ on any platform. Failures are `nil, message, code`, with glibc's texts and error
 
 Handles have no finalizer. A file a script never closes stays open until the engine is disposed: one replaced by
 `io.output(...)`, or one an unfinished `io.lines` loop holds. Dispose the engine when the script is done; the open-file
-limit bounds what one engine can hold. After `Dispose`, `io.open` gives "Bad file descriptor".
+limit bounds what one engine can hold. Disposing flushes and closes them and drops any stream failure (a full disk, a file
+too large), as 5.1 drops `fclose`'s result when it collects a file, so a script can't make the host's `Dispose`
+throw. After `Dispose`, `io.open` gives "Bad file descriptor".
 
 ### os
 

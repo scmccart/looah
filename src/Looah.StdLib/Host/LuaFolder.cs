@@ -174,9 +174,31 @@ public sealed class LuaFolder : ILuaFileSystem
             }
             else if (Directory.Exists(fromEntry))
             {
-                if (File.Exists(toEntry))
+                // As rename(2): onto itself does nothing; onto a file or a link, ENOTDIR; into itself, EINVAL; onto
+                // an empty directory, replaces it; onto one with entries, ENOTEMPTY.
+                if (string.Equals(fromEntry, toEntry, StringComparison.Ordinal))
+                {
+                    return LuaIoResult.Success;
+                }
+
+                if (File.Exists(toEntry) || IsLink(toEntry))
                 {
                     return LuaIoResult.Failure(LuaIoResult.NotADirectory);
+                }
+
+                if (toEntry.StartsWith(fromEntry + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                {
+                    return LuaIoResult.Failure(LuaIoResult.InvalidArgument);
+                }
+
+                if (Directory.Exists(toEntry))
+                {
+                    if (Directory.EnumerateFileSystemEntries(toEntry).Any())
+                    {
+                        return LuaIoResult.Failure(LuaIoResult.NotEmpty);
+                    }
+
+                    Directory.Delete(toEntry);
                 }
 
                 Directory.Move(fromEntry, toEntry);
@@ -274,7 +296,7 @@ public sealed class LuaFolder : ILuaFileSystem
             1 => LuaIoResult.AccessDenied, // EPERM
             LuaIoResult.NotFound or LuaIoResult.IoError or LuaIoResult.AccessDenied or LuaIoResult.Exists
                 or LuaIoResult.NotADirectory or LuaIoResult.IsADirectory or LuaIoResult.InvalidArgument
-                or LuaIoResult.TooManyOpenFiles or LuaIoResult.NoSpace or LuaIoResult.ReadOnly
+                or LuaIoResult.TooManyOpenFiles or LuaIoResult.FileTooLarge or LuaIoResult.NoSpace or LuaIoResult.ReadOnly
                 or LuaIoResult.NameTooLong or LuaIoResult.NotEmpty or LuaIoResult.TooManyLinks => errno,
             _ => LuaIoResult.IoError,
         };

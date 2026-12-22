@@ -12,14 +12,20 @@ namespace Looah;
 /// engine is used.
 /// </para>
 /// <para>
-/// The files' lengths together, holes left by seeking past the end included, can't pass the capacity, so a script
-/// can't make the host allocate without bound. A write that would is an <see cref="IOException"/> whose
-/// <see cref="Exception.HResult"/> is <see cref="LuaIoResult.NoSpace"/>, as <see cref="ILuaFileSystem.Open"/> describes.
-/// A removed file still open counts until its last stream is closed, as on disk.
+/// What the file system holds can't pass the capacity, so a script can't make the host allocate without bound: the
+/// files' lengths, holes left by seeking past the end included, and for each file and directory
+/// <see cref="EntrySize"/>, so empty files and long names cost something too. A write that would pass it is an
+/// <see cref="IOException"/> whose <see cref="Exception.HResult"/> is <see cref="LuaIoResult.NoSpace"/>, as
+/// <see cref="ILuaFileSystem.Open"/> describes; creating or renaming an entry that would fails with it. A write that
+/// would make a file longer than an array holds is <see cref="LuaIoResult.FileTooLarge"/> instead. A removed file
+/// still open keeps its bytes counted until its last stream is closed, as on disk.
 /// </para>
 /// </remarks>
 public sealed class LuaMemoryFileSystem : ILuaFileSystem
 {
+    /// <summary>What each file and directory takes from the capacity besides its name: <see cref="EntrySize"/>.</summary>
+    public const int EntryOverhead = 256;
+
     private const string TemporaryFolder = ".tmp";
 
     private readonly Dictionary<string, Content> _files = new(StringComparer.Ordinal);
@@ -36,12 +42,27 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
         _capacity = capacity;
     }
 
-    /// <summary>The bytes the files hold, holes and removed files still open included.</summary>
+    /// <summary>
+    /// How much of the capacity is in use: the bytes the files hold, holes and removed files still open included, and
+    /// <see cref="EntrySize"/> for each file and directory.
+    /// </summary>
     public long Used => _used;
+
+    /// <summary>
+    /// What a file or directory at <paramref name="path"/> (normalised) takes from the capacity besides its bytes:
+    /// <see cref="EntryOverhead"/> plus two bytes for each character of the path, about what the entry and its name
+    /// cost the host.
+    /// </summary>
+    public static long EntrySize(string path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        return EntryOverhead + (2L * path.Length);
+    }
 
     /// <summary>Stores <paramref name="contents"/> (copied) at <paramref name="path"/>, creating the directories above it.</summary>
     /// <exception cref="ArgumentException">
-    /// The path policy refuses <paramref name="path"/>, a directory is there, or the contents don't fit in the capacity.
+    /// The path policy refuses <paramref name="path"/>, a directory is there, or the contents and the new entries don't
+    /// fit in the capacity.
     /// </exception>
     public void AddFile(string path, ReadOnlySpan<byte> contents)
     {
@@ -53,7 +74,8 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
 
         _files.TryGetValue(normalized, out var old);
         var freed = old is { OpenStreams: 0 } ? old.Length : 0;
-        if (contents.Length > _capacity - _used + freed)
+        var entries = (old is null ? EntrySize(normalized) : 0) + MissingParentsSize(normalized);
+        if (contents.Length + entries > _capacity - _used + freed)
         {
             throw new ArgumentException($"'{path}' doesn't fit in the file system's capacity.", nameof(contents));
         }
@@ -63,13 +85,19 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
         {
             Unlink(old);
         }
+        else
+        {
+            _used += EntrySize(normalized);
+        }
 
         _files[normalized] = new Content(contents.ToArray());
         _used += contents.Length;
     }
 
     /// <summary>Creates the directory <paramref name="path"/> and those above it.</summary>
-    /// <exception cref="ArgumentException">The path policy refuses <paramref name="path"/>, or a file is there.</exception>
+    /// <exception cref="ArgumentException">
+    /// The path policy refuses <paramref name="path"/>, a file is there, or the new directories don't fit in the capacity.
+    /// </exception>
     public void AddDirectory(string path)
     {
         var normalized = Normalize(path);
@@ -78,8 +106,17 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             throw new ArgumentException($"'{path}' is a file.", nameof(path));
         }
 
+        var entries = (_directories.Contains(normalized) ? 0 : EntrySize(normalized)) + MissingParentsSize(normalized);
+        if (entries > _capacity - _used)
+        {
+            throw new ArgumentException($"'{path}' doesn't fit in the file system's capacity.", nameof(path));
+        }
+
         AddParents(normalized);
-        _directories.Add(normalized);
+        if (_directories.Add(normalized))
+        {
+            _used += EntrySize(normalized);
+        }
     }
 
     /// <summary>A copy of the file at <paramref name="path"/>, or <see langword="null"/> if there is none.</summary>
@@ -111,6 +148,11 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
                 return LuaIoResult.Failure(LuaIoResult.NotFound);
             }
 
+            if (!TryCharge(EntrySize(path)))
+            {
+                return LuaIoResult.Failure(LuaIoResult.NoSpace);
+            }
+
             content = new Content([]);
             _files[path] = content;
         }
@@ -133,6 +175,7 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
         if (_files.Remove(path, out var content))
         {
             Unlink(content);
+            _used -= EntrySize(path);
             return LuaIoResult.Success;
         }
 
@@ -149,6 +192,7 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
         }
 
         _directories.Remove(path);
+        _used -= EntrySize(path);
         return LuaIoResult.Success;
     }
 
@@ -185,11 +229,21 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             return LuaIoResult.Success;
         }
 
-        if (_files.Remove(to, out var replaced))
+        // The entry's name changes length; a replaced file's entry goes, and its bytes once no stream has it open.
+        var replacing = _files.TryGetValue(to, out var replaced);
+        var growth = (replacing ? 0 : EntrySize(to)) - EntrySize(from);
+        if (growth > _capacity - _used)
         {
-            Unlink(replaced);
+            return LuaIoResult.Failure(LuaIoResult.NoSpace);
         }
 
+        if (replacing)
+        {
+            _files.Remove(to);
+            Unlink(replaced!);
+        }
+
+        _used += growth;
         _files.Remove(from);
         _files[to] = content;
         return LuaIoResult.Success;
@@ -204,13 +258,20 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             return LuaIoResult.Failure(LuaIoResult.NotADirectory);
         }
 
-        _directories.Add(TemporaryFolder);
         do
         {
             path = $"{TemporaryFolder}/lua_{++_temporaries}";
         }
         while (_files.ContainsKey(path) || _directories.Contains(path));
 
+        var folder = _directories.Contains(TemporaryFolder) ? 0 : EntrySize(TemporaryFolder);
+        if (!TryCharge(folder + EntrySize(path)))
+        {
+            path = "";
+            return LuaIoResult.Failure(LuaIoResult.NoSpace);
+        }
+
+        _directories.Add(TemporaryFolder);
         _files[path] = new Content([]);
         return LuaIoResult.Success;
     }
@@ -225,6 +286,8 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
 
     private static IOException NoSpace() => new(LuaIoResult.Describe(LuaIoResult.NoSpace), LuaIoResult.NoSpace);
 
+    private static IOException TooLarge() => new(LuaIoResult.Describe(LuaIoResult.FileTooLarge), LuaIoResult.FileTooLarge);
+
     private void AddParents(string path)
     {
         for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
@@ -238,8 +301,38 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
 
         for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
         {
-            _directories.Add(path[..slash]);
+            var parent = path[..slash];
+            if (_directories.Add(parent))
+            {
+                _used += EntrySize(parent);
+            }
         }
+    }
+
+    // What the directories above path that don't exist yet would take from the capacity.
+    private long MissingParentsSize(string path)
+    {
+        long size = 0;
+        for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1))
+        {
+            if (!_directories.Contains(path[..slash]))
+            {
+                size += EntryOverhead + (2L * slash);
+            }
+        }
+
+        return size;
+    }
+
+    private bool TryCharge(long size)
+    {
+        if (size > _capacity - _used)
+        {
+            return false;
+        }
+
+        _used += size;
+        return true;
     }
 
     // Whether path's directory exists: ENOENT if not, ENOTDIR if a file stands in the way.
@@ -296,7 +389,12 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             return;
         }
 
-        if (growth > _capacity - _used || length > Array.MaxLength)
+        if (length > Array.MaxLength)
+        {
+            throw TooLarge();
+        }
+
+        if (growth > _capacity - _used)
         {
             throw NoSpace();
         }
@@ -394,6 +492,12 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             if (_append)
             {
                 _position = _content.Length;
+            }
+
+            // A file is one array, so it can't end past Array.MaxLength; checked before adding, which could overflow.
+            if (_position > Array.MaxLength - buffer.Length)
+            {
+                throw TooLarge();
             }
 
             var oldLength = _content.Length;
