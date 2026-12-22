@@ -133,10 +133,13 @@ internal sealed class OsProcessLibrary : OsPiece
         });
         os[engine.CreateString("exit")] = engine.CreateFunction("exit", (ref LuaCallContext c) =>
         {
-            // luaL_optint: EXIT_SUCCESS without a code; true or a string that isn't a number is a bad argument.
-            var code = c.OptionalInt(0, 0);
+            // As in LuaJIT 2.1 (add-luajit-extensions D4): true is EXIT_SUCCESS and false EXIT_FAILURE, otherwise
+            // luaL_optint (EXIT_SUCCESS without a code; a string that isn't a number is a bad argument). A true second
+            // argument asks for the state to be closed, which is the host's to do.
+            var code = c[0].TryGetBoolean(out var success) ? (success ? 0 : 1) : c.OptionalInt(0, 0);
+            var close = c[1].IsTruthy;
             process.Exit(code);
-            throw new LuaExitException(code);
+            throw new LuaExitException(code, close);
         });
     }
 

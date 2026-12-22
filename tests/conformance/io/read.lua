@@ -1,6 +1,7 @@
 -- file:read and io.read: every format, results at the end of the file, counts, *n on what fscanf("%lf") accepts and
 -- rejects (and how much it takes), reads across the 4 KB buffer, and the argument errors. Text is quoted by quote(), as
--- 5.1's %q writes it, not by %q, whose escapes LuaJIT changes (add-luajit-extensions 1.3).
+-- 5.1's %q writes it, not by %q, whose escapes LuaJIT changes (add-luajit-extensions 1.3). Formats without "*" ("x", "5")
+-- moved to luajit/io/read.lua (add-luajit-extensions 3.6): LuaJIT reads them as formats, so their error differs.
 local escapes = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\\n", ["\r"] = "\\r", ["\0"] = "\\000" }
 local function quote(s) return '"' .. s:gsub('[%z"\\\n\r]', escapes) .. '"' end
 
@@ -111,11 +112,9 @@ f:close()
 
 -- Argument errors.
 f = make("abc")
-try(function() return f:read("x") end)
 try(function() return f:read("*") end)
 try(function() return f:read("*x") end)
 try(function() return f:read({}) end)
-try(function() return f:read("5") end)
 try(function() return f:read(true) end)
 try(function() return f:read(1, "*z") end)
 print(f:read(1))

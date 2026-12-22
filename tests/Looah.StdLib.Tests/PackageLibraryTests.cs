@@ -271,6 +271,42 @@ public sealed class PackageLibraryTests
         Assert.Equal(1001, files.Stream!.Delivered);
     }
 
+    [Fact]
+    public void Searchpath_asks_the_module_source_through_the_path_policy()
+    {
+        // add-luajit-extensions D4, the package delta's scenario: found, and missing with the places tried.
+        var source = new RecordingSource(Modules(("lib/a.lua", "return 1")));
+        var lua = WithPackage(source);
+        Assert.Equal("lib/a.lua\tnil\t\n\tno file 'b.lua'\n", lua.Run("""
+            local found = package.searchpath("lib.a", "?.lua")
+            print(found, package.searchpath("b", "?.lua"))
+            """));
+        Assert.Equal(["lib/a.lua", "b.lua"], source.Asked);
+
+        // A candidate the policy refuses is never asked for, and is listed like a missing file.
+        source.Asked.Clear();
+        Assert.Equal("nil\t\n\tno file '../lib/a.lua'\n\tno file '/lib/a.lua'\n", lua.Run("print(package.searchpath('lib.a', '../?.lua;/?.lua'))"));
+        Assert.Empty(source.Asked);
+
+        // The result is the candidate as built; the source is asked for its normalised path.
+        Assert.Equal("./lib/a.lua\n", lua.Run("print(package.searchpath('lib.a', './?.lua'))"));
+        Assert.Equal(["lib/a.lua"], source.Asked);
+    }
+
+    [Fact]
+    public void Searchpath_without_a_source_finds_nothing()
+    {
+        Assert.Equal("nil\t\n\tno file 'a.lua'\n", WithPackage().Run("print(package.searchpath('a', '?.lua'))"));
+    }
+
+    [Fact]
+    public void Searchpath_caps_the_name_and_the_list()
+    {
+        var lua = WithPackage(engine: new LuaEngineOptions { MaxStringLength = 100 });
+        Assert.Equal("false\tstring length overflow\n", lua.Run("print(pcall(package.searchpath, ('a.'):rep(40), '?', '.', '//'))"));
+        Assert.Equal("false\tstring length overflow\n", lua.Run("print(pcall(package.searchpath, 'aaaaaaaaaa', ('?;'):rep(20)))"));
+    }
+
     private sealed class ThrowingSource : ILuaModuleSource
     {
         public bool TryRead(string path, int maxLength, out ReadOnlyMemory<byte> source) => throw new IOException("disk on fire");

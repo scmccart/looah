@@ -138,22 +138,25 @@ internal sealed partial class IoLibrary : LuaLibrary
         return handle!;
     }
 
-    // io.lines([filename]): a named file is closed at its end; without one, the default input, left open.
+    // io.lines([filename [, formats...]]): a named file is closed at its end; without one, the default input, left
+    // open. The formats are LuaJIT 2.1's (add-luajit-extensions D4).
     private static int Lines(ref LuaCallContext c, IoState state)
     {
+        var formats = c.ArgumentCount > 1 ? c.Arguments[1..] : default;
         if (c[0].IsNil)
         {
-            // 5.1 checks argument 1 for a handle, so io.lines(nil) is a bad argument and only io.lines() works.
-            if (c.ArgumentCount > 0)
+            // 5.1 checks argument 1 for a handle, so io.lines(nil) is a bad argument and only io.lines() works. With
+            // formats after it, which 5.1 has no form for, nil is the default input, as in LuaJIT.
+            if (c.ArgumentCount == 1)
             {
                 c.TypeError(0, "FILE*");
             }
 
             EnsureOpen(ref c, state.DefaultInputFile);
-            return c.Return(LineIterator(state, state.DefaultInput, close: false));
+            return c.Return(LineIterator(state, state.DefaultInput, close: false, formats));
         }
 
-        return c.Return(LineIterator(state, OpenOrRaise(ref c, state, 0, LuaFileMode.Read), close: true));
+        return c.Return(LineIterator(state, OpenOrRaise(ref c, state, 0, LuaFileMode.Read), close: true, formats));
     }
 
     // The default input or output, which may have been closed (5.1's getiofile).

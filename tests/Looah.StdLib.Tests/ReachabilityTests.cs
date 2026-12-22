@@ -182,6 +182,7 @@ public sealed class ReachabilityTests
             "_G.package.preload: table",
             "_G.package.preload.table.clear: function", // loaders that put table.clear and table.new in _G.table
             "_G.package.preload.table.new: function",
+            "_G.package.searchpath: function", // LuaJIT 2.1's, through the module source (add-luajit-extensions D4)
             "_G.package.seeall: function",
             "_G.package: table",
             "_G.require: function",
@@ -235,6 +236,8 @@ public sealed class ReachabilityTests
         "_G.debug.setmetatable: function",
         "_G.debug.setupvalue: function",
         "_G.debug.traceback: function",
+        "_G.debug.upvalueid: function", // LuaJIT 2.1's (add-luajit-extensions D4)
+        "_G.debug.upvaluejoin: function",
         "_G.debug: table",
     ];
 

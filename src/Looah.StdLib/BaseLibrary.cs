@@ -43,7 +43,7 @@ internal sealed class BaseLibrary : LuaLibrary
         Set("unpack", Unpack);
         Set("print", Print);
         Set("load", Load);
-        Set("loadstring", LoadString);
+        Set("loadstring", Load); // LuaJIT's loadstring is load's body, but a function of its own (loadstring ~= load)
         Set("collectgarbage", CollectGarbage);
 
         // The iterators pairs and ipairs hand out: the same function every time, as PUC-Rio's upvalues. pairs's is
@@ -79,8 +79,19 @@ internal sealed class BaseLibrary : LuaLibrary
             return c.ArgumentCount; // all its arguments, which are the last values on the stack
         }
 
-        c.Error(c[1].IsNil ? c.Engine.CreateString("assertion failed!") : c.CheckString(1));
-        return 0;
+        // LuaJIT 2.1 (add-luajit-extensions D4): with no message, "assertion failed!"; a string or number is raised as
+        // its text with the caller's position, as 5.1's is; any other message, nil included, as it is.
+        if (c.ArgumentCount < 2)
+        {
+            c.Error(c.Engine.CreateString("assertion failed!"));
+        }
+
+        if (c[1].IsString || c[1].IsNumber)
+        {
+            c.Error(c.CheckString(1));
+        }
+
+        throw new LuaException(c[1]);
     }
 
     // error(message [, level]): a string or number gets the position its level names; any other value is raised as it is.
@@ -413,12 +424,25 @@ internal sealed class BaseLibrary : LuaLibrary
         }
     }
 
-    // load(func [, chunkname]): calls func for pieces until it returns nil or "", each protected, as lua_load does;
-    // a failing reader or bad source gives nil and the message. The pieces go into one buffer, which waits on the
-    // stack as userdata no script can reach, and the source is capped at MaxStringLength like any string.
+    // load(chunk [, chunkname [, mode [, env]]]), as LuaJIT 2.1's (add-luajit-extensions D4), which loadstring also is:
+    // a string (or number) is the source itself, named after itself; otherwise chunk is a reader function, called for
+    // pieces until it returns nil or "", each protected, as lua_load does. A failing reader or bad source gives nil and
+    // the message. The pieces go into one buffer, which waits on the stack as userdata no script can reach, and the
+    // source is capped at MaxStringLength like any string. LuaJIT checks the name, then the mode, then the chunk.
     private static int Load(ref LuaCallContext c)
     {
-        OptionalString(ref c, 1, "=(load)"); // lbaselib checks the chunk name first
+        var name = c[1].IsNil ? null : c.CheckString(1).ToString();
+        var mode = OptionalMode(ref c, 2);
+        if (c[0].IsString || c[0].IsNumber)
+        {
+            var source = c.CheckString(0);
+            var chunkName = name ?? source.ToString();
+            var refused = ChunkFiles.RefusedByMode(mode, source.AsSpan(), chunkName);
+            return refused is not null
+                ? c.Return(LuaValue.Nil, c.Engine.CreateString(refused))
+                : ChunkFiles.Return(ref c, c.Engine.Load(source.ToArray(), chunkName, Environment(ref c, 3)));
+        }
+
         c.CheckFunction(0);
         c.Push(new LuaUserdata(new ArrayBufferWriter<byte>()));
         return LoadNext(ref c);
@@ -438,7 +462,10 @@ internal sealed class BaseLibrary : LuaLibrary
             var source = (ArrayBufferWriter<byte>)c.Pushed(1)[0].AsUserdata().Value;
             if (piece.IsNil || (piece.TryGetString(out var s) && s.Length == 0))
             {
-                return ChunkFiles.Return(ref c, c.Engine.Load(source.WrittenMemory, OptionalString(ref c, 1, "=(load)")));
+                var chunkName = OptionalString(ref c, 1, "=(load)");
+                return ChunkFiles.RefusedByMode(OptionalMode(ref c, 2), source.WrittenSpan, chunkName) is { } refused
+                    ? c.Return(LuaValue.Nil, c.Engine.CreateString(refused))
+                    : ChunkFiles.Return(ref c, c.Engine.Load(source.WrittenMemory, chunkName, Environment(ref c, 3)));
             }
 
             if (!piece.IsString && !piece.IsNumber)
@@ -448,6 +475,13 @@ internal sealed class BaseLibrary : LuaLibrary
 
             // lua_load's reader takes what lua_tostring does, so a number is its text.
             var text = c.Engine.ToText(piece).AsSpan();
+            // LuaJIT decides the mode on the chunk's first byte, so a chunk of the wrong kind reads no further pieces. A
+            // binary one it reads on, to its header; looah reads it all and refuses it at the end.
+            if (source.WrittenCount == 0 && ChunkFiles.RefusedByMode(OptionalMode(ref c, 2), text, "") == ChunkFiles.WrongMode)
+            {
+                return c.Return(LuaValue.Nil, c.Engine.CreateString(ChunkFiles.WrongMode));
+            }
+
             if ((long)source.WrittenCount + text.Length > c.Engine.Options.MaxStringLength)
             {
                 c.Error("memory allocation error: block too big");
@@ -457,12 +491,12 @@ internal sealed class BaseLibrary : LuaLibrary
             return LoadNext(ref c);
         });
 
-    private static int LoadString(ref LuaCallContext c)
-    {
-        var source = c.CheckString(0);
-        var chunkName = c[1].IsNil ? source.ToString() : c.CheckString(1).ToString();
-        return ChunkFiles.Return(ref c, c.Engine.Load(source.ToArray(), chunkName));
-    }
+    // load's mode argument (luaL_optstring), or null for none given: the default "bt", with D-062's message.
+    private static string? OptionalMode(ref LuaCallContext c, int index) => c[index].IsNil ? null : c.CheckString(index).ToString();
+
+    // The environment a load gives its function: the table at index, or null (the globals) for anything else, which
+    // LuaJIT ignores.
+    private static LuaTable? Environment(ref LuaCallContext c, int index) => c[index].IsTable ? c[index].AsTable() : null;
 
     private static int CollectGarbage(ref LuaCallContext c)
     {

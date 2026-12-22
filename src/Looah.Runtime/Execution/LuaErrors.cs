@@ -545,6 +545,45 @@ internal static class LuaErrors
     }
 
     /// <summary>
+    /// <c>("metamethod", "__event")</c> for the frame at <paramref name="depth"/> when a Lua instruction of its caller
+    /// called it as a metamethod, as LuaJIT 2.1's <c>debug.getinfo</c> names it (add-luajit-extensions D4); else nulls.
+    /// </summary>
+    public static (string? Kind, string? Name) MetamethodName(LuaThread thread, int depth)
+    {
+        ref var ci = ref thread.Frames[depth];
+        if (depth == 0 || ci.Kind == FrameKind.Boundary || ci.Protected || (ci.Function is LuaClosure && ci.TailCalls > 0))
+        {
+            return (null, null);
+        }
+
+        ref var caller = ref thread.Frames[depth - 1];
+        if (caller.Function is not LuaClosure callerClosure || caller.Pc <= 0)
+        {
+            return (null, null);
+        }
+
+        var name = Instruction.GetOp(callerClosure.Proto.Code[caller.Pc - 1]) switch
+        {
+            OpCode.GetTable or OpCode.GetGlobal or OpCode.Self => "__index",
+            OpCode.SetTable or OpCode.SetGlobal => "__newindex",
+            OpCode.Add => "__add",
+            OpCode.Sub => "__sub",
+            OpCode.Mul => "__mul",
+            OpCode.Div => "__div",
+            OpCode.Mod => "__mod",
+            OpCode.Pow => "__pow",
+            OpCode.Unm => "__unm",
+            OpCode.Len => "__len",
+            OpCode.Concat => "__concat",
+            OpCode.Eq => "__eq",
+            OpCode.Lt => "__lt",
+            OpCode.Le => "__le",
+            _ => null,
+        };
+        return name is null ? (null, null) : ("metamethod", name);
+    }
+
+    /// <summary>
     /// "bad argument #n to 'name' (message)" for the running .NET function, named as its caller named it
     /// (luaL_argerror). For a method call the self argument isn't counted, and a bad self says so.
     /// </summary>

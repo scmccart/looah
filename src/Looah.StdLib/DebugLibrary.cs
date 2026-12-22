@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Looah;
 
 /// <summary>
@@ -30,6 +32,9 @@ internal sealed class DebugLibrary : LuaLibrary
         Set("setlocal", SetLocal);
         Set("getupvalue", GetUpvalue);
         Set("setupvalue", SetUpvalue);
+        var upvalueIds = new ConditionalWeakTable<object, LuaUserdata>(); // per engine, weak: a variable's id lives as long as it
+        Set("upvalueid", (ref LuaCallContext c) => UpvalueId(ref c, upvalueIds));
+        Set("upvaluejoin", UpvalueJoin);
         Set("getmetatable", GetMetatable);
         Set("setmetatable", SetMetatable);
         Set("getfenv", GetFenv);
@@ -113,7 +118,7 @@ internal sealed class DebugLibrary : LuaLibrary
                 c.ArgumentError(arg + 1, "invalid option");
             }
 
-            fields += index switch { 0 => 5, 3 => 2, < 0 => 0, _ => 1 };
+            fields += index switch { 0 => 5, 2 => 3, 3 => 2, < 0 => 0, _ => 1 };
         }
 
         var info = engine.CreateTable(0, fields);
@@ -137,6 +142,8 @@ internal sealed class DebugLibrary : LuaLibrary
         if (what.Contains((byte)'u'))
         {
             info[keys.Nups] = onLevel ? level.UpvalueCount : function!.UpvalueCount;
+            info[keys.NParams] = onLevel ? level.ParameterCount : function!.ParameterCount; // LuaJIT 2.1 (add-luajit-extensions D4)
+            info[keys.IsVararg] = onLevel ? level.IsVararg : function!.IsVararg;
         }
 
         if (what.Contains((byte)'n'))
@@ -179,9 +186,17 @@ internal sealed class DebugLibrary : LuaLibrary
         return lines;
     }
 
-    // getlocal([thread,] level, local): its name and value, or nil.
+    // getlocal([thread,] level, local): its name and value, or nil. As in LuaJIT 2.1 (add-luajit-extensions D4), a
+    // function in place of the level gives only the name of its parameter, and a negative local a vararg.
     private static int GetLocal(ref LuaCallContext c)
     {
+        var first = ThreadArgument(ref c, out _);
+        if (c[first].TryGetFunction(out var function))
+        {
+            var parameter = function.GetParameterName(c.CheckInt(first + 1));
+            return c.Return(parameter is null ? LuaValue.Nil : c.Engine.CreateString(parameter));
+        }
+
         var level = CheckLevel(ref c, out var arg);
         var name = level.GetLocal(c.CheckInt(arg), out var value);
         return name is null ? c.Return(LuaValue.Nil) : c.Return(c.Engine.CreateString(name), value);
@@ -212,6 +227,57 @@ internal sealed class DebugLibrary : LuaLibrary
         var name = c.CheckFunction(0).SetUpvalue(index, value);
         return name is null ? 0 : c.Return(c.Engine.CreateString(name));
     }
+
+    // upvalueid(f, n), as in LuaJIT 2.1 (add-luajit-extensions D4): a userdata standing for the variable the upvalue
+    // refers to, the same one for every closure sharing it. Each is made once per variable asked about and kept in
+    // ids, this engine's weak table, for as long as the variable lives.
+    private static int UpvalueId(ref LuaCallContext c, ConditionalWeakTable<object, LuaUserdata> ids)
+    {
+        var function = c.CheckFunction(0);
+        var identity = function.GetUpvalueIdentity(c.CheckInt(1));
+        if (identity is null)
+        {
+            c.ArgumentError(1, "index out of range");
+        }
+
+        return c.Return(ids.GetValue(identity, static _ => new LuaUserdata(new UpvalueIdentity())));
+    }
+
+    // upvaluejoin(f1, n1, f2, n2): f1's upvalue n1 refers to the variable f2's upvalue n2 does. Nothing returned.
+    private static int UpvalueJoin(ref LuaCallContext c)
+    {
+        var target = CheckLuaFunction(ref c, 0);
+        var index = CheckUpvalueIndex(ref c, target, 1);
+        var source = CheckLuaFunction(ref c, 2);
+        var sourceIndex = CheckUpvalueIndex(ref c, source, 3);
+        target.JoinUpvalue(index, source, sourceIndex);
+        return 0;
+    }
+
+    private static LuaFunction CheckLuaFunction(ref LuaCallContext c, int index)
+    {
+        var function = c.CheckFunction(index);
+        if (function.What == "C")
+        {
+            c.ArgumentError(index, "Lua function expected");
+        }
+
+        return function;
+    }
+
+    private static int CheckUpvalueIndex(ref LuaCallContext c, LuaFunction function, int index)
+    {
+        var n = c.CheckInt(index);
+        if ((uint)(n - 1) >= (uint)function.UpvalueCount)
+        {
+            c.ArgumentError(index, "index out of range");
+        }
+
+        return n;
+    }
+
+    // What an upvalueid userdata holds: nothing, only its identity matters.
+    private sealed class UpvalueIdentity;
 
     // getmetatable(v): raw, so __metatable doesn't hide it.
     private static int GetMetatable(ref LuaCallContext c)
@@ -395,6 +461,10 @@ internal sealed class DebugLibrary : LuaLibrary
         public LuaString CurrentLine { get; } = engine.CreateString("currentline");
 
         public LuaString Nups { get; } = engine.CreateString("nups");
+
+        public LuaString NParams { get; } = engine.CreateString("nparams");
+
+        public LuaString IsVararg { get; } = engine.CreateString("isvararg");
 
         public LuaString Name { get; } = engine.CreateString("name");
 

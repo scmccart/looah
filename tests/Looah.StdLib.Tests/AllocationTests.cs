@@ -10,6 +10,10 @@ public sealed class AllocationTests
     [Theory]
     [InlineData("pcall", "local f = function(a, b) return a + b end return function() for i = 1, 100 do pcall(f, i, 1) end end")]
     [InlineData("xpcall", "local h = function(m) return m end local f = function() return 1 end return function() for i = 1, 100 do xpcall(f, h) end end")]
+    // xpcall's extra arguments (add-luajit-extensions D4), passed on by moving them down a slot.
+    [InlineData("xpcall arguments", "local h = function(m) return m end local f = function(a, b, c) return a + b + c end return function() for i = 1, 100 do xpcall(f, h, i, 2, 3) end end")]
+    [InlineData("xpcall host", "local h = function(m) return m end return function() for i = 1, 100 do xpcall(rawequal, h, i, i) end end")]
+    [InlineData("xpcall nested", "local h = function(m) return m end local f = function(a) return a end return function() for i = 1, 100 do pcall(xpcall, f, h, i) end end")]
     [InlineData("select", "local function n(...) return select('#', ...), select(2, ...) end return function() for i = 1, 100 do n(1, 2, 3) end end")]
     [InlineData("next", "local t = { a = 1, b = 2, 3 } return function() for i = 1, 100 do local k, v = next(t) while k do k, v = next(t, k) end end end")]
     [InlineData("pairs", "local t = { a = 1, b = 2, 3 } return function() for i = 1, 100 do for k, v in pairs(t) do end end end")]
@@ -39,6 +43,8 @@ public sealed class AllocationTests
     [Theory]
     [InlineData("format %d", "local f = string.format return function() for i = 1, 100 do f('%d', 5) end end")]
     [InlineData("format %5.2f", "local f, x = string.format, 3.14159 return function() for i = 1, 100 do f('%5.2f', x) end end")]
+    [InlineData("string.rep separator", "return function() for i = 1, 100 do local a = ('ab'):rep(4, ',') end end")]
+    [InlineData("format %a", "local f = string.format return function() for i = 1, 100 do f('%a|%.3A', 0.1, 1e300) end end")]
     [InlineData("format mixed", "local f = string.format return function() for i = 1, 100 do f('%s=%-4x|%+.3e|%g|%c|%q', 'k', 255, 1.5, 0.1, 65, 'a') end end")]
     public void String_functions_allocate_nothing_when_warm(string name, string source)
     {

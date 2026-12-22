@@ -1,0 +1,28 @@
+-- LuaJIT 2.1.1795877850
+a
+
+b
+
+12	34
+
+
+last
+
+
+end
+nil
+
+nil	nil		nil
+false	bad argument #2 to '?' (invalid format)
+false	bad argument #2 to '?' (invalid format)
+false	bad argument #2 to '?' (invalid format)
+false	bad argument #2 to '?' (invalid format)
+false	bad argument #2 to '?' (invalid format)
+false	bad argument #2 to '?' (invalid option)
+false	bad argument #2 to '?' (invalid option)
+false	bad argument #3 to '?' (invalid format)
+a
+	b	12
+34	
+false	bad argument #1 to '?' (invalid format)
+3	y	nil

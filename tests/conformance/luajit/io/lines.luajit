@@ -3,3 +3,29 @@ one
 1
 one
 0
+[a|
+][b|
+][1|2 34
+][l|ast]
+a
+b
+12 34
+last
+a	nil	nil
+b	12	34
+	nil	nil
+last	nil	nil
+file
+a
+	b	12 34
+last
+nil
+nil
+false	bad argument #1 to '?' (invalid format)
+false	bad argument #2 to '?' (invalid option)
+a
+	nil
+<b
+><12 34
+><last>
+true

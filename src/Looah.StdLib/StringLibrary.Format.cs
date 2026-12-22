@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 
 namespace Looah;
 
@@ -79,11 +80,14 @@ internal sealed partial class StringLibrary
                 case (byte)'e' or (byte)'E' or (byte)'f' or (byte)'g' or (byte)'G':
                     length = FormatFloat(c.CheckNumber(arg), conversion, spec, item);
                     break;
+                case (byte)'a' or (byte)'A':
+                    length = FormatHexFloat(c.CheckNumber(arg), conversion == 'A', spec, item);
+                    break;
                 case (byte)'q':
-                    AppendQuoted(result, c.CheckString(arg).AsSpan());
+                    AppendQuoted(result, ToText(ref c, arg).AsSpan());
                     continue;
                 case (byte)'s':
-                    var s = c.CheckString(arg).AsSpan();
+                    var s = ToText(ref c, arg).AsSpan();
                     if (spec.Precision < 0 && s.Length >= LongString)
                     {
                         result.Append(s);
@@ -109,6 +113,28 @@ internal sealed partial class StringLibrary
         }
 
         return c.Return(result.ToLuaString());
+    }
+
+    // %s's and %q's argument as LuaJIT 2.1 converts it (add-luajit-extensions D4): a string or number as it is, any
+    // other value through its __tostring, called through LuaCallContext.Call, whose first result is shown as tostring
+    // shows a value without one; with no __tostring, the text tostring gives.
+    private static LuaString ToText(ref LuaCallContext c, int index)
+    {
+        var value = c[index];
+        if (value.IsString || value.IsNumber)
+        {
+            return c.CheckString(index);
+        }
+
+        var tostring = c.Engine.GetMetatable(value)?.RawGet(c.Engine.CreateString("__tostring")) ?? default;
+        if (tostring.IsNil)
+        {
+            return c.Engine.ToText(value);
+        }
+
+        Span<LuaValue> result = [default];
+        c.Call(tostring, [value], result);
+        return c.Engine.ToText(result[0]);
     }
 
     // lstrlib's scanformat: up to five flags, then a width and a precision of at most two digits each.
@@ -252,23 +278,35 @@ internal sealed partial class StringLibrary
         return Pad(destination, default, s, spec, zeros: false);
     }
 
-    // %q, as 5.1 writes it: flags and width are ignored.
+    // %q as LuaJIT 2.1 writes it (add-luajit-extensions D4), so that the result reads back as the same string: '"',
+    // '\' and a newline after a backslash, and every other control character (0-31 and 127) as a decimal escape, of
+    // three digits when a digit follows it. Flags and width are ignored.
     private static void AppendQuoted(StringBuilderScope result, ReadOnlySpan<byte> s)
     {
         result.Append((byte)'"');
-        foreach (var b in s)
+        for (var i = 0; i < s.Length; i++)
         {
+            var b = s[i];
             switch (b)
             {
                 case (byte)'"' or (byte)'\\' or (byte)'\n':
                     result.Append((byte)'\\');
                     result.Append(b);
                     break;
-                case (byte)'\r':
-                    result.Append("\\r"u8);
-                    break;
-                case 0:
-                    result.Append("\\000"u8);
+                case < 32 or 127:
+                    result.Append((byte)'\\');
+                    var digitFollows = i + 1 < s.Length && IsDigit(s[i + 1]);
+                    if (digitFollows || b >= 100)
+                    {
+                        result.Append((byte)('0' + (b / 100)));
+                    }
+
+                    if (digitFollows || b >= 10)
+                    {
+                        result.Append((byte)('0' + (b / 10 % 10)));
+                    }
+
+                    result.Append((byte)('0' + (b % 10)));
                     break;
                 default:
                     result.Append(b);
@@ -349,6 +387,123 @@ internal sealed partial class StringLibrary
         }
 
         return destination.Length - at;
+    }
+
+    // %a and %A as LuaJIT 2.1 formats them (add-luajit-extensions D4, recorded in luajit/string/format.lua): a
+    // subnormal is normalised (2^-1074 is 0x1p-1074), a precision rounds half away from zero and may carry into the
+    // leading digit (%.0a of 1.5 is 0x2p+0), and a NaN takes no sign but a space flag's.
+    private static int FormatHexFloat(double value, bool upper, in FormatSpec spec, Span<byte> destination)
+    {
+        Span<byte> prefix = stackalloc byte[3];
+        var at = 0;
+        if (double.IsNaN(value))
+        {
+            if (spec.Space)
+            {
+                prefix[at++] = (byte)' ';
+            }
+
+            return Pad(destination, prefix[..at], upper ? "NAN"u8 : "nan"u8, spec, zeros: false);
+        }
+
+        if (double.IsNegative(value))
+        {
+            prefix[at++] = (byte)'-';
+        }
+        else if (spec.Plus)
+        {
+            prefix[at++] = (byte)'+';
+        }
+        else if (spec.Space)
+        {
+            prefix[at++] = (byte)' ';
+        }
+
+        if (double.IsInfinity(value))
+        {
+            return Pad(destination, prefix[..at], upper ? "INF"u8 : "inf"u8, spec, zeros: false);
+        }
+
+        prefix[at++] = (byte)'0';
+        prefix[at++] = upper ? (byte)'X' : (byte)'x';
+
+        // The value as lead.fraction × 2^exponent, with 52 fraction bits (13 hex digits).
+        var bits = BitConverter.DoubleToInt64Bits(value) & long.MaxValue;
+        var fraction = (ulong)bits & ((1UL << 52) - 1);
+        var biased = (int)(bits >> 52);
+        ulong lead = 1;
+        int exponent;
+        if (biased != 0)
+        {
+            exponent = biased - 1023;
+        }
+        else if (fraction == 0)
+        {
+            lead = 0;
+            exponent = 0;
+        }
+        else
+        {
+            // Subnormal: shift the highest set bit into the lead.
+            var shift = BitOperations.LeadingZeroCount(fraction) - 11;
+            fraction = (fraction << shift) & ((1UL << 52) - 1);
+            exponent = -1022 - shift;
+        }
+
+        var digits = 13;
+        if (spec.Precision >= 0 && spec.Precision < 13)
+        {
+            var drop = (13 - spec.Precision) * 4;
+            var rest = fraction & ((1UL << drop) - 1);
+            fraction >>= drop;
+            if (rest >= 1UL << (drop - 1))
+            {
+                fraction++;
+                if (fraction >> (spec.Precision * 4) != 0)
+                {
+                    fraction = 0;
+                    lead++;
+                }
+            }
+
+            digits = spec.Precision;
+        }
+
+        Span<byte> body = stackalloc byte[ItemSize];
+        var hex = upper ? "0123456789ABCDEF"u8 : "0123456789abcdef"u8;
+        var length = 0;
+        body[length++] = hex[(int)lead];
+        Span<byte> fractionDigits = stackalloc byte[13];
+        for (var d = digits - 1; d >= 0; d--)
+        {
+            fractionDigits[d] = hex[(int)(fraction & 0xF)];
+            fraction >>= 4;
+        }
+
+        var shown = digits;
+        if (spec.Precision < 0)
+        {
+            while (shown > 0 && fractionDigits[shown - 1] == '0')
+            {
+                shown--;
+            }
+        }
+
+        var padding = Math.Max(0, spec.Precision - 13);
+        if (shown + padding > 0 || spec.Hash)
+        {
+            body[length++] = (byte)'.';
+        }
+
+        fractionDigits[..shown].CopyTo(body[length..]);
+        length += shown;
+        body.Slice(length, padding).Fill((byte)'0');
+        length += padding;
+        body[length++] = upper ? (byte)'P' : (byte)'p';
+        body[length++] = exponent < 0 ? (byte)'-' : (byte)'+';
+        Math.Abs(exponent).TryFormat(body[length..], out var written, provider: CultureInfo.InvariantCulture);
+        length += written;
+        return Pad(destination, prefix[..at], body[..length], spec, spec.Zero);
     }
 
     private static int FormatFloat(double value, byte conversion, in FormatSpec spec, Span<byte> destination)
