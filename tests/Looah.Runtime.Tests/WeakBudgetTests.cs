@@ -31,9 +31,9 @@ public sealed class WeakBudgetTests
     private static LuaEngine Engine(bool allowCollect = true)
     {
         var engine = TestLua.Engine(new LuaEngineOptions { MaxMemory = 4 * Megabyte, AllowCollect = allowCollect });
-        engine.Globals[engine.CreateString("make")] = engine.CreateFunction("make", static (ref LuaCallContext c) =>
+        engine.Define("make", static (ref LuaCallContext c) =>
             c.Return(c.Engine.CreateString(new byte[(int)c.CheckInt(0)])));
-        engine.Globals[engine.CreateString("old")] = engine.CreateFunction("old", static (ref LuaCallContext c) =>
+        engine.Define("old", static (ref LuaCallContext c) =>
         {
             GC.Collect();
             GC.Collect();
@@ -96,8 +96,8 @@ public sealed class WeakBudgetTests
         engine.Eval($"{Cycles} function try() {attempt} end function retry(n) for i = 1, n do if pcall(try) then done = true end end end pcall(grow)");
         var measured = engine.Memory.Measurements;
         var collected = engine.Memory.Collections;
-        engine.Call(engine.Globals[engine.CreateString("retry")], Tries);
-        Assert.True(engine.Globals[engine.CreateString("done")].IsNil);
+        engine.Call(engine.Global("retry"), Tries);
+        Assert.True(engine.Global("done").IsNil);
         Assert.True(engine.Memory.Measurements - measured >= Tries);
 
         // Each try charges less than a tenth of what lets the budget collect again.
@@ -130,7 +130,7 @@ public sealed class WeakBudgetTests
                 return 0;
             });
             engine.MainThread.SetHook(hook, LuaHookMask.Count, 100);
-            engine.Call(engine.Globals[engine.CreateString("last")]);
+            engine.Call(engine.Global("last"));
             return (events, engine.Memory.Collections);
         }
 

@@ -48,12 +48,7 @@ internal sealed class BaseLibrary : LuaLibrary
         Set("loadstring", Load); // LuaJIT's loadstring is load's body, but a function of its own (loadstring ~= load)
         Set("collectgarbage", CollectGarbage);
         Set("gcinfo", static (ref LuaCallContext c) => c.Return(Math.Floor(HeapCount())));
-        var proxyMetatables = engine.CreateTable();
-        var weakKeys = engine.CreateTable();
-        weakKeys[engine.CreateString("__mode")] = engine.CreateString("k");
-        proxyMetatables.Metatable = weakKeys;
-        engine.AddMemoryHolder(new HeldTable(proxyMetatables));
-        Set("newproxy", (ref LuaCallContext c) => NewProxy(ref c, proxyMetatables));
+        Set("newproxy", new Proxies().New);
 
         // The iterators pairs and ipairs hand out: the same function every time, as PUC-Rio's upvalues. pairs's is
         // a function of its own, not the global next (PUC-Rio: pairs({}) ~= next).
@@ -399,7 +394,7 @@ internal sealed class BaseLibrary : LuaLibrary
 
         if (total > c.Engine.Options.MaxStringLength)
         {
-            c.Error("memory allocation error: block too big");
+            c.Error(ChunkFiles.TooBig);
         }
 
         var length = (int)total;
@@ -450,9 +445,8 @@ internal sealed class BaseLibrary : LuaLibrary
         {
             var source = c.CheckString(0);
             name ??= Charged.ToText(c.Engine, source);
-            c.Engine.ChargeMemory(source.Length);
             return ChunkFiles.LoadAndReturn(
-                ref c, source.ToArray(), name, mode, ChunkFiles.OptionalEnvironment(ref c, 3));
+                ref c, Charged.ToArray(c.Engine, source.AsSpan()), name, mode, ChunkFiles.OptionalEnvironment(ref c, 3));
         }
 
         var reader = new ChunkReader(c.Engine, c.CheckFunction(0));
@@ -491,36 +485,61 @@ internal sealed class BaseLibrary : LuaLibrary
     }
 
     // newproxy([boolean or proxy]): a userdata with nothing in it (undocumented in 5.1): newproxy(true)'s has a new,
-    // empty metatable, and newproxy(p)'s shares p's, if newproxy(true) made that. made holds those metatables weakly, so
-    // it keeps none alive (engine R4), and belongs to one engine.
-    private static int NewProxy(ref LuaCallContext c, LuaTable made)
+    // empty metatable, and newproxy(p)'s shares p's, if newproxy(true) made that. One per engine. A measurement finds it as
+    // the target of the function's delegate.
+    private sealed class Proxies : ILuaMemoryHolder
     {
-        var argument = c[0];
-        c.Engine.ChargeMemory(40);
-        var proxy = new LuaUserdata(ProxyContent);
-        if (argument.IsTruthy)
+        // What a proxy's userdata holds, for a host that looks: nothing it can use. Immutable, so engines may share it.
+        private static readonly object Content = new();
+
+        // The metatables newproxy(true) made, held weakly, so it keeps none alive (engine R4). Made on first use: few
+        // scripts call newproxy, and a weak table's finalizer keeps a dropped engine for one more collection.
+        private LuaTable? _made;
+
+        public void MeasureMemory(LuaMemoryMeter meter)
         {
-            if (argument.IsBoolean)
+            if (_made is { } made)
             {
-                var metatable = c.Engine.CreateTable();
-                made[metatable] = true;
-                proxy.Metatable = metatable;
-            }
-            else if (c.Engine.GetMetatable(argument) is { } shared && !made[shared].IsNil)
-            {
-                proxy.Metatable = shared;
-            }
-            else
-            {
-                c.ArgumentError(0, "boolean or proxy expected");
+                meter.Add(made);
             }
         }
 
-        return c.Return(proxy);
-    }
+        public int New(ref LuaCallContext c)
+        {
+            var argument = c[0];
+            c.Engine.ChargeMemory(Charged.UserdataSize);
+            var proxy = new LuaUserdata(Content);
+            if (argument.IsTruthy)
+            {
+                if (argument.IsBoolean)
+                {
+                    var metatable = c.Engine.CreateTable();
+                    _made ??= WeakKeyed(c.Engine);
+                    _made[metatable] = true;
+                    proxy.Metatable = metatable;
+                }
+                else if (c.Engine.GetMetatable(argument) is { } shared && _made is { } made && !made[shared].IsNil)
+                {
+                    proxy.Metatable = shared;
+                }
+                else
+                {
+                    c.ArgumentError(0, "boolean or proxy expected");
+                }
+            }
 
-    // What a proxy's userdata holds, for a host that looks: nothing it can use. Immutable, so engines may share it.
-    private static readonly object ProxyContent = new();
+            return c.Return(proxy);
+        }
+
+        private static LuaTable WeakKeyed(LuaEngine engine)
+        {
+            var mode = engine.CreateTable();
+            mode[engine.CreateString("__mode")] = engine.CreateString("k");
+            var table = engine.CreateTable();
+            table.Metatable = mode;
+            return table;
+        }
+    }
 
     // The managed heap in KB. .NET has no count per engine, so it is the whole process's (D-065).
     private static double HeapCount() => GC.GetTotalMemory(forceFullCollection: false) / 1024.0;

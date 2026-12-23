@@ -10,6 +10,7 @@ What the build and tests check today, and what relies on review. When a rule gai
 | host-ports R9 | `LayerTests`: no `InternalsVisibleTo` from the runtime to the standard library, and the library's own only to `Looah.StdLib.Tests` |
 | pure-core R1 (IO, clock, randomness, environment); host-ports R2, R5 | `src/BannedSymbols.txt`, an error everywhere except `src/Looah.StdLib/Host/` |
 | engine R6, R7 | `src/BannedSymbols.DynamicCode.txt`, an error everywhere except `Looah.IlTier`; trim and AOT analyzers (`IsAotCompatible`) |
+| engine R4, for lists and array copies in the standard library | `src/BannedSymbols.StdLib.txt`: `List<T>.Add`, `ToArray` on spans and strings, and `Array.Resize` are errors in `Looah.StdLib` outside `Host/`, so an allocation goes through `Charged`. Where something else bounds it, a pragma states the bound, as R4 asks; that isn't an exception to list. It can't see `new T[n]` |
 | types-and-errors R2, for a switch expression with no `_` arm | CS8509 as an error |
 | No warnings of any kind in `src/` and `tests/` | `TreatWarningsAsErrors` |
 | pure-core R1 (culture, static state), R3 for the IR | `DeterminismTests`: culture-varied and concurrent compilation, readonly statics, IR with no setters |

@@ -108,6 +108,39 @@ public sealed class FileLoadingTests
         Assert.Equal("nil\tmemory allocation error: block too big\n", lua.Run("print(loadfile('big.lua'))"));
     }
 
+    // The length is only where the buffer starts: a stream that hides it, or understates it, is read to its end too.
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    [InlineData(16 * 1024, 16 * 1024)]
+    [InlineData(100_000, 100_000)]
+    [InlineData(100_000, null)]
+    [InlineData(100_000, 0)]
+    [InlineData(100_000, 10)]
+    [InlineData(300_000, 300_000)]
+    public void A_file_is_read_to_its_end_or_a_byte_past_the_limit(int length, int? stated)
+    {
+        const int Limit = 200_000;
+        var bytes = Enumerable.Range(0, length).Select(i => (byte)(i % 251)).ToArray();
+        var stream = new StatedLength(bytes, stated);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var read = ChunkFiles.ReadCapped(stream, Limit, null);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(read.Span.SequenceEqual(bytes.AsSpan(0, Math.Min(length, Limit + 1))));
+        if (stated == length)
+        {
+            Assert.InRange(allocated, 0, Math.Max(16 * 1024, Math.Min(length, Limit)) + 256);
+        }
+    }
+
+    // A stream that says it has the given length, or can't seek.
+    private sealed class StatedLength(byte[] bytes, int? stated) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => stated is not null;
+
+        public override long Length => stated ?? throw new NotSupportedException();
+    }
+
     [Fact]
     public void A_read_failure_is_a_message()
     {

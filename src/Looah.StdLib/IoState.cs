@@ -320,7 +320,9 @@ internal sealed class IoState : IDisposable, ILuaMemoryHolder
     private LuaUserdata Register(IoFile file)
     {
         file.Slot = _open.Count;
+#pragma warning disable RS0030 // bounded by MaxOpenFiles (engine R4)
         _open.Add(file);
+#pragma warning restore RS0030
         return Wrap(file);
     }
 

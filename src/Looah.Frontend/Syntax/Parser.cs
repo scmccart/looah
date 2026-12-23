@@ -26,15 +26,9 @@ internal sealed class Parser
 
     private Parser(Lexer lexer) => _lx = lexer;
 
-    /// <summary>Parses a main chunk.</summary>
+    /// <summary>Parses the main chunk <paramref name="lexer"/> reads, reading no further than the first error.</summary>
     /// <exception cref="CompileError">The source is not valid Lua 5.1.</exception>
-    public static FunctionNode ParseChunk(ReadOnlyMemory<byte> source, string chunkName, CompileMeter? meter = null) =>
-        new Parser(new Lexer(source, chunkName) { Meter = meter }).MainFunction();
-
-    /// <summary>Parses a main chunk that <paramref name="reader"/> gives in pieces, reading no further than the first error.</summary>
-    /// <exception cref="CompileError">The source is not valid Lua 5.1.</exception>
-    public static FunctionNode ParsePieces(SourceReader reader, string chunkName, CompileMeter? meter = null) =>
-        new Parser(new PieceLexer(reader, chunkName, meter)).MainFunction();
+    public static FunctionNode ParseChunk(Lexer lexer) => new Parser(lexer).MainFunction();
 
     private FunctionNode MainFunction()
     {

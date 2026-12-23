@@ -17,12 +17,7 @@ public sealed class SuiteManifestTests
         var copy = Directory.CreateTempSubdirectory("looah-manifest-").FullName;
         try
         {
-            foreach (var file in Files(OfficialSuite.Root))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(copy, file))!);
-                File.Copy(Path.Combine(OfficialSuite.Root, file), Path.Combine(copy, file));
-            }
-
+            OfficialSuite.CopyDirectory(OfficialSuite.Root, copy);
             Assert.Empty(Problems(copy));
 
             var sort = Path.Combine(copy, "sort.lua");

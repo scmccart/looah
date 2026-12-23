@@ -94,12 +94,8 @@ internal sealed class MemoryTrace
 
         MarkAll(CollectionsMarshal.AsSpan(_weaklyHeld));
         Drain();
-        _weakKeyed.Clear();
-        _weaklyHeld.Clear();
-        if (_weaklyHeld.Capacity > SegmentSize)
-        {
-            _weaklyHeld.Capacity = SegmentSize;
-        }
+        Empty(_weakKeyed);
+        Empty(_weaklyHeld);
 
         if (_segments.Count > KeptSegments)
         {
@@ -107,6 +103,16 @@ internal sealed class MemoryTrace
         }
 
         return _total;
+    }
+
+    // Clears a list for the next trace, and gives back a large array.
+    private static void Empty<T>(List<T> list)
+    {
+        list.Clear();
+        if (list.Capacity > SegmentSize)
+        {
+            list.Capacity = SegmentSize;
+        }
     }
 
     public void AddBytes(long bytes) => _total += bytes;
@@ -248,9 +254,9 @@ internal sealed class MemoryTrace
             shape.MemoryMark = _epoch;
             Steps += StepsPerObject;
             _total += MemoryBudget.ShapeSize + MemoryBudget.ArrayHeader + (8 * shape.Count);
-            foreach (var key in shape.Keys)
+            if (shape.Count > 0)
             {
-                Mark(key);
+                Mark(shape.Keys[^1]);   // the others are the parent's
             }
         }
     }
@@ -347,7 +353,7 @@ internal sealed class MemoryTrace
 
     private void Scan(LuaProto p)
     {
-        _total += p.MeasureOwnSize();
+        _total += p.OwnSize;
         AddScan(p.Code.Length);
         MarkAll(p.Constants);
         foreach (var child in p.Protos)
@@ -364,7 +370,7 @@ internal sealed class MemoryTrace
 
     private void Scan(LuaClosure c)
     {
-        var upvalues = c.Upvalues.AsSpan(..^1);
+        var upvalues = c.Captured;
         _total += MemoryBudget.ClosureSize + LuaClosure.UpvaluesBytes(upvalues.Length);
         Mark(c.Env);
         Mark(c.Proto);

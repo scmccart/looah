@@ -50,14 +50,15 @@ internal static class ByteText
     }
 
     /// <summary>
-    /// A hash for the front end's own lookups. It must decide nothing that the output shows. In the runtime it is keyed by
-    /// .NET's per-process secret, since a script can name its variables to collide under any fixed hash (D-082). In the
-    /// generators, whose input is the developer's own, it is FNV-1a: netstandard2.0 can't hash a span with the secret.
+    /// A hash for the front end's own lookups, and for the runtime's <c>KeyedHash</c>. It must decide nothing that the
+    /// output shows. In the runtime it is keyed by .NET's per-process secret, since a script can name its variables to
+    /// collide under any fixed hash (D-082). In the generators, whose input is the developer's own, it is
+    /// FNV-1a: netstandard2.0 can't hash a span with the secret.
     /// </summary>
     public static int Hash(ReadOnlySpan<byte> bytes)
     {
 #if NET
-        // As Looah.Runtime's KeyedHash.
+        // The odd last byte joins by addition: for one length and one prefix, different last bytes give different hashes.
         var keyed = string.GetHashCode(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, char>(bytes));
         return (bytes.Length & 1) == 0 ? keyed : (keyed * 31) + bytes[^1] + 1;
 #else

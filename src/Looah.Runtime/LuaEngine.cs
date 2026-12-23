@@ -71,7 +71,7 @@ public sealed partial class LuaEngine : IDisposable
     private const int ObjectIdSize = (2 * WeakStore.EntrySize) + WeakStore.HandleSize;
 
     /// <summary>The size of the ids of what <paramref name="trace"/> has reached. Call it once everything is marked.</summary>
-    internal long MeasureIds(MemoryTrace trace) => (long)_ids.CountKeys(trace) * ObjectIdSize;
+    internal long MeasureIds(MemoryTrace trace) => _ids is { } ids ? (long)ids.CountKeys(trace) * ObjectIdSize : 0;
 
     /// <summary>
     /// Whether a script is running, or a .NET function one called: then an allocation can be refused (R4). Calls made
@@ -269,7 +269,7 @@ public sealed partial class LuaEngine : IDisposable
 
             // When the worst this source can cost doesn't fit what is left, find out what really is. The caller holds
             // the source, and no root shows it.
-            Memory.InFlight += source.Length;
+            Memory.Show(source.Length);
             var meter = new CompileMeter();
             try
             {
@@ -278,7 +278,7 @@ public sealed partial class LuaEngine : IDisposable
             }
             finally
             {
-                Memory.InFlight -= source.Length;
+                Memory.Release(source.Length);
             }
 
             return Link(LuaCompiler.Compile(source, chunkName, meter), chunkName, environment, uncharged: meter.Held);
@@ -311,37 +311,44 @@ public sealed partial class LuaEngine : IDisposable
         EnterChecked();
         var meter = new CompileMeter();
         long charged = 0;
+        bool first = true, binary = false;
         try
         {
             CompileResult result;
-            var text = new SourceText(() =>
+            ReadOnlySpan<byte> Next()
             {
                 // The reader may run Lua, which charges and may measure, so the tree built so far is charged and shown
                 // as in flight before each piece. The front end stops a single piece at what was left when it was given.
                 var more = meter.Held - charged;
-                if (!Memory.TryCharge(more))
+                if (!Memory.TryHold(more))
                 {
                     meter.Limit = 0;   // refuses the next token, if only the end of the source
                     return default;
                 }
 
                 charged += more;
-                Memory.InFlight += more;
                 var piece = reader();
                 Memory.MeasureIfShort(piece.Length * (CompileMeter.TokenWeight + 1));
                 meter.Limit = meter.Held + Memory.Remaining;
-                return piece;
-            });
+                if (first)
+                {
+                    first = false;
+                    binary = !piece.IsEmpty && piece[0] == 0x1B;
+                }
+
+                return binary ? default : piece;   // the front end never sees precompiled code
+            }
+
             try
             {
-                result = LuaCompiler.CompilePieces(text.Next, chunkName, meter);
+                result = LuaCompiler.CompilePieces(Next, chunkName, meter);
             }
             finally
             {
-                Memory.InFlight -= charged;
+                Memory.Release(charged);
             }
 
-            return text.IsBinary ? RefuseBinary(chunkName) : Link(result, chunkName, environment, meter.Held - charged);
+            return binary ? RefuseBinary(chunkName) : Link(result, chunkName, environment, meter.Held - charged);
         }
         finally
         {
@@ -655,19 +662,20 @@ public sealed partial class LuaEngine : IDisposable
     }
 
     // Ids for objects that tostring shows, assigned on first use. Weak, so an id keeps nothing alive. The sweeper of its
-    // own has nothing to sweep, as ids aren't objects, and no budget, as ObjectId charges.
-    private readonly WeakStore _ids = new(weakKeys: true, weakValues: false, new WeakSweeper());
+    // own has nothing to sweep, as ids aren't objects, and no budget, as ObjectId charges. Null until there is an id.
+    private WeakStore? _ids;
     private long _nextId;
 
     private long ObjectId(LuaObject o)
     {
+        var ids = _ids ??= new WeakStore(weakKeys: true, weakValues: false, new WeakSweeper());   // one, so not charged
         var key = new LuaValue(o);
-        var id = _ids.Get(key);
+        var id = ids.Get(key);
         if (id.IsNil)
         {
             Memory.Charge(ObjectIdSize);
             id = ++_nextId;
-            _ids.Set(key, id);
+            ids.Set(key, id);
         }
 
         return (long)id.AsNumber();

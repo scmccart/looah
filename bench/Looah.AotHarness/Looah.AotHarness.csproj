@@ -21,6 +21,7 @@
     <!-- The conformance corpus and its runner, as the conformance tests run them (add-base-library 4.2). -->
     <Compile Include="..\..\tests\Looah.Conformance.Tests\Conformance.cs" Link="Conformance.cs" />
     <Compile Include="..\..\tests\Shared\Recording.cs" Link="Recording.cs" />
+    <Compile Include="..\..\tests\Shared\TestThread.cs" Link="TestThread.cs" />
     <None Include="..\..\tests\conformance\**\*.lua;..\..\tests\conformance\**\*.puc;..\..\tests\conformance\**\*.luajit;..\..\tests\conformance\**\*.stdin;..\..\tests\conformance\**\*.files\**" Link="conformance\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The official Lua 5.1 suite and its runner, as the conformance tests run them (add-official-test-suite 5.1). -->
     <Compile Include="..\..\tests\Looah.Conformance.Tests\OfficialSuite.cs" Link="OfficialSuite.cs" />

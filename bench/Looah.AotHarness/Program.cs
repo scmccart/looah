@@ -3,13 +3,8 @@ using Looah.Conformance.Tests;
 using Looah.Runtime.Tests;
 using Looah.Runtime.Tests.Interpreter;
 
-if (Environment.GetEnvironmentVariable(HashProbe.Variable) is not null)
+if (HashProbe.Answer())
 {
-    foreach (var line in HashProbe.Lines())
-    {
-        Console.WriteLine(line);
-    }
-
     return 0;
 }
 

@@ -31,11 +31,7 @@ internal sealed partial class StringState
             return false;
         }
 
-        var size = Math.Min(Choices.Length * 2, MaxChoices);
-        Engine.ChargeMemory((long)size * ChoiceSize);
-        var grown = new Choice[size];
-        Choices.AsSpan(0, count).CopyTo(grown);
-        Choices = grown;
+        Choices = Charged.Grow(Engine, Choices, count, Math.Min(Choices.Length * 2, MaxChoices));
         return true;
     }
 

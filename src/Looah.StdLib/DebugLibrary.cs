@@ -31,9 +31,9 @@ internal sealed class DebugLibrary : LuaLibrary
         Set("setlocal", SetLocal);
         Set("getupvalue", GetUpvalue);
         Set("setupvalue", SetUpvalue);
-        var upvalueIds = new UpvalueIds(engine); // per engine, weak: a variable's id lives as long as it
-        engine.AddMemoryHolder(upvalueIds);
-        Set("upvalueid", (ref LuaCallContext c) => UpvalueId(ref c, upvalueIds));
+        UpvalueIds? upvalueIds = null; // per engine, weak: a variable's id lives as long as it. Made on first use, as its
+                                       // finalizer keeps a dropped engine for one more collection
+        Set("upvalueid", (ref LuaCallContext c) => UpvalueId(ref c, upvalueIds ??= NewUpvalueIds(c.Engine)));
         Set("upvaluejoin", UpvalueJoin);
         Set("getmetatable", GetMetatable);
         Set("setmetatable", SetMetatable);
@@ -227,6 +227,13 @@ internal sealed class DebugLibrary : LuaLibrary
         var index = c.CheckInt(1);
         var name = c.CheckFunction(0).SetUpvalue(index, value);
         return name is null ? 0 : c.Return(c.Engine.CreateNameString(name));
+    }
+
+    private static UpvalueIds NewUpvalueIds(LuaEngine engine)
+    {
+        var ids = new UpvalueIds(engine);
+        engine.AddMemoryHolder(ids);
+        return ids;
     }
 
     // upvalueid(f, n), as in LuaJIT 2.1 (add-luajit-extensions D4): a userdata standing for the variable the upvalue

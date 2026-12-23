@@ -27,7 +27,7 @@ internal sealed class MemoryBudget
     public const int StringSize = 32;
     public const int ThreadSize = 168;
     public const int MetaCacheSize = 48;
-    public const int UserdataSize = 40;
+    public const int UserdataSize = 40;   // and the standard library's Charged.UserdataSize
 
     /// <summary>A weak table's store as it is made, with its first 4 slots.</summary>
     public const int WeakStoreSize = 368;
@@ -84,7 +84,7 @@ internal sealed class MemoryBudget
     public long Remaining { get; private set; }
 
     /// <summary>What .NET code in progress holds that no root shows, such as a syntax tree being built.</summary>
-    public long InFlight { get; set; }
+    public long InFlight { get; private set; }
 
     /// <summary>
     /// The table a change of <c>__mode</c> is copying another's entries to, or null. No root shows it yet. One at a time,
@@ -120,6 +120,30 @@ internal sealed class MemoryBudget
 
     /// <summary>Charges what is allocated whatever is left: bounded by something else, or garbage already.</summary>
     public void ChargeAlways(long bytes) => Remaining = Math.Max(0, Remaining - bytes);
+
+    /// <summary>
+    /// Charges what .NET code in progress is about to hold and counts it in <see cref="InFlight"/>, until
+    /// <see cref="Release"/>. Returns false, having done neither, if it doesn't fit.
+    /// </summary>
+    public bool TryHold(long bytes)
+    {
+        if (!TryCharge(bytes))
+        {
+            return false;
+        }
+
+        Show(bytes);
+        return true;
+    }
+
+    /// <summary>As <see cref="TryHold"/>, for what someone else has allocated: it isn't charged.</summary>
+    public void Show(long bytes) => InFlight += bytes;
+
+    /// <summary>Takes back what <see cref="TryHold"/> or <see cref="Show"/> added.</summary>
+    public void Release(long bytes) => InFlight -= bytes;
+
+    /// <summary>The managed size of a .NET string of <paramref name="length"/> characters, about.</summary>
+    public static long TextBytes(int length) => ArrayHeader + (2L * length);
 
     /// <summary>The managed size of a string of <paramref name="length"/> bytes.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

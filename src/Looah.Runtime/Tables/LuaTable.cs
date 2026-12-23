@@ -51,7 +51,8 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     // without an engine.
     private readonly MemoryBudget? _memory;
 
-    private WeakStore? _weak
+    /// <summary>The weak storage, if any.</summary>
+    internal WeakStore? Weak
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => _meta?.Weak;
@@ -73,14 +74,11 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     {
         ArgumentOutOfRangeException.ThrowIfNegative(arrayCount);
         ArgumentOutOfRangeException.ThrowIfNegative(recordCount);
-        if (shapes is not null)
-        {
-            _memory = shapes.Memory;
+        _memory = shapes?.Memory;
 
-            // Nodes are charged where they are allocated.
-            _memory?.Charge(MemoryBudget.TableSize + MemoryBudget.ValueArrayBytes(arrayCount)
-                + (recordCount <= ShapeTree.MaxKeys ? MemoryBudget.ValueArrayBytes(recordCount) : 0));
-        }
+        // Nodes are charged where they are allocated.
+        _memory?.Charge(MemoryBudget.TableSize + MemoryBudget.ValueArrayBytes(arrayCount)
+            + (recordCount <= ShapeTree.MaxKeys ? MemoryBudget.ValueArrayBytes(recordCount) : 0));
 
         if (arrayCount > 0)
         {
@@ -127,7 +125,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
                 weakValues = text.Contains((byte)'v');
             }
 
-            if (weakKeys != (_weak?.WeakKeys ?? false) || weakValues != (_weak?.WeakValues ?? false))
+            if (weakKeys != (Weak?.WeakKeys ?? false) || weakValues != (Weak?.WeakValues ?? false))
             {
                 ChangeMode(weakKeys, weakValues);
             }
@@ -138,7 +136,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     }
 
     /// <summary>Whether a metatable's <c>__mode</c> has made this table weak.</summary>
-    public bool IsWeak => _weak is not null;
+    public bool IsWeak => Weak is not null;
 
     /// <summary>Whether string keys are stored against a shared shape (tests and benchmarks).</summary>
     internal bool IsShaped => _shape is not null;
@@ -148,9 +146,6 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     /// found through <see cref="KeyedHash"/> (D-082). It stays so until a change of <c>__mode</c>.
     /// </summary>
     internal bool IsKeyed => _lastFree < 0;
-
-    /// <summary>The weak storage, if any (tests).</summary>
-    internal WeakStore? Weak => _weak;
 
     /// <summary>The node array: another one after each rehash (tests).</summary>
     internal Array NodeStorage => _nodes;
@@ -212,7 +207,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             }
 
             // A shaped table has no integer keys outside its array part.
-            return _nodes.Length == 0 && _weak is null ? j : UnboundSearch(j);
+            return _nodes.Length == 0 && Weak is null ? j : UnboundSearch(j);
         }
     }
 
@@ -310,7 +305,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     /// <exception cref="LuaException">"invalid key to 'next'": the key isn't in the table.</exception>
     public bool Next(ref LuaValue key, out LuaValue value)
     {
-        if (_weak is { } weak)
+        if (Weak is { } weak)
         {
             return weak.Next(ref key, out value);
         }
@@ -334,7 +329,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     {
         ArgumentOutOfRangeException.ThrowIfNegative(arrayCount);
         ArgumentOutOfRangeException.ThrowIfNegative(recordCount);
-        if (_weak is not null)
+        if (Weak is not null)
         {
             return;
         }
@@ -389,7 +384,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             Array.Clear(_slots);
             _shape = shape.Tree.Root;
         }
-        else if (_weak is { } weak)
+        else if (Weak is { } weak)
         {
             weak.Clear();
         }
@@ -611,7 +606,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             return index >= 0 ? _nodes[index].Value : default;
         }
 
-        return _weak is { } weak ? weak.Get(key) : default;
+        return Weak is { } weak ? weak.Get(key) : default;
     }
 
     private void SetInHash(LuaValue key, LuaValue value)
@@ -631,7 +626,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
 
             LeaveShape();
         }
-        else if (_weak is { } weak)
+        else if (Weak is { } weak)
         {
             weak.Set(key, value);
             return;
@@ -755,7 +750,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         }
         catch
         {
-            fresh._weak?.Release();
+            fresh.Weak?.Release();
             throw;
         }
         finally
@@ -766,7 +761,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             }
         }
 
-        var old = _weak;
+        var old = Weak;
         _array = fresh._array;
         _shape = null;
         _slots = [];
@@ -774,7 +769,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         _lastFree = fresh._lastFree;
         if (_meta is { } meta)
         {
-            meta.Weak = fresh._weak;
+            meta.Weak = fresh.Weak;
             meta.Buckets = fresh._meta?.Buckets;
             meta.Valid = 0;   // as after any raw write
         }
@@ -1318,7 +1313,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
 
             LuaValue key, value;
             bool found;
-            if (_table._weak is { } weak)
+            if (_table.Weak is { } weak)
             {
                 key = Current.Key;
                 found = weak.Next(ref key, out value);

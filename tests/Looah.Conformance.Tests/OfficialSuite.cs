@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Looah.Tests;
 
 namespace Looah.Conformance.Tests;
 
@@ -115,12 +116,7 @@ public static class OfficialSuite
         {
             CopyDirectory(root, directory);
             Directory.CreateDirectory(Path.Combine(directory, "libs", "P1")); // empty in the archive, so git can't hold it
-
-            OfficialResult? result = null;
-            var thread = new Thread(() => result = RunHere(tier, file, source, directory), StackSize);
-            thread.Start();
-            thread.Join();
-            return result!;
+            return TestThread.Run(() => RunHere(tier, file, source, directory), StackSize);
         }
         finally
         {
@@ -162,16 +158,9 @@ public static class OfficialSuite
     {
         var files = new LuaFolder(directory);
         var io = new LuaIoOptions { ErrorOutput = output };
-        engine.Open(LuaLibraries.Safe);
-        engine.Open(LuaLibraries.Environments);
+        engine.Open(Conformance.Libraries);
         engine.Open(LuaLibraries.Debug);
-        engine.Open(LuaLibraries.Io(files, io));
-        engine.Open(LuaLibraries.OsTime(new ConformanceClock(TimeZoneInfo.Utc)));
-        engine.Open(LuaLibraries.OsFiles(files));
-        engine.Open(LuaLibraries.OsEnvironment(new NoEnvironment()));
-        engine.Open(LuaLibraries.OsProcess(new NoProcess()));
-        engine.Open(LuaLibraries.FileLoading(files, io));
-        engine.Open(LuaLibraries.Package(LuaModuleSources.FromFileSystem(files))); // last, so package.loaded holds the others
+        engine.Open(Conformance.HostLibraries(files, io, TimeZoneInfo.Utc, new NoEnvironment(), new NoProcess()));
     }
 
     private static LuaFunction Compile(LuaEngine engine, byte[] source, string chunkName) =>
@@ -235,7 +224,8 @@ public static class OfficialSuite
         }
     }
 
-    private static void CopyDirectory(string from, string to)
+    /// <summary>Copies what is in <paramref name="from"/> into <paramref name="to"/>, which is made if it isn't there.</summary>
+    internal static void CopyDirectory(string from, string to)
     {
         Directory.CreateDirectory(to);
         foreach (var directory in Directory.EnumerateDirectories(from, "*", SearchOption.AllDirectories))

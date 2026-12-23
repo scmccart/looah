@@ -105,17 +105,21 @@ public static class Conformance
 
         var stdin = Path.ChangeExtension(script.Path, ".stdin");
         var io = File.Exists(stdin) ? new LuaIoOptions { Input = new MemoryStream(File.ReadAllBytes(stdin)) } : new LuaIoOptions();
-        return
-        [
-            LuaLibraries.Io(files, io),
-            LuaLibraries.OsTime(new ConformanceClock(script.Zone)),
-            LuaLibraries.OsFiles(files),
-            LuaLibraries.OsEnvironment(new ConformanceEnvironment()),
-            LuaLibraries.OsProcess(new ConformanceProcess()),
-            LuaLibraries.FileLoading(files, io),
-            LuaLibraries.Package(LuaModuleSources.FromFileSystem(files)), // last, so package.loaded holds the others
-        ];
+        return HostLibraries(files, io, script.Zone, new ConformanceEnvironment(), new ConformanceProcess());
     }
+
+    /// <summary>The libraries that reach outside the engine over the given ports, with the clock stopped (the official suite's too).</summary>
+    public static LuaLibrary[] HostLibraries(
+        ILuaFileSystem files, LuaIoOptions io, TimeZoneInfo zone, ILuaEnvironment environment, ILuaProcess process) =>
+    [
+        LuaLibraries.Io(files, io),
+        LuaLibraries.OsTime(new ConformanceClock(zone)),
+        LuaLibraries.OsFiles(files),
+        LuaLibraries.OsEnvironment(environment),
+        LuaLibraries.OsProcess(process),
+        LuaLibraries.FileLoading(files, io),
+        LuaLibraries.Package(LuaModuleSources.FromFileSystem(files)), // last, so package.loaded holds the others
+    ];
 
     public static string Root => Path.Combine(AppContext.BaseDirectory, "conformance");
 

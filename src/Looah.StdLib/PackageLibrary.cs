@@ -342,8 +342,7 @@ internal sealed class PackageLibrary : LuaLibrary
         }
 
         file.Append(name);
-        state.Text.Engine.ChargeMemory(file.Length);
-        return file.Written.ToArray();   // a copy: FindFile builds the candidates in the same buffer
+        return Charged.ToArray(state.Text.Engine, file.Written);   // a copy: FindFile builds the candidates in the same buffer
     }
 
     // package.searchpath(name, path [, sep [, rep]]), as in LuaJIT 2.1 (add-luajit-extensions D4): each occurrence of

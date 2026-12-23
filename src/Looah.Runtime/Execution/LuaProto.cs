@@ -28,29 +28,42 @@ internal sealed class LuaProto
         Varargs = source.Varargs;
         MaxStack = Math.Max(source.MaxStackSize, 2);
         ChunkId = chunkId;
+        OwnSize = MeasureOwnSize();
     }
 
-    /// <summary>The managed size of this function, without its children, its constants' strings and its chunk's name.</summary>
-    public long MeasureOwnSize()
-    {
-        // This object, the front end's, and both copies of the code and the lines, with their arrays' headers.
-        var size = 440 + (16L * Code.Length) + (56L * Constants.Length) + (16L * Protos.Length) + (32L * Upvalues.Length) + (24L * Source.Locals.Length);
+    /// <summary>
+    /// The managed size of this function, without its children, its constants' strings and its chunk's name. It never
+    /// changes, and every measurement asks for it.
+    /// </summary>
+    public long OwnSize { get; }
 
-        // The front end keeps its own copy of a string constant, however long.
-        foreach (ref readonly var constant in Constants.AsSpan())
-        {
-            size += constant.TryGetString(out var s) ? MemoryBudget.StringBytes(s.Length) : 0;
-        }
+    private long MeasureOwnSize()
+    {
+        // This object, the front end's, and both copies of the code and the lines, with their arrays' headers. The front
+        // end keeps its own copy of a string constant, however long.
+        var size = 448 + (16L * Code.Length) + (56L * Constants.Length) + (16L * Protos.Length) + (32L * Upvalues.Length) + (24L * Source.Locals.Length)
+            + ConstantStringBytes();
 
         // A chunk's names are interned, so one used by several functions is counted for each.
         foreach (ref readonly var local in Source.Locals)
         {
-            size += 24 + (2L * local.Name.Length);
+            size += MemoryBudget.TextBytes(local.Name.Length);
         }
 
         foreach (ref readonly var upvalue in Upvalues.AsSpan())
         {
-            size += 24 + (2L * upvalue.Name.Length);
+            size += MemoryBudget.TextBytes(upvalue.Name.Length);
+        }
+
+        return size;
+    }
+
+    private long ConstantStringBytes()
+    {
+        long size = 0;
+        foreach (ref readonly var constant in Constants.AsSpan())
+        {
+            size += constant.TryGetString(out var s) ? MemoryBudget.StringBytes(s.Length) : 0;
         }
 
         return size;
@@ -59,12 +72,7 @@ internal sealed class LuaProto
     /// <summary>The managed size of this function and those inside it, with their string constants.</summary>
     public long MeasureSize()
     {
-        var total = MeasureOwnSize();
-        foreach (var constant in Constants)
-        {
-            total += constant.TryGetString(out var s) ? MemoryBudget.StringBytes(s.Length) : 0;
-        }
-
+        var total = OwnSize + ConstantStringBytes();
         foreach (var child in Protos)
         {
             total += child.MeasureSize();   // no deeper than the parser's nesting limit
@@ -198,6 +206,12 @@ internal sealed class LuaClosure : LuaFunction
     /// variable and null until a trace has visited the function. <see cref="LuaFunction.UpvalueCount"/> leaves it out.
     /// </summary>
     public Upvalue[] Upvalues { get; private set; }
+
+    /// <summary>The captured variables, without the trace's element.</summary>
+    public ReadOnlySpan<Upvalue> Captured => Upvalues.AsSpan(..^1);
+
+    /// <summary>The <see cref="Upvalues"/> for a new function with <paramref name="count"/> captured variables, to be filled in.</summary>
+    public static Upvalue[] NewUpvalues(int count) => count == 0 ? NoUpvalues : new Upvalue[count + 1];
 
     /// <summary>Whether the trace with this mark has visited the function.</summary>
     /// <param name="mark">An array with the trace's mark as its only element.</param>

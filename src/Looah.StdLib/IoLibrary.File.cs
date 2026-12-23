@@ -192,7 +192,9 @@ internal sealed partial class IoLibrary
     private static LuaFunction LineIterator(IoState state, LuaUserdata handle, bool close, ReadOnlySpan<LuaValue> formats)
     {
         state.Engine.ChargeMemory(LineReader.Size(formats.Length));
+#pragma warning disable RS0030 // charged on the line above, with the reader (engine R4)
         return state.Engine.CreateFunction("lines", new LineReader(state, handle, close, formats.ToArray()).Next);
+#pragma warning restore RS0030
     }
 
     // A class, not a lambda's closure, so that a measurement of the engine's memory finds the formats and the handle.

@@ -15,7 +15,10 @@ namespace Looah;
 internal sealed class UpvalueIds(LuaEngine engine) : ILuaMemoryHolder
 {
     // An entry with its weak handle, and an id: a userdata, and the slots an id can come to.
-    private const int EntrySize = 24 + 16, IdSize = 40 + (3 * EntrySize);
+    private const int EntrySize = 24 + 16, IdSize = Charged.UserdataSize + (3 * EntrySize);
+
+    // What every id holds: nothing, since only the userdata's own identity matters. Immutable, so engines may share it.
+    private static readonly object Content = new();
 
     private Entry[] _entries = new Entry[8];
     private int _used;
@@ -58,14 +61,13 @@ internal sealed class UpvalueIds(LuaEngine engine) : ILuaMemoryHolder
         if (_entries[i].Id is null)
         {
             engine.ChargeMemory(IdSize);   // before anything changes; it may rehash (MeasureMemory)
-            i = Slot(_entries, hash, variable);
             if ((_used + 1) * 4 > _entries.Length * 3)
             {
                 Rehash();
-                i = Slot(_entries, hash, variable);
             }
 
-            _entries[i] = new Entry { Hash = hash, Id = new LuaUserdata(Content.Instance), Variable = new WeakGCHandle<object>(variable) };
+            i = Slot(_entries, hash, variable);
+            _entries[i] = new Entry { Hash = hash, Id = new LuaUserdata(Content), Variable = new WeakGCHandle<object>(variable) };
             _used++;
         }
 
@@ -137,19 +139,13 @@ internal sealed class UpvalueIds(LuaEngine engine) : ILuaMemoryHolder
                 continue;
             }
 
-            if (!e.Variable.TryGetTarget(out _))
+            if (!e.Variable.TryGetTarget(out var variable))
             {
                 e.Variable.Dispose();
                 continue;
             }
 
-            var i = e.Hash & (size - 1);
-            while (entries[i].Id is not null)
-            {
-                i = (i + 1) & (size - 1);
-            }
-
-            entries[i] = e;
+            entries[Slot(entries, e.Hash, variable)] = e;
             _used++;
         }
 
@@ -161,11 +157,5 @@ internal sealed class UpvalueIds(LuaEngine engine) : ILuaMemoryHolder
         public int Hash;
         public LuaUserdata? Id;
         public WeakGCHandle<object> Variable;
-    }
-
-    // What every id holds: nothing, since only the userdata's own identity matters.
-    private sealed class Content
-    {
-        public static readonly Content Instance = new();
     }
 }

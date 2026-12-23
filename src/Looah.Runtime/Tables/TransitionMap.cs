@@ -14,6 +14,7 @@ internal sealed class TransitionMap
 {
     private Entry[] _entries = new Entry[2];
     private int[] _buckets = new int[2];   // one more than the first entry's index, or 0
+    private int _sweptAt = -1;             // the collections there had been at the last RemoveDead
 
     /// <summary>The transitions, dead ones included until <see cref="RemoveDead"/>.</summary>
     public int Count { get; private set; }
@@ -63,9 +64,19 @@ internal sealed class TransitionMap
         Count++;
     }
 
-    /// <summary>Drops the transitions whose shapes were collected. The size stays, so no chain grows.</summary>
+    /// <summary>
+    /// Drops the transitions whose shapes were collected. The size stays, so no chain grows. Only a collection can kill a
+    /// shape, so it does nothing if none has run since the last time: a full map isn't searched at every write.
+    /// </summary>
     public void RemoveDead()
     {
+        var collections = GC.CollectionCount(0);
+        if (collections == _sweptAt)
+        {
+            return;
+        }
+
+        _sweptAt = collections;
         Array.Clear(_buckets);
         var old = Count;
         Count = 0;

@@ -320,20 +320,16 @@ internal static class Interpreter
         return error.HandledValue;
     }
 
-    // An error is leaving the loop at stopDepth without meeting a protected frame. If the innermost protected frame below
-    // it belongs to xpcall, run the handler now, while the frames where the error happened are still in place (design
-    // D3); the frame's Unwind then reports its result. Stops at pcall run as a .NET function, which catches the error
-    // itself.
-    private static void RunOuterHandler(LuaThread thread, int stopDepth, LuaException error) =>
-        OuterHandledValue(thread, stopDepth, error);
-
     /// <summary>
-    /// The value of an error that the .NET function on top caught to return it (<see cref="LuaCallContext.CaughtValue"/>):
-    /// what the handler of the innermost protected frame made of it, as <see cref="RunOuterHandler"/> runs it.
+    /// For an error that no protected frame above <paramref name="stopDepth"/> catches: if the innermost protected frame
+    /// from there down belongs to <c>xpcall</c>, runs its handler now, while the frames where the error happened are still
+    /// in place (design D3). Stops at <c>pcall</c> run as a .NET function, which catches the error itself.
     /// </summary>
-    public static LuaValue CaughtValue(LuaThread thread, LuaException error) => OuterHandledValue(thread, thread.Depth, error);
-
-    private static LuaValue OuterHandledValue(LuaThread thread, int stopDepth, LuaException error)
+    /// <returns>
+    /// What the handler made of the error, or the error's value. The frame's <see cref="Unwind"/> reports it when the error
+    /// is leaving a loop; a .NET function that caught the error returns it (<see cref="LuaCallContext.CaughtValue"/>).
+    /// </returns>
+    public static LuaValue RunOuterHandler(LuaThread thread, int stopDepth, LuaException error)
     {
         // Inside a handler, an error belongs to CallHandler, which retries the handler itself; running the xpcall's
         // handler from here as well would recurse.
@@ -1366,7 +1362,7 @@ internal static class Interpreter
         var proto = parent.Proto.Protos[index];
         var descriptors = proto.Upvalues;
         thread.Engine.Memory.Charge(MemoryBudget.ClosureSize + LuaClosure.UpvaluesBytes(descriptors.Length));
-        var upvalues = descriptors.Length == 0 ? LuaClosure.NoUpvalues : new Upvalue[descriptors.Length + 1];
+        var upvalues = LuaClosure.NewUpvalues(descriptors.Length);
         for (var j = 0; j < descriptors.Length; j++)
         {
             var desc = descriptors[j];

@@ -8,16 +8,9 @@ internal static class HashProbeStart
     [ModuleInitializer]
     internal static void Run()
     {
-        if (Environment.GetEnvironmentVariable(HashProbe.Variable) is null)
+        if (HashProbe.Answer())
         {
-            return;
+            Environment.Exit(0);
         }
-
-        foreach (var line in HashProbe.Lines())
-        {
-            Console.WriteLine(line);
-        }
-
-        Environment.Exit(0);
     }
 }
