@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Throwaway: the memory-budget spike's probe (add-official-test-suite 3.1). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <!-- The name the runtime and the front end show their internals to. -->
+    <AssemblyName>Looah.Benchmarks</AssemblyName>
+    <RootNamespace>MemorySpike</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Looah.Frontend\Looah.Frontend.csproj" />
+    <ProjectReference Include="..\..\src\Looah.Runtime\Looah.Runtime.csproj" />
+    <ProjectReference Include="..\..\src\Looah.StdLib\Looah.StdLib.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\..\tests\Looah.Conformance.Tests\OfficialSuite.cs;..\..\tests\Looah.Conformance.Tests\OfficialSkipList.cs;..\..\tests\Looah.Conformance.Tests\Conformance.cs;..\..\tests\Shared\Recording.cs" LinkBase="Suite" />
+    <None Include="..\..\tests\lua5.1-tests\**" LinkBase="lua5.1-tests" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tests\Looah.Conformance.Tests\official-*.txt" LinkBase="." CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tests\Looah.StdLib.Tests\Frames\*.lua" LinkBase="Frames" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
