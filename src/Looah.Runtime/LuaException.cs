@@ -73,6 +73,10 @@ internal static class LuaThrow
     [DoesNotReturn]
     public static void StringLengthOverflow() => throw new LuaException("string length overflow");
 
+    /// <summary>A Lua error: the engine's memory budget is used up. PUC-Rio's message, which has no position either.</summary>
+    [DoesNotReturn]
+    public static void NotEnoughMemory() => throw new LuaException("not enough memory");
+
     /// <summary>A Lua error: a table was written with a nil key.</summary>
     [DoesNotReturn]
     public static void TableIndexIsNil() => throw new LuaException("table index is nil");

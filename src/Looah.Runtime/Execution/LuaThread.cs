@@ -40,6 +40,46 @@ public sealed class LuaThread : LuaObject
         Restart(function, creator);
     }
 
+    /// <summary>The last trace that visited this thread (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
+
+    private static long StackBytes(int slots) => MemoryBudget.ValueArrayBytes(slots);
+
+    private static long FrameBytes(int frames) => MemoryBudget.ArrayHeader + ((long)frames * Unsafe.SizeOf<CallInfo>());
+
+    /// <summary>What a new coroutine is charged.</summary>
+    internal static readonly long NewCoroutineBytes = MemoryBudget.ThreadSize + StackBytes(CoroutineStack) + FrameBytes(CoroutineFrames);
+
+    /// <summary>This thread's size, after marking what it refers to.</summary>
+    internal long MeasureMemory(MemoryTrace trace)
+    {
+        // Every slot: those above the live frames are clear (engine R10). Every frame too, as a frame popped keeps its
+        // function until it is pushed over.
+        trace.MarkAll(Stack);
+        foreach (ref var ci in Frames.AsSpan())
+        {
+            if (ci.Function is { } function)
+            {
+                trace.Mark(function);
+            }
+
+            if (ci.Continuation?.Target is ILuaMemoryHolder state)
+            {
+                state.MeasureMemory(new LuaMemoryMeter(trace));
+            }
+        }
+
+        foreach (var upvalue in _open.AsSpan(0, _openCount))
+        {
+            trace.Mark(upvalue);
+        }
+
+        trace.Mark(HookFunction);
+        trace.Mark(_environment);
+        trace.Mark(Resumer);
+        return MemoryBudget.ThreadSize + (_open.Length == 0 ? 0 : MemoryBudget.ArrayHeader + (8L * _open.Length)) + StackBytes(Stack.Length) + FrameBytes(Frames.Length);
+    }
+
     /// <inheritdoc/>
     public override LuaType Type => LuaType.Thread;
 
@@ -380,7 +420,7 @@ public sealed class LuaThread : LuaObject
     /// </summary>
     internal int Top;
 
-    /// <summary>Open upvalues, highest slot first.</summary>
+    /// <summary>The open upvalue with the highest slot, or null.</summary>
     internal Upvalue? OpenUpvalues;
 
     /// <summary>How many error handlers are running; errors inside them raise "error in error handling".</summary>
@@ -438,8 +478,10 @@ public sealed class LuaThread : LuaObject
         }
 
         var size = Math.Max(Stack.Length * 2, end + 16);
-        size = Math.Min(size, limit + 16);
-        Array.Resize(ref Stack, Math.Max(size, end));
+        size = Math.Max(Math.Min(size, limit + 16), end);
+        Engine.Memory.Charge(StackBytes(size));
+        Array.Resize(ref Stack, size);
+        Engine.Memory.Track(Stack, StackBytes(size));
     }
 
     /// <summary>Pushes a frame and returns its index. Callers then fill it in.</summary>
@@ -505,7 +547,10 @@ public sealed class LuaThread : LuaObject
             LuaErrors.StackOverflow(this);
         }
 
-        Array.Resize(ref Frames, Math.Min(Math.Max(Frames.Length * 2, depth + 1), FrameLimit));
+        var size = Math.Min(Math.Max(Frames.Length * 2, depth + 1), FrameLimit);
+        Engine.Memory.Charge(FrameBytes(size));
+        Array.Resize(ref Frames, size);
+        Engine.Memory.Track(Frames, FrameBytes(size));
     }
 
     /// <summary>
@@ -552,31 +597,36 @@ public sealed class LuaThread : LuaObject
     /// <summary>The open upvalue for slot <paramref name="index"/>, created if there is none.</summary>
     internal Upvalue FindUpvalue(int index)
     {
-        Upvalue? previous = null;
-        var current = OpenUpvalues;
-        while (current is not null && current.Index > index)
+        var at = _openCount;
+        while (at > 0 && _open[at - 1].Index > index)
         {
-            previous = current;
-            current = current.Next;
+            at--;
         }
 
-        if (current is not null && current.Index == index)
+        if (at > 0 && _open[at - 1].Index == index)
         {
-            return current;
+            return _open[at - 1];
         }
 
-        var created = new Upvalue(this, index) { Next = current };
-        if (previous is null)
+        Engine.Memory.Charge(MemoryBudget.UpvalueSize);
+        if (_openCount == _open.Length)
         {
-            OpenUpvalues = created;
-        }
-        else
-        {
-            previous.Next = created;
+            var size = Math.Max(4, _openCount * 2);
+            Engine.Memory.Charge(MemoryBudget.ArrayHeader + (8L * size));
+            Array.Resize(ref _open, size);
         }
 
+        var created = new Upvalue(this, index);
+        Array.Copy(_open, at, _open, at + 1, _openCount - at);
+        _open[at] = created;
+        _openCount++;
+        OpenUpvalues = _open[_openCount - 1];
         return created;
     }
+
+    // The open upvalues by slot, lowest first, so that an upvalue needs no link of its own.
+    private Upvalue[] _open = [];
+    private int _openCount;
 
     /// <summary>Closes every open upvalue at slot <paramref name="level"/> or above.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -590,16 +640,15 @@ public sealed class LuaThread : LuaObject
 
     private void CloseUpvaluesSlow(int level)
     {
-        var current = OpenUpvalues;
-        while (current is not null && current.Index >= level)
+        var count = _openCount;
+        while (count > 0 && _open[count - 1].Index >= level)
         {
-            var next = current.Next;
-            current.Close();
-            current.Next = null;
-            current = next;
+            _open[--count].Close();
+            _open[count] = null!;
         }
 
-        OpenUpvalues = current;
+        _openCount = count;
+        OpenUpvalues = count > 0 ? _open[count - 1] : null;
     }
 
     /// <summary>Clears slots <paramref name="from"/> up to <paramref name="to"/> (exclusive), so they keep nothing alive (engine R10).</summary>

@@ -61,6 +61,9 @@ internal sealed class StringCache
     /// <summary>A cache that shares nothing, for tests that strings behave the same either way.</summary>
     public static StringCache Disabled() => new(recentSize: 0);
 
+    /// <summary>The engine's budget; null in tests of the cache alone.</summary>
+    public MemoryBudget? Memory { get; init; }
+
     /// <summary>The longest string, in bytes, this engine may create (design D5).</summary>
     public int MaxLength { get; }
 
@@ -72,7 +75,15 @@ internal sealed class StringCache
     public LuaString Get(ReadOnlySpan<byte> bytes)
     {
         CheckLength(bytes.Length);
-        return Shareable(bytes.Length) ? GetShort(bytes) : LuaString.Create(bytes);
+        if (Shareable(bytes.Length))
+        {
+            return GetShort(bytes);
+        }
+
+        Memory?.Charge(MemoryBudget.StringBytes(bytes.Length));
+        var str = LuaString.Create(bytes);
+        Memory?.Track(str, bytes.Length);
+        return str;
     }
 
     /// <summary>Gets a string holding <paramref name="text"/> as UTF-8, shared if short.</summary>
@@ -93,6 +104,7 @@ internal sealed class StringCache
             CheckLength(LuaString.Utf8.GetByteCount(text));
         }
 
+        Memory?.Charge(MemoryBudget.StringBytes(LuaString.Utf8.GetByteCount(text)));
         return new LuaString(LuaString.Utf8.GetBytes(text));
     }
 
@@ -120,7 +132,9 @@ internal sealed class StringCache
             return GetShort(buffer[..(int)length]);
         }
 
+        Memory?.Charge(MemoryBudget.StringBytes((int)length));
         var bytes = new byte[length];
+        Memory?.Track(bytes, length);
         a.AsSpan().CopyTo(bytes);
         b.AsSpan().CopyTo(bytes.AsSpan(a.Length));
         return new LuaString(bytes);
@@ -192,6 +206,9 @@ internal sealed class StringCache
             return recent;
         }
 
+        // Also for a pinned string: whether one whose owner died is still here depends on .NET's collector, and the
+        // charge must not.
+        Memory?.Charge(MemoryBudget.StringBytes(bytes.Length));
         if (_pinnedCount > 0)
         {
             var pinned = FindPinned(bytes, hash);

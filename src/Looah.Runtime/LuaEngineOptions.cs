@@ -22,6 +22,19 @@ public sealed record LuaEngineOptions
     public int MaxStringLength { get; init; } = StringCache.DefaultMaxLength;
 
     /// <summary>
+    /// The most memory, in bytes, the engine's scripts can make it hold: tables, strings, functions, coroutines, loaded
+    /// code and the libraries' buffers. An allocation that would pass it raises "not enough memory". Only what is still
+    /// reachable counts, so a script may allocate and drop any amount.
+    /// </summary>
+    public long MaxMemory { get; init; } = 256L << 20;
+
+    /// <summary>How releases are learned of (the spike's comparison).</summary>
+    internal MemoryStrategy MemoryStrategy { get; init; }
+
+    /// <summary>For the spike: measure after this many bytes, to find a workload's peak; 0 to measure only at the limit.</summary>
+    internal long MemoryProbeInterval { get; init; }
+
+    /// <summary>
     /// Whether each entry into the engine checks that no other .NET thread is inside it, throwing
     /// <see cref="InvalidOperationException"/> if one is. Engines aren't thread-safe; this finds misuse in testing.
     /// </summary>
@@ -58,6 +71,7 @@ public sealed record LuaEngineOptions
             throw new ArgumentOutOfRangeException(nameof(RandomSeed), RandomSeed, "The random seed must be a finite number.");
         }
 
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxMemory, 1 << 20, nameof(MaxMemory));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxPatternSteps, nameof(MaxPatternSteps));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxCallDepth, 16, nameof(MaxCallDepth));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxStackSlots, 1024, nameof(MaxStackSlots));

@@ -60,9 +60,13 @@ internal sealed class MetaCache
         _ => null,
     };
 
-    public readonly LuaValue[] Values = new LuaValue[Count];
+    /// <summary>The cached values, made by the first lookup: a bit of <see cref="Valid"/> is only set once it exists.</summary>
+    public LuaValue[]? Values;
 
     public uint Valid;
+
+    /// <summary>The table's weak store, here so that a table has a field to spare for its budget.</summary>
+    public WeakStore? Weak;
 
     private static LuaString Name(string name) => LuaString.FromString(name);
 }

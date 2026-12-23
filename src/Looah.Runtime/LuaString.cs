@@ -22,6 +22,9 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
     // 0 until computed; a computed hash of 0 is stored as 1, so 0 always means "not yet".
     private int _hash;
 
+    /// <summary>The last trace that visited this string (<see cref="MemoryTrace"/>); it fits in padding.</summary>
+    internal int MemoryMark;
+
     internal LuaString(byte[] bytes)
     {
         _bytes = bytes;

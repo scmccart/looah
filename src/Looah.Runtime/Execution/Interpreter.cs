@@ -1347,6 +1347,7 @@ internal static class Interpreter
     {
         var proto = parent.Proto.Protos[index];
         var descriptors = proto.Upvalues;
+        thread.Engine.Memory.Charge(MemoryBudget.ClosureSize + (descriptors.Length == 0 ? 0 : MemoryBudget.ArrayHeader + (8 * descriptors.Length)));
         var upvalues = descriptors.Length == 0 ? [] : new Upvalue[descriptors.Length];
         for (var j = 0; j < descriptors.Length; j++)
         {

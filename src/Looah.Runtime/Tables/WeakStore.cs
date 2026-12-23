@@ -22,10 +22,62 @@ internal sealed class WeakStore
     private Entry[] _entries = new Entry[8];
     private int _used;
 
-    public WeakStore(bool weakKeys, bool weakValues)
+    // A dependent handle's cost: a slot in a native handle table and its secondary object.
+    private const int HandleSize = 24;
+
+    private readonly MemoryBudget? _memory;
+
+    public WeakStore(bool weakKeys, bool weakValues, MemoryBudget? memory = null)
     {
         WeakKeys = weakKeys;
         WeakValues = weakValues;
+        _memory = memory;
+    }
+
+    /// <summary>The entries there is room for.</summary>
+    public int Capacity => _entries.Length;
+
+    /// <summary>
+    /// The store's size, after marking what it holds strongly. Objects held weakly aren't marked; the value of a weak
+    /// key is an ephemeron, counted once its key is (<see cref="MarkEphemerons"/>).
+    /// </summary>
+    public long MeasureMemory(MemoryTrace trace)
+    {
+        var size = 64 + MemoryBudget.ArrayHeader + ((long)_entries.Length * System.Runtime.CompilerServices.Unsafe.SizeOf<Entry>());
+        var ephemerons = false;
+        foreach (ref var e in _entries.AsSpan())
+        {
+            size += (e.WeakKey ? HandleSize : 0) + (e.WeakValue ? HandleSize : 0);
+            trace.Mark(e.Key);
+            trace.Mark(e.Value);
+            ephemerons |= e.DependentValue;
+        }
+
+        if (ephemerons)
+        {
+            trace.AddEphemerons(this);
+        }
+
+        GC.KeepAlive(this);
+        return size;
+    }
+
+    /// <summary>Marks the values whose keys are marked, or <paramref name="all"/>. Returns whether any was new.</summary>
+    public bool MarkEphemerons(MemoryTrace trace, bool all)
+    {
+        var progress = false;
+        foreach (ref var e in _entries.AsSpan())
+        {
+            if (e.DependentValue && e.KeyHandle.Target is LuaObject key && e.KeyHandle.Dependent is LuaObject value
+                && (all || trace.IsMarked(key)) && !trace.IsMarked(value))
+            {
+                trace.Mark(new LuaValue(value));
+                progress = true;
+            }
+        }
+
+        GC.KeepAlive(this);
+        return progress;
     }
 
     ~WeakStore() => FreeAll(_entries);
@@ -335,6 +387,7 @@ internal sealed class WeakStore
             size *= 2;
         }
 
+        _memory?.Charge(MemoryBudget.ArrayHeader + ((long)size * (System.Runtime.CompilerServices.Unsafe.SizeOf<Entry>() + HandleSize)));
         var entries = new Entry[size];
         var mask = size - 1;
         _used = 0;

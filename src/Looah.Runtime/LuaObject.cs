@@ -24,6 +24,9 @@ public abstract class LuaFunction : LuaObject
     {
     }
 
+    /// <summary>The last trace that visited this function (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
+
     /// <inheritdoc/>
     public sealed override LuaType Type => LuaType.Function;
 
@@ -160,6 +163,9 @@ public sealed class LuaUserdata : LuaObject
         ArgumentNullException.ThrowIfNull(value);
         Value = value;
     }
+
+    /// <summary>The last trace that visited this userdata (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
 
     /// <summary>The wrapped object.</summary>
     public object Value { get; }

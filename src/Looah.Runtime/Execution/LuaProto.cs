@@ -27,6 +27,34 @@ internal sealed class LuaProto
         Varargs = source.Varargs;
         MaxStack = Math.Max(source.MaxStackSize, 2);
         ChunkId = chunkId;
+
+        // This object, the front end's, and both copies of the code and the lines. Names are interned per chunk, so
+        // they are counted by reference only; a main chunk also keeps its name, which may be its whole source.
+        Size = 128 + 112 + (16L * Code.Length) + (56L * constants.Length) + (16L * protos.Length) + (32L * Upvalues.Length)
+            + (24L * source.Locals.Length) + (IsMain ? 2L * source.Source.Length : 0) + 200;
+    }
+
+    /// <summary>This function's own managed size, without its children and its string constants.</summary>
+    public long Size { get; }
+
+    /// <summary>The last trace that visited this function (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
+
+    /// <summary>The managed size of this function and those inside it, with their string constants.</summary>
+    public long TotalSize()
+    {
+        var total = Size;
+        foreach (var constant in Constants)
+        {
+            total += constant.TryGetString(out var s) ? 2 * MemoryBudget.StringBytes(s.Length) : 0;
+        }
+
+        foreach (var child in Protos)
+        {
+            total += child.TotalSize();   // no deeper than the parser's nesting limit
+        }
+
+        return total;
     }
 
     /// <summary>The front end's function.</summary>
@@ -138,11 +166,16 @@ internal sealed class LuaClosure : LuaFunction
 /// </summary>
 internal sealed class Upvalue
 {
+    // The value once closed; while open, the thread whose stack holds it. Invariant: Index >= 0 exactly while it holds
+    // the thread, which only the constructor and Close change, so the cast below is sound (engine R12).
     private LuaValue _closed;
+
+    /// <summary>The last trace that visited this variable (<see cref="MemoryTrace"/>); it fits in padding.</summary>
+    internal int MemoryMark;
 
     public Upvalue(LuaThread thread, int index)
     {
-        Thread = thread;
+        _closed = new LuaValue(thread);
         Index = index;
     }
 
@@ -153,18 +186,15 @@ internal sealed class Upvalue
     }
 
     /// <summary>The thread whose stack holds the variable while open; null once closed.</summary>
-    public LuaThread? Thread { get; private set; }
+    public LuaThread? Thread => Index >= 0 ? System.Runtime.CompilerServices.Unsafe.As<LuaThread>(_closed.AsObject()) : null;
 
     /// <summary>The stack slot while open; -1 once closed.</summary>
     public int Index { get; private set; }
 
-    /// <summary>The next open upvalue of the thread, at a lower slot.</summary>
-    public Upvalue? Next { get; set; }
-
     /// <summary>The variable's value.</summary>
     public LuaValue Value
     {
-        get => Thread is { } t ? t.Stack[Index] : _closed;
+        get => Index >= 0 ? Thread!.Stack[Index] : _closed;
         set
         {
             if (Thread is { } t)
@@ -185,7 +215,6 @@ internal sealed class Upvalue
     public void Close()
     {
         _closed = Thread!.Stack[Index];
-        Thread = null;
         Index = -1;
     }
 }
