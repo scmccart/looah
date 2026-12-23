@@ -35,6 +35,21 @@ internal static class LuaErrors
     public static void BadArgument(LuaThread thread, int index, string message) =>
         throw new LuaException(AtLevel(thread, 1, thread.Engine.CreateNameString(BadArgumentText(thread, index, message))));
 
+    // Texts up to this long aren't charged: a message has few of them.
+    private const int UnchargedText = 256;
+
+    /// <summary>
+    /// Charges what putting <paramref name="text"/>, a name or part of a message a script chose, into a message takes
+    /// (engine R4): a buffer that doubles, the message, and its bytes. Short texts are bounded, and not charged.
+    /// </summary>
+    public static void ChargeQuoted(MemoryBudget budget, string? text)
+    {
+        if (text is { Length: > UnchargedText })
+        {
+            budget.Charge(9L * text.Length);
+        }
+    }
+
     /// <summary>
     /// <paramref name="message"/> prefixed by <c>chunk:line: </c> for the function <paramref name="level"/> levels up
     /// from the running .NET function (1 is its caller), as <c>error(msg, level)</c> and <c>luaL_where</c> count them.
@@ -161,10 +176,11 @@ internal static class LuaErrors
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
     public static void Type(LuaThread thread, LuaValue value, int register, string operation)
     {
-        var info = register >= 0 ? VariableInfo(thread, thread.Depth, register) : null;
-        Run(thread, info is null
+        var (kind, name) = register >= 0 ? VariableInfo(thread, thread.Depth, register) : (null, null);
+        ChargeQuoted(thread.Engine.Memory, name);
+        Run(thread, kind is null
             ? $"attempt to {operation} a {value.TypeName} value"
-            : $"attempt to {operation} {info} (a {value.TypeName} value)");
+            : $"attempt to {operation} {kind} '{name}' (a {value.TypeName} value)");
     }
 
     /// <summary>Arithmetic on a value that isn't a number: names the first operand that can't be converted.</summary>
@@ -201,26 +217,27 @@ internal static class LuaErrors
     }
 
     /// <summary>
-    /// What a register holds, for messages: <c>local 'a'</c>, <c>global 'x'</c>, <c>field 'x'</c>, <c>upvalue 'u'</c>
-    /// or <c>method 'm'</c>, or null when it can't be told (getobjname).
+    /// What a register holds, for messages: <c>local</c>, <c>global</c>, <c>field</c>, <c>upvalue</c> or <c>method</c>,
+    /// and its name, or nulls when it can't be told (getobjname).
     /// </summary>
-    public static string? VariableInfo(LuaThread thread, int depth, int register)
-    {
-        if (depth < 0 || thread.Frames[depth].Function is not LuaClosure closure)
-        {
-            return null;
-        }
-
-        var (kind, name) = ObjectName(closure.Proto, thread.Frames[depth].Pc - 1, register);
-        return kind is null ? null : $"{kind} '{name}'";
-    }
+    private static (string? Kind, string? Name) VariableInfo(LuaThread thread, int depth, int register) =>
+        depth >= 0 && thread.Frames[depth].Function is LuaClosure closure
+            ? ObjectName(closure.Proto, thread.Frames[depth].Pc - 1, register, thread.Engine.Memory)
+            : (null, null);
 
     /// <summary>The kind and name of what register <paramref name="register"/> holds at instruction <paramref name="pc"/>.</summary>
-    public static (string? Kind, string? Name) ObjectName(LuaProto proto, int pc, int register)
+    /// <param name="proto">The function's code.</param>
+    /// <param name="pc">The instruction.</param>
+    /// <param name="register">The register.</param>
+    /// <param name="budget">
+    /// What a long name's text is charged to. Null for a traceback, which can't be refused: there a name over
+    /// <see cref="MaxTracebackName"/> bytes is cut.
+    /// </param>
+    public static (string? Kind, string? Name) ObjectName(LuaProto proto, int pc, int register, MemoryBudget? budget)
     {
         if (LocalName(proto, register + 1, pc) is { } local)
         {
-            return ("local", local);
+            return ("local", budget is null ? CutName(local) : local);
         }
 
         var at = LastSetter(proto, pc, register);
@@ -233,20 +250,21 @@ internal static class LuaErrors
         switch (Instruction.GetOp(i))
         {
             case OpCode.GetGlobal:
-                return ("global", ConstantName(proto, Instruction.GetBx(i)));
+                return ("global", ConstantName(proto, Instruction.GetBx(i), budget));
             case OpCode.Move:
             {
                 var a = Instruction.GetA(i);
                 var b = Instruction.GetB(i);
-                return b < a ? ObjectName(proto, pc, b) : (null, null);
+                return b < a ? ObjectName(proto, pc, b, budget) : (null, null);
             }
 
             case OpCode.GetTable:
-                return ("field", KeyName(proto, Instruction.GetC(i)));
+                return ("field", KeyName(proto, Instruction.GetC(i), budget));
             case OpCode.GetUpval:
-                return ("upvalue", proto.Upvalues[Instruction.GetB(i)].Name);
+                var upvalue = proto.Upvalues[Instruction.GetB(i)].Name;
+                return ("upvalue", budget is null ? CutName(upvalue) : upvalue);
             case OpCode.Self:
-                return ("method", KeyName(proto, Instruction.GetC(i)));
+                return ("method", KeyName(proto, Instruction.GetC(i), budget));
             default:
                 return (null, null);
         }
@@ -268,11 +286,64 @@ internal static class LuaErrors
     }
 
     // As the front end holds names, so that LuaEngine.CreateNameString gives back its bytes.
-    private static string ConstantName(LuaProto proto, int index) =>
-        proto.Constants[index].TryGetString(out var s) ? ByteText.DecodeName(s.AsSpan()) : "?";
+    private static string ConstantName(LuaProto proto, int index, MemoryBudget? budget)
+    {
+        if (!proto.Constants[index].TryGetString(out var s))
+        {
+            return "?";
+        }
 
-    private static string KeyName(LuaProto proto, int rk) =>
-        Instruction.IsConstant(rk) ? ConstantName(proto, Instruction.ConstantIndex(rk)) : "?";
+        if (budget is null)
+        {
+            return CutName(s.AsSpan());
+        }
+
+        if (s.Length > UnchargedText)
+        {
+            budget.Charge(4L * s.Length);   // the characters as they are decoded, and the string
+        }
+
+        return ByteText.DecodeName(s.AsSpan());
+    }
+
+    private static string KeyName(LuaProto proto, int rk, MemoryBudget? budget) =>
+        Instruction.IsConstant(rk) ? ConstantName(proto, Instruction.ConstantIndex(rk), budget) : "?";
+
+    /// <summary>
+    /// The most bytes of a function's name a traceback line shows, with <c>...</c> after a name that was cut. A script
+    /// chooses the names in its source, a traceback repeats up to 22, and a host's can't be refused (engine R4). PUC-Rio
+    /// shows them whole.
+    /// </summary>
+    public const int MaxTracebackName = 256;
+
+    private static string CutName(ReadOnlySpan<byte> name)
+    {
+        if (name.Length <= MaxTracebackName)
+        {
+            return ByteText.DecodeName(name);
+        }
+
+        // Not inside a UTF-8 character, which has at most three bytes after its first.
+        var end = MaxTracebackName;
+        while (end > MaxTracebackName - 3 && (name[end] & 0xC0) == 0x80)
+        {
+            end--;
+        }
+
+        return ByteText.DecodeName(name[..end]) + "...";
+    }
+
+    private static string CutName(string name)
+    {
+        // A UTF-16 unit is at most three bytes, and at least one.
+        if (name.Length <= MaxTracebackName / 3)
+        {
+            return name;
+        }
+
+        var bytes = ByteText.NameBytes(name.Length <= MaxTracebackName ? name : name[..(MaxTracebackName + 1)]);
+        return bytes.Length <= MaxTracebackName ? name : CutName(bytes);
+    }
 
     /// <summary>
     /// The last instruction before <paramref name="lastPc"/> that set <paramref name="register"/>, following forward
@@ -360,7 +431,8 @@ internal static class LuaErrors
     /// </param>
     /// <remarks>
     /// Levels are counted first and only the printed ones are formatted, so the cost doesn't grow with the depth or
-    /// with the number of tail calls a frame has replaced (engine R4): a script can make both very large.
+    /// with the number of tail calls a frame has replaced (engine R4): a script can make both very large. Nor with the
+    /// length of names (<see cref="MaxTracebackName"/>). So the text is bounded, and isn't charged.
     /// </remarks>
     public static string Traceback(LuaThread thread, int level = 0, int offset = 0)
     {
@@ -462,7 +534,7 @@ internal static class LuaErrors
     private static string FrameLine(LuaThread thread, int depth)
     {
         ref var ci = ref thread.Frames[depth];
-        var name = FunctionName(thread, depth);
+        var name = CalledAs(thread, depth, budget: null).Name;
         if (ci.Function is LuaClosure closure)
         {
             var p = closure.Proto;
@@ -483,13 +555,14 @@ internal static class LuaErrors
     // The line for the pcall that started the protected frame at depth: named by the instruction that called it, if a
     // Lua frame did.
     private static string ProtectedCallLine(LuaThread thread, int depth) =>
-        ProtectedCallName(thread, depth).Name is { } name ? $"[C]: in function '{name}'" : "[C]: ?";
+        ProtectedCallName(thread, depth, budget: null).Name is { } name ? $"[C]: in function '{name}'" : "[C]: ?";
 
     /// <summary>
     /// How the caller named the <c>pcall</c> or <c>xpcall</c> that started the protected frame at
-    /// <paramref name="depth"/>: by the instruction that called it, if a Lua frame did.
+    /// <paramref name="depth"/>: by the instruction that called it, if a Lua frame did. <paramref name="budget"/> is
+    /// <see cref="ObjectName"/>'s.
     /// </summary>
-    public static (string? Kind, string? Name) ProtectedCallName(LuaThread thread, int depth)
+    public static (string? Kind, string? Name) ProtectedCallName(LuaThread thread, int depth, MemoryBudget? budget)
     {
         ref var ci = ref thread.Frames[depth];
         if (depth > 0 && ci.Kind != FrameKind.Boundary && thread.Frames[depth - 1].Function is LuaClosure caller)
@@ -497,7 +570,7 @@ internal static class LuaErrors
             var pc = thread.Frames[depth - 1].Pc - 1;
             var i = caller.Proto.Code[pc];
             if (Instruction.GetOp(i) is OpCode.Call or OpCode.TailCall
-                && ObjectName(caller.Proto, pc, Instruction.GetA(i)) is { Name: not null } named)
+                && ObjectName(caller.Proto, pc, Instruction.GetA(i), budget) is { Name: not null } named)
             {
                 return named;
             }
@@ -506,14 +579,12 @@ internal static class LuaErrors
         return (null, null);
     }
 
-    private static string? FunctionName(LuaThread thread, int depth) => CalledAs(thread, depth).Name;
-
     /// <summary>
     /// How the caller named the function at <paramref name="depth"/> (getfuncname): its kind (global, local, method,
     /// field, upvalue) and name, if a Lua function called it directly. Nothing for tail-called frames, metamethods,
-    /// calls from .NET, or a function <c>pcall</c> called.
+    /// calls from .NET, or a function <c>pcall</c> called. <paramref name="budget"/> is <see cref="ObjectName"/>'s.
     /// </summary>
-    public static (string? Kind, string? Name) CalledAs(LuaThread thread, int depth)
+    public static (string? Kind, string? Name) CalledAs(LuaThread thread, int depth, MemoryBudget? budget)
     {
         ref var ci = ref thread.Frames[depth];
         if (depth == 0 || ci.Kind == FrameKind.Boundary || ci.Kind == FrameKind.Meta || ci.Protected
@@ -537,7 +608,7 @@ internal static class LuaErrors
         }
 
         // For TFORLOOP, register A is the hidden local "(for generator)", as PUC-Rio names the iterator.
-        return ObjectName(callerClosure.Proto, pc, Instruction.GetA(i));
+        return ObjectName(callerClosure.Proto, pc, Instruction.GetA(i), budget);
     }
 
     /// <summary>
@@ -566,7 +637,10 @@ internal static class LuaErrors
     // luaL_argerror. For a method call the self argument isn't counted, and a bad self says so.
     private static string BadArgumentText(LuaThread thread, int index, string message)
     {
-        var (kind, name) = CalledAs(thread, thread.Depth);
+        var budget = thread.Engine.Memory;
+        var (kind, name) = CalledAs(thread, thread.Depth, budget);
+        ChargeQuoted(budget, name);
+        ChargeQuoted(budget, message);
         var n = index + 1;
         if (kind == "method")
         {

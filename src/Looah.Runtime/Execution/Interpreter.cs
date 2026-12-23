@@ -1148,7 +1148,9 @@ internal static class Interpreter
         }
 
         ref var ci = ref thread.Frames[thread.Depth];
-        var (_, name) = LuaErrors.ObjectName(Unsafe.As<LuaClosure>(ci.Function).Proto, ci.Pc - 1, register);
+        var budget = thread.Engine.Memory;
+        var (_, name) = LuaErrors.ObjectName(Unsafe.As<LuaClosure>(ci.Function).Proto, ci.Pc - 1, register, budget);
+        LuaErrors.ChargeQuoted(budget, name);
         LuaErrors.Run(thread, $"bad argument #{n} to '{name ?? "?"}' (value expected)");
     }
 

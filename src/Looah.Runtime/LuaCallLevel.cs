@@ -129,6 +129,10 @@ public readonly struct LuaCallLevel
     public string NameWhat => Naming().Kind ?? "";
 
     /// <summary>The name the calling Lua function used, with <see cref="NameWhat"/>; null when that is empty.</summary>
+    /// <exception cref="LuaException">
+    /// "not enough memory": while a script runs, a name over 256 bytes is charged to
+    /// <see cref="LuaEngineOptions.MaxMemory"/>. <see cref="NameWhat"/> and <see cref="GetName"/> may raise it too.
+    /// </exception>
     public string? Name => Naming().Name;
 
     /// <summary>
@@ -152,8 +156,8 @@ public readonly struct LuaCallLevel
     // "metamethod" and the event. Only here, for debug.getinfo: messages and tracebacks keep PUC-Rio's names.
     private (string? Kind, string? Name) Naming() => Check() switch
     {
-        LevelKind.Frame => LuaErrors.CalledAs(_thread!, _depth) is { Kind: not null } named ? named : LuaErrors.MetamethodName(_thread!, _depth),
-        LevelKind.ProtectedCall => LuaErrors.ProtectedCallName(_thread!, _depth),
+        LevelKind.Frame => LuaErrors.CalledAs(_thread!, _depth, _thread!.Engine.Memory) is { Kind: not null } named ? named : LuaErrors.MetamethodName(_thread!, _depth),
+        LevelKind.ProtectedCall => LuaErrors.ProtectedCallName(_thread!, _depth, _thread!.Engine.Memory),
         _ => (null, null),
     };
 

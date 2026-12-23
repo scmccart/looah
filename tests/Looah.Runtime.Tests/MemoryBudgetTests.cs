@@ -107,6 +107,182 @@ public sealed class MemoryBudgetTests
         Assert.False(t.IsWeak);
     }
 
+    // 75,000 items in 2^17 slots take 2 MB as an array, and 12 MB in a weak store.
+    [Theory]
+    [InlineData("v")]
+    [InlineData("k")]
+    [InlineData("kv")]
+    public void A_large_table_becomes_weak_and_strong_again_in_a_budget_it_fits(string mode)
+    {
+        var engine = Engine(32 * Megabyte);
+        engine.Eval($$"""
+            mode, t = { __mode = '{{mode}}' }, {}
+            for i = 1, 75000 do t[i] = i end
+            function check(n) local c = 0 for k, v in pairs(t) do c = c + 1 if k ~= c or v ~= c then return k end end return c == n and #t == n end
+            """);
+        Assert.Equal("true", engine.Eval("setmetatable(t, mode) return check(75000)"));
+        var t = engine.Globals[engine.CreateString("t")].AsTable();
+        Assert.True(t.IsWeak);
+        Assert.Equal("true", engine.Eval("setmetatable(t, nil) return check(75000)"));
+        Assert.False(t.IsWeak);
+        Assert.InRange(engine.MeasureMemory(), 2 * Megabyte, 3 * Megabyte);
+    }
+
+    [Fact]
+    public void An_emptied_weak_table_becomes_strong_for_what_is_left_in_it()
+    {
+        var engine = Engine();
+        engine.Eval("mode, t = { __mode = 'v' }, setmetatable({}, { __mode = 'v' }) for i = 1, 5000 do t[i] = i end for i = 11, 5000 do t[i] = nil end");
+        var weaken = engine.Compile("setmetatable(t, nil)");
+        Assert.InRange(Charged(engine, () => engine.Call(weaken)), 1, 4096);
+        Assert.Equal("10", engine.Eval("return #t"));
+    }
+
+    [Theory]
+    [InlineData("setmetatable({}, { __mode = 'k' })", "nil")]
+    [InlineData("setmetatable({}, { __mode = 'k' })", "{ __mode = 'v' }")]
+    [InlineData("{}", "{ __mode = 'kv' }")]
+    public void A_change_of_mode_refused_half_way_leaves_the_table_as_it_was(string from, string to)
+    {
+        // The new storage ends at 2.6 MB of nodes or 5.5 MB of weak entries, and grows to it by doubling.
+        var engine = Engine(16 * Megabyte);
+        engine.Eval($$"""
+            t, to = {{from}}, {{to}}
+            for i = 1, 48000 do t['k' .. i] = i end
+            function change() setmetatable(t, to) end
+            function check() local n = 0 for k, v in pairs(t) do n = n + 1 if k ~= 'k' .. v then return k end end return n end
+            """);
+        var t = engine.Globals[engine.CreateString("t")].AsTable();
+        var (metatable, weak) = (t.Metatable, t.Weak);
+        var before = engine.Eval("return check()");
+        var held = new Held();
+        engine.AddMemoryHolder(held);
+        var change = engine.Compile("return pcall(change)");
+        held.Bytes = (16 * Megabyte) - engine.MeasureMemory() - 2_200_000;
+        engine.MeasureMemory();
+        var results = new LuaValue[2];
+        engine.Call(change, [], results);
+        Assert.Equal(Refused, results[1].ToString());
+        Assert.Same(metatable, t.Metatable);
+        Assert.Same(weak, t.Weak);
+        Assert.Equal("48000", before);
+        held.Bytes = 0;
+        engine.MeasureMemory();
+        Assert.Equal("48000", engine.Eval("return check()"));
+        engine.Eval("change()");
+        Assert.Equal("48000", engine.Eval("return check()"));
+    }
+
+    [Fact]
+    public void What_a_change_of_mode_allocates_is_charged()
+    {
+        var engine = Engine(256 * Megabyte);
+        engine.Eval("mode, t = { __mode = 'v' }, {} for i = 1, 20000 do t[i] = i t['k' .. i] = i end setmetatable({}, mode)");
+        foreach (var change in new[] { "setmetatable(t, mode)", "setmetatable(t, nil)" })
+        {
+            var f = engine.Compile(change);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var charged = Charged(engine, () => engine.Call(f));
+            Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, charged / 3, charged + 1024);
+        }
+    }
+
+    private static string LongName(int length) => new('x', length);
+
+    // A name can be as long as a script likes. A traceback shows up to 22, can't be refused, and is made in full.
+    [Fact]
+    public void A_traceback_cuts_long_names()
+    {
+        const int Length = 100_000;
+        var name = LongName(Length);
+        var cut = "in function '" + LongName(256) + "...'";
+        foreach (var source in new[] { $"function {name}() {name}() end {name}()", $"local function {name}() local a = {name}() end local b = {name}()" })
+        {
+            var engine = Engine(64 * Megabyte);
+            var chunk = engine.Compile(source, "=c");
+            var e = Assert.Throws<LuaException>(() => engine.Call(chunk));
+            Assert.Contains(cut, e.LuaTraceback, StringComparison.Ordinal);
+            Assert.InRange(e.LuaTraceback!.Length, 256, 22 * 400);
+        }
+    }
+
+    [Theory]
+    [InlineData(256, "")]
+    [InlineData(257, "...")]
+    public void Only_names_over_256_bytes_are_cut(int length, string dots)
+    {
+        var engine = Engine();
+        foreach (var declare in new[] { "", "local " })
+        {
+            var e = Assert.Throws<LuaException>(() => engine.Eval($"{declare}function {LongName(length)}() error('x') end {LongName(length)}() return 1"));
+            Assert.Contains("'" + LongName(256) + dots + "'", e.LuaTraceback, StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("local ")]
+    public void A_name_is_cut_between_characters(string declare)
+    {
+        var engine = Engine();
+        var name = "x" + new string('é', 300);
+        var e = Assert.Throws<LuaException>(() => engine.Eval($"{declare}function {name}() error('x') end {name}() return 1"));
+        Assert.Contains("'x" + new string('é', 127) + "...'", e.LuaTraceback, StringComparison.Ordinal);
+    }
+
+    // Messages keep whole names, as PUC-Rio's do, so what making them takes is charged: the name as a .NET string, the
+    // message, and its bytes.
+    [Theory]
+    [InlineData("NAME()")]
+    [InlineData("local NAME NAME()")]
+    [InlineData("local t = {} return t.NAME.x")]
+    [InlineData("NAME = error_ NAME()")]
+    [InlineData("NAME = pcall NAME()")]
+    public void Names_in_messages_are_charged(string source)
+    {
+        const int Length = 100_000;
+        var engine = Engine(64 * Megabyte);
+        engine.Globals[engine.CreateString("error_")] = engine.CreateFunction("error_", static (ref LuaCallContext c) =>
+        {
+            c.ArgumentError(0, "no");
+            return 0;
+        });
+        engine.Eval("function run() " + source.Replace("NAME", LongName(Length), StringComparison.Ordinal) + " end");
+        var run = engine.Globals[engine.CreateString("run")];
+        string? message = null;
+        var pcall = engine.Compile("return pcall(run)");
+        var results = new LuaValue[2];
+        long allocated = 0;
+        var charged = Charged(engine, () =>
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            engine.Call(pcall, [], results);
+            allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        });
+        message = results[1].ToString();
+        Assert.Contains("'" + LongName(Length) + "'", message, StringComparison.Ordinal);
+        Assert.InRange(allocated, Length, charged + 65_536);
+        Assert.False(run.IsNil);
+    }
+
+    [Fact]
+    public void A_functions_long_name_is_charged_when_it_is_asked_for()
+    {
+        const int Length = 100_000;
+        var engine = Engine(64 * Megabyte);
+        long charged = 0;
+        string? name = null;
+        engine.Globals[engine.CreateString("ask")] = engine.CreateFunction("ask", (ref LuaCallContext c) =>
+        {
+            var level = c.GetLevel(1);
+            charged = Charged(c.Engine, () => name = level.Name);
+            return 0;
+        });
+        engine.Eval($"function {LongName(Length)}() ask() end {LongName(Length)}()");
+        Assert.Equal(LongName(Length), name);
+        Assert.InRange(charged, 2 * Length, 5 * Length);
+    }
+
     // Takes all the memory a script has left and a byte more, so that not even the slack is given again. fill(true) frees it.
     private static LuaFunction Fill(LuaEngine engine)
     {
