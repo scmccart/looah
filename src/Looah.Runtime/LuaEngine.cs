@@ -371,7 +371,7 @@ public sealed partial class LuaEngine : IDisposable
                     return new LuaLoadResult.Rejected("not enough memory", chunkName, 0);
                 }
 
-                return new LuaLoadResult.Loaded(new LuaClosure(proto, environment ?? Globals, []));
+                return new LuaLoadResult.Loaded(new LuaClosure(proto, environment ?? Globals, LuaClosure.NoUpvalues));
             case CompileResult.Rejected rejected:
                 return new LuaLoadResult.Rejected(rejected.Error.Message, chunkName, rejected.Error.Line);
             default:

@@ -51,7 +51,11 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     // without an engine.
     private readonly MemoryBudget? _memory;
 
-    private WeakStore? _weak => _meta?.Weak;
+    private WeakStore? _weak
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _meta?.Weak;
+    }
 
     // Without an engine, for tests and benchmarks: a script that got such a table could grow it without bound, so a host
     // makes its tables with LuaEngine.CreateTable.
@@ -651,12 +655,18 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             return;
         }
 
-        if (value.IsNil)
+        if (!value.IsNil)
         {
-            return;
+            AddShaped(shape, key, value);
         }
+    }
 
-        var next = shape.Tree.Extend(shape, name);
+    // A key the shape doesn't have. Apart, so that RawSet, which SetShaped is inlined into, has only what every write to an
+    // existing field needs.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void AddShaped(Shape shape, LuaValue key, LuaValue value)
+    {
+        var next = shape.Tree.Extend(shape, key.StringUnchecked);
         if (next is null)
         {
             LeaveShape();

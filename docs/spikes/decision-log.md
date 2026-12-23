@@ -903,6 +903,10 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - when a refusal comes in an engine whose weak tables grow or hold values under dead keys. Without weak tables, it comes at the same allocation every time;
   - a dead chain loses one link per collection, so nearly all of it still counts.
 - **Time near the limit:** each measurement comes out of a count hook's countdown, so an instruction budget sees it. A script's own count hook then runs early for a while. A pure allocation loop took about twice as long with 75% of the budget live.
+- **Speed:** the first version made `fib` 9 to 17% slower and `closures` about 10%. Against the commit before the budget, `fib`, `closures`, `coroutines` and `frame_events` are now within 1% or faster; `nbody` is 3.3% slower and `frame_ui` 3.9% (medians of three to six interleaved medium-job rounds, noise about 3%). `nbody`'s gap vanishes with PGO, tiering or on-stack replacement off, so it is most likely how the JIT lays out `Execute`. `frame_ui`'s wasn't investigated. Two rules come from it:
+  - a method with a `try` that `Execute` calls is `NoInlining`, since inlining one keeps the loop's variables out of registers;
+  - open upvalues stay a linked list, as an array of them per thread was slower.
+- **A trace's marks** are kept where they cost nothing, so they wrap around: a closure's after 128 traces (the spare last element of its upvalue array), a string's after 255. An object last visited exactly that many traces ago, and unreachable in all those since, can be missed by one measurement.
 - **Compiling** is bounded by a weight per token, since the front end is pure and holds a tree no root shows.
 - **The default** is a judgement: the largest file of the official suite holds 32 MB at its peak and the frame workloads 0.3 MB.
 - **Consequences:**

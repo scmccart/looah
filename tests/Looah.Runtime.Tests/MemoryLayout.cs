@@ -18,7 +18,7 @@ internal static class MemoryLayout
         yield return ("table", MemoryBudget.TableSize, Measure(static () => new LuaTable()));
         yield return ("table with an array", MemoryBudget.TableSize + MemoryBudget.ValueArrayBytes(10), Measure(static () => new LuaTable(10, 0)));
         yield return ("string", MemoryBudget.StringBytes(41), Measure(static () => LuaString.Create(new byte[41].AsSpan())) - Measure(static () => new byte[41]));
-        yield return ("closure", MemoryBudget.ClosureSize, Measure(static () => new LuaClosure(null!, null!, [])));
+        yield return ("closure", MemoryBudget.ClosureSize, Measure(static () => new LuaClosure(null!, null!, LuaClosure.NoUpvalues)));
         yield return ("upvalue", MemoryBudget.UpvalueSize, Measure(static () => Upvalue.Closed(default)));
         yield return ("userdata", MemoryBudget.UserdataSize, Measure(() => new LuaUserdata(content)));
         yield return ("metamethod cache", MemoryBudget.MetaCacheSize, Measure(static () => new MetaCache()));

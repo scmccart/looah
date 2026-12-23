@@ -67,7 +67,7 @@ public sealed class LuaThread : LuaObject
             }
         }
 
-        foreach (var upvalue in _open.AsSpan(0, _openCount))
+        for (var upvalue = _open; upvalue is not null; upvalue = upvalue.Next)
         {
             trace.Mark(upvalue);
         }
@@ -75,7 +75,7 @@ public sealed class LuaThread : LuaObject
         trace.Mark(HookFunction);
         trace.Mark(_environment);
         trace.Mark(Resumer);
-        return MemoryBudget.ThreadSize + (_open.Length == 0 ? 0 : MemoryBudget.ArrayHeader + (8L * _open.Length)) + StackBytes(Stack.Length) + FrameBytes(Frames.Length);
+        return MemoryBudget.ThreadSize + StackBytes(Stack.Length) + FrameBytes(Frames.Length);
     }
 
     /// <inheritdoc/>
@@ -457,11 +457,12 @@ public sealed class LuaThread : LuaObject
     /// </summary>
     internal int Top;
 
-    // The open upvalues by slot, lowest first, so that an upvalue needs no link of its own; _openCount are in use.
-    private Upvalue[] _open = [];
+    // The open upvalue with the highest slot, which leads to the others. A list, although the link makes every upvalue 8
+    // bytes larger: an array of them here made creating closures 5 to 8% slower (D-080).
+    private Upvalue? _open;
 
     /// <summary>Whether a variable of a frame here, or one an error left, is still captured by reference.</summary>
-    internal bool HasOpenUpvalues => _openCount > 0;
+    internal bool HasOpenUpvalues => _open is not null;
 
     /// <summary>How many error handlers are running; errors inside them raise "error in error handling".</summary>
     internal int HandlerDepth;
@@ -501,11 +502,6 @@ public sealed class LuaThread : LuaObject
 
     /// <summary>Where the running hook was called: its frame's depth, and its function's slot (<see cref="LuaHooks.Fire"/>).</summary>
     internal int HookDepth, HookBase;
-
-    private int _openCount;
-
-    // The slot of the highest open upvalue, or -1.
-    private int _openTop = -1;
 
     /// <summary>The last trace that visited this thread (<see cref="MemoryTrace"/>).</summary>
     internal int MemoryMark;
@@ -672,37 +668,30 @@ public sealed class LuaThread : LuaObject
     /// <summary>The open upvalue for slot <paramref name="index"/>, created if there is none.</summary>
     internal Upvalue FindUpvalue(int index)
     {
-        var at = _openCount;
-        while (at > 0 && _open[at - 1].Index > index)
+        Upvalue? previous = null;
+        var current = _open;
+        while (current is not null && current.Index > index)
         {
-            at--;
+            previous = current;
+            current = current.Next;
         }
 
-        if (at > 0 && _open[at - 1].Index == index)
+        if (current is not null && current.Index == index)
         {
-            return _open[at - 1];
+            return current;
         }
 
         Engine.Memory.Charge(MemoryBudget.UpvalueSize);
-        if (_openCount == _open.Length)
+        var created = new Upvalue(this, index) { Next = current };
+        if (previous is null)
         {
-            var size = Math.Max(4, _openCount * 2);
-            Engine.Memory.Charge(MemoryBudget.ArrayHeader + (8L * size));
-            Array.Resize(ref _open, size);
-        }
-
-        var created = new Upvalue(this, index);
-        if (at < _openCount)
-        {
-            Array.Copy(_open, at, _open, at + 1, _openCount - at);
+            _open = created;
         }
         else
         {
-            _openTop = index;   // the usual case: variables are captured from the innermost block outwards or once
+            previous.Next = created;
         }
 
-        _open[at] = created;
-        _openCount++;
         return created;
     }
 
@@ -710,7 +699,7 @@ public sealed class LuaThread : LuaObject
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void CloseUpvalues(int level)
     {
-        if (_openTop >= level)
+        if (_open is { } open && open.Index >= level)
         {
             CloseUpvaluesSlow(level);
         }
@@ -718,15 +707,16 @@ public sealed class LuaThread : LuaObject
 
     private void CloseUpvaluesSlow(int level)
     {
-        var count = _openCount;
-        while (count > 0 && _open[count - 1].Index >= level)
+        var current = _open;
+        while (current is not null && current.Index >= level)
         {
-            _open[--count].Close();
-            _open[count] = null!;
+            var next = current.Next;
+            current.Close();
+            current.Next = null;
+            current = next;
         }
 
-        _openCount = count;
-        _openTop = count > 0 ? _open[count - 1].Index : -1;
+        _open = current;
     }
 
     /// <summary>Clears slots <paramref name="from"/> up to <paramref name="to"/> (exclusive), so they keep nothing alive (engine R10).</summary>

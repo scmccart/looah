@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Looah.Frontend.Diagnostics;
 using Looah.Frontend.Ir;
 
@@ -29,11 +30,17 @@ internal sealed class LuaProto
         ChunkId = chunkId;
     }
 
-    /// <summary>The managed size of this function, without its children, its string constants and its chunk's name.</summary>
+    /// <summary>The managed size of this function, without its children, its constants' strings and its chunk's name.</summary>
     public long MeasureOwnSize()
     {
         // This object, the front end's, and both copies of the code and the lines, with their arrays' headers.
         var size = 440 + (16L * Code.Length) + (56L * Constants.Length) + (16L * Protos.Length) + (32L * Upvalues.Length) + (24L * Source.Locals.Length);
+
+        // The front end keeps its own copy of a string constant, however long.
+        foreach (ref readonly var constant in Constants.AsSpan())
+        {
+            size += constant.TryGetString(out var s) ? MemoryBudget.StringBytes(s.Length) : 0;
+        }
 
         // A chunk's names are interned, so one used by several functions is counted for each.
         foreach (ref readonly var local in Source.Locals)
@@ -55,7 +62,7 @@ internal sealed class LuaProto
         var total = MeasureOwnSize();
         foreach (var constant in Constants)
         {
-            total += constant.TryGetString(out var s) ? 2 * MemoryBudget.StringBytes(s.Length) : 0;
+            total += constant.TryGetString(out var s) ? MemoryBudget.StringBytes(s.Length) : 0;
         }
 
         foreach (var child in Protos)
@@ -161,6 +168,11 @@ internal sealed class LuaChunk(string name)
 }
 
 /// <summary>A Lua function: a prototype, its captured variables and its environment (§2.6, §2.9).</summary>
+/// <remarks>
+/// Scripts make closures all the time, so this has no field for a trace's mark, which would cost every one 8 bytes.
+/// The mark is the last element of <see cref="Upvalues"/> instead, an object that stands for the trace: a function without
+/// captured variables then costs nothing for it, since all of them share one array, and a trace gives them its own.
+/// </remarks>
 internal sealed class LuaClosure : LuaFunction
 {
     public LuaClosure(LuaProto proto, LuaTable env, Upvalue[] upvalues)
@@ -170,17 +182,43 @@ internal sealed class LuaClosure : LuaFunction
         Upvalues = upvalues;
     }
 
+    /// <summary>
+    /// The <see cref="Upvalues"/> of a new function without captured variables. Engines share it, so nothing writes to it.
+    /// </summary>
+    public static readonly Upvalue[] NoUpvalues = new Upvalue[1];
+
     /// <summary>The function's code.</summary>
     public LuaProto Proto { get; }
 
     /// <summary>The table global names are looked up in. <c>setfenv</c> changes it.</summary>
     public LuaTable Env { get; set; }
 
-    /// <summary>The captured variables, by upvalue index.</summary>
-    public Upvalue[] Upvalues { get; }
+    /// <summary>
+    /// The captured variables, by upvalue index, and after them one element for <see cref="MemoryTrace"/>, which is no
+    /// variable and null until a trace has visited the function. <see cref="LuaFunction.UpvalueCount"/> leaves it out.
+    /// </summary>
+    public Upvalue[] Upvalues { get; private set; }
 
-    /// <summary>The last trace that visited this function (<see cref="MemoryTrace"/>).</summary>
-    internal int MemoryMark;
+    /// <summary>Whether the trace with this mark has visited the function.</summary>
+    /// <param name="mark">An array with the trace's mark as its only element.</param>
+    public bool IsMarked(Upvalue[] mark) => Upvalues[^1] == mark[0];
+
+    /// <summary>Marks the function as visited by a trace.</summary>
+    /// <param name="mark">An array with the trace's mark as its only element.</param>
+    public void SetMark(Upvalue[] mark)
+    {
+        if (Upvalues.Length == 1)
+        {
+            Upvalues = mark;   // the array is shared
+        }
+        else
+        {
+            Upvalues[^1] = mark[0];
+        }
+    }
+
+    /// <summary>The managed size of the <see cref="Upvalues"/> of a function with <paramref name="count"/> of them.</summary>
+    public static int UpvaluesBytes(int count) => count == 0 ? 0 : MemoryBudget.ArrayHeader + (8 * (count + 1));
 }
 
 /// <summary>
@@ -210,24 +248,36 @@ internal sealed class Upvalue
     }
 
     /// <summary>The thread whose stack holds the variable while open; null once closed.</summary>
-    public LuaThread? Thread => Index >= 0 ? System.Runtime.CompilerServices.Unsafe.As<LuaThread>(_closed.AsObject()) : null;
+    public LuaThread? Thread => Index >= 0 ? Unsafe.As<LuaThread>(_closed.AsObject()) : null;
 
     /// <summary>The stack slot while open; -1 once closed.</summary>
     public int Index { get; private set; }
 
+    /// <summary>The next open upvalue of the thread, at a lower slot; null once closed.</summary>
+    public Upvalue? Next { get; set; }
+
     /// <summary>The variable's value.</summary>
+    /// <remarks>Written so that Index is tested once and nothing is left to call: scripts read upvalues all the time.</remarks>
     public LuaValue Value
     {
-        get => Index >= 0 ? Thread!.Stack[Index] : _closed;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            var index = Index;
+            return index < 0 ? _closed : Unsafe.As<LuaThread>(_closed.AsObject())!.Stack[index];
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         set
         {
-            if (Thread is { } t)
+            var index = Index;
+            if (index < 0)
             {
-                t.Stack[Index] = value;
+                _closed = value;
             }
             else
             {
-                _closed = value;
+                Unsafe.As<LuaThread>(_closed.AsObject())!.Stack[index] = value;
             }
         }
     }

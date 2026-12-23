@@ -727,6 +727,9 @@ internal static class Interpreter
 
     // Runs a host function's body or continuation. Its exceptions, other than Lua errors and failures of the process,
     // become Lua errors whose value is the exception as userdata (types-and-errors R6, D-028).
+    //
+    // Never inlined: .NET can inline a method with a try, and in Execute that keeps the loop's variables out of registers.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static int Invoke(LuaThread thread, LuaHostFunction body, ref LuaCallContext context)
     {
         int count;
@@ -764,6 +767,8 @@ internal static class Interpreter
         return true;
     }
 
+    // Never inlined, as the other.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static int Invoke(LuaThread thread, LuaContinuation then, ref LuaCallContext context, bool succeeded, int count)
     {
         int result;
@@ -1358,8 +1363,8 @@ internal static class Interpreter
     {
         var proto = parent.Proto.Protos[index];
         var descriptors = proto.Upvalues;
-        thread.Engine.Memory.Charge(MemoryBudget.ClosureSize + (descriptors.Length == 0 ? 0 : MemoryBudget.ArrayHeader + (8 * descriptors.Length)));
-        var upvalues = descriptors.Length == 0 ? [] : new Upvalue[descriptors.Length];
+        thread.Engine.Memory.Charge(MemoryBudget.ClosureSize + LuaClosure.UpvaluesBytes(descriptors.Length));
+        var upvalues = descriptors.Length == 0 ? LuaClosure.NoUpvalues : new Upvalue[descriptors.Length + 1];
         for (var j = 0; j < descriptors.Length; j++)
         {
             var desc = descriptors[j];

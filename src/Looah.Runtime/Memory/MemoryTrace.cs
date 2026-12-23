@@ -33,9 +33,25 @@ internal sealed class MemoryTrace
     private int _top;
     private int _epoch;
     private byte _stringEpoch;   // _epoch as strings keep it, 1 to 255
+
+    // Closures have no room for a number (LuaClosure): their mark is one of these objects, each in an array of its own.
+    // They are used in turn, so that measuring allocates nothing. A closure last visited exactly this many traces ago, and
+    // unreachable from the engine in all those since, is therefore missed once.
+    private const int ClosureMarks = 128;
+    private readonly Upvalue[][] _closureMarks = new Upvalue[ClosureMarks][];
+    private Upvalue[] _closureMark;
     private long _total, _weakBytes;
 
-    public MemoryTrace() => _segment = _segments[0];
+    public MemoryTrace()
+    {
+        _segment = _segments[0];
+        for (var i = 0; i < ClosureMarks; i++)
+        {
+            _closureMarks[i] = [Upvalue.Closed(default)];
+        }
+
+        _closureMark = _closureMarks[0];
+    }
 
     /// <summary>
     /// The trace's work in Lua instructions, roughly: 8 for an object visited and one for every two values scanned. It
@@ -58,6 +74,7 @@ internal sealed class MemoryTrace
         }
 
         _stringEpoch = (byte)(((uint)_epoch % 255) + 1);
+        _closureMark = _closureMarks[(uint)_epoch % ClosureMarks];
         _total = _weakBytes = 0;
         Steps = 0;
     }
@@ -115,7 +132,7 @@ internal sealed class MemoryTrace
     public bool IsMarked(LuaObject o) => o switch
     {
         LuaTable t => t.MemoryMark == _epoch,
-        LuaClosure c => c.MemoryMark == _epoch,
+        LuaClosure c => c.IsMarked(_closureMark),
         HostFunction h => h.MemoryMark == _epoch,
         LuaThread t => t.MemoryMark == _epoch,
         LuaUserdata u => u.MemoryMark == _epoch,
@@ -186,12 +203,22 @@ internal sealed class MemoryTrace
 
     public void Mark(LuaFunction f)
     {
-        // Two marks, not one in their base class, which would move the fields a call reads.
-        ref var mark = ref f is LuaClosure closure ? ref closure.MemoryMark : ref Unsafe.As<HostFunction>(f).MemoryMark;
-        if (mark != _epoch)
+        if (f is LuaClosure closure)
         {
-            mark = _epoch;
-            Push(f);
+            if (!closure.IsMarked(_closureMark))
+            {
+                closure.SetMark(_closureMark);
+                Push(closure);
+            }
+
+            return;
+        }
+
+        var host = Unsafe.As<HostFunction>(f);   // the only other kind
+        if (host.MemoryMark != _epoch)
+        {
+            host.MemoryMark = _epoch;
+            Push(host);
         }
     }
 
@@ -337,17 +364,11 @@ internal sealed class MemoryTrace
 
     private void Scan(LuaClosure c)
     {
-        _total += MemoryBudget.ClosureSize;
+        var upvalues = c.Upvalues.AsSpan(..^1);
+        _total += MemoryBudget.ClosureSize + LuaClosure.UpvaluesBytes(upvalues.Length);
         Mark(c.Env);
         Mark(c.Proto);
-        var upvalues = c.Upvalues;
-        if (upvalues.Length == 0)
-        {
-            return;
-        }
-
         AddScan(upvalues.Length);
-        _total += MemoryBudget.ArrayHeader + (8 * upvalues.Length);
         foreach (var upvalue in upvalues)
         {
             Mark(upvalue);
