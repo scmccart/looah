@@ -38,7 +38,7 @@ public sealed partial class LuaEngine : IDisposable
     {
         Options = options ?? new LuaEngineOptions();
         Options.Validate();
-        Memory = new MemoryBudget(this, Options.MaxMemory, Options.MemoryStrategy);
+        Memory = new MemoryBudget(this, Options.MaxMemory);
         Strings = new StringCache(maxLength: Options.MaxStringLength) { Memory = Memory };
         Shapes = new ShapeTree { Memory = Memory };
         NameN = Strings.Pin("n"u8, owner: null);
@@ -47,9 +47,6 @@ public sealed partial class LuaEngine : IDisposable
         Current = MainThread;
         Random = new LuaRandom(Options.RandomSeed);
     }
-
-    /// <summary>What the engine's scripts may still make it hold.</summary>
-    internal readonly MemoryBudget Memory;
 
     // The roots of a measurement; library state is added through AddMemoryHolder.
     internal void MeasureRoots(MemoryTrace trace)
@@ -85,11 +82,17 @@ public sealed partial class LuaEngine : IDisposable
     }
 
     /// <summary>
+    /// Whether a script is running, or a .NET function one called: then an allocation can be refused (R4). Calls made
+    /// from a host's own code, with no call into Lua around them, aren't a script's.
+    /// </summary>
+    internal bool IsRunning => Current.Depth >= 0 || !Current.IsMain;
+
+    /// <summary>
     /// Counts <paramref name="bytes"/> a library or host function is about to allocate for a script against
     /// <see cref="LuaEngineOptions.MaxMemory"/>. What it then keeps must be reachable through an
     /// <see cref="ILuaMemoryHolder"/>, or the next measurement forgets it.
     /// </summary>
-    /// <exception cref="LuaException">"not enough memory".</exception>
+    /// <exception cref="LuaException">"not enough memory", only while a script runs.</exception>
     public void ChargeMemory(long bytes)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(bytes);
@@ -272,11 +275,21 @@ public sealed partial class LuaEngine : IDisposable
                 return RefuseBinary(chunkName);
             }
 
-            // When the worst this source can cost doesn't fit what is left, find out what really is.
-            Memory.MeasureIfShort(source.Length * CompileMeter.TokenWeight);
+            // When the worst this source can cost doesn't fit what is left, find out what really is. The caller holds
+            // the source, and no root shows it.
+            Memory.InFlight += source.Length;
+            var meter = new CompileMeter();
+            try
+            {
+                Memory.MeasureIfShort(source.Length * CompileMeter.TokenWeight);
+                meter.Limit = Memory.Remaining;
+            }
+            finally
+            {
+                Memory.InFlight -= source.Length;
+            }
 
-            var meter = new CompileMeter { Limit = Memory.CompileLimit };
-            return Link(LuaCompiler.Compile(source, chunkName, meter), chunkName, environment, meter);
+            return Link(LuaCompiler.Compile(source, chunkName, meter), chunkName, environment, uncharged: meter.Held);
         }
         finally
         {
@@ -305,28 +318,41 @@ public sealed partial class LuaEngine : IDisposable
         ArgumentNullException.ThrowIfNull(chunkName);
         EnterChecked();
         var meter = new CompileMeter();
-        long counted = 0;
+        long charged = 0;
         try
         {
-            // The reader may run Lua, which charges and may measure, so the tree built so far is charged and shown as in
-            // flight before each piece. The front end stops a single piece at what was left when it was given.
+            CompileResult result;
             var text = new SourceText(() =>
             {
-                Memory.Charge(meter.Weight - counted);
-                Memory.InFlight += meter.Weight - counted;
-                counted = meter.Weight;
+                // The reader may run Lua, which charges and may measure, so the tree built so far is charged and shown
+                // as in flight before each piece. The front end stops a single piece at what was left when it was given.
+                var more = meter.Held - charged;
+                if (!Memory.TryCharge(more))
+                {
+                    meter.Limit = 0;   // refuses the next token, if only the end of the source
+                    return default;
+                }
+
+                charged += more;
+                Memory.InFlight += more;
                 var piece = reader();
-                Memory.Charge(piece.Length);
-                Memory.MeasureIfShort(piece.Length * CompileMeter.TokenWeight);
-                meter.Limit = meter.Weight + Memory.CompileLimit;
+                Memory.MeasureIfShort(piece.Length * (CompileMeter.TokenWeight + 1));
+                meter.Limit = meter.Held + Memory.Remaining;
                 return piece;
             });
-            var result = LuaCompiler.CompilePieces(text.Next, chunkName, meter);
-            return text.IsBinary ? RefuseBinary(chunkName) : Link(result, chunkName, environment, meter);
+            try
+            {
+                result = LuaCompiler.CompilePieces(text.Next, chunkName, meter);
+            }
+            finally
+            {
+                Memory.InFlight -= charged;
+            }
+
+            return text.IsBinary ? RefuseBinary(chunkName) : Link(result, chunkName, environment, meter.Held - charged);
         }
         finally
         {
-            Memory.InFlight -= counted;
             ExitChecked();
         }
     }
@@ -337,16 +363,22 @@ public sealed partial class LuaEngine : IDisposable
         return new LuaLoadResult.Rejected(id + ": attempt to load a binary chunk", chunkName, 0);
     }
 
-    private LuaLoadResult Link(CompileResult result, string chunkName, LuaTable? environment, CompileMeter meter)
+    // uncharged is what compiling took that the budget hasn't seen.
+    private LuaLoadResult Link(CompileResult result, string chunkName, LuaTable? environment, long uncharged)
     {
         // The tree is garbage now, but it was allocated: charging it keeps a loop of loads measured as often as any
-        // other allocation. The code itself is smaller than its tree.
-        Memory.Remaining = Math.Max(0, Memory.Remaining - meter.Weight);
+        // other allocation.
+        Memory.ChargeAlways(uncharged);
         switch (result)
         {
             case CompileResult.Compiled compiled:
-                var proto = LuaProto.Load(compiled.Main, Strings, new object());
-                Memory.Charge(proto.TotalSize());
+                // Charged after the fact: it is smaller than the tree, which the meter had room for.
+                var proto = LuaProto.Load(compiled.Main, Strings);
+                if (!Memory.TryCharge(proto.MeasureSize() + proto.Chunk.Size + MemoryBudget.ClosureSize))
+                {
+                    return new LuaLoadResult.Rejected("not enough memory", chunkName, 0);
+                }
+
                 return new LuaLoadResult.Loaded(new LuaClosure(proto, environment ?? Globals, []));
             case CompileResult.Rejected rejected:
                 return new LuaLoadResult.Rejected(rejected.Error.Message, chunkName, rejected.Error.Line);
@@ -525,7 +557,7 @@ public sealed partial class LuaEngine : IDisposable
         if (depth < 0)
         {
             thread.Fault = null;
-            if (thread.Stack.Length > ShrinkAbove && thread.OpenUpvalues is null)
+            if (thread.Stack.Length > ShrinkAbove && !thread.HasOpenUpvalues)
             {
                 thread.ShrinkStack(top);
             }
@@ -727,6 +759,9 @@ public sealed partial class LuaEngine : IDisposable
 
     /// <summary>The event names a hook is called with, made on first use.</summary>
     internal LuaString[]? HookEventNames;
+
+    /// <summary>What the engine's scripts may still make it hold (engine R4).</summary>
+    internal readonly MemoryBudget Memory;
 
     internal void CollectNow()
     {

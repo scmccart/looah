@@ -81,9 +81,7 @@ internal sealed class StringCache
         }
 
         Memory?.Charge(MemoryBudget.StringBytes(bytes.Length));
-        var str = LuaString.Create(bytes);
-        Memory?.Track(str, bytes.Length);
-        return str;
+        return LuaString.Create(bytes);
     }
 
     /// <summary>Gets a string holding <paramref name="text"/> as UTF-8, shared if short.</summary>
@@ -134,7 +132,6 @@ internal sealed class StringCache
 
         Memory?.Charge(MemoryBudget.StringBytes((int)length));
         var bytes = new byte[length];
-        Memory?.Track(bytes, length);
         a.AsSpan().CopyTo(bytes);
         b.AsSpan().CopyTo(bytes.AsSpan(a.Length));
         return new LuaString(bytes);

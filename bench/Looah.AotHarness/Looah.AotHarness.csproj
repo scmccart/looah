@@ -24,6 +24,8 @@
     <None Include="..\..\tests\conformance\**\*.lua;..\..\tests\conformance\**\*.puc;..\..\tests\conformance\**\*.luajit;..\..\tests\conformance\**\*.stdin;..\..\tests\conformance\**\*.files\**" Link="conformance\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The test functions the fixtures use (print, pcall, error, ...), shared with the runtime tests. -->
     <Compile Include="..\..\tests\Looah.Runtime.Tests\Interpreter\TestLua.cs" Link="TestLua.cs" />
+    <!-- The memory budget's sizes, which NativeAOT's layouts must match too (D-080). -->
+    <Compile Include="..\..\tests\Looah.Runtime.Tests\MemoryLayout.cs" Link="MemoryLayout.cs" />
     <None Include="..\..\tests\Looah.Runtime.Tests\Fixtures\Interpreter\*" LinkBase="Fixtures" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\Looah.Benchmarks\Scripts\*.lua" LinkBase="Scripts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

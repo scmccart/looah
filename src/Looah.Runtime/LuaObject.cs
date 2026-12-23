@@ -24,9 +24,6 @@ public abstract class LuaFunction : LuaObject
     {
     }
 
-    /// <summary>The last trace that visited this function (<see cref="MemoryTrace"/>).</summary>
-    internal int MemoryMark;
-
     /// <inheritdoc/>
     public sealed override LuaType Type => LuaType.Function;
 

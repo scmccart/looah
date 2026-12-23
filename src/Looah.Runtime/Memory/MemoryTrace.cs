@@ -3,21 +3,26 @@ using System.Runtime.CompilerServices;
 namespace Looah;
 
 /// <summary>
-/// Adds up the managed size of everything an engine reaches (the memory-budget spike's strategy 4). It frees nothing,
-/// so a value it misses costs accuracy, never safety.
+/// Adds up the managed size of everything an engine reaches, for its <see cref="MemoryBudget"/>. It frees nothing, so a
+/// value it misses costs accuracy, never safety.
 /// </summary>
 /// <remarks>
-/// An object is visited once per trace: each has a mark, and it is visited when that isn't this trace's number. Work
-/// waits on an explicit stack made of fixed-size segments, so a deep structure doesn't recurse on the .NET stack, and
-/// the stack costs at most 8 bytes per object waiting.
+/// <para>An object is visited once per trace: each has a mark, and it is visited when that isn't this trace's number.
+/// Work waits on an explicit stack made of fixed-size segments, so a deep structure doesn't recurse on the .NET stack,
+/// and the stack costs at most 8 bytes per object waiting. Everything here is linear in what is visited, since a
+/// script chooses it and waits for it.</para>
+/// <para>The numbers are per engine, but a few strings are shared by engines: <see cref="LuaString.Empty"/>, the
+/// metamethods' names, and any the host gives to several. Another engine's trace may leave the same number in such a
+/// string, which then isn't counted this time, or change it, so that it is counted twice. Both are off by no more than
+/// the shared strings' own size, and the mark is an int, so nothing can tear.</para>
 /// </remarks>
 internal sealed class MemoryTrace
 {
     private const int SegmentSize = 4096;
     private const int KeptSegments = 4;
 
-    // Rounds over the weak-key tables before what is left counts as strong: a chain of ephemerons crafted to give one
-    // more value per round would otherwise make the trace quadratic.
+    // Rounds over the ephemerons before what is left counts as strong: a chain of them crafted to give one more value
+    // per round would otherwise make the trace quadratic.
     private const int MaxEphemeronRounds = 8;
 
     private readonly List<object?[]> _segments = [new object?[SegmentSize]];
@@ -30,11 +35,11 @@ internal sealed class MemoryTrace
 
     public MemoryTrace() => _segment = _segments[0];
 
-    /// <summary>Objects visited (the spike's statistics).</summary>
-    public long Visited;
-
-    /// <summary>The most segments the stack needed (the spike's statistics).</summary>
-    public int PeakSegments;
+    /// <summary>
+    /// The trace's work in Lua instructions, roughly: 8 for an object visited and one for every two values scanned. It
+    /// depends only on what was reached, so a replay counts the same.
+    /// </summary>
+    public long Steps { get; private set; }
 
     public void Begin()
     {
@@ -45,26 +50,32 @@ internal sealed class MemoryTrace
         }
 
         _total = 0;
-        Visited = 0;
-        PeakSegments = 1;
+        Steps = 0;
     }
 
+    /// <summary>Visits all that the marked roots reach, and returns its size.</summary>
     public long Finish()
     {
         Drain();
-        for (var round = 0; _ephemerons.Count > 0; round++)
+        var progress = _ephemerons.Count > 0;
+        for (var round = 0; progress && round < MaxEphemeronRounds; round++)
         {
-            var progress = false;
-            var all = round >= MaxEphemeronRounds;
-            foreach (var store in _ephemerons)
+            progress = false;
+            foreach (var entries in _ephemerons)
             {
-                progress |= store.MarkEphemerons(this, all);
+                progress |= entries.MarkEphemerons(this, all: false);
             }
 
             Drain();
-            if (!progress)
+        }
+
+        if (progress)
+        {
+            // Each once: what it reaches may add more to the list.
+            for (var i = 0; i < _ephemerons.Count; i++)
             {
-                break;
+                _ephemerons[i].MarkEphemerons(this, all: true);
+                Drain();
             }
         }
 
@@ -79,15 +90,21 @@ internal sealed class MemoryTrace
 
     public void AddBytes(long bytes) => _total += bytes;
 
-    public void AddEphemerons(WeakStore store) => _ephemerons.Add(store);
+    /// <summary>Counts <paramref name="values"/> looked at.</summary>
+    public void AddScan(int values) => Steps += values / 2;
 
-    public bool IsMarked(LuaObject o) => o switch
+    public void AddEphemerons(WeakStore entries) => _ephemerons.Add(entries);
+
+    /// <summary>Whether this trace has reached <paramref name="o"/>; true for an object it has no way to mark.</summary>
+    public bool IsMarked(object o) => o switch
     {
         LuaString s => s.MemoryMark == _epoch,
         LuaTable t => t.MemoryMark == _epoch,
-        LuaFunction f => f.MemoryMark == _epoch,
+        LuaClosure c => c.MemoryMark == _epoch,
+        HostFunction h => h.MemoryMark == _epoch,
         LuaThread t => t.MemoryMark == _epoch,
         LuaUserdata u => u.MemoryMark == _epoch,
+        Upvalue u => u.MemoryMark == _epoch,
         _ => true,
     };
 
@@ -102,6 +119,7 @@ internal sealed class MemoryTrace
 
     public void MarkAll(ReadOnlySpan<LuaValue> values)
     {
+        AddScan(values.Length);
         foreach (ref readonly var value in values)
         {
             Mark(value);
@@ -138,7 +156,7 @@ internal sealed class MemoryTrace
         if (s.MemoryMark != _epoch)
         {
             s.MemoryMark = _epoch;
-            Visited++;
+            Steps += StepsPerObject;
             _total += MemoryBudget.StringBytes(s.Length);
         }
     }
@@ -154,9 +172,11 @@ internal sealed class MemoryTrace
 
     public void Mark(LuaFunction f)
     {
-        if (f.MemoryMark != _epoch)
+        // Two marks, not one in their base class, which would move the fields a call reads.
+        ref var mark = ref f is LuaClosure closure ? ref closure.MemoryMark : ref Unsafe.As<HostFunction>(f).MemoryMark;
+        if (mark != _epoch)
         {
-            f.MemoryMark = _epoch;
+            mark = _epoch;
             Push(f);
         }
     }
@@ -185,8 +205,8 @@ internal sealed class MemoryTrace
         for (; shape is not null && shape.MemoryMark != _epoch; shape = shape.Parent)
         {
             shape.MemoryMark = _epoch;
-            // The object, its keys, and a transition (a dictionary entry and a weak reference) in its parent.
-            _total += 72 + MemoryBudget.ArrayHeader + (8 * shape.Count) + 100;
+            Steps += StepsPerObject;
+            _total += MemoryBudget.ShapeSize + MemoryBudget.ArrayHeader + (8 * shape.Count);
             foreach (var key in shape.Keys)
             {
                 Mark(key);
@@ -213,13 +233,14 @@ internal sealed class MemoryTrace
                 _segments.Add(new object?[SegmentSize]);
             }
 
-            PeakSegments = Math.Max(PeakSegments, _segmentIndex + 1);
             _segment = _segments[_segmentIndex];
             _top = 0;
         }
 
         _segment[_top++] = o;
     }
+
+    private const int StepsPerObject = 8;
 
     private void Drain()
     {
@@ -239,7 +260,7 @@ internal sealed class MemoryTrace
             ref var slot = ref _segment[--_top];
             var o = slot!;
             slot = null;
-            Visited++;
+            Steps += StepsPerObject;
 
             // Sizes go through AddBytes: "_total += Measure()" would read _total before the call adds to it.
             switch (o)
@@ -268,20 +289,35 @@ internal sealed class MemoryTrace
                     {
                         content.MeasureMemory(new LuaMemoryMeter(this));
                     }
+                    else if (u.Value is Exception)
+                    {
+                        _total += MemoryBudget.HostErrorSize;
+                    }
 
                     break;
                 case LuaProto p:
-                    _total += p.Size;
-                    MarkAll(p.Constants);
-                    foreach (var child in p.Protos)
-                    {
-                        Mark(child);
-                    }
-
+                    Scan(p);
                     break;
                 default:
                     throw new System.Diagnostics.UnreachableException();
             }
+        }
+    }
+
+    private void Scan(LuaProto p)
+    {
+        _total += p.MeasureOwnSize();
+        AddScan(p.Code.Length);
+        MarkAll(p.Constants);
+        foreach (var child in p.Protos)
+        {
+            Mark(child);
+        }
+
+        if (p.Chunk.MemoryMark != _epoch)
+        {
+            p.Chunk.MemoryMark = _epoch;
+            _total += p.Chunk.Size;
         }
     }
 
@@ -296,6 +332,7 @@ internal sealed class MemoryTrace
             return;
         }
 
+        AddScan(upvalues.Length);
         _total += MemoryBudget.ArrayHeader + (8 * upvalues.Length);
         foreach (var upvalue in upvalues)
         {
@@ -311,6 +348,7 @@ internal sealed class MemoryTrace
         }
 
         upvalue.MemoryMark = _epoch;
+        Steps += StepsPerObject;
         _total += MemoryBudget.UpvalueSize;
         if (upvalue.Thread is { } thread)
         {

@@ -23,16 +23,15 @@ public sealed record LuaEngineOptions
 
     /// <summary>
     /// The most memory, in bytes, the engine's scripts can make it hold: tables, strings, functions, coroutines, loaded
-    /// code and the libraries' buffers. An allocation that would pass it raises "not enough memory". Only what is still
-    /// reachable counts, so a script may allocate and drop any amount.
+    /// code and the libraries' buffers. An allocation that would pass it raises "not enough memory". At least 1 MB; 256
+    /// MB by default. There is no way to turn it off, but a value of any size is accepted.
     /// </summary>
+    /// <remarks>
+    /// Only what scripts can still reach counts, so they may allocate and drop any amount. The engine can hold up to an
+    /// eighth more before it notices, and what was dropped stays in the process until .NET collects it, on top of this:
+    /// a host that needs a bound on the process sets the collector's heap limit as well (docs/embedding.md).
+    /// </remarks>
     public long MaxMemory { get; init; } = 256L << 20;
-
-    /// <summary>How releases are learned of (the spike's comparison).</summary>
-    internal MemoryStrategy MemoryStrategy { get; init; }
-
-    /// <summary>For the spike: measure after this many bytes, to find a workload's peak; 0 to measure only at the limit.</summary>
-    internal long MemoryProbeInterval { get; init; }
 
     /// <summary>
     /// Whether each entry into the engine checks that no other .NET thread is inside it, throwing
