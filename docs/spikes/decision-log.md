@@ -780,13 +780,19 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
     - a trailing label takes its block's level, except before `until`;
     - jumps into a local's scope are reported when the label is parsed.
   - **A `goto` that leaves captured locals** compiles to `JMP` with A set (D-044).
-  - **Names:** bytes 128–255 are name characters. The IR keeps a name as its UTF-8 decoding, with each byte outside valid UTF-8 mapped one-to-one into U+DC80–U+DCFF, so the bytes survive.
+  - **A `break` after a label closes by what the whole block captures.** Without labels, code after the `break` can't have run yet, so only captures before it count. A `goto` back to a label can run the `break` after a closure that comes later in the source. So once a function has a label, its breaks use the finished blocks' captures (`luajit/goto/breaks.lua`).
+  - **`goto` and labels resolve in near-linear work.** Each function indexes them by name, and a pending `goto` passes the blocks it leaves by path compression. Scanning the lists instead took time quadratic in the source, which a script chooses (engine R4). LuaJIT scans, and caps the lists together with its variables at 65,476 entries. looah has no cap, since the source's length already bounds the work.
+  - **Names:** bytes 128–255 are name characters. The IR keeps a name as its UTF-8 decoding, with each byte outside valid UTF-8 mapped one-to-one into U+DC80–U+DCFF, so the bytes survive. Run-time errors, the `debug` library and tracebacks give Lua those bytes (`luajit/debug/names.lua`). .NET strings, such as `LuaCallLevel.Name` and `LuaTraceback`'s text, hold the mapped form, and `LuaEngine.CreateNameString` turns it back.
   - **Escapes and tokens:**
     - `\x`, `\z` and `\u{}` follow LuaJIT, malformed forms included.
     - `\q` (the character itself) and `\256` (escape too large) stay 5.1's: LuaJIT's rejections aren't listed, and changing them would reject valid 5.1 code.
     - `::` is always one token.
 - **Libraries, where 5.1 was silent or looah differs:**
-  - **`table.move` over a range far larger than its tables** touches only the keys that exist. The result is the same as copying element by element. LuaJIT loops instead, which it can afford: its `table.move` is bytecode, so a count hook still fires inside it. looah's is one .NET call that no hook can interrupt, so looping over `table.move(t, 1, 1/0, 1)` would stall the host past its budget (engine R4, D-075).
+  - **`table.move` is bounded by its tables' entries, not by its range.**
+    - It copies element by element while that pays. Each nil source spends one of 1,024 credits and each value earns one, so a dense range costs what the plain loop costs.
+    - When the credits run out, or the range leaves the 32-bit keys, it works from the entries that exist: list the ones to copy, clear the target's in range, write the list. Only then does it allocate. The result is the same as copying element by element (`TableMoveTests` compares the two on random ranges).
+    - One key read for 2^20 targets or more (a source position outside the 32-bit range) raises "table overflow". LuaJIT raises it at 2^26.
+    - LuaJIT loops instead, which it can afford: its `table.move` is bytecode, so a count hook still fires inside it. looah's is one .NET call that no hook can interrupt, so looping over `table.move(t, 1, 1/0, 1)` would stall the host past its budget (engine R4, D-075).
   - **`table.new` presizes** to at most 2^20 array and 2^16 hash slots (engine R4). Lua can't observe this.
   - **`coroutine.isyieldable`** is looah's own yield test, so it is false inside a `__tostring` called by `tostring()`, where LuaJIT's is true.
   - **`load`:**
@@ -801,6 +807,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **The `JMP` cost: none we can measure.** `ScriptBenchmarks`, looah only, in three interleaved rounds against main (`--job medium`, pinned to one core, Ryzen 7 8745HS, Ubuntu, .NET 10). Other work shared the machine, so the figures compare BenchmarkDotNet's medians, best of three.
   - `loops` is −0.4%, and no script is more than 1.7% slower (`tailcalls`), which is inside the ±3% noise D-075 measured the same way.
   - **Alternative:** a `CLOSE` before a plain `JMP`, which leaves the interpreter alone. A `goto continue` out of a block with captured locals would then pay an extra instruction on every iteration, for no gain elsewhere.
+- **NativeAOT harness size:** 2,887,624 B (linux-x64), with no publish warnings and output equal to the JIT's.
 - **Breaking for 5.1 code (`!`):** each of these follows a listed extension.
   - `"\x41"` is `A`.
   - `%q` escapes control characters as LuaJIT does.
@@ -810,13 +817,18 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **New public API:**
   - **Runtime:**
     - `LuaTable.Clear()` and `LuaCallContext.IsYieldable`.
-    - `LuaExitException(int, bool)` and `.Close`.
+    - `LuaEngine.CreateNameString`.
+    - `LuaExitException(int, bool close = false)`, in place of the constructor with only a code, and `.Close`.
     - `LuaFunction.ParameterCount`, `IsVararg`, `GetParameterName`, `GetUpvalueIdentity` and `JoinUpvalue`.
     - `LuaCallLevel.ParameterCount` and `IsVararg`, and negative (vararg) indexes for `GetLocal` and `SetLocal`.
   - **StdLib:** `LuaLibraries.Bit`, which is in `Safe`.
 - **Revisit if:**
   - **The 3.0 backports:** a host's mods start using them (the follow-up change).
-  - **Syntax-error bytes:** a host shows syntax errors containing bytes outside UTF-8. `LuaLoadResult.Rejected` passes on a .NET string, so those bytes become U+FFFD; carrying bytes there is a Runtime API change.
+  - **Syntax-error bytes:** a host shows syntax errors containing bytes outside UTF-8. `LuaLoadResult.Rejected` passes on a .NET string, so those bytes become U+FFFD; carrying bytes there is a Runtime API change. The same goes for chunk names, which are .NET strings: `loadstring`'s default one, made from the source, loses such bytes.
+  - **`LuaEngine.Load`:** a host needs a mode, or loads large strings often enough to want a public `LuaString.AsMemory`. Both are Runtime API additions, and `load` copies the string until then.
+  - **Registering a library:** the engine owns `package.loaded` (D-075's follow-up). One registration helper then serves every library, and replaces the lookup by which the table and package libraries add `table.new` to `package.preload`.
+  - **A `#` first line:** skipping it stays with file loading. Moving it into the lexer would change `loadstring("#…")` (D-048).
+  - **The numeral scan's order of tests:** a lexer benchmark shows it matters. It tests for letters before digits; none has been run.
   - **`searchpath` cost:** it reads large modules. Add an optional `Exists` to `ILuaModuleSource`.
   - **LuaJIT's argument-error wording:** a test suite or host compares it.
   - **Re-pinning:** LuaJIT moves on. Re-pinning to a newer commit is its own change, with the whole corpus re-recorded and reviewed.

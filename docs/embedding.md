@@ -478,6 +478,9 @@ The same information is host API. A host's own debugger or error reporter doesn'
   temporaries can be read but not written.
 - **`LuaFunction`:** `Source`, `LineDefined`, `GetUpvalue` and `SetUpvalue`.
 - **`LuaEngine.Traceback(thread, message, level)`:** the traceback `debug.traceback` prints.
+- **`LuaEngine.CreateNameString(name)`:** the Lua string for one of these names, or for a traceback. Names in Lua source
+  are bytes, and .NET strings hold any byte that isn't valid UTF-8 as a lone surrogate, which `CreateString` would turn
+  into U+FFFD.
 
 Hooks are per thread, as in Lua 5.1: `LuaThread.SetHook(function, mask, count)`, with `LuaHookMask.Call`, `Return`,
 `Line` and `Count`. A thread with no hook runs the interpreter's loop without any hook checks. Setting one switches
