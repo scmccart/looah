@@ -32,6 +32,9 @@ internal sealed class ShapeTree
         Root = new Shape(this, null, []);
     }
 
+    /// <summary>The engine's sweeper of weak tables; here because every table an engine makes is given its shape tree.</summary>
+    public WeakSweeper WeakSweeper { get; } = new();
+
     /// <summary>The shape with no keys, where every table with shapes starts.</summary>
     public Shape Root { get; }
 

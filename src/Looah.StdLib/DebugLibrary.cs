@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-
 namespace Looah;
 
 /// <summary>
@@ -32,7 +30,7 @@ internal sealed class DebugLibrary : LuaLibrary
         Set("setlocal", SetLocal);
         Set("getupvalue", GetUpvalue);
         Set("setupvalue", SetUpvalue);
-        var upvalueIds = new ConditionalWeakTable<object, LuaUserdata>(); // per engine, weak: a variable's id lives as long as it
+        var upvalueIds = new UpvalueIds(); // per engine, weak: a variable's id lives as long as it
         Set("upvalueid", (ref LuaCallContext c) => UpvalueId(ref c, upvalueIds));
         Set("upvaluejoin", UpvalueJoin);
         Set("getmetatable", GetMetatable);
@@ -232,11 +230,11 @@ internal sealed class DebugLibrary : LuaLibrary
     // upvalueid(f, n), as in LuaJIT 2.1 (add-luajit-extensions D4): a userdata standing for the variable the upvalue
     // refers to, the same one for every closure sharing it. Each is made once per variable asked about and kept in
     // ids, this engine's weak table, for as long as the variable lives.
-    private static int UpvalueId(ref LuaCallContext c, ConditionalWeakTable<object, LuaUserdata> ids)
+    private static int UpvalueId(ref LuaCallContext c, UpvalueIds ids)
     {
         var function = c.CheckFunction(0);
         var identity = function.GetUpvalueIdentity(CheckUpvalueIndex(ref c, function, 1))!;
-        return c.Return(ids.GetValue(identity, static _ => new LuaUserdata(UpvalueIdentity.Instance)));
+        return c.Return(ids.Get(identity));
     }
 
     // upvaluejoin(f1, n1, f2, n2): f1's upvalue n1 refers to the variable f2's upvalue n2 does. Nothing returned.
@@ -270,12 +268,6 @@ internal sealed class DebugLibrary : LuaLibrary
         }
 
         return n;
-    }
-
-    // What every upvalueid userdata holds: nothing, since only the userdata's own identity matters.
-    private sealed class UpvalueIdentity
-    {
-        public static readonly UpvalueIdentity Instance = new();
     }
 
     // getmetatable(v): raw, so __metatable doesn't hide it.

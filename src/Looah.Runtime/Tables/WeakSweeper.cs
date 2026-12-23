@@ -1,0 +1,116 @@
+using System.Runtime.InteropServices;
+
+namespace Looah;
+
+/// <summary>
+/// Drops the values an engine's weak tables still hold for keys that have been collected (D-081). One per engine.
+/// </summary>
+/// <remarks>
+/// <para>A weak-keyed entry holds its value strongly, as in Lua 5.1, whose collector clears the entry when the key dies.
+/// .NET clears only the handle on the key, so without this a value would stay until its own table is next rehashed: for
+/// ever, in a table that is filled once.</para>
+/// <para>A pass over the tables starts at the first write to any weak table after a full collection, and each write
+/// advances it by at most <see cref="SlotsPerWrite"/> slots. So no sequence of writes and collections makes a write do
+/// more, whatever the number and size of the tables. A pass isn't restarted by another collection, which would let
+/// frequent ones keep it from ever reaching the end; the next pass sees to what died meanwhile.</para>
+/// </remarks>
+internal sealed class WeakSweeper
+{
+    /// <summary>The most slots one write visits.</summary>
+    public const int SlotsPerWrite = 32;
+
+    // What a table counts as, however small or dead, so the number of tables is bounded too.
+    private const int SlotsPerTable = 4;
+
+    // Weak, so a dropped table isn't kept. A dead one is removed by the pass that finds it.
+    private readonly List<WeakGCHandle<WeakStore>> _stores = [];
+
+    private bool _sweeping;
+    private int _collections;   // full collections when the last pass started
+    private int _store;         // where the pass is: a table and a slot in it
+    private int _slot;
+
+    ~WeakSweeper()
+    {
+        foreach (var store in _stores)
+        {
+            store.Dispose();
+        }
+    }
+
+    /// <summary>Slots visited by sweeps and by rehashes of weak tables, so tests can bound the work without a clock.</summary>
+    public long Work { get; set; }
+
+    /// <summary>The tables a pass visits (tests).</summary>
+    public int Tables => _stores.Count;
+
+    /// <summary>Adds a table that holds a collectable value for a weak key, once per table.</summary>
+    public void Register(WeakStore store) => _stores.Add(new WeakGCHandle<WeakStore>(store));
+
+    /// <summary>A weak table is about to be written: starts a pass if a full collection has run, or continues one.</summary>
+    public void BeforeWrite()
+    {
+        if (!_sweeping)
+        {
+            if (_stores.Count == 0 || GC.CollectionCount(2) == _collections)
+            {
+                return;
+            }
+
+            Begin();
+        }
+
+        Advance(SlotsPerWrite);
+    }
+
+    /// <summary>Runs a whole pass: work in proportion to the tables, for a caller that has just collected.</summary>
+    public void SweepAll()
+    {
+        Begin();
+        while (_sweeping)
+        {
+            Advance(int.MaxValue);
+        }
+    }
+
+    private void Begin()
+    {
+        _collections = GC.CollectionCount(2);
+        _sweeping = true;
+        _store = 0;
+        _slot = 0;
+    }
+
+    private void Advance(int slots)
+    {
+        while (slots > 0)
+        {
+            if (_store >= _stores.Count)
+            {
+                _sweeping = false;
+                break;
+            }
+
+            if (!_stores[_store].TryGetTarget(out var store))
+            {
+                _stores[_store].Dispose();
+                _stores[_store] = _stores[^1];
+                _stores.RemoveAt(_stores.Count - 1);
+                slots -= SlotsPerTable;
+                continue;
+            }
+
+            var visited = store.Sweep(_slot, slots);
+            Work += visited;
+            _slot += visited;
+            slots -= Math.Max(visited, SlotsPerTable);
+            if (_slot >= store.Capacity)
+            {
+                _store++;
+                _slot = 0;
+            }
+        }
+
+        GC.KeepAlive(this);   // the finalizer frees the handles read above
+    }
+}

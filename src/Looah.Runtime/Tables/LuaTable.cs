@@ -37,10 +37,13 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
 
     private LuaTable? _metatable;
 
-    // Present once this table has been asked for a metamethod, which only happens to metatables.
+    // Present once this table has been asked for a metamethod, which only happens to metatables, or is weak.
     private MetaCache? _meta;
 
-    private WeakStore? _weak;
+    // The engine's, in case this table becomes weak; null for a table made without an engine.
+    private readonly WeakSweeper? _weakSweeper;
+
+    private WeakStore? _weak => _meta?.Weak;
 
     /// <summary>Creates an empty table.</summary>
     public LuaTable()
@@ -59,6 +62,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     {
         ArgumentOutOfRangeException.ThrowIfNegative(arrayCount);
         ArgumentOutOfRangeException.ThrowIfNegative(recordCount);
+        _weakSweeper = shapes?.WeakSweeper;
         if (arrayCount > 0)
         {
             _array = new LuaValue[arrayCount];
@@ -328,7 +332,10 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         if (_meta is { } meta)
         {
             meta.Valid = 0;
-            Array.Clear(meta.Values);
+            if (meta.Values is { } values)
+            {
+                Array.Clear(values);
+            }
         }
 
         Array.Clear(_array);
@@ -367,11 +374,11 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         var bit = 1u << (int)method;
         if ((meta.Valid & bit) != 0)
         {
-            return meta.Values[(int)method];
+            return meta.Values![(int)method];
         }
 
         var value = RawGet(MetaCache.Names[(int)method]);
-        meta.Values[(int)method] = value;
+        (meta.Values ??= new LuaValue[MetaCache.Count])[(int)method] = value;
         meta.Valid |= bit;
         return value;
     }
@@ -617,7 +624,16 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         _slots = [];
         _nodes = [];
         _lastFree = 0;
-        _weak = weakKeys || weakValues ? new WeakStore(weakKeys, weakValues) : null;
+        if (weakKeys || weakValues)
+        {
+            // A table made without an engine sweeps itself as it is written.
+            (_meta ??= new MetaCache()).Weak = new WeakStore(weakKeys, weakValues, _weakSweeper ?? new WeakSweeper());
+        }
+        else if (_meta is { } meta)
+        {
+            meta.Weak = null;
+        }
+
         foreach (var (key, value) in entries)
         {
             RawSet(key, value);

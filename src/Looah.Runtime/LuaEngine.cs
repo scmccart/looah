@@ -40,6 +40,7 @@ public sealed partial class LuaEngine : IDisposable
         Options.Validate();
         Strings = new StringCache(maxLength: Options.MaxStringLength);
         Shapes = new ShapeTree();
+        _ids = new WeakStore(weakKeys: true, weakValues: false, Shapes.WeakSweeper);
         NameN = Strings.Pin("n"u8, owner: null);
         Globals = new LuaTable(Shapes);
         MainThread = new LuaThread(this);
@@ -538,18 +539,20 @@ public sealed partial class LuaEngine : IDisposable
     }
 
     // Ids for objects that tostring shows, assigned on first use. Weak, so an id keeps nothing alive.
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<LuaObject, System.Runtime.CompilerServices.StrongBox<long>> _ids = new();
+    private readonly WeakStore _ids;
     private long _nextId;
 
     private long ObjectId(LuaObject o)
     {
-        if (!_ids.TryGetValue(o, out var id))
+        var key = new LuaValue(o);
+        var id = _ids.Get(key);
+        if (id.IsNil)
         {
-            id = new System.Runtime.CompilerServices.StrongBox<long>(++_nextId);
-            _ids.Add(o, id);
+            id = ++_nextId;
+            _ids.Set(key, id);
         }
 
-        return id.Value;
+        return (long)id.AsNumber();
     }
 
     /// <summary>
@@ -651,6 +654,9 @@ public sealed partial class LuaEngine : IDisposable
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
+
+        // After the collections, so what a dead key's value kept alive goes at the next Collect, as in Lua 5.1.
+        Shapes.WeakSweeper.SweepAll();
         Strings.Sweep();
     }
 
