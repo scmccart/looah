@@ -786,7 +786,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
     - `\q` (the character itself) and `\256` (escape too large) stay 5.1's: LuaJIT's rejections aren't listed, and changing them would reject valid 5.1 code.
     - `::` is always one token.
 - **Libraries, where 5.1 was silent or looah differs:**
-  - **`table.move` over a range far larger than its tables** touches only the keys that exist. The result is the same as copying element by element. LuaJIT loops instead, inside one call that no count hook can interrupt, so `table.move(t, 1, 1/0, 1)` would stall the host past its budget (engine R4, D-075).
+  - **`table.move` over a range far larger than its tables** touches only the keys that exist. The result is the same as copying element by element. LuaJIT loops instead, which it can afford: its `table.move` is bytecode, so a count hook still fires inside it. looah's is one .NET call that no hook can interrupt, so looping over `table.move(t, 1, 1/0, 1)` would stall the host past its budget (engine R4, D-075).
   - **`table.new` presizes** to at most 2^20 array and 2^16 hash slots (engine R4). Lua can't observe this.
   - **`coroutine.isyieldable`** is looah's own yield test, so it is false inside a `__tostring` called by `tostring()`, where LuaJIT's is true.
   - **`load`:**
@@ -798,7 +798,9 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
     - namewhat `"metamethod"` appears in `getinfo` only; error messages and tracebacks keep PUC-Rio's names.
   - **`os.exit(code, close)`** passes `close` to the host in `LuaExitException.Close`. The library never disposes the engine itself.
   - **Wording kept from PUC-Rio:** argument errors for `format`'s missing value, a closed file's `lines` and `xpcall`'s checks. LuaJIT's caller-position prefix on argument errors also stays out. None of these is a listed extension.
-- **The `JMP` cost:** BENCH-PENDING.
+- **The `JMP` cost: none we can measure.** `ScriptBenchmarks`, looah only, in three interleaved rounds against main (`--job medium`, pinned to one core, Ryzen 7 8745HS, Ubuntu, .NET 10). Other work shared the machine, so the figures compare BenchmarkDotNet's medians, best of three.
+  - `loops` is −0.4%, and no script is more than 1.7% slower (`tailcalls`), which is inside the ±3% noise D-075 measured the same way.
+  - **Alternative:** a `CLOSE` before a plain `JMP`, which leaves the interpreter alone. A `goto continue` out of a block with captured locals would then pay an extra instruction on every iteration, for no gain elsewhere.
 - **Breaking for 5.1 code (`!`):** each of these follows a listed extension.
   - `"\x41"` is `A`.
   - `%q` escapes control characters as LuaJIT does.
