@@ -42,6 +42,9 @@ internal enum TokenKind : byte
     Semicolon, Colon, Comma, Dot,
 #pragma warning restore CS1591
 
+    /// <summary><c>::</c>, around a label (LuaJIT's <c>goto</c>, add-luajit-extensions D2).</summary>
+    DoubleColon,
+
     /// <summary>Any other single byte, kept in <see cref="Token.Byte"/>.</summary>
     Other,
 }

@@ -1,0 +1,31 @@
+-- LuaJIT 2.1.1795877850
+nil		0	true
+nil	nil	2	true
+nil	nil	1	false
+nil	nil	0	true
+__index	metamethod	0	false
+0	3	false
+nil	nil
+0	true
+2	false
+0	true
+__index	metamethod
+__newindex	metamethod
+__add	metamethod
+__sub	metamethod
+__mul	metamethod
+__div	metamethod
+__mod	metamethod
+__pow	metamethod
+__unm	metamethod
+__concat	metamethod
+__eq	metamethod
+__lt	metamethod
+__le	metamethod
+a	local
+__index	metamethod
+true
+pcall	global
+false	true
+metamethod
+__index	metamethod

@@ -53,9 +53,8 @@
 152	99	20
 100	abc
 "\"plain\""
-"\"a\\r\\000b\\\
-\""
-"\"quote \\\" backslash \\\\ tab 	 bell  byte È end\""
+"\"quote \\\" backslash \\\\ and a new\\\
+line\""
 "\"42\""
 "[\"a\"][\"b\"][\"cd\"]"
 "0.000000|0.000000e+00|0.000000E+00|0|0"
@@ -173,11 +172,13 @@
 "-9999.70|-1.00e+04|-1.0e+04|-1.e+04|-1.e+04|-9999.7|     -1.E+04|-1.e+04|-1e+04"
 "99995.0|1.00e+05|1.0e+05|1.e+05|1.000e+05|99995.|   1.000E+05|1.e+05|1e+05"
 "inf|inf|inf|INF|INF|inf|inf"
-"[       inf][inf       ][       inf][+inf][ inf][      +inf]"
+"[       inf][inf       ][       inf][ inf]"
+"[+inf][      +inf]"
 "-inf|-inf|-inf|-INF|-INF|-inf|-inf"
-"[      -inf][-inf      ][      -inf][-inf][-inf][      -inf]"
+"[      -inf][-inf      ][      -inf][-inf]"
+"[-inf][      -inf]"
 "nan|nan|nan|NAN|NAN|nan|nan"
-"[       nan][nan       ][       nan][+nan][ nan][      +nan]"
+"[       nan][nan       ][       nan][ nan]"
 "  abc|42   |+1.235e+04|0xff|10|Hi"
 "x=3 (45.68%)"
 "1"
@@ -194,12 +195,6 @@ error	bad argument #2 to '?' (number expected, got table)
 error	bad argument #2 to '?' (number expected, got nil)
 error	bad argument #2 to '?' (number expected, got string)
 error	bad argument #2 to '?' (number expected, got boolean)
-error	bad argument #2 to '?' (string expected, got table)
-error	bad argument #2 to '?' (string expected, got nil)
-error	bad argument #2 to '?' (string expected, got nil)
-error	bad argument #2 to '?' (string expected, got table)
-error	invalid option '%a' to 'format'
-error	invalid option '%a' to 'format'
 error	invalid option '%z' to 'format'
 error	invalid option '%F' to 'format'
 error	invalid option '%' to 'format'
@@ -212,10 +207,10 @@ error	invalid format (width or precision too long)
 error	invalid format (width or precision too long)
 error	invalid format (width or precision too long)
 error	invalid format (width or precision too long)
-false	format.lua:128: bad argument #1 to 'format' (string expected, got no value)
-false	format.lua:129: bad argument #1 to 'format' (string expected, got table)
-false	format.lua:130: bad argument #1 to 'format' (no value)
-false	format.lua:131: bad argument #2 to 'format' (no value)
-false	format.lua:132: bad argument #1 to 'format' (number expected, got string)
-false	format.lua:133: invalid option '%y' to 'format'
+false	format.lua:127: bad argument #1 to 'format' (string expected, got no value)
+false	format.lua:128: bad argument #1 to 'format' (string expected, got table)
+false	format.lua:129: bad argument #1 to 'format' (no value)
+false	format.lua:130: bad argument #2 to 'format' (no value)
+false	format.lua:131: bad argument #1 to 'format' (number expected, got string)
+false	format.lua:132: invalid option '%y' to 'format'
 12	1.5

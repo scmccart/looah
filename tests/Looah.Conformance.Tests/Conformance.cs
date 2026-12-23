@@ -1,4 +1,5 @@
 using System.Text;
+using Looah.Tests;
 
 namespace Looah.Conformance.Tests;
 
@@ -10,6 +11,47 @@ public sealed record Tier(string Name, Func<LuaEngineOptions, LuaEngine> Create)
     public static IReadOnlyList<Tier> All { get; } = [new("interpreter", options => new LuaEngine(options))];
 
     public override string ToString() => Name;
+}
+
+/// <summary>A conformance script and what the comments at its top ask of the runner.</summary>
+/// <param name="Path">Its full path.</param>
+/// <param name="Needs">The libraries a "-- needs: lib, ..." first line names.</param>
+/// <param name="Zone">The time zone a "-- tz: Zone/Name" line among the first three names, or UTC.</param>
+/// <param name="Pending">
+/// What a "-- pending: task" line among the first three names, the task that will make the script pass
+/// (add-luajit-extensions D1), or null.
+/// </param>
+public sealed record ConformanceScript(string Path, IReadOnlyList<string> Needs, TimeZoneInfo Zone, string? Pending)
+{
+    /// <summary>Reads the top of <paramref name="script"/>, a path relative to <see cref="Conformance.Root"/> or absolute.</summary>
+    public static ConformanceScript Open(string script)
+    {
+        var path = System.IO.Path.Combine(Conformance.Root, script);
+        var top = File.ReadLines(path).Take(3).ToArray();
+        return new ConformanceScript(
+            path,
+            Field(top.Take(1), "-- needs:")?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? [],
+            Field(top, "-- tz:") is { } zone ? TimeZoneInfo.FindSystemTimeZoneById(zone) : TimeZoneInfo.Utc,
+            Field(top, "-- pending:"));
+
+        static string? Field(IEnumerable<string> lines, string prefix) =>
+            lines.FirstOrDefault(line => line.StartsWith(prefix, StringComparison.Ordinal))?[prefix.Length..].Trim();
+    }
+
+    /// <summary>Why the script can't run yet, or null if it can: it is pending, or needs a library that isn't written.</summary>
+    public string? SkipReason
+    {
+        get
+        {
+            if (Pending is not null)
+            {
+                return "pending: " + Pending;
+            }
+
+            var missing = Needs.Where(library => !Conformance.Available.Contains(library)).ToArray();
+            return missing.Length == 0 ? null : $"needs the {string.Join(", ", missing)} library, not written yet";
+        }
+    }
 }
 
 /// <summary>Runs a conformance script and checks its output against the recorded PUC-Rio output.</summary>
@@ -36,69 +78,43 @@ public static class Conformance
         Libraries.Select(library => library.Name).Append("io").Append("os").Append("package").Append("loadfile")
             .Concat(OptIn.Keys).ToHashSet();
 
-    // The libraries a script's "-- needs:" line names.
-    private static string[] Needs(string script)
-    {
-        var first = File.ReadLines(Path.Combine(Root, script)).FirstOrDefault() ?? "";
-        const string prefix = "-- needs:";
-        return first.StartsWith(prefix, StringComparison.Ordinal)
-            ? first[prefix.Length..].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-            : [];
-    }
-
     /// <summary>
     /// The libraries that reach outside the engine (<c>io</c> and <c>os</c>), made for each script over in-memory ports
-    /// (add-host-libraries): an empty file system shared by <c>io</c> and <c>os</c>, a clock stopped at
-    /// <see cref="ConformanceClock.Start"/> in <paramref name="zone"/>, the time zone of the script's "-- tz:" line (UTC
-    /// without one), fixed environment variables, and a process whose <c>exit</c> returns, so <c>os.exit</c> ends the
-    /// script as lua.c would. The recorder runs each script in an empty temporary directory with the same <c>TZ</c> and
-    /// variables.
+    /// (add-host-libraries): a file system shared by <c>io</c> and <c>os</c>, a clock stopped at
+    /// <see cref="ConformanceClock.Start"/> in the script's time zone, fixed environment variables, and a process whose
+    /// <c>exit</c> returns, so <c>os.exit</c> ends the script as lua.c would. The recorder runs each script in an empty
+    /// temporary directory with the same <c>TZ</c> and variables.
     /// </summary>
     /// <remarks>
-    /// With <paramref name="script"/>, the file system starts with the script's fixtures, the files under the directory
-    /// beside it named after it with ".files", and <c>io.stdin</c> and <c>loadfile()</c> read its ".stdin" file, as the
-    /// recorder gives them to PUC-Rio. <c>require</c> (through <c>package.path</c>) and <c>loadfile</c> and
-    /// <c>dofile</c> read the same file system (add-debug-and-package-libraries 3.1).
+    /// The file system starts with the script's fixtures, the files under the directory beside it named after it with
+    /// ".files", and <c>io.stdin</c> and <c>loadfile()</c> read its ".stdin" file, as the recorder gives them to PUC-Rio.
+    /// <c>require</c> (through <c>package.path</c>) and <c>loadfile</c> and <c>dofile</c> read the same file system
+    /// (add-debug-and-package-libraries 3.1).
     /// </remarks>
-    public static LuaLibrary[] HostLibraries(TimeZoneInfo zone, string? script = null)
+    public static LuaLibrary[] HostLibraries(ConformanceScript script)
     {
         var files = new LuaMemoryFileSystem();
-        var io = new LuaIoOptions();
-        if (script is not null)
+        var fixtures = Path.ChangeExtension(script.Path, ".files");
+        if (Directory.Exists(fixtures))
         {
-            var stem = Path.ChangeExtension(Path.Combine(Root, script), null);
-            if (Directory.Exists(stem + ".files"))
+            foreach (var path in Directory.EnumerateFiles(fixtures, "*", SearchOption.AllDirectories))
             {
-                foreach (var path in Directory.EnumerateFiles(stem + ".files", "*", SearchOption.AllDirectories))
-                {
-                    files.AddFile(Path.GetRelativePath(stem + ".files", path).Replace('\\', '/'), File.ReadAllBytes(path));
-                }
-            }
-
-            if (File.Exists(stem + ".stdin"))
-            {
-                io = new LuaIoOptions { Input = new MemoryStream(File.ReadAllBytes(stem + ".stdin")) };
+                files.AddFile(Path.GetRelativePath(fixtures, path).Replace('\\', '/'), File.ReadAllBytes(path));
             }
         }
 
+        var stdin = Path.ChangeExtension(script.Path, ".stdin");
+        var io = File.Exists(stdin) ? new LuaIoOptions { Input = new MemoryStream(File.ReadAllBytes(stdin)) } : new LuaIoOptions();
         return
         [
             LuaLibraries.Io(files, io),
-            LuaLibraries.OsTime(new ConformanceClock(zone)),
+            LuaLibraries.OsTime(new ConformanceClock(script.Zone)),
             LuaLibraries.OsFiles(files),
             LuaLibraries.OsEnvironment(new ConformanceEnvironment()),
             LuaLibraries.OsProcess(new ConformanceProcess()),
             LuaLibraries.FileLoading(files, io),
             LuaLibraries.Package(LuaModuleSources.FromFileSystem(files)), // last, so package.loaded holds the others
         ];
-    }
-
-    // The zone named by the script's "-- tz:" line, among its first lines, or UTC.
-    private static TimeZoneInfo TimeZoneOf(string script)
-    {
-        const string prefix = "-- tz:";
-        var line = File.ReadLines(Path.Combine(Root, script)).Take(3).FirstOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal));
-        return line is null ? TimeZoneInfo.Utc : TimeZoneInfo.FindSystemTimeZoneById(line[prefix.Length..].Trim());
     }
 
     public static string Root => Path.Combine(AppContext.BaseDirectory, "conformance");
@@ -110,27 +126,17 @@ public static class Conformance
             .Where(path => !path.Split('/').Any(segment => segment.EndsWith(".files", StringComparison.Ordinal)))
             .Order(StringComparer.Ordinal);
 
-    /// <summary>Why a script can't run yet, or null if it can.</summary>
-    public static string? SkipReason(string script) => SkipReasonOf(Needs(script));
-
-    /// <summary>Why a script that needs <paramref name="needs"/> can't run yet, or null if it can.</summary>
-    public static string? SkipReasonOf(IEnumerable<string> needs)
-    {
-        var missing = needs.Where(library => !Available.Contains(library)).ToArray();
-        return missing.Length == 0 ? null : $"needs the {string.Join(", ", missing)} library, not written yet";
-    }
-
     /// <summary>
-    /// Runs <paramref name="script"/> on <paramref name="tier"/> as the stand-alone interpreter would, from the script's
-    /// directory: what it prints, then the first line of an uncaught error.
+    /// Runs <paramref name="script"/> on <paramref name="tier"/> as the stand-alone <paramref name="interpreter"/> would,
+    /// from the script's directory: what it prints, then the first line of an uncaught error.
     /// </summary>
-    public static byte[] Run(Tier tier, string script)
+    public static byte[] Run(Tier tier, ConformanceScript script, ReferenceInterpreter interpreter)
     {
         var output = new MemoryStream();
         var engine = tier.Create(new LuaEngineOptions { Output = new StreamOutput(output) });
         engine.Open(Libraries);
         // Opt-in libraries before the host ones, whose package library comes last so package.loaded holds them all.
-        foreach (var name in Needs(script))
+        foreach (var name in script.Needs)
         {
             if (OptIn.TryGetValue(name, out var library))
             {
@@ -138,18 +144,16 @@ public static class Conformance
             }
         }
 
-        engine.Open(HostLibraries(TimeZoneOf(script), script));
-
-        var path = Path.Combine(Root, script);
+        engine.Open(HostLibraries(script));
         try
         {
-            switch (engine.Load(File.ReadAllBytes(path), "@" + Path.GetFileName(path)))
+            switch (engine.Load(File.ReadAllBytes(script.Path), "@" + Path.GetFileName(script.Path)))
             {
                 case LuaLoadResult.Loaded loaded:
                     engine.Call(loaded.Function);
                     break;
                 case LuaLoadResult.Rejected rejected:
-                    Append(output, "lua5.1: " + rejected.Message + "\n");
+                    Append(output, interpreter.Name + ": " + rejected.Message + "\n");
                     break;
             }
         }
@@ -159,14 +163,24 @@ public static class Conformance
         }
         catch (LuaException e) when (e.InnerException is null)
         {
-            // lua.c 5.1's report: nothing for nil, the message for a string or number, else a placeholder.
-            if (!e.Value.IsNil)
+            // lua.c 5.1's report: nothing for nil, the message for a string or number, else a placeholder. luajit.c's
+            // traceback handler first replaces a non-string with what its __tostring returns, if that is a string.
+            var value = e.Value;
+            if (interpreter.ConvertsErrorObjects &&!value.IsNil && !value.IsString && !value.IsNumber
+                && engine.GetMetatable(value) is { } metatable
+                && metatable[engine.CreateString("__tostring")] is { IsNil: false } tostring
+                && engine.Call(tostring, value) is { } text && (text.IsString || text.IsNumber))
             {
-                var message = e.Value.IsString || e.Value.IsNumber
-                    ? engine.ToText(e.Value).AsSpan()
+                value = text;
+            }
+
+            if (!value.IsNil)
+            {
+                var message = value.IsString || value.IsNumber
+                    ? engine.ToText(value).AsSpan()
                     : "(error object is not a string)"u8;
                 var newline = message.IndexOf((byte)'\n');
-                Append(output, "lua5.1: ");
+                Append(output, interpreter.Name + ": ");
                 output.Write(newline < 0 ? message : message[..newline]);
                 Append(output, "\n");
             }
@@ -176,8 +190,12 @@ public static class Conformance
     }
 
     /// <summary>Runs a script and compares its output with the recorded output: null if the bytes match, else the differing lines.</summary>
-    public static string? Check(Tier tier, string script) =>
-        Difference(File.ReadAllBytes(Path.ChangeExtension(Path.Combine(Root, script), ".puc")), Run(tier, script));
+    /// <remarks>A .luajit file without the pinned header is a difference.</remarks>
+    public static string? Check(Tier tier, ConformanceScript script)
+    {
+        var recording = Recording.Read(script.Path);
+        return recording.Problem ?? Difference(recording.Output, Run(tier, script, recording.Interpreter));
+    }
 
     /// <summary>Compares the output byte for byte: null if the same, else the differing lines.</summary>
     public static string? Difference(byte[] expected, byte[] actual)
@@ -211,7 +229,6 @@ public static class Conformance
     }
 
     private static string[] Lines(byte[] bytes) => Encoding.Latin1.GetString(bytes).Split('\n');
-
 
     private static void Append(MemoryStream stream, string text) => stream.Write(Encoding.UTF8.GetBytes(text));
 }

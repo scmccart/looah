@@ -86,7 +86,10 @@ internal enum OpCode : byte
     /// <summary><c>R(A) = R(B) .. ... .. R(C)</c>; <c>B &lt; C</c>.</summary>
     Concat,
 
-    /// <summary><c>pc += sBx</c>. A is unused and 0.</summary>
+    /// <summary>
+    /// <c>pc += sBx</c>, first closing upvalues from <c>R(A-1)</c> up when <c>A &gt; 0</c>, as in Lua 5.2. Only a
+    /// <c>goto</c> sets A (add-luajit-extensions D2); it is 0 in Lua 5.1's code and after every test.
+    /// </summary>
     Jmp,
 
     /// <summary>If <c>(RK(B) == RK(C)) != (A != 0)</c> then <c>pc++</c>. The next instruction is a <see cref="Jmp"/>.</summary>

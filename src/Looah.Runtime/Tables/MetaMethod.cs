@@ -1,3 +1,5 @@
+using Looah.Frontend.Ir;
+
 namespace Looah;
 
 /// <summary>The events Lua 5.1 looks up in a metatable (§2.8), in the order of its event list.</summary>
@@ -37,6 +39,26 @@ internal sealed class MetaCache
         Name("__mul"), Name("__div"), Name("__mod"), Name("__pow"), Name("__unm"), Name("__len"), Name("__lt"),
         Name("__le"), Name("__concat"), Name("__call"),
     ];
+
+    /// <summary>The event an instruction raises for operands it can't handle itself, or null if it raises none.</summary>
+    public static MetaMethod? EventOf(OpCode op) => op switch
+    {
+        OpCode.Add => MetaMethod.Add,
+        OpCode.Sub => MetaMethod.Sub,
+        OpCode.Mul => MetaMethod.Mul,
+        OpCode.Div => MetaMethod.Div,
+        OpCode.Mod => MetaMethod.Mod,
+        OpCode.Pow => MetaMethod.Pow,
+        OpCode.Unm => MetaMethod.Unm,
+        OpCode.Len => MetaMethod.Len,
+        OpCode.Concat => MetaMethod.Concat,
+        OpCode.Eq => MetaMethod.Eq,
+        OpCode.Lt => MetaMethod.Lt,
+        OpCode.Le => MetaMethod.Le,
+        OpCode.GetTable or OpCode.GetGlobal or OpCode.Self => MetaMethod.Index,
+        OpCode.SetTable or OpCode.SetGlobal => MetaMethod.NewIndex,
+        _ => null,
+    };
 
     public readonly LuaValue[] Values = new LuaValue[Count];
 

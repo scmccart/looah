@@ -176,17 +176,7 @@ internal static class LuaOps
             return true;
         }
 
-        var method = op switch
-        {
-            OpCode.Add => MetaMethod.Add,
-            OpCode.Sub => MetaMethod.Sub,
-            OpCode.Mul => MetaMethod.Mul,
-            OpCode.Div => MetaMethod.Div,
-            OpCode.Mod => MetaMethod.Mod,
-            OpCode.Pow => MetaMethod.Pow,
-            OpCode.Unm => MetaMethod.Unm,
-            _ => throw new System.Diagnostics.UnreachableException(),
-        };
+        var method = MetaCache.EventOf(op) ?? throw new System.Diagnostics.UnreachableException();
         var tm = GetMetamethod(thread.Engine, a, method);
         if (tm.IsNil)
         {

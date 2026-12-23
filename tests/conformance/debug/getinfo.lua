@@ -1,9 +1,11 @@
 -- needs: debug
 -- debug.getinfo (§5.9): fields for each option, by level and by function, on Lua, .NET, tail-call and pcall levels.
+-- Only 5.1's fields are shown, and a metamethod's level is in luajit/debug/getinfo.lua: LuaJIT adds "u"'s nparams and
+-- isvararg, and names metamethods (add-luajit-extensions 1.3).
 local function show(t)
   if t == nil then print("nil") return end
   local keys = {}
-  for k in pairs(t) do keys[#keys + 1] = k end
+  for k in pairs(t) do if k ~= "nparams" and k ~= "isvararg" then keys[#keys + 1] = k end end
   table.sort(keys)
   local out = {}
   for _, k in ipairs(keys) do
@@ -55,8 +57,6 @@ show(debug.getinfo(-1, "x"))
 
 pcall(function() show(debug.getinfo(1, "nSl")) show(debug.getinfo(2, "nSlu")) show(debug.getinfo(3, "nSl")) end)
 xpcall(function() show(debug.getinfo(2, "nSl")) end, print)
-local mt = setmetatable({}, {__index = function() show(debug.getinfo(1, "nSl")) return 1 end})
-local _ = mt.x
 for _ in function() show(debug.getinfo(1, "nSl")) end do end
 
 show(debug.getinfo(print))

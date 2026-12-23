@@ -29,21 +29,22 @@ internal sealed class NameTable
                 break;
             }
 
-            if (e.Hash == hash && Same(bytes, e.Name))
+            if (e.Hash == hash && (e.Bytes is null ? Same(bytes, e.Name) : bytes.SequenceEqual(e.Bytes)))
             {
                 return (e.Name, e.Kind);
             }
         }
 
-        // Names are ASCII letters, digits and underscores, so Latin-1 and UTF-8 agree.
-        var chars = new char[bytes.Length];
-        for (var j = 0; j < bytes.Length; j++)
+        // Most names are ASCII letters, digits and underscores, where a byte is a char. A name with bytes 128-255
+        // (LuaJIT's name characters) is decoded as ByteText.DecodeName says, and keeps its bytes for the comparison.
+        var ascii = true;
+        foreach (var b in bytes)
         {
-            chars[j] = (char)bytes[j];
+            ascii &= b < 0x80;
         }
 
-        var name = new string(chars);
-        Add(new Entry(hash, name, TokenKind.Name));
+        var name = ByteText.DecodeName(bytes);
+        Add(new Entry(hash, name, TokenKind.Name, ascii ? null : bytes.ToArray()));
         return (name, TokenKind.Name);
     }
 
@@ -123,5 +124,6 @@ internal sealed class NameTable
 
     private static int Hash(ReadOnlySpan<byte> bytes) => ByteText.Hash(bytes) & 0x7FFFFFFF;
 
-    private readonly record struct Entry(int Hash, string? Name, TokenKind Kind);
+    /// <param name="Bytes">A non-ASCII name's bytes; null for an ASCII name, whose chars are its bytes.</param>
+    private readonly record struct Entry(int Hash, string? Name, TokenKind Kind, byte[]? Bytes = null);
 }

@@ -640,7 +640,7 @@ internal ref struct PatternMatcher
 }
 
 /// <summary>
-/// The classes <c>%a %c %d %l %p %s %u %w %x %z</c> as the C locale has them (add-string-library D8): bytes 128–255
+/// The classes <c>%a %c %d %g %l %p %s %u %w %x %z</c> as the C locale has them (add-string-library D8): bytes 128–255
 /// are in none of them. An upper-case letter is the complement; any other character stands for itself.
 /// </summary>
 internal static class CharacterClasses
@@ -706,6 +706,7 @@ internal static class CharacterClasses
             case 'a': result = (Table[c] & Alpha) != 0; break;
             case 'c': result = (Table[c] & Control) != 0; break;
             case 'd': result = (Table[c] & Digit) != 0; break;
+            case 'g': result = c is > 32 and < 127; break; // LuaJIT 2.1's %g: printable, not space (add-luajit-extensions D4)
             case 'l': result = (Table[c] & Lower) != 0; break;
             case 'p': result = (Table[c] & Punct) != 0; break;
             case 's': result = (Table[c] & Space) != 0; break;

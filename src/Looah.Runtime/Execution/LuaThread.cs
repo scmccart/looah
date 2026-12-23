@@ -241,6 +241,9 @@ public sealed class LuaThread : LuaObject
     /// </summary>
     internal int NativeCalls;
 
+    /// <summary>Whether a yield made now would suspend this thread rather than be refused.</summary>
+    internal bool CanYield => !IsMain && NativeCalls == 0;
+
     /// <summary>
     /// Set by a yield, from the moment it is made until the next resume. The frame on top is then the .NET function that
     /// yielded, its <see cref="CallInfo.Pc"/> the slot where the resume's values go, and the loops on the .NET stack

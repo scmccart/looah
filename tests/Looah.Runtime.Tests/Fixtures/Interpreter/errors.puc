@@ -100,7 +100,7 @@
 100	syntax	e:1: unfinished string near '<eof>'
 101	syntax	e:1: unexpected symbol near '<eof>'
 102	syntax	e:1: function arguments expected near '='
-103	syntax	e:1: '=' expected near 'x'
+103	syntax	e:1: unexpected symbol near '='
 104	syntax	e:1: unexpected symbol near ','
 105	syntax	e:1: 'end' expected near '<eof>'
 106	syntax	e:1: unexpected symbol near '}'

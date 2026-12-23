@@ -199,7 +199,26 @@ internal sealed record ReturnStmt(ExprList Values, int Line) : Stmt;
 
 /// <summary><c>break</c>.</summary>
 /// <param name="NeedsClose">Whether a block it leaves had captured locals when the break was parsed.</param>
-internal sealed record BreakStmt(int Line, bool NeedsClose) : Stmt;
+/// <param name="FollowsLabel">
+/// Whether its function has a label before it. A backward <c>goto</c> can then reach the break after a capture that is
+/// later in the source, so it also closes if a block it leaves has captured locals at that block's end.
+/// </param>
+internal sealed record BreakStmt(int Line, bool NeedsClose, bool FollowsLabel) : Stmt;
+
+/// <summary><c>goto name</c> (LuaJIT, add-luajit-extensions D2), resolved by the parser.</summary>
+/// <param name="Id">An index into <see cref="FunctionNode.Gotos"/>, which says where it goes and what it closes.</param>
+/// <param name="Line">The line of the label's name, which the jump gets.</param>
+internal sealed record GotoStmt(int Id, int Line) : Stmt;
+
+/// <summary>One or more labels in a row, <c>::a:: ::b::</c>, which all mark the same instruction.</summary>
+/// <param name="FirstId">The first label's id: labels are numbered from 0 in each function in the order they appear.</param>
+/// <param name="Count">How many labels there are, with consecutive ids.</param>
+internal sealed record LabelStmt(int FirstId, int Count) : Stmt;
+
+/// <summary>Where a <c>goto</c> jumps, and whether it closes upvalues on the way.</summary>
+/// <param name="Label">The label's id.</param>
+/// <param name="Close">The JMP's A field: 0, or one more than the first register whose upvalues it closes.</param>
+internal readonly record struct GotoTarget(int Label, int Close);
 
 /// <summary>A block: a scope for locals.</summary>
 /// <param name="HasUpval">Whether a closure captures one of its locals.</param>
@@ -210,6 +229,8 @@ internal sealed record Block(Stmt[] Statements, bool HasUpval, int LastLine);
 /// <param name="ActiveParams">Locals active on entry: <c>self</c>, the parameters and the compatibility <c>arg</c>.</param>
 /// <param name="LocalNames">Every local in declaration order.</param>
 /// <param name="EndLine">The line of the final return: the <c>end</c>, or the main chunk's last token.</param>
+/// <param name="Gotos">For each <see cref="GotoStmt"/>, by id, its resolved target.</param>
+/// <param name="LabelCount">How many labels the function has.</param>
 internal sealed record FunctionNode(
     int LineDefined,
     int LastLineDefined,
@@ -219,4 +240,6 @@ internal sealed record FunctionNode(
     string[] LocalNames,
     UpvalueDesc[] Upvalues,
     Stmt[] Body,
-    int EndLine);
+    int EndLine,
+    GotoTarget[] Gotos,
+    int LabelCount);

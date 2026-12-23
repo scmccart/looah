@@ -4,6 +4,8 @@
     <ProjectReference Include="../../src/Looah.StdLib/Looah.StdLib.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="../conformance/**/*.lua;../conformance/**/*.puc;../conformance/**/*.stdin;../conformance/**/*.files/**" Link="conformance/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../conformance/**/*.lua;../conformance/**/*.puc;../conformance/**/*.luajit;../conformance/**/*.stdin;../conformance/**/*.files/**" Link="conformance/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The runner's own fixtures (ExpectedOutputTests): scripts outside the corpus, with each kind of recorded output. -->
+    <None Update="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

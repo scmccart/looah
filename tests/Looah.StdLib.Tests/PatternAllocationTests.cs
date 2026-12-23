@@ -22,11 +22,6 @@ public sealed class PatternAllocationTests
         _ = name;
         var lua = new Lua();
         lua.Engine.Open(LuaLibraries.String);
-        var loop = lua.Engine.Call(lua.Compile(source));
-        lua.Engine.Call(loop);
-        lua.Engine.Call(loop);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        lua.Engine.Call(loop);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        lua.AssertWarmLoopAllocatesNothing(source);
     }
 }

@@ -23,12 +23,13 @@ foreach (var name in new[] { "execution", "calls", "metatables", "errors", "trac
     }
 }
 
-foreach (var script in Conformance.Scripts())
+foreach (var name in Conformance.Scripts())
 {
+    var script = ConformanceScript.Open(name);
     foreach (var tier in Tier.All)
     {
-        var label = $"{tier.Name} {script}";
-        if (Conformance.SkipReason(script) is { } reason)
+        var label = $"{tier.Name} {name}";
+        if (script.SkipReason is { } reason)
         {
             Console.WriteLine($"{label,-36} skipped: {reason}");
             continue;
@@ -36,7 +37,8 @@ foreach (var script in Conformance.Scripts())
 
         var difference = Conformance.Check(tier, script);
         failed += difference is null ? 0 : 1;
-        Console.WriteLine($"{label,-36} {(difference is null ? "matches PUC-Rio" : "DIFFERS from PUC-Rio")}");
+        // Against its .puc, or its .luajit when it has one (add-luajit-extensions D1).
+        Console.WriteLine($"{label,-36} {(difference is null ? "matches its recording" : "DIFFERS from its recording")}");
         if (difference is not null)
         {
             Console.WriteLine(difference);

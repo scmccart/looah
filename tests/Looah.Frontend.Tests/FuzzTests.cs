@@ -17,6 +17,10 @@ public class FuzzTests
         ";", "=", "==", "~=", "<", "<=", "+", "-", "*", "/", "%", "^", "#", "and", "or", "not", "nil", "true", "false",
         "local", "function", "end", "return", "break", "do", "while", "repeat", "until", "if", "then", "elseif", "else",
         "for", "in", "x", "f", "self", "0", "1e308", "0x", "1.5", "\0", "\r", "\u00ff",
+
+        // LuaJIT's additions (add-luajit-extensions D2, D3).
+        "goto", "goto l", "::", "::l::", " goto x ::x:: ", "\\x4", "\\z", "\\u{", "\\u{20AC}", "0x1p-", "0x.8", "0b1",
+        "\u00ef\u00bb\u00bf", "\u00c3\u00a9",
     ];
 
     [Fact]

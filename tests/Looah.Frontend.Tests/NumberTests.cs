@@ -114,6 +114,13 @@ public class NumberTests
     [InlineData("0xffffffffffffffffff", 0x4470000000000000L)]
     [InlineData("0x10000000000000081", 0x43F0000000000000L)]   // 2^64 + 129: below half an ulp (2048)
     [InlineData("0x10000000000000801", 0x43F0000000000001L)]   // 2^64 + 2049: above it
+    [InlineData("0b101", 0x4014000000000000L)]   // LuaJIT's binary numerals (add-luajit-extensions D3)
+    [InlineData("0B11", 0x4008000000000000L)]
+    [InlineData("0b0", 0L)]
+    [InlineData("0b000000000000000000000000000000000000000000000000000000000000000000000000001", 0x3FF0000000000000L)]
+    [InlineData("0b1111111111111111111111111111111111111111111111111111111111111111", 0x43F0000000000000L)]
+    [InlineData("0b100000000000000000000000000000000000000000000000000001", 0x4340000000000000L)]   // 2^53+1: tie, to even
+    [InlineData("0b100000000000000000000000000000000000000000000000000011", 0x4340000000000002L)]   // 2^53+3: tie, to even
     public void Known_values(string text, long bits)
     {
         foreach (var parse in FrontendBuilds.All)
@@ -141,6 +148,15 @@ public class NumberTests
     [InlineData("inf")]
     [InlineData("nan")]
     [InlineData("1_000")]
+    [InlineData("0b")]
+    [InlineData("0b2")]
+    [InlineData("0b1.1")]
+    [InlineData("0b.1")]
+    [InlineData("0b1p2")]
+    [InlineData("0b1e1")]
+    [InlineData("0b1_0")]
+    [InlineData("00b1")]
+    [InlineData("0b10000000000000000000000000000000000000000000000000000000000000000")]   // 65 digits
     public void Rejects_what_is_not_a_number(string text)
     {
         foreach (var build in FrontendBuilds.All)
@@ -148,6 +164,38 @@ public class NumberTests
             Assert.False(build.TryParseNumber(Encoding.ASCII.GetBytes(text), out var value), text);
             Assert.Equal(0, value);
         }
+    }
+
+    [Fact]
+    public void Binary_rounds_to_nearest_even_on_both_builds()
+    {
+        var random = new Random(56);
+        foreach (var build in FrontendBuilds.All)
+        {
+            for (var i = 0; i < 100_000; i++)
+            {
+                var x = (ulong)random.NextInt64() >> random.Next(0, 64) | (random.Next(2) == 0 ? 0 : 1UL << 63);
+                var text = "0b" + Convert.ToString((long)x, 2);
+                Assert.True(build.TryParseNumber(Encoding.ASCII.GetBytes(text), out var actual), text);
+                Assert.Equal(BitConverter.DoubleToInt64Bits((double)x), BitConverter.DoubleToInt64Bits(actual));   // .NET 10's conversion is IEEE
+            }
+        }
+    }
+
+    [Theory, MemberData(nameof(Builds))]
+    public void Source_has_LuaJITs_hex_floats_and_binary_literals(string build)
+    {
+        // The lua-syntax "Hexadecimal floating point" scenario, and binary literals: constants of the compiled chunk.
+        var listing = FrontendBuilds.Get(build).Describe("return 0x1.8p-3, 0x.8, 0x1P2, 0x1p+4, 0xA.8P0, 0b101, 0B11, 0x1e+1");
+        foreach (var constant in new[] { "0.1875", "0.5", "4", "16", "10.5", "5", "3", "31" })
+        {
+            Assert.Contains("\t" + constant + "\n", listing, StringComparison.Ordinal);
+        }
+
+        // A sign after p belongs to a hex numeral, after e to a decimal one; nowhere else.
+        Assert.StartsWith("error: ", FrontendBuilds.Get(build).Describe("return 0x1p"), StringComparison.Ordinal);
+        Assert.Contains("malformed number near '1e+e+1'", FrontendBuilds.Get(build).Describe("return 1e+e+1"), StringComparison.Ordinal);
+        Assert.Contains("malformed number near '0x.p1'", FrontendBuilds.Get(build).Describe("return 0x.p1"), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -83,6 +83,20 @@ public sealed class StringLibraryTests
     }
 
     [Fact]
+    public void Rep_counts_the_separators_against_the_limit_before_building()
+    {
+        // n copies and n - 1 separators (add-luajit-extensions D4): 10 + 9 * 10 = 100 bytes, the limit.
+        var lua = WithString(new LuaEngineOptions { MaxStringLength = 100 });
+        Assert.Equal("100\t100\tfalse\tfalse\tstring length overflow\n", lua.Run(
+            "print(#string.rep('x', 10, '0123456789'), #string.rep('', 101, 'z'), pcall(string.rep, 'x', 11, '0123456789'), pcall(string.rep, '', 102, 'z'))"));
+
+        var big = WithString();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Equal("false\tstring length overflow\n", big.Run("print(pcall(string.rep, '', 2^30, 'ab'))"));
+        Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 1 << 20);
+    }
+
+    [Fact]
     public void A_smaller_limit_applies_to_results()
     {
         var lua = WithString(new LuaEngineOptions { MaxStringLength = 1000 });

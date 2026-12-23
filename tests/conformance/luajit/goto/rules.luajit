@@ -1,0 +1,57 @@
+-- LuaJIT 2.1.1795877850
+"goto x"	rules:1: undefined label 'x'
+"do\
+  goto\
+  x\
+end"	rules:3: undefined label 'x'
+"::a:: ::a::"	rules:1: duplicate label 'a'
+"::a::\
+::\
+a\
+::"	rules:4: duplicate label 'a'
+"::a::\
+::\
+a"	rules:3: duplicate label 'a'
+"::a:: do ::a:: end return 1"	ok	true	1
+"::l:: ::m:: ::l::"	rules:1: duplicate label 'l'
+"goto f; local x; ::f:: print(x)"	rules:1: <goto f> jumps into the scope of local 'x'
+"goto\
+f\
+local x\
+::f:: x = 1"	rules:2: <goto f> jumps into the scope of local 'x'
+"goto f; local x; ::f::"	ok	true
+"do goto f; local x; ::f:: end"	ok	true
+"do goto f; local x; ::f:: ; ; end"	ok	true
+"repeat goto f; local x; ::f:: until x"	rules:1: <goto f> jumps into the scope of local 'x'
+"repeat if x then goto c end local y ::c:: until y"	rules:1: <goto c> jumps into the scope of local 'y'
+"do goto e end local q ::e:: print(q)"	rules:1: <goto e> jumps into the scope of local 'q'
+"local x do goto e end ::e::"	ok	true
+"goto e; do ::e:: end"	rules:1: undefined label 'e'
+"function f() ::a:: end ::a:: return 1"	ok	true	1
+"repeat local x ::c:: until true goto c"	rules:1: undefined label 'c'
+"do local a ::l:: ; end"	ok	true
+"local function f() goto x end"	rules:1: undefined label 'x'
+"goto a; goto b"	rules:1: undefined label 'a'
+"::a:: goto b"	rules:1: undefined label 'b'
+"do goto b end ::a:: do ::b:: end"	rules:1: undefined label 'b'
+"local x = 1 goto l local y = 2 ::l::"	ok	true
+"do ::l:: end goto l"	rules:1: undefined label 'l'
+"local function f() goto l end ::l::"	rules:1: undefined label 'l'
+"goto l1\
+local a\
+goto l2\
+local b\
+::l1::\
+::l2::\
+print(a)"	rules:3: <goto l2> jumps into the scope of local 'b'
+"while true do break ::x:: end"	rules:1: 'end' expected near '::'
+"::a"	rules:1: '::' expected near '<eof>'
+":: 1 ::"	rules:1: '<name>' expected near '1'
+"x = 1 :: y"	rules:1: '::' expected near '<eof>'
+"x = a::b()"	rules:1: '::' expected near '('
+"for i = 1, 2 do goto c; local z; ::c:: end return 4"	ok	true	4
+"local a goto l local b ::l:: local c"	rules:1: <goto l> jumps into the scope of local 'b'
+"goto l local function f() end ::l:: f()"	rules:1: <goto l> jumps into the scope of local 'f'
+"if x then goto l end local y ::l:: return y"	rules:1: <goto l> jumps into the scope of local 'y'
+"for i = 1, 2 do local a goto c local b ::c:: end"	ok	true
+"do goto l end local a, b ::l::"	ok	true

@@ -17,7 +17,7 @@ public sealed class TableLibraryTests
         engine.Open(LuaLibraries.Table);
         var table = engine.Globals[engine.CreateString("table")].AsTable();
         Assert.Single(engine.Globals);
-        string[] names = ["concat", "foreach", "foreachi", "getn", "insert", "maxn", "remove", "setn", "sort"];
+        string[] names = ["concat", "foreach", "foreachi", "getn", "insert", "maxn", "move", "remove", "setn", "sort"];
         Assert.Equal(names, table.Select(entry => entry.Key.AsString().ToString()).Order(StringComparer.Ordinal));
         Assert.All(table, entry => Assert.True(entry.Value.IsFunction));
 

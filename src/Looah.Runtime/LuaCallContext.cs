@@ -229,7 +229,7 @@ public ref struct LuaCallContext
     /// <summary>Raises "bad argument #n to 'name' (message)" for argument <paramref name="index"/> (luaL_argerror).</summary>
     [DoesNotReturn]
     public readonly void ArgumentError(int index, string message) =>
-        LuaErrors.FromHost(_thread, LuaErrors.BadArgument(_thread, index, message));
+        LuaErrors.BadArgument(_thread, index, message);
 
     /// <summary>The stack slot of the first argument.</summary>
     internal readonly int ArgumentBase => _args;
@@ -421,6 +421,13 @@ public ref struct LuaCallContext
 
         return thread;
     }
+
+    /// <summary>
+    /// Whether <see cref="Yield"/> called here would suspend rather than raise "attempt to yield across a .NET call
+    /// boundary": this thread is a coroutine, and no .NET code on it waits for a Lua call to return (D-069). LuaJIT's
+    /// <c>coroutine.isyieldable</c>.
+    /// </summary>
+    public readonly bool IsYieldable => _thread.CanYield;
 
     /// <summary>How many values this function has pushed (above its arguments).</summary>
     public readonly int PushedCount => _thread.Top - _args - ArgumentCount;

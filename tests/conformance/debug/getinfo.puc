@@ -1,32 +1,31 @@
-currentline=24 func=<function> lastlinedefined=0 linedefined=0 namewhat= nups=0 short_src=getinfo.lua source=@getinfo.lua what=main
+currentline=26 func=<function> lastlinedefined=0 linedefined=0 namewhat= nups=0 short_src=getinfo.lua source=@getinfo.lua what=main
 lastlinedefined=0 linedefined=0 short_src=getinfo.lua source=@getinfo.lua what=main
-currentline=26
-activelines={22,24,25,26,27,28,29,30,31,32,34,35,36,37,38,39,40,41,42,43,44,45,46,48,49,50,51,53,54,56,57,58,59,60,62,63,64,65,70,71,73,74,75,76,77,79,80,81,82,83,84,85}
+currentline=28
+activelines={24,26,27,28,29,30,31,32,33,34,36,37,38,39,40,41,42,43,44,45,46,47,48,50,51,52,53,55,56,58,59,60,62,63,64,65,70,71,73,74,75,76,77,79,80,81,82,83,84,85}
 currentline=-1 lastlinedefined=-1 linedefined=-1 name=getinfo namewhat=field short_src=[C] source==[C] what=C
 currentline=-1 lastlinedefined=-1 linedefined=-1 namewhat= nups=0 short_src=[C] source==[C] what=C
 nil
 nil
 true	true
-currentline=34 lastlinedefined=34 linedefined=34 name=f namewhat=local nups=0 short_src=getinfo.lua source=@getinfo.lua what=Lua
-currentline=37 lastlinedefined=37 linedefined=37 name=withup namewhat=local nups=1 short_src=getinfo.lua source=@getinfo.lua what=Lua
+currentline=36 lastlinedefined=36 linedefined=36 name=f namewhat=local nups=0 short_src=getinfo.lua source=@getinfo.lua what=Lua
+currentline=39 lastlinedefined=39 linedefined=39 name=withup namewhat=local nups=1 short_src=getinfo.lua source=@getinfo.lua what=Lua
 name=gf namewhat=global
 name=m namewhat=method
 name=f namewhat=field
-currentline=45 lastlinedefined=45 linedefined=45 name=outer namewhat=local short_src=getinfo.lua source=@getinfo.lua what=Lua
+currentline=47 lastlinedefined=47 linedefined=47 name=outer namewhat=local short_src=getinfo.lua source=@getinfo.lua what=Lua
 currentline=-1 lastlinedefined=-1 linedefined=-1 name= namewhat= nups=0 short_src=(tail call) source==(tail call) what=tail
-currentline=51 lastlinedefined=51 linedefined=51 namewhat= short_src=getinfo.lua source=@getinfo.lua what=Lua
+currentline=53 lastlinedefined=53 linedefined=53 namewhat= short_src=getinfo.lua source=@getinfo.lua what=Lua
 currentline=-1 lastlinedefined=-1 linedefined=-1 name= namewhat= nups=0 short_src=(tail call) source==(tail call) what=tail
 
-currentline=56 lastlinedefined=56 linedefined=56 namewhat= short_src=getinfo.lua source=@getinfo.lua what=Lua
-currentline=-1 lastlinedefined=-1 linedefined=-1 name=pcall namewhat=global nups=0 short_src=[C] source==[C] what=C
-currentline=56 lastlinedefined=0 linedefined=0 namewhat= short_src=getinfo.lua source=@getinfo.lua what=main
-currentline=-1 lastlinedefined=-1 linedefined=-1 name=xpcall namewhat=global short_src=[C] source==[C] what=C
 currentline=58 lastlinedefined=58 linedefined=58 namewhat= short_src=getinfo.lua source=@getinfo.lua what=Lua
+currentline=-1 lastlinedefined=-1 linedefined=-1 name=pcall namewhat=global nups=0 short_src=[C] source==[C] what=C
+currentline=58 lastlinedefined=0 linedefined=0 namewhat= short_src=getinfo.lua source=@getinfo.lua what=main
+currentline=-1 lastlinedefined=-1 linedefined=-1 name=xpcall namewhat=global short_src=[C] source==[C] what=C
 currentline=60 lastlinedefined=60 linedefined=60 name=(for generator) namewhat=local short_src=getinfo.lua source=@getinfo.lua what=Lua
 currentline=-1 func=<function> lastlinedefined=-1 linedefined=-1 namewhat= nups=0 short_src=[C] source==[C] what=C
 currentline=-1 lastlinedefined=-1 linedefined=-1 namewhat= nups=0 short_src=[C] source==[C] what=C
-activelines={34} currentline=-1 lastlinedefined=34 linedefined=34 namewhat= nups=0 short_src=getinfo.lua source=@getinfo.lua what=Lua
-lastlinedefined=37 linedefined=37 nups=1 short_src=getinfo.lua source=@getinfo.lua what=Lua
+activelines={36} currentline=-1 lastlinedefined=36 linedefined=36 namewhat= nups=0 short_src=getinfo.lua source=@getinfo.lua what=Lua
+lastlinedefined=39 linedefined=39 nups=1 short_src=getinfo.lua source=@getinfo.lua what=Lua
 activelines={67,68,69,70} lastlinedefined=70 linedefined=66 short_src=getinfo.lua source=@getinfo.lua what=Lua
 currentline=1 lastlinedefined=0 linedefined=0 short_src=[string "return debug.getinfo(1, 'Sl')"] source=return debug.getinfo(1, 'Sl') what=main
 lastlinedefined=0 linedefined=0 short_src=custom source==custom what=main

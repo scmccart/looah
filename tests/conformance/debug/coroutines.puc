@@ -3,24 +3,24 @@ nil
 true	11
 stack traceback:
 	[C]: in function 'yield'
-	coroutines.lua:30: in function 'inner'
-	coroutines.lua:32: in function <coroutines.lua:26>
+	coroutines.lua:31: in function 'inner'
+	coroutines.lua:33: in function <coroutines.lua:27>
 msg
 stack traceback:
 	[C]: in function 'yield'
-	coroutines.lua:30: in function 'inner'
-	coroutines.lua:32: in function <coroutines.lua:26>
+	coroutines.lua:31: in function 'inner'
+	coroutines.lua:33: in function <coroutines.lua:27>
 msg
 stack traceback:
-	coroutines.lua:30: in function 'inner'
-	coroutines.lua:32: in function <coroutines.lua:26>
+	coroutines.lua:31: in function 'inner'
+	coroutines.lua:33: in function <coroutines.lua:27>
 msg
 stack traceback:
-	coroutines.lua:32: in function <coroutines.lua:26>
+	coroutines.lua:33: in function <coroutines.lua:27>
 nil
 currentline=-1 lastlinedefined=-1 linedefined=-1 name=yield namewhat=field nups=0 short_src=[C] source==[C] what=C
-currentline=30 lastlinedefined=31 linedefined=28 name=inner namewhat=local nups=0 short_src=coroutines.lua source=@coroutines.lua what=Lua
-currentline=32 lastlinedefined=34 linedefined=26 namewhat= nups=0 short_src=coroutines.lua source=@coroutines.lua what=Lua
+currentline=31 lastlinedefined=32 linedefined=29 name=inner namewhat=local nups=0 short_src=coroutines.lua source=@coroutines.lua what=Lua
+currentline=33 lastlinedefined=35 linedefined=27 namewhat= nups=0 short_src=coroutines.lua source=@coroutines.lua what=Lua
 nil
 true	true
 y	10
@@ -40,16 +40,16 @@ nil
 outer is normal
 stack traceback:
 	[C]: in function 'resume'
-	coroutines.lua:73: in function <coroutines.lua:65>
+	coroutines.lua:74: in function <coroutines.lua:66>
 currentline=-1 lastlinedefined=-1 linedefined=-1 name=resume namewhat=field short_src=[C] source==[C] what=C
-currentline=73 lastlinedefined=74 linedefined=65 namewhat= short_src=coroutines.lua source=@coroutines.lua what=Lua
+currentline=74 lastlinedefined=75 linedefined=66 namewhat= short_src=coroutines.lua source=@coroutines.lua what=Lua
 here	outer
 self
 stack traceback:
-	coroutines.lua:80: in function <coroutines.lua:78>
+	coroutines.lua:81: in function <coroutines.lua:79>
 lastlinedefined=-1 linedefined=-1 name=getinfo namewhat=field short_src=[C] source==[C] what=C
-currentline=82 lastlinedefined=84 linedefined=78 namewhat= short_src=coroutines.lua source=@coroutines.lua what=Lua
+currentline=83 lastlinedefined=85 linedefined=79 namewhat= short_src=coroutines.lua source=@coroutines.lua what=Lua
 v	1
 wrapped
 stack traceback:
-	coroutines.lua:87: in function <coroutines.lua:87>
+	coroutines.lua:88: in function <coroutines.lua:88>

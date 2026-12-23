@@ -3,7 +3,8 @@
 # committed, so tests need no Lua binary (testing R4).
 #
 #   Fixtures/Listings/*.lua      -> *.luac   `luac5.1 -l -l -p` listing of the script
-#   Fixtures/SyntaxErrors/*.lua  -> *.puc    the message loadstring(source, "=input") returns
+#   Fixtures/SyntaxErrors/*.lua  -> *.puc    the message loadstring(source, "=input") returns, except for entries with
+#                                            a .luajit, which tools/record-luajit.sh --syntax-errors records
 #
 # Usage: tools/record-frontend-fixtures.sh   (needs lua5.1 and luac5.1 on PATH, e.g. Ubuntu's lua5.1 package)
 set -euo pipefail
@@ -18,5 +19,10 @@ for script in "$fixtures"/Listings/*.lua; do
     | sed -E 's/ at 0x[0-9a-f]+\)$/ at 0x0)/; s/ for 0x[0-9a-f]+:$/ for 0x0:/; s/^(\t[0-9]+\t\[[0-9]+\]\tCLOSURE .*\t; )0x[0-9a-f]+$/\10x0/' > "${name%.lua}.luac")
 done
 
-lua5.1 "$root/tools/record-syntax-errors.lua" "$fixtures"/SyntaxErrors/*.lua
+# Entries with a .luajit follow LuaJIT and are recorded by tools/record-luajit.sh --syntax-errors.
+puc=()
+for script in "$fixtures"/SyntaxErrors/*.lua; do
+  [ -f "${script%.lua}.luajit" ] || puc+=("$script")
+done
+lua5.1 "$root/tools/record-syntax-errors.lua" "${puc[@]}"
 echo "recorded $(ls "$fixtures"/Listings/*.luac | wc -l) listings and $(ls "$fixtures"/SyntaxErrors/*.puc | wc -l) messages"

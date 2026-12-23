@@ -30,9 +30,16 @@ internal sealed class CodeGenerator
         _fs.Line = node.EndLine;
         _fs.RemoveVars(0);
         _fs.Ret(0, 0);
+        _fs.PatchGotos();
         var proto = _fs.Build();
         _fs = parent;
         return proto;
+    }
+
+    private void Goto(GotoStmt s)
+    {
+        _fs.Line = s.Line;
+        _fs.Goto(s.Id);
     }
 
     // ---- Statements ----
@@ -76,6 +83,8 @@ internal sealed class CodeGenerator
             case GenericForStmt s: GenericFor(s); break;
             case ReturnStmt s: Return(s); break;
             case BreakStmt s: Break(s); break;
+            case GotoStmt s: Goto(s); break;
+            case LabelStmt s: _fs.Label(s.FirstId, s.Count); break;
             default: throw new System.Diagnostics.UnreachableException();
         }
     }
@@ -437,13 +446,15 @@ internal sealed class CodeGenerator
     private void Break(BreakStmt s)
     {
         var bl = _fs.Block;
+        var captured = false;   // here HasUpval is final: it counts captures after the break too
         while (!bl!.IsBreakable)
         {
+            captured |= bl.HasUpval;
             bl = bl.Previous;
         }
 
         _fs.Line = s.Line;
-        if (s.NeedsClose)
+        if (s.NeedsClose || (s.FollowsLabel && captured))
         {
             _fs.CodeAbc(OpCode.Close, bl.NActVar, 0, 0);
         }

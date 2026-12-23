@@ -69,9 +69,9 @@ internal static class ProtoListing
                     sb.Append(I(a)).Append(' ').Append(I(op is OpCode.Closure ? bx : -1 - bx));
                     break;
                 case OpMode.AsBx:
-                    if (op != OpCode.Jmp)
+                    if (op != OpCode.Jmp || a != 0)
                     {
-                        sb.Append(I(a)).Append(' ');
+                        sb.Append(I(a)).Append(' ');   // a JMP's A, a goto's close level, as luac 5.2 lists it
                     }
 
                     sb.Append(I(sbx));

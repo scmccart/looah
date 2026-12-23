@@ -142,9 +142,17 @@ public readonly struct LuaCallLevel
         return name;
     }
 
+    /// <summary>The fixed parameters of the function, as <see cref="LuaFunction.ParameterCount"/>; 0 for other levels.</summary>
+    public int ParameterCount => Check() == LevelKind.Frame ? Frame().Function.ParameterCount : 0;
+
+    /// <summary>Whether the function takes <c>...</c>, as <see cref="LuaFunction.IsVararg"/>; true for other levels, as for .NET.</summary>
+    public bool IsVararg => Check() != LevelKind.Frame || Frame().Function.IsVararg;
+
+    // A function called as a metamethod by a Lua instruction is named as LuaJIT 2.1 names it (add-luajit-extensions D4):
+    // "metamethod" and the event. Only here, for debug.getinfo: messages and tracebacks keep PUC-Rio's names.
     private (string? Kind, string? Name) Naming() => Check() switch
     {
-        LevelKind.Frame => LuaErrors.CalledAs(_thread!, _depth),
+        LevelKind.Frame => LuaErrors.CalledAs(_thread!, _depth) is { Kind: not null } named ? named : LuaErrors.MetamethodName(_thread!, _depth),
         LevelKind.ProtectedCall => LuaErrors.ProtectedCallName(_thread!, _depth),
         _ => (null, null),
     };
@@ -152,9 +160,10 @@ public readonly struct LuaCallLevel
     /// <summary>
     /// The local <paramref name="index"/> (from 1) of a Lua function's frame, as <c>debug.getlocal</c> numbers them:
     /// the locals active at the current instruction in the order declared, then the live registers above them, named
-    /// <c>(*temporary)</c> as PUC-Rio names them.
+    /// <c>(*temporary)</c> as PUC-Rio names them. A negative index <c>-n</c> is a vararg function's nth extra
+    /// argument, named <c>(*vararg)</c>, as in LuaJIT 2.1.
     /// </summary>
-    /// <param name="index">The local's number, from 1.</param>
+    /// <param name="index">The local's number, from 1, or minus the extra argument's.</param>
     /// <param name="value">Its value, or nil.</param>
     /// <returns>Its name, or null if there is no such local, or the level isn't a Lua function.</returns>
     public string? GetLocal(int index, out LuaValue value)
@@ -197,9 +206,23 @@ public readonly struct LuaCallLevel
 
         var thread = _thread!;
         ref var ci = ref Frame();
-        if (ci.Function is not LuaClosure closure || index <= 0)
+        if (ci.Function is not LuaClosure closure || index == 0)
         {
             return -1;
+        }
+
+        if (index < 0)
+        {
+            // LuaJIT 2.1 (add-luajit-extensions D4): -n is the vararg function's nth extra argument, which waits below the
+            // frame's base, as VARARG reads it.
+            var available = ci.Base - ci.Func - 1 - closure.Proto.NumParams;
+            if (!closure.IsVararg ||-(long)index > available)
+            {
+                return -1;
+            }
+
+            name = "(*vararg)";
+            return ci.Base - available - index - 1;
         }
 
         name = LuaErrors.LocalName(closure.Proto, index, ci.Pc - 1);

@@ -5,7 +5,7 @@ namespace Looah;
 /// <summary>
 /// Lua 5.1's <c>table</c> table (§5.5), on the runtime's public API (host-ports R9), with 5.1.5's compiled-in extras
 /// <c>foreach</c>, <c>foreachi</c>, <c>getn</c> and <c>setn</c>. Access is raw, as in PUC-Rio (add-table-and-math-libraries
-/// D1). <c>sort</c> is in <c>TableLibrary.Sort.cs</c>.
+/// D1). <c>sort</c> is in <c>TableLibrary.Sort.cs</c>, and <c>move</c> in <c>TableLibrary.Move.cs</c>.
 /// </summary>
 internal sealed partial class TableLibrary : LuaLibrary
 {
@@ -31,11 +31,81 @@ internal sealed partial class TableLibrary : LuaLibrary
         Set("getn", static (ref LuaCallContext c) => c.Return(c.CheckTable(0).Length));
         Set("insert", Insert);
         Set("maxn", Maxn);
+        Set("move", Move);
         Set("remove", Remove);
         Set("setn", SetN);
         Set("sort", _probe is null ? Sort : SortWith(_probe));
 
         engine.Globals[engine.CreateString("table")] = t;
+
+        TryAddPreload(engine);
+    }
+
+    // The largest sizes table.new presizes to. LuaJIT refuses only an array part over 2^27 + 1 slots or a hash part over
+    // 2^26; looah checks those limits for the same "table overflow", but presizes no further than these, so one call
+    // can't make the host allocate gigabytes at once (engine R4). Past them the table grows as any other does.
+    internal const int MaxPresizedArray = 1 << 20;
+    internal const int MaxPresizedHash = 1 << 16;
+
+    /// <summary>
+    /// Registers <c>table.new</c> and <c>table.clear</c>, which are reached through <c>require</c>
+    /// (add-luajit-extensions D4), in <c>package.preload</c>. This library and the package library both call it when they
+    /// open, so that the second to open does it, whichever that is. As in LuaJIT, the loader also sets the field in the
+    /// table library's table, and returns the function.
+    /// </summary>
+    internal static void TryAddPreload(LuaEngine engine)
+    {
+        if (!engine.Globals.RawGet(engine.CreateString("table")).TryGetTable(out var table)
+            || !engine.Globals.RawGet(engine.CreateString("package")).TryGetTable(out var package)
+            || !package.RawGet(engine.CreateString("preload")).TryGetTable(out var preload))
+        {
+            return;
+        }
+
+        void Add(string name, LuaHostFunction body)
+        {
+            var key = engine.CreateString(name);
+            preload[engine.CreateString("table." + name)] = engine.CreateFunction("table." + name, (ref LuaCallContext c) =>
+            {
+                var function = c.Engine.CreateFunction(name, body);
+                table[key] = function;
+                return c.Return(function);
+            });
+        }
+
+        Add("new", New);
+        Add("clear", static (ref LuaCallContext c) =>
+        {
+            c.CheckTable(0).Clear();
+            return 0;
+        });
+    }
+
+    // table.new(narray, nhash): both required, as lj_lib_checkint reads them.
+    private static int New(ref LuaCallContext c)
+    {
+        var narray = CText.ToInt32(c.CheckNumber(0));
+        var nhash = CText.ToInt32(c.CheckNumber(1));
+
+        // lua_createtable's limits, on the sizes as unsigned: an array part of narray + 1 slots (none for 0, and -1
+        // wraps to none) and a hash part of the next power of two.
+        var arraySlots = narray == 0 ? 0u : (uint)narray + 1;
+        if (arraySlots > (1u << 27) + 1 || (uint)nhash > 1u << 26)
+        {
+            c.Error("table overflow");
+        }
+
+        var array = arraySlots == 0 ? 0 : (int)Math.Min(arraySlots - 1, MaxPresizedArray);
+        return c.Return(c.Engine.CreateTable(array, (int)Math.Min((uint)nhash, MaxPresizedHash)));
+    }
+
+    // Raises "T expected, got nil" for an argument that wasn't passed (Move).
+    private static void RequirePresent(ref LuaCallContext c, int index, string expected)
+    {
+        if (index >= c.ArgumentCount)
+        {
+            c.ArgumentError(index, expected + " expected, got nil");
+        }
     }
 
     // Per engine, like the string library's: concat builds its result in it (D4). Nothing is static (engine R9). Made

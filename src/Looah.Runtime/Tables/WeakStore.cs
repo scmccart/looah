@@ -71,6 +71,19 @@ internal sealed class WeakStore
         return value;
     }
 
+    /// <summary>Removes every entry and frees its handles, keeping the entry array's size (<c>table.clear</c>).</summary>
+    public void Clear()
+    {
+        foreach (ref var e in _entries.AsSpan())
+        {
+            FreeEntry(ref e);
+            e = default;
+        }
+
+        _used = 0;
+        GC.KeepAlive(this);
+    }
+
     public void Set(LuaValue key, LuaValue value)
     {
         try

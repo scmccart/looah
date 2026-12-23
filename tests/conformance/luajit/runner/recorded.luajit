@@ -1,0 +1,4 @@
+-- LuaJIT 2.1.1795877850
+1 4 9 16 25	5	table	3.5	1024	ab
+false	caught
+luajit: recorded.lua:7: uncaught

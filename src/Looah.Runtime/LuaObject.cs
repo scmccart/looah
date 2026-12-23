@@ -92,6 +92,63 @@ public abstract class LuaFunction : LuaObject
 
         return null;
     }
+
+    // LuaJIT 2.1's debug additions (add-luajit-extensions D4): getinfo's "u" fields, getlocal on a function, upvalueid
+    // and upvaluejoin.
+
+    /// <summary>The fixed parameters of a Lua function (<c>debug.getinfo</c>'s <c>nparams</c>); 0 for a .NET function.</summary>
+    public int ParameterCount => this is LuaClosure closure ? closure.Proto.NumParams : 0;
+
+    /// <summary>
+    /// Whether the function takes <c>...</c> (<c>debug.getinfo</c>'s <c>isvararg</c>): a main chunk always does, and
+    /// a .NET function is counted as one, as LuaJIT counts a C function.
+    /// </summary>
+    public bool IsVararg => this is not LuaClosure closure || closure.Proto.Varargs != Frontend.Ir.VarargKind.None;
+
+    /// <summary>
+    /// The name of parameter <paramref name="index"/> (from 1) of a Lua function, as <c>debug.getlocal(f, n)</c> gives
+    /// it; null past the last parameter or for a .NET function.
+    /// </summary>
+    /// <remarks>
+    /// The parameters are the function's first locals. They aren't looked up as active at its first instruction: 5.1's
+    /// compiler ends them before the final return, so in an empty body they are active nowhere.
+    /// </remarks>
+    public string? GetParameterName(int index) =>
+        this is LuaClosure closure && (uint)(index - 1) < (uint)closure.Proto.NumParams ? closure.Proto.Source.Locals[index - 1].Name : null;
+
+    /// <summary>
+    /// An object standing for the variable upvalue <paramref name="index"/> (from 1) refers to: the same object for
+    /// every closure that shares the variable, for as long as it lives, and a different one for any other variable
+    /// (<c>debug.upvalueid</c>). Null if there is no such upvalue. Compare it by reference; it has no other use.
+    /// </summary>
+    public object? GetUpvalueIdentity(int index) =>
+        this is LuaClosure closure && (uint)(index - 1) < (uint)closure.Upvalues.Length ? closure.Upvalues[index - 1] : null;
+
+    /// <summary>
+    /// Makes upvalue <paramref name="index"/> of this Lua function refer to the variable upvalue
+    /// <paramref name="otherIndex"/> of <paramref name="other"/> refers to (<c>debug.upvaluejoin</c>).
+    /// </summary>
+    /// <exception cref="ArgumentException">Either function isn't a Lua function, or an index is out of range.</exception>
+    public void JoinUpvalue(int index, LuaFunction other, int otherIndex)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        if (this is not LuaClosure closure || other is not LuaClosure source)
+        {
+            throw new ArgumentException("Only Lua functions have upvalues to join.");
+        }
+
+        if ((uint)(index - 1) >= (uint)closure.Upvalues.Length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index), index, "No such upvalue.");
+        }
+
+        if ((uint)(otherIndex - 1) >= (uint)source.Upvalues.Length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(otherIndex), otherIndex, "No such upvalue.");
+        }
+
+        closure.Upvalues[index - 1] = source.Upvalues[otherIndex - 1];
+    }
 }
 
 /// <summary>A .NET object passed into Lua. Any object a script can hold that isn't a Lua value is wrapped in one.</summary>

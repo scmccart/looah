@@ -4,17 +4,21 @@
 -- one pair at a time (so flags and widths are bad conversions, printed as they are), '!', '*t', the default format,
 -- years from far before year 1 to the end of tm_year, ISO weeks, a zero byte in the format, and argument errors.
 -- Every time is explicit: the current time differs between PUC-Rio and looah's host clock.
+-- Results are quoted by quote(), as 5.1's %q writes them, not by %q, whose escapes LuaJIT changes (add-luajit-extensions
+-- 1.3).
 local function show(...)
   local t = {}
   for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end
   print(table.concat(t, " "))
 end
+local escapes = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\\n", ["\r"] = "\\r", ["\0"] = "\\000" }
+local function quote(s) return '"' .. s:gsub('[%z"\\\n\r]', escapes) .. '"' end
 
 local t = 1772993109 -- 2026-03-08 18:05:09 UTC, a Sunday
 for c = 1, 255 do
   if c ~= 0 then
     local ch = string.char(c)
-    print(string.format("%3d %q %q", c, os.date("%" .. ch, t), os.date("!%" .. ch, t)))
+    print(string.format("%3d %s %s", c, quote(os.date("%" .. ch, t)), quote(os.date("!%" .. ch, t))))
   end
 end
 

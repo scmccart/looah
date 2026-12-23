@@ -12,7 +12,7 @@ internal sealed partial class IoLibrary
         Set("lines", (ref LuaCallContext c) =>
         {
             CheckOpenFile(ref c, state, 0);
-            return c.Return(LineIterator(state, c[0].AsUserdata(), close: false));
+            return c.Return(LineIterator(state, c[0].AsUserdata(), close: false, c.Arguments[1..]));
         });
         Set("read", (ref LuaCallContext c) => Read(ref c, state, CheckOpenFile(ref c, state, 0), 1));
         Set("seek", (ref LuaCallContext c) => Seek(ref c, state));
@@ -177,11 +177,13 @@ internal sealed partial class IoLibrary
         return c.Return(true);
     }
 
-    // The function file:lines and io.lines return: a line per call, then nothing; a file io.lines opened by name is
-    // closed at its end.
-    private static LuaFunction LineIterator(IoState state, LuaUserdata handle, bool close)
+    // The function file:lines and io.lines return. As in LuaJIT 2.1 (add-luajit-extensions D4) it reads as read does
+    // with the formats given (a line without them), so at the end it returns nil, and a bad format is an error when it
+    // is called, numbered from 1. A file io.lines opened by name is closed at its end instead, and nothing returned.
+    private static LuaFunction LineIterator(IoState state, LuaUserdata handle, bool close, ReadOnlySpan<LuaValue> formats)
     {
         var file = (IoFile)handle.Value;
+        var kept = formats.ToArray();
         return state.Engine.CreateFunction("lines", (ref LuaCallContext c) =>
         {
             if (file.Closed)
@@ -194,28 +196,14 @@ internal sealed partial class IoLibrary
                 c.Error(LuaIoResult.Describe(LuaIoResult.BadFile));
             }
 
-            LuaString? line;
-            try
+            var count = Read(ref c, state, file, kept, number: 0, raise: true);
+            if (close && c.Pushed(count)[0].IsNil)
             {
-                line = ReadLine(state, file);
-            }
-            catch (IOException e)
-            {
-                c.Error(LuaIoResult.FromException(e).Message!);
+                state.CloseQuietly(file); // 5.1's aux_close result is dropped here too
                 return 0;
             }
 
-            if (line is not null)
-            {
-                return c.Return(line);
-            }
-
-            if (close)
-            {
-                state.CloseQuietly(file); // 5.1's aux_close result is dropped here too
-            }
-
-            return 0;
+            return count;
         });
     }
 }

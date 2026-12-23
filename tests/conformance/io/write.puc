@@ -10,12 +10,12 @@ nil	Invalid argument	22
 22	21
 hello WORLD
 21	0	0	0	0	0	0	0	0	0	33
-false	write.lua:46: bad argument #1 to 'seek' (invalid option 'foo')
-false	write.lua:47: bad argument #1 to 'seek' (invalid option '1')
-false	write.lua:48: bad argument #2 to 'seek' (number expected, got string)
+false	write.lua:49: bad argument #1 to 'seek' (invalid option 'foo')
+false	write.lua:50: bad argument #1 to 'seek' (invalid option '1')
+false	write.lua:51: bad argument #2 to 'seek' (number expected, got string)
 true	true	true
-false	write.lua:50: bad argument #1 to 'setvbuf' (invalid option 'xx')
-false	write.lua:51: bad argument #1 to 'setvbuf' (string expected, got no value)
+false	write.lua:53: bad argument #1 to 'setvbuf' (invalid option 'xx')
+false	write.lua:54: bad argument #1 to 'setvbuf' (string expected, got no value)
 true
 hello
 WORLD
@@ -31,10 +31,10 @@ nil	Bad file descriptor	9
 true
 nil	Bad file descriptor	9
 abc1234
-false	write.lua:98: bad argument #1 to 'write' (string expected, got table)
-false	write.lua:99: bad argument #2 to 'write' (string expected, got nil)
-false	write.lua:100: bad argument #2 to 'write' (string expected, got boolean)
-afalse	write.lua:101: bad argument #2 to 'write' (string expected, got table)
+false	write.lua:101: bad argument #1 to 'write' (string expected, got table)
+false	write.lua:102: bad argument #2 to 'write' (string expected, got nil)
+false	write.lua:103: bad argument #2 to 'write' (string expected, got boolean)
+afalse	write.lua:104: bad argument #2 to 'write' (string expected, got table)
 aa
 a
 bc

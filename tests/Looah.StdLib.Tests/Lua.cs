@@ -25,6 +25,20 @@ internal sealed class Lua
         _ => throw new InvalidOperationException(),
     };
 
+    /// <summary>
+    /// Runs a chunk that returns a loop, so its setup isn't counted, and asserts that the loop's third call allocates
+    /// nothing (testing R5).
+    /// </summary>
+    public void AssertWarmLoopAllocatesNothing(string source)
+    {
+        var loop = Engine.Call(Compile(source));
+        Engine.Call(loop);
+        Engine.Call(loop);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Engine.Call(loop);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
     /// <summary>Runs a chunk and returns what it printed.</summary>
     public string Run(string source)
     {

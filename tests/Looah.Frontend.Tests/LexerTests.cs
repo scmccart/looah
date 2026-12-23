@@ -20,12 +20,91 @@ public class LexerTests
         Assert.Equal(new byte[] { 0xFF }, Single([(byte)'"', 0xFF, (byte)'"']).Value);
 
     [Fact]
-    public void A_non_ASCII_byte_cannot_start_a_name()
+    public void Bytes_128_to_255_are_name_characters()
     {
-        var tokens = All([0xC3, 0xA9]);
-        Assert.Equal([(TokenKind.Other, (byte)0xC3), (TokenKind.Other, (byte)0xA9), (TokenKind.Eof, (byte)0)], tokens.Select(t => (t.Kind, t.Byte)));
-        var rejected = Assert.IsType<CompileResult.Rejected>(LuaCompiler.Compile(new byte[] { (byte)'x', (byte)'=', 0xC3 }, "=x"));
-        Assert.Equal("x:1: unexpected symbol near '\u00c3'", Encoding.Latin1.GetString(rejected.Error.Render()));
+        // As in LuaJIT (add-luajit-extensions D3): the lua-syntax "Non-ASCII byte in a name" scenario.
+        var tokens = All("caf\u00e9 \u00e9t\u00e9 x\u00e91"u8.ToArray());
+        Assert.Equal(["caf\u00e9", "\u00e9t\u00e9", "x\u00e91"], tokens.Where(t => t.Kind == TokenKind.Name).Select(t => t.Name));
+        Assert.Equal(4, tokens.Count);
+        var compiled = Assert.IsType<CompileResult.Compiled>(LuaCompiler.Compile("local caf\u00e9 = 1 return caf\u00e9"u8.ToArray(), "=x"));
+        Assert.Equal("caf\u00e9"u8.ToArray(), ByteText.NameBytes(compiled.Main.Locals[0].Name));
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0xFF })]
+    [InlineData(new byte[] { 0xC3 })]
+    [InlineData(new byte[] { 0xE2, 0x82 })]
+    [InlineData(new byte[] { 0xED, 0xA0, 0x80 })]           // an encoded surrogate
+    [InlineData(new byte[] { 0xC0, 0x80 })]                 // overlong
+    [InlineData(new byte[] { 0xF4, 0x90, 0x80, 0x80 })]     // above U+10FFFF
+    [InlineData(new byte[] { 0xF0, 0x9F, 0x98, 0x80, 0x80 })]
+    [InlineData(new byte[] { 0x61, 0xF0, 0x90, 0x82, 0x80, 0xDC })]
+    public void A_name_keeps_its_bytes_whether_or_not_they_are_UTF8(byte[] name)
+    {
+        var token = Single(name);
+        Assert.Equal(TokenKind.Name, token.Kind);
+        Assert.Equal(name, ByteText.NameBytes(token.Name!));
+
+        // Distinct byte sequences stay distinct names, and a global's constant has the exact bytes.
+        var other = (byte[])name.Clone();
+        other[^1] ^= 1;
+        Assert.NotEqual(token.Name, Single(other).Name);
+        var main = Assert.IsType<CompileResult.Compiled>(LuaCompiler.Compile((byte[])[.. "return "u8, .. name], "=x")).Main;
+        Assert.Equal(name, Assert.IsType<Ir.LuaConstant.String>(main.Constants[0]).Bytes);
+    }
+
+    [Fact]
+    public void A_message_quotes_a_name_byte_for_byte()
+    {
+        var rejected = Assert.IsType<CompileResult.Rejected>(LuaCompiler.Compile((byte[])[.. "return x "u8, 0xFF], "=x"));
+        Assert.Equal("x:1: '<eof>' expected near '\u00ff'", Encoding.Latin1.GetString(rejected.Error.Render()));
+    }
+
+    [Fact]
+    public void A_byte_order_mark_before_the_chunk_is_skipped()
+    {
+        var tokens = All([0xEF, 0xBB, 0xBF, (byte)'x']);
+        Assert.Equal([TokenKind.Name, TokenKind.Eof], tokens.Select(t => t.Kind));
+        Assert.Equal((1, 1), (tokens[0].Line, tokens[0].Column));
+
+        // Only at the start: elsewhere its bytes are a name.
+        Assert.Equal([TokenKind.Name, TokenKind.Name, TokenKind.Eof], All([(byte)'x', (byte)' ', 0xEF, 0xBB, 0xBF]).Select(t => t.Kind));
+        Assert.Equal([TokenKind.Name, TokenKind.Eof], All([0xEF, 0xBB, (byte)'x']).Select(t => t.Kind));
+    }
+
+    [Theory]
+    [InlineData(@"'\x41\x7a'", "Az")]
+    [InlineData(@"'\x00\xff\xFF'", "\0\u00ff\u00ff")]
+    [InlineData("'a\\z \n\r\n \t\v\fb'", "ab")]
+    [InlineData(@"'a\zb'", "ab")]
+    [InlineData(@"'\u{48}\u{20AC}'", "H\u00e2\u0082\u00ac")]
+    [InlineData(@"'\u{0}\u{7f}\u{80}'", "\0\u007f\u00c2\u0080")]
+    [InlineData(@"'\u{10FFFF}'", "\u00f4\u008f\u00bf\u00bf")]
+    [InlineData(@"'\u{0000000041}'", "A")]
+    public void LuaJIT_escapes(string literal, string expected) =>
+        Assert.Equal(Encoding.Latin1.GetBytes(expected), Single(Encoding.Latin1.GetBytes(literal)).Value);
+
+    [Fact]
+    public void The_white_space_z_skips_counts_lines()
+    {
+        var tokens = All("'a\\z\n\n  b' x"u8.ToArray());
+        Assert.Equal(3, tokens[1].Line);
+    }
+
+    [Theory]
+    [InlineData(@"x = 'ab\x4'", "'ab")]
+    [InlineData(@"x = 'ab\xg'", "'ab")]
+    [InlineData(@"x = '\x", "'")]
+    [InlineData(@"x = 'a\u{110000}'", "'a")]
+    [InlineData(@"x = 'a\u{d800}'", "'a")]
+    [InlineData(@"x = 'a\u48'", "'a")]
+    [InlineData(@"x = 'a\u{}'", "'a")]
+    [InlineData(@"x = 'a\u{48'", "'a")]
+    public void Malformed_LuaJIT_escapes(string source, string near)
+    {
+        var error = LexError(Encoding.Latin1.GetBytes(source));
+        Assert.Equal(LuaDiagnosticKind.InvalidEscapeSequence, Assert.IsType<LuaDiagnostic.Fixed>(error).Kind);
+        Assert.Equal(Encoding.Latin1.GetBytes(near), error.Near);
     }
 
     [Fact]
@@ -142,7 +221,7 @@ public class LexerTests
         // Line endings: LF, CR LF, LF CR and CR each count once.
         var tokens = All("a\nb\r\nc\n\rd\re  \t f\n  [[\n\n]] g \u00e9"u8.ToArray());
         Assert.Equal(
-            [(1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (5, 6), (6, 3), (8, 4), (8, 6), (8, 7), (8, 8)],
+            [(1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (5, 6), (6, 3), (8, 4), (8, 6), (8, 8)],   // é is one name of two bytes
             tokens.Select(t => (t.Line, t.Column)));
     }
 

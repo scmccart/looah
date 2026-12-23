@@ -207,7 +207,7 @@ internal static partial class TestLua
         var level = (int)c.OptionalNumber(1, 1);
         if ((value.IsString || value.IsNumber) && level > 0)
         {
-            value = c.Engine.CreateString(LuaErrors.WhereLevel(c.Thread, level) + Show(value));
+            value = LuaErrors.AtLevel(c.Thread, level, c.Engine.CreateString(Show(value)));
         }
 
         throw new LuaException(value);

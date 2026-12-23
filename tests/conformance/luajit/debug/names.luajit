@@ -1,0 +1,22 @@
+-- LuaJIT 2.1.1795877850
+false	names:1: attempt to call local 'ÿ' (a number value)
+false	names:1: attempt to call local 'xâ‚' (a number value)
+false	names:1: attempt to call global 'gÿ' (a nil value)
+false	names:1: attempt to index field 'kÿ' (a nil value)
+false	names:1: attempt to call method 'mÿ' (a nil value)
+false	names:1: attempt to call upvalue 'uÿ' (a nil value)
+false	names:1: attempt to perform arithmetic on local 'Ã©ÿ' (a table value)
+false	names:1: attempt to concatenate local 'ðŸ˜€' (a table value)
+false	names:1: bad argument #1 to 'fÿ' (string expected, got no value)
+false	names:1: bad argument #2 to 'kÿ' (number expected, got table)
+true
+true
+true
+true	5	true	7
+local	true
+upvalue	true
+field	true
+method	true
+global	true
+true
+true

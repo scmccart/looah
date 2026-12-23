@@ -26,6 +26,8 @@ internal sealed class FuncState
     private readonly List<Proto> _protos = [];
     private readonly int[] _startPc;
     private readonly int[] _endPc;
+    private readonly int[] _labelPcs;   // each label's position, by id
+    private readonly int[] _gotoPcs;    // the pc of each goto's JMP, by id
     private int[] _actVar = new int[16];   // grows up to the 200-local limit
     private Dictionary<string, int>? _nameConstants;
     private readonly string _chunkName;
@@ -37,6 +39,8 @@ internal sealed class FuncState
         _chunkName = chunkName;
         _startPc = new int[node.LocalNames.Length];
         _endPc = new int[node.LocalNames.Length];
+        _labelPcs = node.LabelCount == 0 ? [] : new int[node.LabelCount];
+        _gotoPcs = node.Gotos.Length == 0 ? [] : new int[node.Gotos.Length];
         MaxStackSize = 2;   // registers 0 and 1 are always valid
     }
 
@@ -178,6 +182,26 @@ internal sealed class FuncState
         var j = CodeAsBx(OpCode.Jmp, 0, ExpDesc.NoJump);
         Concat(ref j, jpc);
         return j;
+    }
+
+    /// <summary>
+    /// Emits a <c>goto</c>'s JMP, whose A closes upvalues when it isn't 0 (add-luajit-extensions D2). Unlike
+    /// <see cref="Jump"/>, it doesn't take over the pending jumps to here: they are patched to land on it, so that only
+    /// this JMP ever has a close level, and the JMP after a test never does.
+    /// </summary>
+    /// <param name="id">The goto's id in <see cref="FunctionNode.Gotos"/>.</param>
+    public void Goto(int id) => _gotoPcs[id] = CodeAsBx(OpCode.Jmp, Node.Gotos[id].Close, ExpDesc.NoJump);
+
+    /// <summary>Puts consecutive labels at the current position, a jump target that no LOADNIL merges across.</summary>
+    public void Label(int firstId, int count) => _labelPcs.AsSpan(firstId, count).Fill(GetLabel());
+
+    /// <summary>Points every <c>goto</c>'s JMP at its label, once the function's code is complete.</summary>
+    public void PatchGotos()
+    {
+        for (var i = 0; i < _gotoPcs.Length; i++)
+        {
+            FixJump(_gotoPcs[i], _labelPcs[Node.Gotos[i].Label]);
+        }
     }
 
     public void Ret(int first, int nret) => CodeAbc(OpCode.Return, first, nret + 1, 0);
@@ -381,7 +405,7 @@ internal sealed class FuncState
         _nameConstants ??= new Dictionary<string, int>(StringComparer.Ordinal);
         if (!_nameConstants.TryGetValue(name, out var index))
         {
-            index = StringConstant(ByteText.Utf8(name));
+            index = StringConstant(ByteText.NameBytes(name));
             _nameConstants.Add(name, index);
         }
 

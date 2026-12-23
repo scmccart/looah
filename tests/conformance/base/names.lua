@@ -1,4 +1,5 @@
--- Argument errors raised from Lua code name the function and give the caller's position.
+-- Argument errors raised from Lua code name the function and give the caller's position. loadstring's is in
+-- luajit/base/load.lua, since LuaJIT's loadstring is load (add-luajit-extensions 1.3).
 local function try(f) print(pcall(f)) end
 
 try(function() tostring() end)
@@ -20,7 +21,6 @@ try(function() error("up one", 2) end)
 try(function() local t = {} t.method = function() error("in method") end t.method() end)
 try(function() print(setmetatable({}, { __tostring = function() error("from __tostring") end })) end)
 try(function() load() end)
-try(function() loadstring() end)
 try(function() xpcall() end)
 try(function() rawequal() end)
 try(function() type() end)

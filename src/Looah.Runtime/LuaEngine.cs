@@ -240,6 +240,22 @@ public sealed partial class LuaEngine : IDisposable
     /// <summary>Makes a string, shared with equal strings the engine already has.</summary>
     public LuaString CreateString(string text) => Strings.Get(text);
 
+    /// <summary>
+    /// Makes the string for a name the engine gave the host, such as <see cref="LuaCallLevel.Name"/> or what
+    /// <see cref="LuaCallLevel.GetLocal"/> and <see cref="LuaFunction.GetUpvalue"/> return, or for a traceback, which
+    /// has names in it: the bytes the name has in the source.
+    /// </summary>
+    /// <remarks>
+    /// A name in Lua source is any bytes. As a .NET string it is their UTF-8 decoding, with each byte that isn't part of
+    /// valid UTF-8 as the lone surrogate U+DC80 to U+DCFF. <see cref="CreateString(string)"/> makes U+FFFD of those; this
+    /// method gives the bytes back. For any other text the two are the same.
+    /// </remarks>
+    public LuaString CreateNameString(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return name.AsSpan().ContainsAnyInRange('\uDC80', '\uDCFF') ? Strings.Get(ByteText.NameBytes(name)) : Strings.Get(name);
+    }
+
     /// <summary>Makes a string from bytes, shared with equal strings the engine already has.</summary>
     public LuaString CreateString(ReadOnlySpan<byte> bytes) => Strings.Get(bytes);
 

@@ -12,6 +12,9 @@ internal static class CText
         return zero < 0 ? text : text[..zero];
     }
 
+    /// <summary>The sixteen hexadecimal digits, by value.</summary>
+    public static ReadOnlySpan<byte> HexDigits(bool upper) => upper ? "0123456789ABCDEF"u8 : "0123456789abcdef"u8;
+
     /// <summary>
     /// <c>(long)d</c> on x86-64, as <c>lua_tointeger</c> and a <c>time_t</c> cast give it: NaN, infinities and anything
     /// out of 64-bit range become the smallest 64-bit value. <see cref="LuaCallContext.CheckInteger"/> does the same
@@ -19,6 +22,13 @@ internal static class CText
     /// </summary>
     public static long ToLong(double d) =>
         d is >= -9223372036854775808.0 and < 9223372036854775808.0 ? (long)d : long.MinValue;
+
+    /// <summary>
+    /// <c>(int32_t)d</c> on x86-64, as LuaJIT reads a table key or size: truncation, and the smallest 32-bit value for
+    /// NaN, infinities and anything out of range. <see cref="LuaCallContext.CheckInt"/> differs: it casts to 64 bits
+    /// and keeps the low 32.
+    /// </summary>
+    public static int ToInt32(double d) => d is > -2147483649.0 and < 2147483648.0 ? (int)d : int.MinValue;
 
     /// <summary>
     /// <c>luaL_checkoption</c>: the index in <paramref name="names"/> of argument <paramref name="index"/>, or of

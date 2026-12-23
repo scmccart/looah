@@ -36,8 +36,9 @@ public class NumberTextTests
         var parse = FrontendBuilds.Get(build).TryParseText;
         var failures = new List<string>();
         var rejected = 0;
-        foreach (var (hex, expected, line) in Pairs("ToNumber.txt"))
+        foreach (var (hex, recorded, line) in Pairs("ToNumber.txt"))
         {
+            var expected = LuaJitBinary.TryGetValue(hex, out var luajit) ? luajit : recorded;
             var bytes = hex == "-" ? [] : Convert.FromHexString(hex);
             var ok = parse(bytes, out var value);
             rejected += ok ? 0 : 1;
@@ -67,6 +68,11 @@ public class NumberTextTests
             culture: new CultureInfo("de-DE"));
         Assert.Equal("1.5e+20 0.5", text);
     }
+
+    // Binary numerals are LuaJIT 2.1's, through the scanner tonumber shares with its lexer (add-luajit-extensions D3), so
+    // the fixture's one valid binary string follows LuaJIT, whose tonumber("0b1") is 1. Its other 0b strings are nil in
+    // both. Binary text is covered by NumberTests and the recorded luajit/syntax/numbers.lua.
+    private static readonly Dictionary<string, string> LuaJitBinary = new() { ["306231"] = "1" };
 
     // The fixtures' %.17g reads back exactly with .NET's correctly rounded parser.
     private static double Parse(string text) => text switch

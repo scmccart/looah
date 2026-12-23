@@ -5,21 +5,18 @@ nil	custom:1: unexpected symbol near '<eof>'
 nil	[string "chunk"]:1: unexpected symbol near '<eof>'
 false
 false	[string "error('in chunk')"]:1: in chunk
-false	bad argument #1 to '?' (string expected, got no value)
-false	bad argument #1 to '?' (string expected, got table)
 42
 function
 1
 
 nil	pieces:1: unexpected symbol near '<eof>'
-true	nil	load.lua:24: reader failed
+true	nil	load.lua:23: reader failed
 table
 true	nil	reader function must return a string
 nil	number:1: unexpected symbol near '7'
 7
 num
 false	bad argument #1 to '?' (function expected, got no value)
-false	bad argument #1 to '?' (function expected, got string)
 from globals	true
 true	from env	true
 true	true	true	true
@@ -33,4 +30,4 @@ false	bad argument #2 to '?' (table expected, got number)
 false	bad argument #1 to '?' (invalid level)
 false	bad argument #1 to '?' (level must be non-negative)
 from env
-false	load.lua:57: no function environment for tail call at level 2
+false	load.lua:55: no function environment for tail call at level 2

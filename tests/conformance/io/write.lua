@@ -1,9 +1,12 @@
 -- file:write and io.write: strings and numbers as %.14g, the result, append and update modes, seek, setvbuf, flush,
--- failures and errors; and print and io.write interleaving on the standard output.
+-- failures and errors; and print and io.write interleaving on the standard output. Contents are quoted by quote(), as
+-- 5.1's %q writes them, not by %q, whose escapes LuaJIT changes (add-luajit-extensions 1.3).
 
 local function try(f, ...)
   print(pcall(f, ...))
 end
+local escapes = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\\n", ["\r"] = "\\r", ["\0"] = "\\000" }
+local function quote(s) return '"' .. s:gsub('[%z"\\\n\r]', escapes) .. '"' end
 
 local function contents(name)
   local f = assert(io.open(name, "rb"))
@@ -17,7 +20,7 @@ local f = assert(io.open("w.txt", "w"))
 print(f:write("a", 1, 2.5, 1e100, -0.0, 1 / 0, -1 / 0, 2 ^ 53, 0.1, "", "\0\255\r\n"))
 print(f:write())
 f:close()
-print(string.format("%q", contents("w.txt")))
+print(quote(contents("w.txt")))
 
 -- No line-ending translation: text and binary modes are the same bytes.
 f = assert(io.open("t.txt", "w"))
@@ -60,7 +63,7 @@ f:write("_")
 f:seek("cur")
 print(f:read(5))
 f:close()
-print(string.format("%q", contents("s.txt")))
+print(quote(contents("s.txt")))
 
 -- Append modes write at the end, wherever the position is.
 f = assert(io.open("a.txt", "w"))

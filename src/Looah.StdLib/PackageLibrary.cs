@@ -14,7 +14,8 @@ internal sealed class PackageLibrary : LuaLibrary
 {
     // The libraries 5.1's luaL_register records in package.loaded as it opens them; those already open when package is
     // installed are recorded the same way.
-    private static readonly string[] StandardNames = ["_G", "coroutine", "string", "table", "math", "io", "os", "debug"];
+    // LuaJIT records bit the same way (add-luajit-extensions D4).
+    private static readonly string[] StandardNames = ["_G", "coroutine", "string", "table", "math", "io", "os", "debug", "bit"];
 
     private readonly ILuaModuleSource? _source;
     private readonly Dictionary<string, ReadOnlyMemory<byte>> _overrides;
@@ -55,6 +56,7 @@ internal sealed class PackageLibrary : LuaLibrary
         package[state.CPathKey] = LuaString.Empty;
         package[engine.CreateString("config")] = engine.CreateString("/\n;\n?\n!\n-");
         Set(package, "loadlib", LoadLib);
+        Set(package, "searchpath", (ref LuaCallContext c) => SearchPath(ref c, state));
         Set(package, "seeall", SeeAll);
 
         foreach (var name in StandardNames)
@@ -70,6 +72,7 @@ internal sealed class PackageLibrary : LuaLibrary
         engine.Globals[engine.CreateString("package")] = package;
         Set(engine.Globals, "require", (ref LuaCallContext c) => Require(ref c, state));
         Set(engine.Globals, "module", (ref LuaCallContext c) => Module(ref c, state));
+        TableLibrary.TryAddPreload(engine);
     }
 
     // require(name): package.loaded first; else each of package.loaders in turn, with the name, until one returns a
@@ -271,10 +274,20 @@ internal sealed class PackageLibrary : LuaLibrary
         ILuaModuleSource? source,
         out ReadOnlyMemory<byte> module,
         [NotNullWhen(true)] out string? label,
+        [NotNullWhen(false)] out LuaString? tried) =>
+        FindFile(ref c, state, PathTemplates(ref c, state, key), FileName(state, name, "."u8, "/"u8), source, out module, out label, out tried);
+
+    // findfile over the templates of path, with file the name as it goes into each (also package.searchpath's).
+    private static bool FindFile(
+        ref LuaCallContext c,
+        PackageState state,
+        LuaString path,
+        ReadOnlySpan<byte> file,
+        ILuaModuleSource? source,
+        out ReadOnlyMemory<byte> module,
+        [NotNullWhen(true)] out string? label,
         [NotNullWhen(false)] out LuaString? tried)
     {
-        var path = PathTemplates(ref c, state, key);
-        var file = Slashed(name);
         var limit = c.Engine.Options.MaxStringLength;
         var rest = CText.UpToZero(path.AsSpan());
         using var lines = state.Text.Begin();
@@ -317,12 +330,34 @@ internal sealed class PackageLibrary : LuaLibrary
         return c.Engine.ToText(path);
     }
 
-    // The module name with each '.' turned into the directory separator, '/'.
-    private static byte[] Slashed(ReadOnlySpan<byte> name)
+    // The module name with each sep replaced by rep: '.' and the directory separator, '/', for require. One longer than
+    // the string limit is refused, as any candidate built from it would be (engine R4).
+    private static byte[] FileName(PackageState state, ReadOnlySpan<byte> name, ReadOnlySpan<byte> sep, ReadOnlySpan<byte> rep)
     {
-        var file = name.ToArray();
-        file.AsSpan().Replace((byte)'.', (byte)'/');
-        return file;
+        using var file = state.Text.Begin();
+        for (int at; !sep.IsEmpty && (at = name.IndexOf(sep)) >= 0; name = name[(at + sep.Length)..])
+        {
+            file.Append(name[..at]);
+            file.Append(rep);
+        }
+
+        file.Append(name);
+        return file.Written.ToArray();   // a copy: FindFile builds the candidates in the same buffer
+    }
+
+    // package.searchpath(name, path [, sep [, rep]]), as in LuaJIT 2.1 (add-luajit-extensions D4): each occurrence of
+    // sep (default ".") in name becomes rep (default "/"), then the templates of path are tried as require's Lua loader
+    // tries them, through the path policy and the module source. The first candidate the source has, as built, or nil
+    // and the lines naming those tried. LuaJIT checks the arguments from the last to the first.
+    private static int SearchPath(ref LuaCallContext c, PackageState state)
+    {
+        var rep = c[3].IsNil ? "/"u8 : c.CheckString(3).AsSpan();
+        var sep = c[2].IsNil ? "."u8 : c.CheckString(2).AsSpan();
+        var path = c.CheckString(1);
+        var name = c.CheckString(0).AsSpan();
+        return FindFile(ref c, state, path, FileName(state, name, sep, rep), state.Source, out _, out var label, out var tried)
+            ? c.Return(c.Engine.CreateString(label))
+            : c.Return(LuaValue.Nil, tried);
     }
 
     // The next ';'-separated template of a path, skipping empty ones; false when none is left. Templates are taken one

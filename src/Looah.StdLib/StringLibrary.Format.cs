@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 
 namespace Looah;
 
@@ -26,7 +27,7 @@ internal sealed partial class StringLibrary
         public int Precision;
     }
 
-    private static int Format(ref LuaCallContext c, StringState state)
+    private static int Format(ref LuaCallContext c, StringState state, LuaString tostringKey)
     {
         var format = c.CheckString(0);
         var f = format.AsSpan();
@@ -68,10 +69,10 @@ internal sealed partial class StringLibrary
             switch (conversion)
             {
                 case (byte)'c':
-                    length = FormatChar(CToInt(c.CheckNumber(arg)), spec, item);
+                    length = FormatChar(CText.ToInt32(c.CheckNumber(arg)), spec, item);
                     break;
                 case (byte)'d' or (byte)'i':
-                    length = FormatSigned(CToLong(c.CheckNumber(arg)), spec, item);
+                    length = FormatSigned(CText.ToLong(c.CheckNumber(arg)), spec, item);
                     break;
                 case (byte)'o' or (byte)'u' or (byte)'x' or (byte)'X':
                     length = FormatUnsigned(CToULong(c.CheckNumber(arg)), conversion, spec, item);
@@ -79,11 +80,14 @@ internal sealed partial class StringLibrary
                 case (byte)'e' or (byte)'E' or (byte)'f' or (byte)'g' or (byte)'G':
                     length = FormatFloat(c.CheckNumber(arg), conversion, spec, item);
                     break;
+                case (byte)'a' or (byte)'A':
+                    length = FormatHexFloat(c.CheckNumber(arg), conversion == 'A', spec, item);
+                    break;
                 case (byte)'q':
-                    AppendQuoted(result, c.CheckString(arg).AsSpan());
+                    AppendQuoted(result, ToText(ref c, arg, tostringKey).AsSpan());
                     continue;
                 case (byte)'s':
-                    var s = c.CheckString(arg).AsSpan();
+                    var s = ToText(ref c, arg, tostringKey).AsSpan();
                     if (spec.Precision < 0 && s.Length >= LongString)
                     {
                         result.Append(s);
@@ -109,6 +113,33 @@ internal sealed partial class StringLibrary
         }
 
         return c.Return(result.ToLuaString());
+    }
+
+    // %s's and %q's argument as LuaJIT 2.1 converts it (add-luajit-extensions D4): a string or number as it is, any
+    // other value through its __tostring, called through LuaCallContext.Call, whose first result is shown as tostring
+    // shows a value without one; with no __tostring, the text tostring gives.
+    private static LuaString ToText(ref LuaCallContext c, int index, LuaString tostringKey)
+    {
+        var value = c[index];
+        if (value.TryGetString(out var text))
+        {
+            return text;
+        }
+
+        if (value.IsNumber)
+        {
+            return c.CheckString(index);
+        }
+
+        var tostring = Metatables.Field(c.Engine, value, tostringKey);
+        if (tostring.IsNil)
+        {
+            return c.Engine.ToText(value);
+        }
+
+        Span<LuaValue> result = [default];
+        c.Call(tostring, [value], result);
+        return c.Engine.ToText(result[0]);
     }
 
     // lstrlib's scanformat: up to five flags, then a width and a precision of at most two digits each.
@@ -182,17 +213,11 @@ internal sealed partial class StringLibrary
         c.Error(c.Engine.CreateString(message[..(at + suffix.Length)]));
     }
 
-    // The C casts lstrlib applies, as gcc compiles them on x86-64: cvttsd2si gives the "integer indefinite" value
-    // (the smallest integer) for NaN and anything out of range.
-    private static long CToLong(double x) => x is >= -TwoTo63 and < TwoTo63 ? (long)x : long.MinValue;
-
-    private static int CToInt(double x) => x is > -2147483649.0 and < 2147483648.0 ? (int)x : int.MinValue;
-
-    // (unsigned long)x: below 2^63 (negatives included) it converts as a signed value; from 2^63 it converts x - 2^63
-    // and sets the top bit, so 2^64 and up wrap to 0.
+    // (unsigned long)x, as gcc compiles it on x86-64: below 2^63 (negatives included) it converts as a signed value; from
+    // 2^63 it converts x - 2^63 and sets the top bit, so 2^64 and up wrap to 0.
     private static ulong CToULong(double x) => x >= TwoTo63
-        ? unchecked((ulong)CToLong(x - TwoTo63) ^ 0x8000000000000000UL)
-        : unchecked((ulong)CToLong(x));
+        ? unchecked((ulong)CText.ToLong(x - TwoTo63) ^ 0x8000000000000000UL)
+        : unchecked((ulong)CText.ToLong(x));
 
     // Lays out a conversion in printf's way: the prefix (sign or 0x), then the body, padded to the width with spaces
     // on the left, spaces on the right ("-"), or zeros between the prefix and the body.
@@ -252,23 +277,35 @@ internal sealed partial class StringLibrary
         return Pad(destination, default, s, spec, zeros: false);
     }
 
-    // %q, as 5.1 writes it: flags and width are ignored.
+    // %q as LuaJIT 2.1 writes it (add-luajit-extensions D4), so that the result reads back as the same string: '"',
+    // '\' and a newline after a backslash, and every other control character (0-31 and 127) as a decimal escape, of
+    // three digits when a digit follows it. Flags and width are ignored.
     private static void AppendQuoted(StringBuilderScope result, ReadOnlySpan<byte> s)
     {
         result.Append((byte)'"');
-        foreach (var b in s)
+        for (var i = 0; i < s.Length; i++)
         {
+            var b = s[i];
             switch (b)
             {
                 case (byte)'"' or (byte)'\\' or (byte)'\n':
                     result.Append((byte)'\\');
                     result.Append(b);
                     break;
-                case (byte)'\r':
-                    result.Append("\\r"u8);
-                    break;
-                case 0:
-                    result.Append("\\000"u8);
+                case < 32 or 127:
+                    result.Append((byte)'\\');
+                    var digitFollows = i + 1 < s.Length && IsDigit(s[i + 1]);
+                    if (digitFollows || b >= 100)
+                    {
+                        result.Append((byte)('0' + (b / 100)));
+                    }
+
+                    if (digitFollows || b >= 10)
+                    {
+                        result.Append((byte)('0' + (b / 10 % 10)));
+                    }
+
+                    result.Append((byte)('0' + (b % 10)));
                     break;
                 default:
                     result.Append(b);
@@ -279,32 +316,26 @@ internal sealed partial class StringLibrary
         result.Append((byte)'"');
     }
 
+    // The sign printf puts before a number: '-', else what the flags ask for.
+    private static ReadOnlySpan<byte> Sign(bool negative, in FormatSpec spec) =>
+        negative ? "-"u8 : spec.Plus ? "+"u8 : spec.Space ? " "u8 : default;
+
+    // The same for a double. Every NaN prints as positive, as tostring prints it (D-049); glibc would print 0/0 as
+    // "-nan". LuaJIT 2.1 writes it as "nan" even with '+' ("tostring() etc. canonicalize NaN"); the space flag still
+    // gives " nan" (recorded in luajit/number/nan.lua).
+    private static ReadOnlySpan<byte> Sign(double value, in FormatSpec spec) =>
+        double.IsNaN(value) ? spec.Space ? " "u8 : default : Sign(double.IsNegative(value), spec);
+
+    private static ReadOnlySpan<byte> NonFiniteText(double value, bool upper) =>
+        double.IsNaN(value) ? upper ? "NAN"u8 : "nan"u8 : upper ? "INF"u8 : "inf"u8;
+
     private static int FormatSigned(long value, in FormatSpec spec, Span<byte> destination)
     {
-        Span<byte> sign = stackalloc byte[1];
-        var signLength = 1;
-        if (value < 0)
-        {
-            sign[0] = (byte)'-';
-        }
-        else if (spec.Plus)
-        {
-            sign[0] = (byte)'+';
-        }
-        else if (spec.Space)
-        {
-            sign[0] = (byte)' ';
-        }
-        else
-        {
-            signLength = 0;
-        }
-
         // The magnitude of the smallest long is 2^63, which still fits a ulong.
         var magnitude = value < 0 ? unchecked(0UL - (ulong)value) : (ulong)value;
         Span<byte> body = stackalloc byte[128];
         var length = IntegerDigits(magnitude, 10, upper: false, spec.Precision, body);
-        return Pad(destination, sign[..signLength], body[^length..], spec, spec.Zero && spec.Precision < 0);
+        return Pad(destination, Sign(value < 0, spec), body[^length..], spec, spec.Zero && spec.Precision < 0);
     }
 
     private static int FormatUnsigned(ulong value, byte conversion, in FormatSpec spec, Span<byte> destination)
@@ -334,7 +365,7 @@ internal sealed partial class StringLibrary
     // none), and returns how many.
     private static int IntegerDigits(ulong value, int radix, bool upper, int precision, Span<byte> destination)
     {
-        var hex = upper ? "0123456789ABCDEF"u8 : "0123456789abcdef"u8;
+        var hex = CText.HexDigits(upper);
         var at = destination.Length;
         while (value != 0)
         {
@@ -351,34 +382,108 @@ internal sealed partial class StringLibrary
         return destination.Length - at;
     }
 
-    private static int FormatFloat(double value, byte conversion, in FormatSpec spec, Span<byte> destination)
+    // %a and %A as LuaJIT 2.1 formats them (add-luajit-extensions D4, recorded in luajit/string/format.lua): a
+    // subnormal is normalised (2^-1074 is 0x1p-1074), a precision rounds half away from zero and may carry into the
+    // leading digit (%.0a of 1.5 is 0x2p+0), and a NaN takes no sign but a space flag's.
+    private static int FormatHexFloat(double value, bool upper, in FormatSpec spec, Span<byte> destination)
     {
-        // Every NaN prints as positive, as tostring prints it (D-049); glibc would print 0/0 as "-nan".
-        var negative = !double.IsNaN(value) && double.IsNegative(value);
-        Span<byte> sign = stackalloc byte[1];
-        var signLength = 1;
-        if (negative)
+        var sign = Sign(value, spec);
+        if (!double.IsFinite(value))
         {
-            sign[0] = (byte)'-';
+            return Pad(destination, sign, NonFiniteText(value, upper), spec, zeros: false);
         }
-        else if (spec.Plus)
+
+        Span<byte> prefix = stackalloc byte[3];
+        sign.CopyTo(prefix);
+        prefix[sign.Length] = (byte)'0';
+        prefix[sign.Length + 1] = upper ? (byte)'X' : (byte)'x';
+
+        // The value as lead.fraction × 2^exponent, with 52 fraction bits (13 hex digits).
+        var bits = BitConverter.DoubleToInt64Bits(value) & long.MaxValue;
+        var fraction = (ulong)bits & ((1UL << 52) - 1);
+        var biased = (int)(bits >> 52);
+        ulong lead = 1;
+        int exponent;
+        if (biased != 0)
         {
-            sign[0] = (byte)'+';
+            exponent = biased - 1023;
         }
-        else if (spec.Space)
+        else if (fraction == 0)
         {
-            sign[0] = (byte)' ';
+            lead = 0;
+            exponent = 0;
         }
         else
         {
-            signLength = 0;
+            // Subnormal: shift the highest set bit into the lead.
+            var shift = BitOperations.LeadingZeroCount(fraction) - 11;
+            fraction = (fraction << shift) & ((1UL << 52) - 1);
+            exponent = -1022 - shift;
         }
 
+        var digits = 13;
+        if (spec.Precision >= 0 && spec.Precision < 13)
+        {
+            var drop = (13 - spec.Precision) * 4;
+            var rest = fraction & ((1UL << drop) - 1);
+            fraction >>= drop;
+            if (rest >= 1UL << (drop - 1))
+            {
+                fraction++;
+                if (fraction >> (spec.Precision * 4) != 0)
+                {
+                    fraction = 0;
+                    lead++;
+                }
+            }
+
+            digits = spec.Precision;
+        }
+
+        Span<byte> body = stackalloc byte[128];   // at most 107: lead, point, 99 digits, p, sign and 4 exponent digits
+        var hex = CText.HexDigits(upper);
+        var length = 0;
+        body[length++] = hex[(int)lead];
+        Span<byte> fractionDigits = stackalloc byte[13];
+        for (var d = digits - 1; d >= 0; d--)
+        {
+            fractionDigits[d] = hex[(int)(fraction & 0xF)];
+            fraction >>= 4;
+        }
+
+        var shown = digits;
+        if (spec.Precision < 0)
+        {
+            while (shown > 0 && fractionDigits[shown - 1] == '0')
+            {
+                shown--;
+            }
+        }
+
+        var padding = Math.Max(0, spec.Precision - 13);
+        if (shown + padding > 0 || spec.Hash)
+        {
+            body[length++] = (byte)'.';
+        }
+
+        fractionDigits[..shown].CopyTo(body[length..]);
+        length += shown;
+        body.Slice(length, padding).Fill((byte)'0');
+        length += padding;
+        body[length++] = upper ? (byte)'P' : (byte)'p';
+        body[length++] = exponent < 0 ? (byte)'-' : (byte)'+';
+        Math.Abs(exponent).TryFormat(body[length..], out var written, provider: CultureInfo.InvariantCulture);
+        length += written;
+        return Pad(destination, prefix[..(sign.Length + 2)], body[..length], spec, spec.Zero);
+    }
+
+    private static int FormatFloat(double value, byte conversion, in FormatSpec spec, Span<byte> destination)
+    {
+        var sign = Sign(value, spec);
         var upper = conversion is (byte)'E' or (byte)'G';
         if (!double.IsFinite(value))
         {
-            var text = double.IsNaN(value) ? upper ? "NAN"u8 : "nan"u8 : upper ? "INF"u8 : "inf"u8;
-            return Pad(destination, sign[..signLength], text, spec, zeros: false);
+            return Pad(destination, sign, NonFiniteText(value, upper), spec, zeros: false);
         }
 
         var magnitude = Math.Abs(value);
@@ -390,7 +495,7 @@ internal sealed partial class StringLibrary
             (byte)'e' or (byte)'E' => ExponentText(magnitude, precision, spec.Hash, upper, body),
             _ => GeneralText(magnitude, precision == 0 ? 1 : precision, spec.Hash, upper, body),
         };
-        return Pad(destination, sign[..signLength], body[..length], spec, spec.Zero);
+        return Pad(destination, sign, body[..length], spec, spec.Zero);
     }
 
     // %f: .NET's "F" format is glibc's, the exact decimal expansion of the binary value rounded half-even (checked on

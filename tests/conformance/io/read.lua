@@ -1,5 +1,9 @@
 -- file:read and io.read: every format, results at the end of the file, counts, *n on what fscanf("%lf") accepts and
--- rejects (and how much it takes), reads across the 4 KB buffer, and the argument errors.
+-- rejects (and how much it takes), reads across the 4 KB buffer, and the argument errors. Text is quoted by quote(), as
+-- 5.1's %q writes it, not by %q, whose escapes LuaJIT changes (add-luajit-extensions 1.3). Formats without "*" ("x", "5")
+-- moved to luajit/io/read.lua (add-luajit-extensions 3.6): LuaJIT reads them as formats, so their error differs.
+local escapes = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\\n", ["\r"] = "\\r", ["\0"] = "\\000" }
+local function quote(s) return '"' .. s:gsub('[%z"\\\n\r]', escapes) .. '"' end
 
 local function make(s)
   local f = assert(io.open("d.txt", "wb"))
@@ -15,7 +19,7 @@ end
 -- The spec's example, then the end of the file.
 local f = make("12.5 x\nline2\n")
 print(f:read("*n", 1, "*l", "*l", "*l", "*a"))
-print(string.format("%q", f:read("*a")), f:read("*l"), f:read(1), f:read(0), f:read("*n"), f:read())
+print(quote(f:read("*a")), f:read("*l"), f:read(1), f:read(0), f:read("*n"), f:read())
 f:close()
 
 -- Lines: empty ones, a last one without a newline, and no line at all.
@@ -86,7 +90,7 @@ local cases = {
 for _, text in ipairs(cases) do
   f = make(text)
   local value = f:read("*n")
-  print(string.format("%q", text):sub(1, 32), value, string.format("%q", f:read("*a")):sub(1, 32))
+  print(quote(text):sub(1, 32), value, quote(f:read("*a")):sub(1, 32))
   f:close()
 end
 f = make("1 2 3\n4")
@@ -108,11 +112,9 @@ f:close()
 
 -- Argument errors.
 f = make("abc")
-try(function() return f:read("x") end)
 try(function() return f:read("*") end)
 try(function() return f:read("*x") end)
 try(function() return f:read({}) end)
-try(function() return f:read("5") end)
 try(function() return f:read(true) end)
 try(function() return f:read(1, "*z") end)
 print(f:read(1))

@@ -1,23 +1,22 @@
-false	names.lua:4: bad argument #1 to 'tostring' (value expected)
-false	names.lua:5: bad argument #1 to 'setmetatable' (table expected, got number)
-false	names.lua:6: bad argument #1 to 's' (index out of range)
-false	names.lua:7: bad argument #1 to 'unpack' (table expected, got string)
-false	names.lua:8: bad argument #1 to 'ipairs' (table expected, got no value)
-false	names.lua:9: bad argument #1 to 'pairs' (table expected, got nil)
+false	names.lua:5: bad argument #1 to 'tostring' (value expected)
+false	names.lua:6: bad argument #1 to 'setmetatable' (table expected, got number)
+false	names.lua:7: bad argument #1 to 's' (index out of range)
+false	names.lua:8: bad argument #1 to 'unpack' (table expected, got string)
+false	names.lua:9: bad argument #1 to 'ipairs' (table expected, got no value)
+false	names.lua:10: bad argument #1 to 'pairs' (table expected, got nil)
 false	invalid key to 'next'
 false	table index is nil
-false	names.lua:12: bad argument #2 to 'tonumber' (base out of range)
-false	names.lua:13: bad argument #1 to 'getfenv' (level must be non-negative)
-false	names.lua:14: 'setfenv' cannot change environment of given object
-false	names.lua:15: bad argument #1 to 'collectgarbage' (invalid option 'nope')
-false	names.lua:16: assertion failed!
-false	names.lua:17: with message
-false	names.lua:18: plain
+false	names.lua:13: bad argument #2 to 'tonumber' (base out of range)
+false	names.lua:14: bad argument #1 to 'getfenv' (level must be non-negative)
+false	names.lua:15: 'setfenv' cannot change environment of given object
+false	names.lua:16: bad argument #1 to 'collectgarbage' (invalid option 'nope')
+false	names.lua:17: assertion failed!
+false	names.lua:18: with message
+false	names.lua:19: plain
 false	up one
-false	names.lua:20: in method
-false	names.lua:21: from __tostring
-false	names.lua:22: bad argument #1 to 'load' (function expected, got no value)
-false	names.lua:23: bad argument #1 to 'loadstring' (string expected, got no value)
+false	names.lua:21: in method
+false	names.lua:22: from __tostring
+false	names.lua:23: bad argument #1 to 'load' (function expected, got no value)
 false	names.lua:24: bad argument #2 to 'xpcall' (value expected)
 false	names.lua:25: bad argument #1 to 'rawequal' (value expected)
 false	names.lua:26: bad argument #1 to 'type' (value expected)

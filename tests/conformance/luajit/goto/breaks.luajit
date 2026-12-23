@@ -1,0 +1,13 @@
+-- LuaJIT 2.1.1795877850
+captured	clobbered
+11	21	31	12
+6	7	a	b	c	d
+key	value
+repeat
+middle
+outer	inner1	3
+goto
+return	return	true
+end
+0	1	2
+x1	z1

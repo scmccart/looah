@@ -15,7 +15,7 @@ public sealed class CoroutineTests
         Assert.Equal("true\t1\nfalse\tafter resume\ntrue\tend\n", new Lua().Run("""
             local co = coroutine.create(function()
               local ok, e = pcall(function()
-                local x = coroutine.yield(1)
+                assert(coroutine.isyieldable()) local x = coroutine.yield(1)
                 error("after " .. x, 0)
               end)
               print(ok, e)
@@ -32,7 +32,7 @@ public sealed class CoroutineTests
         Assert.Equal("true\twaiting\nfalse\thandled: boom\ntrue\n", new Lua().Run("""
             local co = coroutine.create(function()
               print(xpcall(function()
-                coroutine.yield("waiting")
+                assert(coroutine.isyieldable()) coroutine.yield("waiting")
                 error("boom", 0)
               end, function(m) return "handled: " .. m end))
             end)
@@ -46,7 +46,7 @@ public sealed class CoroutineTests
     {
         Assert.Equal("true\ty\ntrue\tx\n", new Lua().Run("""
             local co = coroutine.wrap(function()
-              print(pcall(coroutine.yield, "y"))
+              assert(select(2, pcall(coroutine.isyieldable))) print(pcall(coroutine.yield, "y"))
             end)
             print(true, co())
             co("x")
@@ -57,7 +57,7 @@ public sealed class CoroutineTests
     public void An_index_metamethod_can_yield_and_its_result_completes_the_expression()
     {
         Assert.Equal("asked\tk\n10\n", new Lua().Run("""
-            local t = setmetatable({}, { __index = function(_, k) return coroutine.yield(k) end })
+            local t = setmetatable({}, { __index = function(_, k) assert(coroutine.isyieldable()) return coroutine.yield(k) end })
             local co = coroutine.wrap(function() return t.k + 1 end)
             print("asked", co())
             print(co(9))
@@ -71,7 +71,7 @@ public sealed class CoroutineTests
             local items = { "a", "b" }
             local function iter(_, i)
               i = i + 1
-              coroutine.yield(i)
+              assert(coroutine.isyieldable()) coroutine.yield(i)
               if items[i] then return i, items[i] end
             end
             local co = coroutine.wrap(function()
@@ -90,7 +90,7 @@ public sealed class CoroutineTests
     public void A_tostring_metamethod_called_by_print_can_yield()
     {
         Assert.Equal("named\nobject\n", new Lua().Run("""
-            local o = setmetatable({}, { __tostring = function() return coroutine.yield() end })
+            local o = setmetatable({}, { __tostring = function() assert(coroutine.isyieldable()) return coroutine.yield() end })
             local co = coroutine.wrap(function() print(o) end)
             co()
             print("named")
@@ -111,7 +111,7 @@ public sealed class CoroutineTests
 
         Assert.Equal($"false\t{Boundary}\nsuspended? dead\n", lua.Run("""
             local co = coroutine.create(function()
-              print(pcall(through, function() coroutine.yield(1) end))
+              print(pcall(through, function() assert(not coroutine.isyieldable()) coroutine.yield(1) end))
             end)
             coroutine.resume(co)
             print("suspended? " .. coroutine.status(co))
@@ -121,7 +121,7 @@ public sealed class CoroutineTests
     [Fact]
     public void A_yield_outside_a_coroutine_is_an_error()
     {
-        Assert.Equal($"false\t{Boundary}\n", new Lua().Run("print(pcall(coroutine.yield, 1))"));
+        Assert.Equal($"false\t{Boundary}\n", new Lua().Run("assert(not coroutine.isyieldable()) print(pcall(coroutine.yield, 1))"));
     }
 
     [Fact]
@@ -143,7 +143,8 @@ public sealed class CoroutineTests
     [Fact]
     public void A_coroutine_can_be_a_dotnet_function()
     {
-        Assert.Equal("true\tx\ntrue\ty\nfalse\tcannot resume dead coroutine\n", new Lua().Run("""
+        Assert.Equal("true\ttrue\ntrue\tx\ntrue\ty\nfalse\tcannot resume dead coroutine\n", new Lua().Run("""
+            print(coroutine.resume(coroutine.create(coroutine.isyieldable)))
             local co = coroutine.create(coroutine.yield)
             print(coroutine.resume(co, "x"))
             print(coroutine.resume(co, "y"))
@@ -158,7 +159,7 @@ public sealed class CoroutineTests
             local out = ""
             local function worker(name)
               return coroutine.wrap(function()
-                for i = 1, 3 do out = out .. name .. i .. " " coroutine.yield() end
+                for i = 1, 3 do out = out .. name .. i .. " " assert(coroutine.isyieldable()) coroutine.yield() end
               end)
             end
             local a, b = worker("a"), worker("b")
@@ -176,7 +177,7 @@ public sealed class CoroutineTests
               local x = 1
               get = function() return x end
               set = function(v) x = v end
-              coroutine.yield()
+              assert(coroutine.isyieldable()) coroutine.yield()
               x = x + 1
             end)
             co()
@@ -252,12 +253,15 @@ public sealed class CoroutineTests
         var lua = new Lua();
         var chunk = lua.Compile(script);
 
-        var plain = lua.Engine.Call(chunk, lua.Engine.CreateFunction("Y", static (ref LuaCallContext c) => 0));
+        // Each Y also checks coroutine.isyieldable (add-luajit-extensions 3.5): false on the main thread, true at every
+        // point inside the coroutine where the yield then succeeds.
+        var plain = lua.Engine.Call(chunk, lua.Engine.Call(lua.Compile("return function() assert(not coroutine.isyieldable()) end")));
 
         var thread = lua.Engine.CreateThread(chunk);
         Span<LuaValue> results = new LuaValue[1];
         var yields = 0;
-        var result = thread.Resume([lua.Engine.Globals[lua.Engine.CreateString("coroutine")].AsTable()[lua.Engine.CreateString("yield")]], results);
+        var yieldingY = lua.Engine.Call(lua.Compile("return function() assert(coroutine.isyieldable()) return coroutine.yield() end"));
+        var result = thread.Resume([yieldingY], results);
         while (result.Kind == LuaResumeKind.Yielded)
         {
             yields++;
@@ -273,7 +277,7 @@ public sealed class CoroutineTests
     public void A_host_resumes_each_frame_and_tells_yields_completion_and_errors_apart()
     {
         var lua = new Lua();
-        var function = lua.Compile("local n = ... for i = 1, 3 do n = n + coroutine.yield(i) end return n");
+        var function = lua.Compile("local n = ... for i = 1, 3 do assert(coroutine.isyieldable()) n = n + coroutine.yield(i) end return n");
         var thread = lua.Engine.CreateThread(function);
         Span<LuaValue> results = new LuaValue[2];
         Assert.Equal(LuaThreadStatus.Suspended, thread.Status);
@@ -316,11 +320,13 @@ public sealed class CoroutineTests
     public void An_error_handler_cannot_yield()
     {
         // xpcall's handler runs as a nested call from .NET, so its yield fails, and a failing handler gives this.
-        Assert.Equal("false\terror in error handling\n", new Lua().Run("""
+        Assert.Equal("false\terror in error handling\nfalse\n", new Lua().Run("""
+            local yieldable
             local co = coroutine.wrap(function()
-              return xpcall(function() error("x") end, function(m) coroutine.yield() return m end)
+              return xpcall(function() error("x") end, function(m) yieldable = coroutine.isyieldable() coroutine.yield() return m end)
             end)
             print(co())
+            print(yieldable)
             """));
     }
 

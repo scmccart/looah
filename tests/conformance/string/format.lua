@@ -1,8 +1,12 @@
 -- string.format: every conversion, flag, width and precision class, and every error message (add-string-library
--- tasks 4.1 and 4.2). Results are shown through %q so that spaces and zero bytes are visible.
+-- tasks 4.1 and 4.2). Results are quoted so that spaces and zero bytes are visible, by quote(), as 5.1's %q writes
+-- them, not by %q, whose escapes LuaJIT changes. The conversions LuaJIT extends (%q of control characters, %s and %q of
+-- non-strings, %a) are in luajit/string/format.lua instead (add-luajit-extensions 1.3).
+local escapes = { ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\\n", ["\r"] = "\\r", ["\0"] = "\\000" }
+local function quote(s) return '"' .. s:gsub('[%z"\\\n\r]', escapes) .. '"' end
 local function show(...)
   local ok, r = pcall(string.format, ...)
-  if ok then print(("%q"):format(r)) else print("error", r) end
+  if ok then print(quote(r)) else print("error", r) end
 end
 local function try(f) print(pcall(f)) end
 
@@ -47,8 +51,7 @@ print(#("%-99s|"):format("x"), ("%.3s"):format(("abc"):rep(50)))
 
 -- %q.
 show("%q", "plain")
-show("%q", "a\r\0b\n")
-show("%q", "quote \" backslash \\ tab \t bell \a byte \200 end")
+show("%q", "quote \" backslash \\ and a new\nline")
 show("%q", 42)
 show("[%10q][%-q][%.1q]", "a", "b", "cd")
 
@@ -81,11 +84,13 @@ for _, x in ipairs { 999999.5, 9999995, 999.5, 9995, 99.96, 0.0009999995, 99999.
   show("%#g|%#.3g|%#.2g|%#.1g|%#.4g|%#.5g|%#12.4G|%#.0g|%.4g", x, x, x, x, x, x, x, x, x)
 end
 
--- Infinities and NaN (a NaN with its sign bit clear: glibc prints 0/0 as "-nan", looah every NaN as "nan").
+-- Infinities and NaN (a NaN with its sign bit clear: glibc prints 0/0 as "-nan", looah every NaN as "nan"). The '+'
+-- flag on a NaN, which LuaJIT ignores ("tostring() etc. canonicalize NaN"), is in luajit/nan.lua.
 local nan = -(0/0)
 for _, x in ipairs { 1/0, -1/0, nan } do
   show("%f|%e|%g|%E|%G|%.3f|%#g", x, x, x, x, x, x, x)
-  show("[%10f][%-10e][%010g][%+f][% f][%+010.2f]", x, x, x, x, x, x)
+  show("[%10f][%-10e][%010g][% f]", x, x, x, x)
+  if x == x then show("[%+f][%+010.2f]", x, x) end
 end
 
 -- Several conversions at once.
@@ -107,12 +112,6 @@ show("%d", {})
 show("%x", nil)
 show("%c", "a")
 show("%f", true)
-show("%s", {})
-show("%s", nil)
-show("%q", nil)
-show("%q", {})
-show("%a", 1)
-show("%10.3a", 1)
 show("%z", 1)
 show("%F", 1)
 show("%\0d", 1)
