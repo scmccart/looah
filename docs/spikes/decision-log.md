@@ -341,6 +341,7 @@ Decisions made while building `add-values-and-strings`. Its measurements for the
 Decisions made while building `add-tables`. Its measurements for layouts, shapes and the metamethod cache are under D-021, D-023 and D-038.
 
 ### D-051 A host's `new LuaTable()` has no shapes; engine tables share the engine's tree
+- **Superseded by D-080:** the public constructors are gone, since such a table's growth would escape the memory budget. Hosts call `LuaEngine.CreateTable`.
 - **Decided:** shapes belong to an engine (D-038), but `LuaTable` has a public constructor that hosts can call without one. A table made that way uses the array part and nodes only. The internal constructor takes the engine's `ShapeTree`; `add-interpreter` gives every table a script creates the tree of its engine. Results are the same either way: every table test runs with shapes on and off.
 - **Alternatives:** a process-wide default tree (a static that scripts can grow, against engine R9); no public constructor (hosts couldn't build arguments before M3's interop).
 - **Evidence:** `TableTests`, `MetatableCacheTests` and the model test, each run with and without a tree.
@@ -883,6 +884,33 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **`gcinfo` and `newproxy` (add-official-test-suite D4): added,** because `gc.lua` and `events.lua` use them outside skipped lines. `gcinfo()` is the process's heap in whole KB (D-065). `newproxy(p)` shares only a metatable that `newproxy(true)` made, which each engine records weakly, so nothing grows (engine R4). A proxy's `__gc` never runs (D-031).
 - **New public API:** `LuaSourceReader`, `LuaEngine.Load(LuaSourceReader, …)` and `LuaCallContext.CaughtValue`.
 - **Evidence:** `base/{load-pieces,newproxy}`, `debug/load-reader`, `io/setvbuf` and `luajit/base/load-pieces` in the corpus; `PieceTests`, `LoadReaderTests` (endless, failing and re-entrant readers, on 256 KB threads too), `ReachabilityTests`. Compiling a string allocates what it did before.
+
+### D-080 A memory budget measured by tracing
+- **Decided:** an engine charges what its scripts allocate against `LuaEngineOptions.MaxMemory`, 256 MB by default (add-official-test-suite's open question 1). When the charges run out, it traces what its scripts can reach and starts again from that size. It raises "not enough memory" only if the allocation still doesn't fit. The trace frees nothing, so what it misses costs accuracy, not safety.
+- **What it doesn't bound:** an engine can pass the limit by an eighth between traces, and garbage .NET hasn't collected comes on top. Scripts hitting a 256 MB limit 20 times in a loop took a process to 1.5 GB. With .NET's heap limit at 700 MB, the five attacks tried still ended cleanly. A host that needs a hard bound on the process sets both (`embedding.md`).
+- **Alternatives (design D5), at 64 MB:**
+
+  | Strategy | Attacks contained | Honest high-churn programs passed |
+  |---|---|---|
+  | A budget per period, reset by the host | 32 of 32 | 0 of 7 |
+  | Recount after a .NET collection | 32 of 32 | 2 of 7, and it depends on collector settings |
+  | The same, forgetting small charges | no, held up to 260 MB | 2 of 7 |
+  | **Trace** | 32 of 32 | 7 of 7 |
+
+  Caps per object can't bound many small objects (argued, not built). A slack of a quarter instead of an eighth would halve the tracing near the limit and double the excess.
+- **Weak tables depend on the collector.** A weak key's value counts until .NET has collected the key, since a value that leads to its own key is never freed (D-081). Before a refusal that such values could prevent, the engine forces one full collection and measures again, at most once per eighth of the limit charged. `AllowCollect = false` turns that off, at the price of false refusals. What still varies between runs:
+  - when a refusal comes in an engine whose weak tables grow or hold values under dead keys. Without weak tables, it comes at the same allocation every time;
+  - a dead chain loses one link per collection, so nearly all of it still counts.
+- **Time near the limit:** each measurement comes out of a count hook's countdown, so an instruction budget sees it. A script's own count hook then runs early for a while. A pure allocation loop took about twice as long with 75% of the budget live.
+- **Compiling** is bounded by a weight per token, since the front end is pure and holds a tree no root shows.
+- **The default** is a judgement: the largest file of the official suite holds 32 MB at its peak and the frame workloads 0.3 MB.
+- **Consequences:**
+  - Every script-driven allocation is charged before it happens, and .NET state holding Lua values reports it through `ILuaMemoryHolder` (engine R4).
+  - A path longer than 32,767 bytes is refused as "path not allowed".
+  - With the opt-in `debug` library, a script can make `upvalueid`'s ids keep themselves alive. The budget still holds, but the host must then drop the engine.
+- **New public API:** `LuaEngineOptions.MaxMemory`; `LuaEngine.ChargeMemory`, `AddMemoryHolder` and `MeasureMemory`; `ILuaMemoryHolder`; `LuaMemoryMeter`; `LuaPath.MaxLength`. **Removed:** `LuaTable`'s public constructors.
+- **Evidence:** `MemoryBudgetTests`, `WeakBudgetTests`, `MemoryAttackTests`, `MemoryLayoutTests` (the size of each type, under NativeAOT too). The spike's probe is in history at 04f805a. A trace took 13 ms per million objects.
+- **Revisit if:** a host needs budgets per script rather than per engine, or M3's userdata holds large .NET objects the engine can't see.
 
 ### D-081 Weak keys hold their values strongly, as Lua 5.1 does; no dependent handles
 - **Decided:** an entry with a weak key holds its value until the key dies, as in PUC-Rio 5.1 and LuaJIT, so a value that leads to its own key keeps the entry. This replaces D-024's ephemerons.

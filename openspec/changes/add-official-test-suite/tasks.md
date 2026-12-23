@@ -15,9 +15,9 @@
 
 ## 3. Memory budget
 
-- [ ] 3.1 Spike the three release strategies of D5 on a branch: charge points in tables, strings, threads, closures and library buffers, and each strategy's accounting; verify a decision-log entry with `ScriptBenchmarks` and `FrameWorkloadTests` costs (full job, engine R14), each strategy's results on the attack list, and the choice with open question 1's default
-- [ ] 3.2 Implement the chosen budget and `LuaEngineOptions.MaxMemory` (D5); verify `MemoryBudgetTests` for each charge point and the option's validation, and every allocation test and frame budget unchanged
-- [ ] 3.3 Write `MemoryAttackTests` with every attack of D6, inside `pcall`, coroutines and metamethods (testing R11); verify each ends in "not enough memory" with a usable engine, and the dropped-engine scenario; move enforcement.md's "memory attack tests" row to "Checked"
+- [x] 3.1 Spike the three release strategies of D5 on a branch: charge points in tables, strings, threads, closures and library buffers, and each strategy's accounting; verify a decision-log entry with `ScriptBenchmarks` and `FrameWorkloadTests` costs (full job, engine R14), each strategy's results on the attack list, and the choice with open question 1's default
+- [x] 3.2 Implement the chosen budget and `LuaEngineOptions.MaxMemory` (D5); verify `MemoryBudgetTests` for each charge point and the option's validation, and every allocation test and frame budget unchanged
+- [x] 3.3 Write `MemoryAttackTests` with every attack of D6, inside `pcall`, coroutines and metamethods (testing R11); verify each ends in "not enough memory" with a usable engine, and the dropped-engine scenario; move enforcement.md's "memory attack tests" row to "Checked"
 
 ## 4. Hash flooding
 
