@@ -55,6 +55,31 @@ internal static class ChunkFiles
             : c.Return(LuaValue.Nil, c.Engine.CreateString(message));
     }
 
+    /// <summary>
+    /// As <see cref="LoadAndReturn"/>, for a chunk <c>load</c>'s reader function gives: compiled as it is read, so no
+    /// piece is asked for after the first syntax error. The mode is checked on the first byte, before the rest is read.
+    /// </summary>
+    /// <exception cref="LuaException">The reader function failed, or gave something <paramref name="reader"/> refuses.</exception>
+    public static int LoadPiecesAndReturn(
+        ref LuaCallContext c, ChunkReader reader, string chunkName, LuaString? mode, LuaTable? environment)
+    {
+        var start = reader.Start();
+        if (!ModeAllows(mode, start))
+        {
+            return c.Return(LuaValue.Nil, c.Engine.CreateString(WrongMode));
+        }
+
+        if (IsBinary(start))
+        {
+            reader.ReadBinaryHeader();
+            return LoadAndReturn(ref c, new byte[] { 0x1B }, chunkName, mode, environment); // refused by its first byte
+        }
+
+        return TryFunction(c.Engine.Load(reader.Next, chunkName, environment), out var function, out var message)
+            ? c.Return(function)
+            : c.Return(LuaValue.Nil, c.Engine.CreateString(message));
+    }
+
     /// <summary>A load function's mode argument (luaL_optstring), or null for none given.</summary>
     public static LuaString? OptionalMode(ref LuaCallContext c, int index) => c[index].IsNil ? null : c.CheckString(index);
 

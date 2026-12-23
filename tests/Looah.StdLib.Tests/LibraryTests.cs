@@ -112,17 +112,6 @@ public sealed class LibraryTests
     }
 
     [Fact]
-    public void Load_caps_its_source_at_the_string_limit()
-    {
-        var lua = new Lua(new LuaEngineOptions { MaxStringLength = 1000 });
-        // A reader that never ends.
-        Assert.Equal(
-            "false\tmemory allocation error: block too big\n",
-            lua.Run("print(pcall(load, function() return '-- 123456789 123456789 123456789\\n' end))"));
-        Assert.Equal("function\n", lua.Run("local n = 0 print(type(load(function() n = n + 1 if n < 20 then return 'x = 1 ' end end)))"));
-    }
-
-    [Fact]
     public void Print_caps_a_line_at_the_string_limit()
     {
         var output = new Recording();

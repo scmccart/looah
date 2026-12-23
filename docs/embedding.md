@@ -112,6 +112,9 @@ The chunk name follows Lua's convention: `@file.lua` for a file (messages say `f
 as written, or anything else for source text. A chunk runs in `engine.Globals` unless `Load` is given another table as
 its environment.
 
+`Load` also takes a `LuaSourceReader`, a delegate that gives the source a piece at a time. The chunk is compiled as it is
+read, and nothing is read after the first syntax error. Scripts' `load` works this way with a reader function.
+
 ## Call Lua from .NET
 
 `Call` with spans allocates nothing in steady state. It returns how many results there were, which may be more than
@@ -217,8 +220,8 @@ while (thread.Status == LuaThreadStatus.Suspended)
 ```
 
 A coroutine may yield anywhere in Lua code, including inside `pcall`, metamethods and `for` iterators, which PUC-Rio
-5.1 refuses. It can't yield through .NET code that is waiting for Lua to return, such as a host function's `c.Call`:
-that raises "attempt to yield across a .NET call boundary", which a script can catch.
+5.1 refuses. It can't yield through .NET code that is waiting for Lua to return, such as a host function's `c.Call`, or
+`load` waiting for its reader function: that raises "attempt to yield across a .NET call boundary", which a script can catch.
 
 A host function can yield too, and continue when the coroutine is resumed. `c.Yield(values, then)` returns the marker
 the function must return; `then` runs in its place with the resume's values as the last `count` values pushed. Values
