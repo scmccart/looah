@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Looah.Frontend;
 
 namespace Looah;
 
@@ -28,18 +29,13 @@ internal static class KeyedHash
 
         if (key.IsNumber)
         {
-            var d = key.NumberUnchecked + 0.0;   // -0 and 0 are one key
-            return Of(MemoryMarshal.AsBytes(new ReadOnlySpan<double>(in d)));
+            return ByteText.Hash(key.NumberUnchecked);   // -0 and 0 are one key
         }
 
         var identity = key.GetHashCode();
         return Of(MemoryMarshal.AsBytes(new ReadOnlySpan<int>(in identity)));
     }
 
-    public static int Of(ReadOnlySpan<byte> bytes)
-    {
-        // The odd last byte joins by addition: for one length and one prefix, different last bytes give different hashes.
-        var h = string.GetHashCode(MemoryMarshal.Cast<byte, char>(bytes));
-        return (bytes.Length & 1) == 0 ? h : (h * 31) + bytes[^1] + 1;
-    }
+    /// <summary>The hash of a string's bytes: the front end's, so that it is written once.</summary>
+    public static int Of(ReadOnlySpan<byte> bytes) => ByteText.Hash(bytes);
 }

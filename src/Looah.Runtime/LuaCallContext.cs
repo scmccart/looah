@@ -282,7 +282,7 @@ public ref struct LuaCallContext
     public readonly LuaValue CaughtValue(LuaException error)
     {
         ArgumentNullException.ThrowIfNull(error);
-        return Interpreter.CaughtValue(_thread, error);
+        return Interpreter.RunOuterHandler(_thread, _thread.Depth, error);
     }
 
     /// <summary>

@@ -38,15 +38,7 @@ internal static class LuaCompiler
             throw new ArgumentNullException(nameof(chunkName));
         }
 
-        try
-        {
-            var tree = Parser.ParseChunk(source, chunkName, meter);
-            return new CompileResult.Compiled(CodeGenerator.Compile(tree, chunkName));
-        }
-        catch (CompileError e)
-        {
-            return new CompileResult.Rejected(e.Diagnostic);
-        }
+        return CompileFrom(null, source, chunkName, meter);
     }
 
     /// <summary>
@@ -71,10 +63,17 @@ internal static class LuaCompiler
             throw new ArgumentNullException(nameof(chunkName));
         }
 
+        return CompileFrom(reader, default, chunkName, meter);
+    }
+
+    // Compiles what reader gives, or without one source.
+    private static CompileResult CompileFrom(SourceReader? reader, ReadOnlyMemory<byte> source, string chunkName, CompileMeter? meter)
+    {
         try
         {
-            var tree = Parser.ParsePieces(reader, chunkName, meter);
-            return new CompileResult.Compiled(CodeGenerator.Compile(tree, chunkName));
+            // Inside the try: a piece lexer reads the first piece at once, which may pass the meter's limit.
+            var lexer = reader is null ? new Lexer(source, chunkName) { Meter = meter } : new PieceLexer(reader, chunkName, meter);
+            return new CompileResult.Compiled(CodeGenerator.Compile(Parser.ParseChunk(lexer), chunkName));
         }
         catch (CompileError e)
         {

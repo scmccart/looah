@@ -1,5 +1,6 @@
 using System.Text;
 using Looah.Frontend.Diagnostics;
+using Looah.Frontend.Lexing;
 using Looah.Frontend.Syntax;
 
 namespace Looah.Frontend.Tests;
@@ -158,7 +159,7 @@ public class ParserTests
         Assert.Equal(2, f.NumParams);
     }
 
-    private static FunctionNode Parse(string source) => Parser.ParseChunk(Encoding.UTF8.GetBytes(source), "=spec");
+    private static FunctionNode Parse(string source) => Parser.ParseChunk(new Lexer(Encoding.UTF8.GetBytes(source), "=spec"));
 
     private static Expr Return(string source) => Assert.IsType<ReturnStmt>(Parse(source).Body[^1]).Values.Values[0];
 

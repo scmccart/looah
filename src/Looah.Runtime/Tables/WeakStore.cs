@@ -38,7 +38,6 @@ internal sealed class WeakStore
     private int[] _buckets = new int[MinCapacity];
     private int _used;
     private bool _registered;
-    private bool _keyed;
 
     public WeakStore(bool weakKeys, bool weakValues, WeakSweeper sweeper)
     {
@@ -123,7 +122,7 @@ internal sealed class WeakStore
     public int Capacity => _entries.Length;
 
     /// <summary>Whether the keys collided too often under the fixed hash, so that entries are found by <see cref="KeyedHash"/>.</summary>
-    public bool IsKeyed => _keyed;
+    public bool IsKeyed { get; private set; }
 
     /// <summary>The most entries a lookup can visit now.</summary>
     public int LongestWalk()
@@ -163,8 +162,7 @@ internal sealed class WeakStore
             return default;
         }
 
-        ref var e = ref _entries[i];
-        var value = IsAlive(ref e) ? ValueOf(ref e) : default;
+        var value = ValueOf(ref _entries[i]);   // nil if it was removed or collected; the caller holds the key
 
         // Every method that reads a handle keeps the store alive to its end, so the finalizer can't free the handle
         // while it is in use (the table may be dropped during the call).
@@ -189,15 +187,15 @@ internal sealed class WeakStore
         slots = slots[..Math.Min(count, slots.Length)];
         foreach (ref var e in slots)
         {
-            if (!e.Used || e.Removed || IsAlive(ref e))
+            if (e.Removed || IsAlive(ref e))
             {
-                continue;
+                continue;   // or a free slot
             }
 
             if (e.WeakKey && Target(e.KeyHandle) is null)
             {
                 FreeEntry(ref e);
-                e = new Entry { Used = true, Removed = true, Hash = e.Hash, Next = e.Next };
+                e = new Entry { Removed = true, Hash = e.Hash, Next = e.Next };
             }
             else
             {
@@ -283,19 +281,18 @@ internal sealed class WeakStore
             hash = HashOf(key);   // it may have changed the hash
         }
 
-        if (!_keyed && ChainLength(_buckets[hash & (_buckets.Length - 1)] - 1) >= KeyedHash.MaxChain)
+        if (!IsKeyed && ChainLength(_buckets[hash & (_buckets.Length - 1)] - 1) >= KeyedHash.MaxChain)
         {
             BecomeKeyed();
             hash = HashOf(key);
         }
 
         ref var entry = ref _entries[_used];
-        entry = new Entry { Used = true, Hash = hash };
+        entry = new Entry { Hash = hash };
         Link(_used);
         if (WeakKeys && IsObject(key))
         {
             entry.KeyHandle = Allocate(key.AsObject()!);
-            entry.WeakKey = true;
         }
         else
         {
@@ -324,16 +321,11 @@ internal sealed class WeakStore
         for (; i < _used; i++)
         {
             ref var e = ref _entries[i];
-            if (e.Removed || !IsAlive(ref e))
-            {
-                continue;
-            }
-
             var v = ValueOf(ref e);
             var k = KeyOf(ref e);
             if (v.IsNil || k.IsNil)
             {
-                continue;   // collected after the check above
+                continue;   // removed or collected
             }
 
             key = k;
@@ -408,7 +400,6 @@ internal sealed class WeakStore
     private static void ReleaseValue(ref Entry e)
     {
         Free(ref e.ValueHandle);
-        e.WeakValue = false;
         e.Value = default;
     }
 
@@ -429,7 +420,7 @@ internal sealed class WeakStore
         return -1;
     }
 
-    private int HashOf(LuaValue key) => _keyed ? KeyedHash.Of(key) : LuaTable.Hash(key);
+    private int HashOf(LuaValue key) => IsKeyed ?KeyedHash.Of(key) : LuaTable.Hash(key);
 
     // Puts an entry whose hash is set at the front of its bucket's chain.
     private void Link(int entry)
@@ -455,7 +446,7 @@ internal sealed class WeakStore
     // under way goes on.
     private void BecomeKeyed()
     {
-        _keyed = true;
+        IsKeyed = true;
         _sweeper.Work += _used;
         Array.Clear(_buckets);
         for (var i = 0; i < _used; i++)
@@ -479,7 +470,6 @@ internal sealed class WeakStore
         if (WeakValues && IsObject(value))
         {
             e.ValueHandle = Allocate(value.AsObject()!);
-            e.WeakValue = true;
             return;
         }
 
@@ -501,9 +491,9 @@ internal sealed class WeakStore
     private int SizeForLive()
     {
         var live = 0;
-        foreach (ref var e in _entries.AsSpan())
+        foreach (ref var e in _entries.AsSpan(0, _used))
         {
-            if (e.Used && !e.Removed && IsAlive(ref e))
+            if (!e.Removed && IsAlive(ref e))
             {
                 live++;
             }
@@ -531,17 +521,13 @@ internal sealed class WeakStore
         }
 
         var old = _entries;
+        var used = _used;
         _entries = new Entry[size];
         _buckets = new int[size];
         _sweeper.Work += old.Length + size;
         _used = 0;
-        foreach (ref var e in old.AsSpan())
+        foreach (ref var e in old.AsSpan(0, used))
         {
-            if (!e.Used)
-            {
-                continue;
-            }
-
             if (e.Removed || !IsAlive(ref e))
             {
                 FreeEntry(ref e);
@@ -554,7 +540,7 @@ internal sealed class WeakStore
         }
 
         // Only a smaller size joins chains.
-        if (!_keyed && size < old.Length && LongestWalk() > KeyedHash.MaxChain)
+        if (!IsKeyed && size < old.Length && LongestWalk() > KeyedHash.MaxChain)
         {
             BecomeKeyed();
         }
@@ -564,10 +550,7 @@ internal sealed class WeakStore
 
     private struct Entry
     {
-        public bool Used;
         public bool Removed;
-        public bool WeakKey;
-        public bool WeakValue;
         public int Hash;
 
         // The next entry of the bucket, or -1.
@@ -576,5 +559,11 @@ internal sealed class WeakStore
         public LuaValue Value;
         public WeakGCHandle<LuaObject> KeyHandle;
         public WeakGCHandle<LuaObject> ValueHandle;
+
+        /// <summary>Whether the key is held by its handle, not by <see cref="Key"/>.</summary>
+        public readonly bool WeakKey => KeyHandle.IsAllocated;
+
+        /// <summary>Whether the value is held by its handle, not by <see cref="Value"/>.</summary>
+        public readonly bool WeakValue => ValueHandle.IsAllocated;
     }
 }
