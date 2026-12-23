@@ -1,0 +1,5 @@
+M:System.Collections.Generic.List`1.Add(`0);Charge it through Charged, or state its bound (docs/architecture/engine.md R4)
+M:System.ReadOnlySpan`1.ToArray;Charge it through Charged, or state its bound (docs/architecture/engine.md R4)
+M:System.Span`1.ToArray;Charge it through Charged, or state its bound (docs/architecture/engine.md R4)
+M:System.Array.Resize``1(``0[]@,System.Int32);Charge it through Charged, or state its bound (docs/architecture/engine.md R4)
+M:Looah.LuaString.ToArray;Charge it through Charged, or state its bound (docs/architecture/engine.md R4)
