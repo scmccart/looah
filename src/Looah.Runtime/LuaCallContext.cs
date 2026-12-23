@@ -260,6 +260,21 @@ public ref struct LuaCallContext
         Engine.Call(function, arguments, results);
 
     /// <summary>
+    /// The error object for a function that catches <paramref name="error"/> and returns it as a result, as PUC-Rio's
+    /// <c>lua_load</c> does: what the handler of the <c>xpcall</c> around this function made of it, or, if a <c>pcall</c>
+    /// or nothing is around it, <see cref="LuaException.Value"/>.
+    /// </summary>
+    /// <remarks>
+    /// The handler runs at most once per error. An error a nested <see cref="Call"/> raised in Lua code has already been
+    /// through it, while the frames it came from were in place.
+    /// </remarks>
+    public readonly LuaValue CaughtValue(LuaException error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        return Interpreter.CaughtValue(_thread, error);
+    }
+
+    /// <summary>
     /// What a function returns after <see cref="CallThen"/> or <see cref="CallProtectedThen"/>: <c>return
     /// context.CallThen(f, args, then);</c>. Not a result count.
     /// </summary>

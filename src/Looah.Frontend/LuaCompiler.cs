@@ -1,6 +1,7 @@
 using Looah.Frontend.Compiling;
 using Looah.Frontend.Diagnostics;
 using Looah.Frontend.Ir;
+using Looah.Frontend.Lexing;
 using Looah.Frontend.Syntax;
 
 namespace Looah.Frontend;
@@ -39,6 +40,38 @@ internal static class LuaCompiler
         try
         {
             var tree = Parser.ParseChunk(source, chunkName);
+            return new CompileResult.Compiled(CodeGenerator.Compile(tree, chunkName));
+        }
+        catch (CompileError e)
+        {
+            return new CompileResult.Rejected(e.Diagnostic);
+        }
+    }
+
+    /// <summary>
+    /// Compiles a chunk whose source <paramref name="reader"/> gives in pieces, as Lua's <c>load</c> does: it parses as it
+    /// reads, and never asks for a piece after the first syntax error. The result is what <see cref="Compile"/> gives
+    /// for the pieces joined, except that a byte-order mark is skipped only if the first piece holds all of it.
+    /// </summary>
+    /// <param name="reader">Gives the pieces.</param>
+    /// <param name="chunkName">The chunk name, as <see cref="Compile"/> takes it.</param>
+    /// <returns>The compiled main function, or the first error. Bad source never throws; what the reader throws passes through.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    public static CompileResult CompilePieces(SourceReader reader, string chunkName)
+    {
+        if (reader is null)
+        {
+            throw new ArgumentNullException(nameof(reader));
+        }
+
+        if (chunkName is null)
+        {
+            throw new ArgumentNullException(nameof(chunkName));
+        }
+
+        try
+        {
+            var tree = Parser.ParsePieces(reader, chunkName);
             return new CompileResult.Compiled(CodeGenerator.Compile(tree, chunkName));
         }
         catch (CompileError e)

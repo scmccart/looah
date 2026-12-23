@@ -324,13 +324,22 @@ internal static class Interpreter
     // it belongs to xpcall, run the handler now, while the frames where the error happened are still in place (design
     // D3); the frame's Unwind then reports its result. Stops at pcall run as a .NET function, which catches the error
     // itself.
-    private static void RunOuterHandler(LuaThread thread, int stopDepth, LuaException error)
+    private static void RunOuterHandler(LuaThread thread, int stopDepth, LuaException error) =>
+        OuterHandledValue(thread, stopDepth, error);
+
+    /// <summary>
+    /// The value of an error that the .NET function on top caught to return it (<see cref="LuaCallContext.CaughtValue"/>):
+    /// what the handler of the innermost protected frame made of it, as <see cref="RunOuterHandler"/> runs it.
+    /// </summary>
+    public static LuaValue CaughtValue(LuaThread thread, LuaException error) => OuterHandledValue(thread, thread.Depth, error);
+
+    private static LuaValue OuterHandledValue(LuaThread thread, int stopDepth, LuaException error)
     {
         // Inside a handler, an error belongs to CallHandler, which retries the handler itself; running the xpcall's
         // handler from here as well would recurse.
         if (error.InHandler || thread.HandlerDepth > 0)
         {
-            return;
+            return error.Value;
         }
 
         for (var d = Math.Min(stopDepth, thread.Depth); d >= 0; d--)
@@ -338,19 +347,16 @@ internal static class Interpreter
             ref var ci = ref thread.Frames[d];
             if (ci.Function is HostFunction { Kind: not HostFunctionKind.Plain })
             {
-                return;
+                return error.Value;
             }
 
             if (ci.Protected)
             {
-                if (ci.Aux != 0)
-                {
-                    HandledValue(thread, error, thread.Stack[ci.Func - 1], ci.Func);
-                }
-
-                return;
+                return HandledValue(thread, error, ci.Aux != 0 ? thread.Stack[ci.Func - 1] : default, ci.Func);
             }
         }
+
+        return error.Value;
     }
 
     /// <summary>
