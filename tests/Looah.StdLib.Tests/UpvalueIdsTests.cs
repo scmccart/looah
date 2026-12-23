@@ -30,6 +30,27 @@ public sealed class UpvalueIdsTests
         Assert.InRange(ids.Capacity, 8, 8192);
     }
 
+    // Variables picked for identity hashes that are near each other, which linear probing by those hashes would put in one
+    // run of thousands (D-082). The bound is far above what a good hash gives, as it differs in every process.
+    [Fact]
+    public void Variables_with_similar_hashes_do_not_make_long_searches()
+    {
+        var picked = new List<object>();
+        while (picked.Count < 6000)
+        {
+            var o = new object();
+            if ((RuntimeHelpers.GetHashCode(o) & 16383) < 1024)
+            {
+                picked.Add(o);
+            }
+        }
+
+        var ids = new UpvalueIds(new LuaEngine());
+        var made = picked.Select(ids.Get).ToArray();
+        Assert.InRange(ids.LongestProbe(), 1, 1000);
+        Assert.Equal(made, picked.Select(ids.Get));
+    }
+
     [Fact]
     public void A_chain_through_ids_can_be_followed_after_a_collection()
     {
