@@ -879,7 +879,7 @@ internal static class Interpreter
     {
         var then = thread.PendingThen!;
         thread.PendingThen = null;
-        if (thread.IsMain || thread.NativeCalls > 0)
+        if (!thread.CanYield)
         {
             throw new LuaException(new LuaValue(thread.Engine.Strings.Get("attempt to yield across a .NET call boundary")));
         }

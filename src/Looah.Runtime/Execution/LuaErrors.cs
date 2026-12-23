@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Looah.Frontend;
 using Looah.Frontend.Ir;
 
 namespace Looah;
@@ -24,15 +25,30 @@ internal static class LuaErrors
     /// <summary>Raises <paramref name="message"/> with the position of the frame that called the running .NET function.</summary>
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
     public static void FromHost(LuaThread thread, string message) =>
-        throw new LuaException(new LuaValue(thread.Engine.Strings.Get(WhereLevel(thread, 1) + message)));
+        throw new LuaException(AtLevel(thread, 1, thread.Engine.Strings.Get(message)));
 
     /// <summary>
-    /// <paramref name="message"/> prefixed by the position <paramref name="level"/> names (luaL_where), as bytes: a
-    /// message that isn't UTF-8 keeps its bytes.
+    /// "bad argument #n to 'name' (message)" for the running .NET function, with the position of its caller. The name
+    /// is the one the caller used, byte for byte.
     /// </summary>
-    public static LuaString AtLevel(LuaThread thread, int level, LuaString message)
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void BadArgument(LuaThread thread, int index, string message) =>
+        throw new LuaException(AtLevel(thread, 1, thread.Engine.CreateNameString(BadArgumentText(thread, index, message))));
+
+    /// <summary>
+    /// <paramref name="message"/> prefixed by <c>chunk:line: </c> for the function <paramref name="level"/> levels up
+    /// from the running .NET function (1 is its caller), as <c>error(msg, level)</c> and <c>luaL_where</c> count them.
+    /// Levels count as in PUC-Rio's <c>lua_getstack</c>: each tail call lost below a frame is a level, and so is
+    /// <c>pcall</c>, which looah runs as a flag on the protected frame rather than as a frame of its own. A level that
+    /// is .NET, a tail call or past the bottom adds nothing.
+    /// </summary>
+    public static LuaString AtLevel(LuaThread thread, int level, LuaString message) =>
+        AtDepth(thread, FrameDepth(thread, level), message);
+
+    // The message prefixed by the position of the frame at depth d, if that is a Lua function's; -1 for none. Built as
+    // bytes, so a message or a chunk name that isn't UTF-8 keeps its bytes.
+    private static LuaString AtDepth(LuaThread thread, int d, LuaString message)
     {
-        var d = FrameDepth(thread, level);
         if (d < 0 || thread.Frames[d].Function is not LuaClosure closure)
         {
             return message;
@@ -65,41 +81,15 @@ internal static class LuaErrors
         return thread.Engine.Strings.Get(bytes[..(int)length]);
     }
 
-    /// <summary>An error with <paramref name="message"/> prefixed by the position of the Lua frame at <paramref name="depth"/>.</summary>
+    /// <summary>
+    /// An error with <paramref name="message"/>, whose names keep their bytes, prefixed by the position of the Lua frame
+    /// at <paramref name="depth"/>; -1 for no position.
+    /// </summary>
     public static LuaException Create(LuaThread thread, string message, int depth) =>
-        new(new LuaValue(thread.Engine.Strings.Get(Where(thread, depth) + message)));
+        new(AtDepth(thread, depth, thread.Engine.CreateNameString(message)));
 
     /// <summary>
-    /// <c>chunk:line: </c> for a Lua frame, or nothing for a .NET frame or none (luaL_where).
-    /// </summary>
-    public static string Where(LuaThread thread, int depth)
-    {
-        if (depth < 0 || depth > thread.Depth)
-        {
-            return "";
-        }
-
-        ref var ci = ref thread.Frames[depth];
-        if (ci.Function is not LuaClosure closure)
-        {
-            return "";
-        }
-
-        var line = closure.Proto.LineAt(ci.Pc);
-        return line > 0 ? $"{Text(closure.Proto.ChunkId)}:{line}: " : "";
-    }
-
-    /// <summary>
-    /// <c>chunk:line: </c> for the function <paramref name="level"/> levels up from the running .NET function (1 is its
-    /// caller), as <c>error(msg, level)</c> and <c>luaL_where</c> count them. Levels count as in PUC-Rio's
-    /// <c>lua_getstack</c>: each tail call lost below a frame is a level, and so is <c>pcall</c>, which looah runs as
-    /// a flag on the protected frame rather than as a frame of its own. A level that is .NET, a tail call or past the
-    /// bottom gives nothing.
-    /// </summary>
-    public static string WhereLevel(LuaThread thread, int level) => Where(thread, FrameDepth(thread, level));
-
-    /// <summary>
-    /// What is at <paramref name="level"/>, counted as <see cref="WhereLevel"/> counts (lua_getstack), and in
+    /// What is at <paramref name="level"/>, counted as <see cref="AtLevel"/> counts (lua_getstack), and in
     /// <paramref name="frame"/> the depth of the frame it belongs to: the level's own frame, or for
     /// <see cref="LevelKind.ProtectedCall"/> the frame the <c>pcall</c> protects (D-057); -1 for the other kinds.
     /// </summary>
@@ -272,8 +262,9 @@ internal static class LuaErrors
         return null;
     }
 
+    // As the front end holds names, so that LuaEngine.CreateNameString gives back its bytes.
     private static string ConstantName(LuaProto proto, int index) =>
-        proto.Constants[index] is { IsString: true } s ? s.ToString() : "?";
+        proto.Constants[index].TryGetString(out var s) ? ByteText.DecodeName(s.AsSpan()) : "?";
 
     private static string KeyName(LuaProto proto, int rk) =>
         Instruction.IsConstant(rk) ? ConstantName(proto, Instruction.ConstantIndex(rk)) : "?";
@@ -562,32 +553,13 @@ internal static class LuaErrors
             return (null, null);
         }
 
-        var name = Instruction.GetOp(callerClosure.Proto.Code[caller.Pc - 1]) switch
-        {
-            OpCode.GetTable or OpCode.GetGlobal or OpCode.Self => "__index",
-            OpCode.SetTable or OpCode.SetGlobal => "__newindex",
-            OpCode.Add => "__add",
-            OpCode.Sub => "__sub",
-            OpCode.Mul => "__mul",
-            OpCode.Div => "__div",
-            OpCode.Mod => "__mod",
-            OpCode.Pow => "__pow",
-            OpCode.Unm => "__unm",
-            OpCode.Len => "__len",
-            OpCode.Concat => "__concat",
-            OpCode.Eq => "__eq",
-            OpCode.Lt => "__lt",
-            OpCode.Le => "__le",
-            _ => null,
-        };
-        return name is null ? (null, null) : ("metamethod", name);
+        return MetaCache.EventOf(Instruction.GetOp(callerClosure.Proto.Code[caller.Pc - 1])) is { } method
+            ? ("metamethod", MetaCache.Names[(int)method].ToString())
+            : (null, null);
     }
 
-    /// <summary>
-    /// "bad argument #n to 'name' (message)" for the running .NET function, named as its caller named it
-    /// (luaL_argerror). For a method call the self argument isn't counted, and a bad self says so.
-    /// </summary>
-    public static string BadArgument(LuaThread thread, int index, string message)
+    // luaL_argerror. For a method call the self argument isn't counted, and a bad self says so.
+    private static string BadArgumentText(LuaThread thread, int index, string message)
     {
         var (kind, name) = CalledAs(thread, thread.Depth);
         var n = index + 1;

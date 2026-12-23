@@ -156,7 +156,7 @@ internal sealed class DebugLibrary : LuaLibrary
             }
 
             // A tail call's name is empty rather than absent, as in PUC-Rio.
-            info[keys.Name] = Text(level.IsTailCall ? "" : name);
+            info[keys.Name] = level.IsTailCall ? LuaString.Empty : NameOrNil(ref c, name);
             info[keys.NameWhat] = Text(nameWhat);
         }
 
@@ -193,22 +193,23 @@ internal sealed class DebugLibrary : LuaLibrary
         var first = ThreadArgument(ref c, out _);
         if (c[first].TryGetFunction(out var function))
         {
-            var parameter = function.GetParameterName(c.CheckInt(first + 1));
-            return c.Return(parameter is null ? LuaValue.Nil : c.Engine.CreateString(parameter));
+            return c.Return(NameOrNil(ref c, function.GetParameterName(c.CheckInt(first + 1))));
         }
 
         var level = CheckLevel(ref c, out var arg);
         var name = level.GetLocal(c.CheckInt(arg), out var value);
-        return name is null ? c.Return(LuaValue.Nil) : c.Return(c.Engine.CreateString(name), value);
+        return name is null ? c.Return(LuaValue.Nil) : c.Return(c.Engine.CreateNameString(name), value);
     }
+
+    private static LuaValue NameOrNil(ref LuaCallContext c, string? name) =>
+        name is null ? LuaValue.Nil : c.Engine.CreateNameString(name);
 
     // setlocal([thread,] level, local, value): the local's name, or nil.
     private static int SetLocal(ref LuaCallContext c)
     {
         var level = CheckLevel(ref c, out var arg);
         var value = c.CheckAny(arg + 1);
-        var name = level.SetLocal(c.CheckInt(arg), value);
-        return c.Return(name is null ? LuaValue.Nil : c.Engine.CreateString(name));
+        return c.Return(NameOrNil(ref c, level.SetLocal(c.CheckInt(arg), value)));
     }
 
     // getupvalue(f, up): its name and value, or nothing for a .NET function or past the last.
@@ -216,7 +217,7 @@ internal sealed class DebugLibrary : LuaLibrary
     {
         var index = c.CheckInt(1);
         var name = c.CheckFunction(0).GetUpvalue(index, out var value);
-        return name is null ? 0 : c.Return(c.Engine.CreateString(name), value);
+        return name is null ? 0 : c.Return(c.Engine.CreateNameString(name), value);
     }
 
     // setupvalue(f, up, value): its name, or nothing.
@@ -225,7 +226,7 @@ internal sealed class DebugLibrary : LuaLibrary
         var value = c.CheckAny(2);
         var index = c.CheckInt(1);
         var name = c.CheckFunction(0).SetUpvalue(index, value);
-        return name is null ? 0 : c.Return(c.Engine.CreateString(name));
+        return name is null ? 0 : c.Return(c.Engine.CreateNameString(name));
     }
 
     // upvalueid(f, n), as in LuaJIT 2.1 (add-luajit-extensions D4): a userdata standing for the variable the upvalue
@@ -234,13 +235,8 @@ internal sealed class DebugLibrary : LuaLibrary
     private static int UpvalueId(ref LuaCallContext c, ConditionalWeakTable<object, LuaUserdata> ids)
     {
         var function = c.CheckFunction(0);
-        var identity = function.GetUpvalueIdentity(c.CheckInt(1));
-        if (identity is null)
-        {
-            c.ArgumentError(1, "index out of range");
-        }
-
-        return c.Return(ids.GetValue(identity, static _ => new LuaUserdata(new UpvalueIdentity())));
+        var identity = function.GetUpvalueIdentity(CheckUpvalueIndex(ref c, function, 1))!;
+        return c.Return(ids.GetValue(identity, static _ => new LuaUserdata(UpvalueIdentity.Instance)));
     }
 
     // upvaluejoin(f1, n1, f2, n2): f1's upvalue n1 refers to the variable f2's upvalue n2 does. Nothing returned.
@@ -276,8 +272,11 @@ internal sealed class DebugLibrary : LuaLibrary
         return n;
     }
 
-    // What an upvalueid userdata holds: nothing, only its identity matters.
-    private sealed class UpvalueIdentity;
+    // What every upvalueid userdata holds: nothing, since only the userdata's own identity matters.
+    private sealed class UpvalueIdentity
+    {
+        public static readonly UpvalueIdentity Instance = new();
+    }
 
     // getmetatable(v): raw, so __metatable doesn't hide it.
     private static int GetMetatable(ref LuaCallContext c)
@@ -352,10 +351,10 @@ internal sealed class DebugLibrary : LuaLibrary
 
         // The running thread's through the context, which leaves a coroutine reusable (design D4).
         var engine = c.Engine;
-        var traceback = thread is null ? c.Traceback(null, level) : engine.Traceback(thread, null, level);
+        var traceback = engine.CreateNameString(thread is null ? c.Traceback(null, level) : engine.Traceback(thread, null, level));
         if (count <= arg)
         {
-            return c.Return(engine.CreateString(traceback));
+            return c.Return(traceback);
         }
 
         if (!(c[arg].IsString || c[arg].IsNumber))
@@ -380,7 +379,7 @@ internal sealed class DebugLibrary : LuaLibrary
         }
 
         b.Append((byte)'\n');
-        b.Append(traceback);
+        b.Append(traceback.AsSpan());
         return c.Return(b.ToLuaString());
     }
 
