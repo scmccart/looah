@@ -57,10 +57,7 @@ internal sealed partial class StringState : ILuaMemoryHolder
         var end = Math.Min(Math.Min((long)Used + count, (long)start + Engine.Options.MaxStringLength), Array.MaxLength);
         if (end > Scratch.Length)
         {
-            Engine.ChargeMemory(end);
-            var grown = new byte[end];
-            Scratch.AsSpan(0, Used).CopyTo(grown);
-            Scratch = grown;
+            Scratch = Charged.Grow(Engine, Scratch, Used, end);
         }
     }
 
@@ -75,11 +72,7 @@ internal sealed partial class StringState : ILuaMemoryHolder
 
         if (end > Scratch.Length)
         {
-            var size = Math.Max(end, Math.Min((long)Scratch.Length * 2, Array.MaxLength));
-            Engine.ChargeMemory(size);
-            var grown = new byte[size];
-            Scratch.AsSpan(0, Used).CopyTo(grown);
-            Scratch = grown;
+            Scratch = Charged.Grow(Engine, Scratch, Used, Math.Max(end, Math.Min((long)Scratch.Length * 2, Array.MaxLength)));
         }
 
         return (int)end;

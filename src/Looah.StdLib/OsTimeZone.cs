@@ -214,7 +214,7 @@ internal sealed class OsTimeZone(TimeProvider clock)
 
         if (zone.BaseUtcOffset == TimeSpan.Zero && !zone.SupportsDaylightSavingTime)
         {
-            return "UTC"u8.ToArray();
+            return Encoding.ASCII.GetBytes("UTC");
         }
 
         var initials = new StringBuilder();

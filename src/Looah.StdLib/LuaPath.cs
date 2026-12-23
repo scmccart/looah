@@ -99,7 +99,9 @@ public static class LuaPath
                 return false;
             }
 
+#pragma warning disable RS0030 // bounded by the path's length, at most MaxLength (engine R4)
             segments.Add(segment);
+#pragma warning restore RS0030
         }
 
         if (segments.Count == 0)

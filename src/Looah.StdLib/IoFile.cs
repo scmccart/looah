@@ -28,12 +28,12 @@ internal sealed class IoFile : ILuaMemoryHolder
     public const int OpenSize = (2 * BufferSize) + 512;
 
     /// <summary>What a handle keeps once closed, with its userdata: this object.</summary>
-    public const int ClosedSize = 40 + ObjectSize;
+    public const int ClosedSize = Charged.UserdataSize + ObjectSize;
 
     private const int ObjectSize = 96;
 
     /// <summary>What the handle a script holds adds; <see cref="IoState"/> counts what being open takes.</summary>
-    public void MeasureMemory(LuaMemoryMeter meter) => meter.AddBytes(ObjectSize + (TemporaryPath is { } path ? 24 + (2L * path.Length) : 0));
+    public void MeasureMemory(LuaMemoryMeter meter) => meter.AddBytes(ObjectSize + (TemporaryPath is { } path ? Charged.TextSize(path.Length) : 0));
 
     /// <summary>The read buffer's size: C's <c>BUFSIZ</c>, and the most a read takes from the stream at once.</summary>
     public const int BufferSize = 4096;
