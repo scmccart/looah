@@ -86,6 +86,12 @@ internal sealed class MemoryBudget
     /// <summary>What .NET code in progress holds that no root shows, such as a syntax tree being built.</summary>
     public long InFlight { get; set; }
 
+    /// <summary>
+    /// The table a change of <c>__mode</c> is copying another's entries to, or null. No root shows it yet. One at a time,
+    /// since the copy runs no Lua.
+    /// </summary>
+    public LuaTable? Building { get; set; }
+
     /// <summary>Measurements made, for tests.</summary>
     public int Measurements { get; private set; }
 
@@ -125,24 +131,6 @@ internal sealed class MemoryBudget
 
     public void AddHolder(ILuaMemoryHolder holder) => _holders.Add(holder);
 
-    /// <summary>
-    /// Runs <paramref name="change"/> without charging, for a change its caller charged as a whole, which mustn't be
-    /// refused half-way.
-    /// </summary>
-    public void Uncharged<T>(T state, Action<T> change)
-    {
-        var remaining = Remaining;
-        Remaining = long.MaxValue;
-        try
-        {
-            change(state);
-        }
-        finally
-        {
-            Remaining = remaining;
-        }
-    }
-
     /// <summary>Measures what the engine holds now, and starts charging again from that.</summary>
     public long Measure()
     {
@@ -151,6 +139,7 @@ internal sealed class MemoryBudget
         var trace = _trace ??= new MemoryTrace();
         trace.Begin();
         _engine.MeasureRoots(trace);
+        trace.Mark(Building);
         foreach (var holder in _holders)
         {
             holder.MeasureMemory(new LuaMemoryMeter(trace));
