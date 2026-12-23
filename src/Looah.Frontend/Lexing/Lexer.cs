@@ -87,6 +87,25 @@ internal class Lexer
         else
         {
             Current = Scan();
+            Count(Current);
+        }
+    }
+
+    /// <summary>Counts what the tokens cost, if anything bounds it.</summary>
+    public CompileMeter? Meter { get; set; }
+
+    private void Count(in Token token)
+    {
+        if (Meter is not { } meter)
+        {
+            return;
+        }
+
+        // A string's bytes are in the token, the tree and the constant, which share one array.
+        meter.Weight += CompileMeter.TokenWeight + (token.Kind == TokenKind.String ? token.Value!.Length : 0);
+        if (meter.Weight > meter.Limit)
+        {
+            ErrorWithoutToken(LuaDiagnosticKind.NotEnoughMemory);
         }
     }
 
@@ -94,6 +113,7 @@ internal class Lexer
     public Token Lookahead()
     {
         _lookahead = Scan();
+        Count(_lookahead);
         _hasLookahead = true;
         return _lookahead;
     }

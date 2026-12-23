@@ -30,7 +30,8 @@ internal static class LuaCompiler
     /// <param name="chunkName">The chunk name, as Lua's <c>load</c> takes it: <c>=name</c>, <c>@file</c>, or source text.</param>
     /// <returns>The compiled main function, or the first error. Bad source never throws.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="chunkName"/> is null.</exception>
-    public static CompileResult Compile(ReadOnlyMemory<byte> source, string chunkName)
+    /// <param name="meter">Bounds what compiling allocates; null for no bound.</param>
+    public static CompileResult Compile(ReadOnlyMemory<byte> source, string chunkName, CompileMeter? meter = null)
     {
         if (chunkName is null)
         {
@@ -39,7 +40,7 @@ internal static class LuaCompiler
 
         try
         {
-            var tree = Parser.ParseChunk(source, chunkName);
+            var tree = Parser.ParseChunk(source, chunkName, meter);
             return new CompileResult.Compiled(CodeGenerator.Compile(tree, chunkName));
         }
         catch (CompileError e)
@@ -57,7 +58,8 @@ internal static class LuaCompiler
     /// <param name="chunkName">The chunk name, as <see cref="Compile"/> takes it.</param>
     /// <returns>The compiled main function, or the first error. Bad source never throws; what the reader throws passes through.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    public static CompileResult CompilePieces(SourceReader reader, string chunkName)
+    /// <param name="meter">Bounds what compiling allocates; null for no bound. The reader may change its limit.</param>
+    public static CompileResult CompilePieces(SourceReader reader, string chunkName, CompileMeter? meter = null)
     {
         if (reader is null)
         {
@@ -71,7 +73,7 @@ internal static class LuaCompiler
 
         try
         {
-            var tree = Parser.ParsePieces(reader, chunkName);
+            var tree = Parser.ParsePieces(reader, chunkName, meter);
             return new CompileResult.Compiled(CodeGenerator.Compile(tree, chunkName));
         }
         catch (CompileError e)
