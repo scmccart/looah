@@ -28,37 +28,29 @@ internal sealed class WeakSweeper
     // What a table counts as, however small or dead, so the number of tables is bounded too.
     private const int SlotsPerTable = 4;
 
-    // Weak, so a dropped table isn't kept. A dead one is removed by the pass that finds it.
-    private readonly List<WeakGCHandle<WeakStore>> _stores = [];
+    // Null until a table registers.
+    private StoreList? _stores;
 
     private bool _sweeping;
     private int _collections;   // full collections when the last pass started
     private int _store;         // where the pass is: a table and a slot in it
     private int _slot;
 
-    ~WeakSweeper()
-    {
-        foreach (var store in _stores)
-        {
-            store.Dispose();
-        }
-    }
-
     /// <summary>Slots visited by sweeps and by rehashes of weak tables, so tests can bound the work without a clock.</summary>
     public long Work { get; set; }
 
     /// <summary>The tables a pass visits (tests).</summary>
-    public int Tables => _stores.Count;
+    public int Tables => _stores?.Handles.Count ?? 0;
 
     /// <summary>Adds a table that holds a collectable value for a weak key, once per table.</summary>
-    public void Register(WeakStore store) => _stores.Add(new WeakGCHandle<WeakStore>(store));
+    public void Register(WeakStore store) => (_stores ??= new StoreList()).Handles.Add(new WeakGCHandle<WeakStore>(store));
 
     /// <summary>A weak table is about to be written: starts a pass if a full collection has run, or continues one.</summary>
     public void BeforeWrite()
     {
         if (!_sweeping)
         {
-            if (_stores.Count == 0 || GC.CollectionCount(2) == _collections)
+            if (Tables == 0 || GC.CollectionCount(2) == _collections)
             {
                 return;
             }
@@ -91,17 +83,18 @@ internal sealed class WeakSweeper
     {
         while (slots > 0)
         {
-            if (_store >= _stores.Count)
+            if (_store >= Tables)
             {
                 _sweeping = false;
                 break;
             }
 
-            if (!_stores[_store].TryGetTarget(out var store))
+            var handles = _stores!.Handles;
+            if (!handles[_store].TryGetTarget(out var store))
             {
-                _stores[_store].Dispose();
-                _stores[_store] = _stores[^1];
-                _stores.RemoveAt(_stores.Count - 1);
+                handles[_store].Dispose();
+                handles[_store] = handles[^1];
+                handles.RemoveAt(handles.Count - 1);
                 slots -= SlotsPerTable;
                 continue;
             }
@@ -117,6 +110,21 @@ internal sealed class WeakSweeper
             }
         }
 
-        GC.KeepAlive(this);   // the finalizer frees the handles read above
+        GC.KeepAlive(_stores);   // the finalizer frees the handles read above
+    }
+
+    // Handles on the tables: weak, so a dropped one isn't kept. A dead one is removed by the pass that finds it. Apart
+    // from the sweeper, because what a finalizable object refers to outlives a collection, and that leads to the engine.
+    private sealed class StoreList
+    {
+        public readonly List<WeakGCHandle<WeakStore>> Handles = [];
+
+        ~StoreList()
+        {
+            foreach (var store in Handles)
+            {
+                store.Dispose();
+            }
+        }
     }
 }
