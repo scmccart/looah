@@ -174,8 +174,8 @@ internal sealed class WeakStore
 
     /// <summary>
     /// Drops the collected entries among <paramref name="count"/> slots from <paramref name="start"/>. They keep their
-    /// places, as after a removal. A rehash may have moved entries since the last call, which misses none that matter: it
-    /// drops every collected one itself.
+    /// places, and a key that is alive stays with its place, as after a removal. A rehash may have moved entries since
+    /// the last call, which misses none that matter: it drops every collected one itself.
     /// </summary>
     /// <returns>The slots visited: fewer than <paramref name="count"/> at the end.</returns>
     public int Sweep(int start, int count)
@@ -189,10 +189,21 @@ internal sealed class WeakStore
         slots = slots[..Math.Min(count, slots.Length)];
         foreach (ref var e in slots)
         {
-            if (e.Used && !e.Removed && !IsAlive(ref e))
+            if (!e.Used || e.Removed || IsAlive(ref e))
+            {
+                continue;
+            }
+
+            if (e.WeakKey && Target(e.KeyHandle) is null)
             {
                 FreeEntry(ref e);
                 e = new Entry { Used = true, Removed = true, Hash = e.Hash, Next = e.Next };
+            }
+            else
+            {
+                // Only the value died. As after a removal the key stays, since a traversal may stand on it.
+                ReleaseValue(ref e);
+                e.Removed = true;
             }
         }
 
@@ -355,13 +366,16 @@ internal sealed class WeakStore
         return e.WeakValue ? new LuaValue(Target(e.ValueHandle)) : e.Value;
     }
 
-    // Tracks resurrection: a key that a finalizer still sees is still in the table (§2.10.2).
+    // A short handle: it gives nothing from the moment .NET finds the object dead. One that tracked resurrection would
+    // still give a table that only another's finalizer keeps, after its own finalizer freed its handles, or while it does.
+    // §2.10.2 keeps a userdata with a __gc in the tables it is a key of until its finalizer has run. There are none yet,
+    // and whoever adds them must keep such a key alive by other means.
     private static WeakGCHandle<LuaObject> Allocate(LuaObject target)
     {
 #if DEBUG
         Interlocked.Increment(ref LiveHandles);
 #endif
-        return new WeakGCHandle<LuaObject>(target, trackResurrection: true);
+        return new WeakGCHandle<LuaObject>(target);
     }
 
     private static void Free(ref WeakGCHandle<LuaObject> handle)
