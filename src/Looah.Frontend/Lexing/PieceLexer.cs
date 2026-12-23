@@ -21,12 +21,18 @@ internal sealed class PieceLexer : Lexer
     private readonly SourceReader _reader;
     private bool _ended;
 
-    /// <summary>Reads the first piece, which alone is checked for a byte-order mark, as LuaJIT does.</summary>
-    public PieceLexer(SourceReader reader, string chunkName)
-        : base(reader().ToArray(), chunkName)
+    /// <summary>
+    /// Reads the first piece, which alone is checked for a byte-order mark, as LuaJIT does. It takes the meter here
+    /// because that piece is counted like the others.
+    /// </summary>
+    /// <exception cref="Diagnostics.CompileError">The first piece passes the meter's limit.</exception>
+    public PieceLexer(SourceReader reader, string chunkName, CompileMeter? meter)
+        : base(ReadOnlyMemory<byte>.Empty, chunkName)
     {
         _reader = reader;
-        _ended = SourceLength == 0;
+        Meter = meter;
+        Refill();
+        Begin();
         Refill();   // the first piece may have been a byte-order mark and no more
     }
 
