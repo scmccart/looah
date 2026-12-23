@@ -60,7 +60,7 @@ public abstract class LuaFunction : LuaObject
     public ReadOnlySpan<int> InstructionLines => this is LuaClosure closure ? closure.Proto.Lines : default;
 
     /// <summary>The number of upvalues: a Lua function's captured variables. A .NET function has none in looah.</summary>
-    public int UpvalueCount => this is LuaClosure closure ? closure.Upvalues.Length : 0;
+    public int UpvalueCount => this is LuaClosure closure ? closure.Upvalues.Length - 1 : 0;
 
     /// <summary>Upvalue <paramref name="index"/> (from 1) of a Lua function, as <c>debug.getupvalue</c> numbers them.</summary>
     /// <param name="index">The upvalue's number, from 1.</param>
@@ -68,7 +68,7 @@ public abstract class LuaFunction : LuaObject
     /// <returns>Its name, or null if there is no such upvalue.</returns>
     public string? GetUpvalue(int index, out LuaValue value)
     {
-        if (this is LuaClosure closure && (uint)(index - 1) < (uint)closure.Upvalues.Length)
+        if (this is LuaClosure closure && (uint)(index - 1) < (uint)closure.UpvalueCount)
         {
             value = closure.Upvalues[index - 1].Value;
             return closure.Proto.Upvalues[index - 1].Name;
@@ -84,7 +84,7 @@ public abstract class LuaFunction : LuaObject
     /// </summary>
     public string? SetUpvalue(int index, LuaValue value)
     {
-        if (this is LuaClosure closure && (uint)(index - 1) < (uint)closure.Upvalues.Length)
+        if (this is LuaClosure closure && (uint)(index - 1) < (uint)closure.UpvalueCount)
         {
             closure.Upvalues[index - 1].Value = value;
             return closure.Proto.Upvalues[index - 1].Name;
@@ -122,7 +122,7 @@ public abstract class LuaFunction : LuaObject
     /// (<c>debug.upvalueid</c>). Null if there is no such upvalue. Compare it by reference; it has no other use.
     /// </summary>
     public object? GetUpvalueIdentity(int index) =>
-        this is LuaClosure closure && (uint)(index - 1) < (uint)closure.Upvalues.Length ? closure.Upvalues[index - 1] : null;
+        this is LuaClosure closure && (uint)(index - 1) < (uint)closure.UpvalueCount ? closure.Upvalues[index - 1] : null;
 
     /// <summary>
     /// Makes upvalue <paramref name="index"/> of this Lua function refer to the variable upvalue
@@ -137,12 +137,12 @@ public abstract class LuaFunction : LuaObject
             throw new ArgumentException("Only Lua functions have upvalues to join.");
         }
 
-        if ((uint)(index - 1) >= (uint)closure.Upvalues.Length)
+        if ((uint)(index - 1) >= (uint)closure.UpvalueCount)
         {
             throw new ArgumentOutOfRangeException(nameof(index), index, "No such upvalue.");
         }
 
-        if ((uint)(otherIndex - 1) >= (uint)source.Upvalues.Length)
+        if ((uint)(otherIndex - 1) >= (uint)source.UpvalueCount)
         {
             throw new ArgumentOutOfRangeException(nameof(otherIndex), otherIndex, "No such upvalue.");
         }
@@ -160,6 +160,9 @@ public sealed class LuaUserdata : LuaObject
         ArgumentNullException.ThrowIfNull(value);
         Value = value;
     }
+
+    /// <summary>The last trace that visited this userdata (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
 
     /// <summary>The wrapped object.</summary>
     public object Value { get; }

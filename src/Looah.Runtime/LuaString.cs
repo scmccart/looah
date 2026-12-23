@@ -22,6 +22,18 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
     // 0 until computed; a computed hash of 0 is stored as 1, so 0 always means "not yet".
     private int _hash;
 
+    // Two values in what would be padding, so that a string is no larger for them. The low 8 bits: MemoryMark. The rest:
+    // the keyed hash, 0 until computed. Engines on two threads may share a string and write this at once: one of the
+    // values is then lost, which costs a computation or counts the string's size twice.
+    private int _markAndKeyedHash;
+
+    /// <summary>The last trace that visited this string, modulo 255 (<see cref="MemoryTrace"/>), or 0.</summary>
+    internal byte MemoryMark
+    {
+        get => (byte)_markAndKeyedHash;
+        set => _markAndKeyedHash = (_markAndKeyedHash & ~0xFF) | value;
+    }
+
     internal LuaString(byte[] bytes)
     {
         _bytes = bytes;
@@ -96,10 +108,30 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
     public override bool Equals(object? obj) => obj is LuaString other && Equals(other);
 
     /// <summary>A hash of every byte with a fixed seed, so it is the same in every process (design D3).</summary>
+    /// <remarks>
+    /// A script can build any number of strings with one hash. looah's tables bound what that costs (D-082); a host's own
+    /// <see cref="Dictionary{TKey, TValue}"/> with keys from a script does not, unless its comparer hashes them another way.
+    /// </remarks>
     public override int GetHashCode()
     {
         var h = _hash;
         return h != 0 ? h : _hash = Hash(_bytes);
+    }
+
+    /// <summary>
+    /// This string's <see cref="KeyedHash"/>, 24 bits of it: enough for a table of 16 million nodes. Computed at the first
+    /// use and kept, as a script may look a long key up often.
+    /// </summary>
+    internal int GetKeyedHash()
+    {
+        var h = _markAndKeyedHash >>> 8;
+        if (h == 0)
+        {
+            h = Math.Max(1, KeyedHash.Of(_bytes) >>> 8);
+            _markAndKeyedHash = (h << 8) | MemoryMark;
+        }
+
+        return h;
     }
 
     /// <summary>Orders strings by unsigned byte value, a prefix first, as Lua's <c>&lt;</c> does in the C locale.</summary>
@@ -149,7 +181,8 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
         }
 
         h ^= h >> 31;
-        var result = (int)h ^ (int)(h >> 32);
+        // Without this last multiply, names that end in a number make chains of up to 32 in a full table; with it, 10 (D-082).
+        var result = (int)((ulong)((uint)h ^ (uint)(h >> 32)) * Multiplier >> 32);
         return result == 0 ? 1 : result;
     }
 

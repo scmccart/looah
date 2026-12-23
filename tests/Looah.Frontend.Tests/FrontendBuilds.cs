@@ -12,6 +12,9 @@ public delegate bool NumberParser(ReadOnlySpan<byte> text, out double value);
 /// <summary>Formats a number as <see cref="LuaNumber.Format"/> does.</summary>
 public delegate int NumberFormatter(double value, Span<byte> destination);
 
+/// <summary>Gives a source in pieces, as <see cref="Lexing.SourceReader"/> does.</summary>
+public delegate ReadOnlySpan<byte> PieceReader();
+
 /// <summary>
 /// One build of the front end, seen through what both builds can answer: a compiled chunk's listing or its error
 /// message, and number parsing (pure-core R4: the builds must agree).
@@ -20,10 +23,12 @@ public sealed class FrontendBuild
 {
     private readonly Func<byte[], string, string> _describe;
     private readonly Func<byte[], string, byte[]?> _renderError;
+    private readonly Func<PieceReader, string, string> _describePieces;
 
     internal FrontendBuild(
         string name,
         Func<byte[], string, string> describe,
+        Func<PieceReader, string, string> describePieces,
         Func<byte[], string, byte[]?> renderError,
         NumberParser parser,
         NumberParser textParser,
@@ -31,6 +36,7 @@ public sealed class FrontendBuild
     {
         Name = name;
         _describe = describe;
+        _describePieces = describePieces;
         _renderError = renderError;
         TryParseNumber = parser;
         TryParseText = textParser;
@@ -49,6 +55,9 @@ public sealed class FrontendBuild
 
     /// <summary>The listing of the compiled chunk, or <c>error: </c> and the message.</summary>
     public string Describe(byte[] source, string chunkName) => _describe(source, chunkName);
+
+    /// <summary>As <see cref="Describe(byte[], string)"/>, for a source read in pieces.</summary>
+    public string DescribePieces(PieceReader reader, string chunkName) => _describePieces(reader, chunkName);
 
     /// <summary>The message's exact bytes if the chunk is rejected, or null if it compiles (no listing is made).</summary>
     public byte[]? RenderError(byte[] source, string chunkName) => _renderError(source, chunkName);
@@ -81,18 +90,20 @@ public static class FrontendBuilds
     public static FrontendBuild Direct { get; } = new(
         Net10,
         DescribeDirect,
+        (reader, chunkName) => Describe(LuaCompiler.CompilePieces(reader.Invoke, chunkName)),
         (source, chunkName) => LuaCompiler.Compile(source, chunkName) is CompileResult.Rejected r ? r.Error.Render() : null,
         LuaNumber.TryParse,
         LuaNumber.TryParseText,
         LuaNumber.Format);
 
-    internal static string DescribeDirect(byte[] source, string chunkName) =>
-        LuaCompiler.Compile(source, chunkName) switch
-        {
-            CompileResult.Compiled c => ProtoListing.Format(c.Main),
-            CompileResult.Rejected r => "error: " + r.Error.Message,
-            _ => throw new InvalidOperationException(),
-        };
+    internal static string DescribeDirect(byte[] source, string chunkName) => Describe(LuaCompiler.Compile(source, chunkName));
+
+    private static string Describe(CompileResult result) => result switch
+    {
+        CompileResult.Compiled c => ProtoListing.Format(c.Main),
+        CompileResult.Rejected r => "error: " + r.Error.Message,
+        _ => throw new InvalidOperationException(),
+    };
 
     private static FrontendBuild LoadNetStandard()
     {
@@ -100,13 +111,20 @@ public static class FrontendBuilds
         var context = new AssemblyLoadContext("Looah.Frontend netstandard2.0");
         var assembly = context.LoadFromAssemblyPath(path);
         var compile = Method(assembly, "Looah.Frontend.LuaCompiler", "Compile");
+        var compilePieces = Method(assembly, "Looah.Frontend.LuaCompiler", "CompilePieces");
+        var readerType = compilePieces.GetParameters()[0].ParameterType; // this build's own SourceReader
         var format = Method(assembly, "Looah.Frontend.Ir.ProtoListing", "Format");
         var parse = Method(assembly, "Looah.Frontend.LuaNumber", "TryParse").CreateDelegate<NumberParser>();
         var parseText = Method(assembly, "Looah.Frontend.LuaNumber", "TryParseText").CreateDelegate<NumberParser>();
         var formatNumber = Method(assembly, "Looah.Frontend.LuaNumber", "Format").CreateDelegate<NumberFormatter>();
-        string Describe(byte[] source, string chunkName)
+        string Describe(byte[] source, string chunkName) =>
+            DescribeResult(compile.Invoke(null, [new ReadOnlyMemory<byte>(source), chunkName, null])!);
+
+        string DescribePieces(PieceReader reader, string chunkName) =>
+            DescribeResult(compilePieces.Invoke(null, [Delegate.CreateDelegate(readerType, reader.Target, reader.Method), chunkName, null])!);
+
+        string DescribeResult(object result)
         {
-            var result = compile.Invoke(null, [new ReadOnlyMemory<byte>(source), chunkName])!;
             var type = result.GetType();
             return type.Name switch
             {
@@ -118,7 +136,7 @@ public static class FrontendBuilds
 
         byte[]? RenderError(byte[] source, string chunkName)
         {
-            var result = compile.Invoke(null, [new ReadOnlyMemory<byte>(source), chunkName])!;
+            var result = compile.Invoke(null, [new ReadOnlyMemory<byte>(source), chunkName, null])!;
             if (result.GetType().Name != "Rejected")
             {
                 return null;
@@ -128,7 +146,7 @@ public static class FrontendBuilds
             return (byte[])error.GetType().GetMethod("Render", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(error, null)!;
         }
 
-        return new FrontendBuild(NetStandard, Describe, RenderError, parse, parseText, formatNumber);
+        return new FrontendBuild(NetStandard, Describe, DescribePieces, RenderError, parse, parseText, formatNumber);
     }
 
     private static MethodInfo Method(Assembly assembly, string type, string name) =>

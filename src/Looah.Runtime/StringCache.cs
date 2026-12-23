@@ -33,6 +33,12 @@ internal sealed class StringCache
     private readonly int _recentMask;
     private readonly bool _enabled;
 
+    /// <summary>
+    /// The places a pinned string may be in, from its hash's own (D-082). A script can load constants whose hashes are
+    /// alike or near each other; without this limit every new short string in the engine would search all of them.
+    /// </summary>
+    internal const int MaxProbes = 32;
+
     // Pinned part: open addressing with linear probing, at most half full. A null owner pins for the engine's life.
     private LuaString?[] _pinned = new LuaString?[16];
     private WeakReference?[] _owners = new WeakReference?[16];
@@ -61,6 +67,9 @@ internal sealed class StringCache
     /// <summary>A cache that shares nothing, for tests that strings behave the same either way.</summary>
     public static StringCache Disabled() => new(recentSize: 0);
 
+    /// <summary>The engine's budget; null in tests of the cache alone.</summary>
+    public MemoryBudget? Memory { get; init; }
+
     /// <summary>The longest string, in bytes, this engine may create (design D5).</summary>
     public int MaxLength { get; }
 
@@ -72,7 +81,13 @@ internal sealed class StringCache
     public LuaString Get(ReadOnlySpan<byte> bytes)
     {
         CheckLength(bytes.Length);
-        return Shareable(bytes.Length) ? GetShort(bytes) : LuaString.Create(bytes);
+        if (Shareable(bytes.Length))
+        {
+            return GetShort(bytes);
+        }
+
+        Memory?.Charge(MemoryBudget.StringBytes(bytes.Length));
+        return LuaString.Create(bytes);
     }
 
     /// <summary>Gets a string holding <paramref name="text"/> as UTF-8, shared if short.</summary>
@@ -93,6 +108,7 @@ internal sealed class StringCache
             CheckLength(LuaString.Utf8.GetByteCount(text));
         }
 
+        Memory?.Charge(MemoryBudget.StringBytes(LuaString.Utf8.GetByteCount(text)));
         return new LuaString(LuaString.Utf8.GetBytes(text));
     }
 
@@ -120,6 +136,7 @@ internal sealed class StringCache
             return GetShort(buffer[..(int)length]);
         }
 
+        Memory?.Charge(MemoryBudget.StringBytes((int)length));
         var bytes = new byte[length];
         a.AsSpan().CopyTo(bytes);
         b.AsSpan().CopyTo(bytes.AsSpan(a.Length));
@@ -192,6 +209,9 @@ internal sealed class StringCache
             return recent;
         }
 
+        // Also for a pinned string: whether one whose owner died is still here depends on .NET's collector, and the
+        // charge must not.
+        Memory?.Charge(MemoryBudget.StringBytes(bytes.Length));
         if (_pinnedCount > 0)
         {
             var pinned = FindPinned(bytes, hash);
@@ -207,8 +227,9 @@ internal sealed class StringCache
     private int FindPinned(ReadOnlySpan<byte> bytes, int hash)
     {
         var mask = _pinned.Length - 1;
-        for (var i = hash & mask; ; i = (i + 1) & mask)
+        for (var probe = 0; probe < MaxProbes; probe++)
         {
+            var i = (hash + probe) & mask;
             var entry = _pinned[i];
             if (entry is null)
             {
@@ -220,20 +241,25 @@ internal sealed class StringCache
                 return i;
             }
         }
+
+        return -1;
     }
 
+    // Leaves out a string whose places are all taken: only its sharing is lost.
     private void Insert(LuaString str, int hash, WeakReference? owner)
     {
         var mask = _pinned.Length - 1;
-        var i = hash & mask;
-        while (_pinned[i] is not null)
+        for (var probe = 0; probe < MaxProbes; probe++)
         {
-            i = (i + 1) & mask;
+            var i = (hash + probe) & mask;
+            if (_pinned[i] is null)
+            {
+                _pinned[i] = str;
+                _owners[i] = owner;
+                _pinnedCount++;
+                return;
+            }
         }
-
-        _pinned[i] = str;
-        _owners[i] = owner;
-        _pinnedCount++;
     }
 
     // Drops strings whose owners have died, then sizes the table so what is left fills at most a quarter of it.

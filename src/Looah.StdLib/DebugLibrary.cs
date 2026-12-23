@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-
 namespace Looah;
 
 /// <summary>
@@ -10,8 +8,8 @@ namespace Looah;
 /// </summary>
 /// <remarks>
 /// Where looah has nothing to show, the functions answer as for a value without it: .NET functions have no upvalues and
-/// .NET frames no locals; only functions have environments (threads and userdata have none); the <c>pcall</c> level
-/// below a protected call has no function. <c>getregistry</c> is a table of this library's own, one per engine, so code
+/// .NET frames only their arguments, read-only; userdata have no environments; the <c>pcall</c> level below a protected
+/// call has no function. <c>getregistry</c> is a table of this library's own, one per engine, so code
 /// that keeps things there works and reaches nothing of the engine.
 /// </remarks>
 internal sealed class DebugLibrary : LuaLibrary
@@ -24,6 +22,7 @@ internal sealed class DebugLibrary : LuaLibrary
         void Set(string name, LuaHostFunction body) => debug[engine.CreateString(name)] = engine.CreateFunction(name, body);
 
         var registry = engine.CreateTable();
+        engine.AddMemoryHolder(new HeldTable(registry));
         var keys = new InfoKeys(engine);
         var text = new StringState(engine); // one per engine, for tracebacks with a message
         Set("getregistry", (ref LuaCallContext c) => c.Return(registry));
@@ -32,8 +31,9 @@ internal sealed class DebugLibrary : LuaLibrary
         Set("setlocal", SetLocal);
         Set("getupvalue", GetUpvalue);
         Set("setupvalue", SetUpvalue);
-        var upvalueIds = new ConditionalWeakTable<object, LuaUserdata>(); // per engine, weak: a variable's id lives as long as it
-        Set("upvalueid", (ref LuaCallContext c) => UpvalueId(ref c, upvalueIds));
+        UpvalueIds? upvalueIds = null; // per engine, weak: a variable's id lives as long as it. Made on first use, as its
+                                       // finalizer keeps a dropped engine for one more collection
+        Set("upvalueid", (ref LuaCallContext c) => UpvalueId(ref c, upvalueIds ??= NewUpvalueIds(c.Engine)));
         Set("upvaluejoin", UpvalueJoin);
         Set("getmetatable", GetMetatable);
         Set("setmetatable", SetMetatable);
@@ -229,14 +229,21 @@ internal sealed class DebugLibrary : LuaLibrary
         return name is null ? 0 : c.Return(c.Engine.CreateNameString(name));
     }
 
+    private static UpvalueIds NewUpvalueIds(LuaEngine engine)
+    {
+        var ids = new UpvalueIds(engine);
+        engine.AddMemoryHolder(ids);
+        return ids;
+    }
+
     // upvalueid(f, n), as in LuaJIT 2.1 (add-luajit-extensions D4): a userdata standing for the variable the upvalue
     // refers to, the same one for every closure sharing it. Each is made once per variable asked about and kept in
     // ids, this engine's weak table, for as long as the variable lives.
-    private static int UpvalueId(ref LuaCallContext c, ConditionalWeakTable<object, LuaUserdata> ids)
+    private static int UpvalueId(ref LuaCallContext c, UpvalueIds ids)
     {
         var function = c.CheckFunction(0);
         var identity = function.GetUpvalueIdentity(CheckUpvalueIndex(ref c, function, 1))!;
-        return c.Return(ids.GetValue(identity, static _ => new LuaUserdata(UpvalueIdentity.Instance)));
+        return c.Return(ids.Get(identity));
     }
 
     // upvaluejoin(f1, n1, f2, n2): f1's upvalue n1 refers to the variable f2's upvalue n2 does. Nothing returned.
@@ -272,12 +279,6 @@ internal sealed class DebugLibrary : LuaLibrary
         return n;
     }
 
-    // What every upvalueid userdata holds: nothing, since only the userdata's own identity matters.
-    private sealed class UpvalueIdentity
-    {
-        public static readonly UpvalueIdentity Instance = new();
-    }
-
     // getmetatable(v): raw, so __metatable doesn't hide it.
     private static int GetMetatable(ref LuaCallContext c)
     {
@@ -307,23 +308,29 @@ internal sealed class DebugLibrary : LuaLibrary
         return c.Return(true);
     }
 
-    // getfenv(o): a function's environment (the globals for a .NET function); nil for anything else, which has none.
+    // getfenv(o): a function's environment (the globals for a .NET function) or a thread's; nil for anything else,
+    // which has none.
     private static int GetFenv(ref LuaCallContext c)
     {
-        if (!c.CheckAny(0).TryGetFunction(out var function))
+        var value = c.CheckAny(0);
+        if (value.TryGetFunction(out var function))
         {
-            return c.Return(LuaValue.Nil);
+            return c.Return(c.Engine.GetEnvironment(function) ?? c.Engine.Globals);
         }
 
-        return c.Return(c.Engine.GetEnvironment(function) ?? c.Engine.Globals);
+        return c.Return(value.TryGetThread(out var thread) ? thread.Environment : LuaValue.Nil);
     }
 
-    // setfenv(o, table): a Lua function's environment. Anything else, including level 0's thread environment (D-066),
-    // can't be changed.
+    // setfenv(o, table): a Lua function's environment or a thread's. Anything else can't be changed, levels included:
+    // debug.setfenv takes none.
     private static int SetFenv(ref LuaCallContext c)
     {
         var env = c.CheckTable(1);
-        if (!c[0].TryGetFunction(out var function) || !c.Engine.TrySetEnvironment(function, env))
+        if (c[0].TryGetThread(out var thread))
+        {
+            thread.Environment = env;
+        }
+        else if (!c[0].TryGetFunction(out var function) || !c.Engine.TrySetEnvironment(function, env))
         {
             c.Error(EnvironmentLibrary.SetFenvRefused);
         }

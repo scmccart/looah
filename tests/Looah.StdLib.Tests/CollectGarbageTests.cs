@@ -57,5 +57,57 @@ public sealed class CollectGarbageTests
         var lua = new Lua();
         var count = lua.Engine.Call(lua.Compile("return collectgarbage('count')")).AsNumber();
         Assert.InRange(count, 1, GC.GetTotalMemory(false) / 1024.0 * 4);
+        var info = lua.Engine.Call(lua.Compile("return gcinfo()")).AsNumber();
+        Assert.Equal(Math.Floor(info), info);
+        Assert.InRange(info, 1, GC.GetTotalMemory(false) / 1024.0 * 4);
+    }
+
+    // newproxy's record of its metatables must not keep them (engine R4).
+    [Fact]
+    public void Dropped_proxies_and_their_metatables_are_collected()
+    {
+        var lua = new Lua();
+        Assert.Equal("0\ttrue\n", lua.Run("""
+            local kept = newproxy(true)
+            local weak = setmetatable({}, { __mode = 'k' })
+            for i = 1, 1000 do
+              local p = newproxy(true)
+              weak[p], weak[getmetatable(p)] = true, true
+            end
+            collectgarbage()
+            local n = 0
+            for _ in pairs(weak) do n = n + 1 end
+            print(n, getmetatable(newproxy(kept)) == getmetatable(kept))
+            """));
+    }
+
+    [Fact]
+    public void A_proxy_of_another_engine_is_refused()
+    {
+        var first = new Lua();
+        var second = new Lua();
+        var proxy = first.Engine.Call(first.Compile("return newproxy(true)"));
+        var error = Assert.Throws<LuaException>(() => second.Engine.Call(second.Compile("newproxy(...)"), proxy));
+        Assert.Equal("test:1: bad argument #1 to 'newproxy' (boolean or proxy expected)", error.Message);
+    }
+
+    // What gc.lua:88-94 does: allocate until gcinfo falls. Each turn allocates, so .NET must collect once its
+    // allocation budget is spent, and that frees every table but the last.
+    [Fact]
+    public void Gcinfo_falls_when_the_garbage_of_a_loop_is_collected()
+    {
+        var lua = new Lua();
+        var before = GC.CollectionCount(0);
+        var turns = lua.Engine.Call(lua.Compile("""
+            local bytes, turns = gcinfo(), 0
+            while true do
+              local now = gcinfo()
+              if now < bytes then return turns end
+              bytes, turns = now, turns + 1
+              a = {}
+            end
+            """)).AsNumber();
+        Assert.InRange(turns, 1, 1e9);
+        Assert.True(GC.CollectionCount(0) > before);
     }
 }

@@ -5,9 +5,11 @@ namespace Looah;
 /// coroutine. The coroutine's thread is never a Lua value unless the coroutine itself asks for it, so once it ends the
 /// thread goes back to the engine for the next wrap (design D4), and this function forgets it.
 /// </summary>
-internal sealed class WrappedCoroutine
+internal sealed class WrappedCoroutine : ILuaMemoryHolder
 {
     private LuaThread? _thread;
+
+    public void MeasureMemory(LuaMemoryMeter meter) => meter.Add(new LuaValue(_thread));
 
     public WrappedCoroutine(LuaThread thread) => _thread = thread;
 
@@ -25,6 +27,13 @@ internal sealed class WrappedCoroutine
         if (thread.State == LuaThreadStatus.Dead)
         {
             _thread = null;
+            if (!thread.Visible)
+            {
+                // Nothing can read the frames an error left, so they go now, reused thread or not: a closure that
+                // outlives the coroutine then keeps its variables, not the whole stack they were on.
+                thread.DropFrames(-1, 0);
+            }
+
             engine.ReturnThread(thread);
         }
 

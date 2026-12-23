@@ -129,6 +129,10 @@ public readonly struct LuaCallLevel
     public string NameWhat => Naming().Kind ?? "";
 
     /// <summary>The name the calling Lua function used, with <see cref="NameWhat"/>; null when that is empty.</summary>
+    /// <exception cref="LuaException">
+    /// "not enough memory": while a script runs, a name over 256 bytes is charged to
+    /// <see cref="LuaEngineOptions.MaxMemory"/>. <see cref="NameWhat"/> and <see cref="GetName"/> may raise it too.
+    /// </exception>
     public string? Name => Naming().Name;
 
     /// <summary>
@@ -152,8 +156,8 @@ public readonly struct LuaCallLevel
     // "metamethod" and the event. Only here, for debug.getinfo: messages and tracebacks keep PUC-Rio's names.
     private (string? Kind, string? Name) Naming() => Check() switch
     {
-        LevelKind.Frame => LuaErrors.CalledAs(_thread!, _depth) is { Kind: not null } named ? named : LuaErrors.MetamethodName(_thread!, _depth),
-        LevelKind.ProtectedCall => LuaErrors.ProtectedCallName(_thread!, _depth),
+        LevelKind.Frame => LuaErrors.CalledAs(_thread!, _depth, _thread!.Engine.Memory) is { Kind: not null } named ? named : LuaErrors.MetamethodName(_thread!, _depth),
+        LevelKind.ProtectedCall => LuaErrors.ProtectedCallName(_thread!, _depth, _thread!.Engine.Memory),
         _ => (null, null),
     };
 
@@ -163,9 +167,14 @@ public readonly struct LuaCallLevel
     /// <c>(*temporary)</c> as PUC-Rio names them. A negative index <c>-n</c> is a vararg function's nth extra
     /// argument, named <c>(*vararg)</c>, as in LuaJIT 2.1.
     /// </summary>
+    /// <remarks>
+    /// Of a .NET function's frame, only the arguments it was called with are shown, as <c>(*temporary)</c>, and none
+    /// while it waits in a yield. PUC-Rio shows everything on a C function's stack. What a .NET function pushed isn't
+    /// shown here, since it may be an object no script is meant to reach.
+    /// </remarks>
     /// <param name="index">The local's number, from 1, or minus the extra argument's.</param>
     /// <param name="value">Its value, or nil.</param>
-    /// <returns>Its name, or null if there is no such local, or the level isn't a Lua function.</returns>
+    /// <returns>Its name, or null if there is no such local, or the level has no function.</returns>
     public string? GetLocal(int index, out LuaValue value)
     {
         var slot = Local(index, out var name, out _);
@@ -206,13 +215,19 @@ public readonly struct LuaCallLevel
 
         var thread = _thread!;
         ref var ci = ref Frame();
-        if (ci.Function is not LuaClosure closure || index == 0)
+        var closure = ci.Function as LuaClosure;
+        if (index == 0)
         {
             return -1;
         }
 
         if (index < 0)
         {
+            if (closure is null)
+            {
+                return -1;
+            }
+
             // LuaJIT 2.1 (add-luajit-extensions D4): -n is the vararg function's nth extra argument, which waits below the
             // frame's base, as VARARG reads it.
             var available = ci.Base - ci.Func - 1 - closure.Proto.NumParams;
@@ -225,11 +240,18 @@ public readonly struct LuaCallLevel
             return ci.Base - available - index - 1;
         }
 
-        name = LuaErrors.LocalName(closure.Proto, index, ci.Pc - 1);
+        name = closure is null ? null : LuaErrors.LocalName(closure.Proto, index, ci.Pc - 1);
         if (name is null)
         {
+            // The frame on top of a coroutine waiting in a yield: its arguments are gone, as in PUC-Rio.
+            if (closure is null && thread.Yielding && _depth == thread.Depth)
+            {
+                return -1;
+            }
+
             // Registers below the function this frame is calling are live; a pcall's slot sits just below the frame it
-            // protects. Within the frame's own registers.
+            // protects. Within the frame's own registers: for a .NET function, its arguments, which end at Top
+            // (PushHostFrame), below everything it pushes.
             var limit = ci.Top;
             if (_depth < thread.Depth)
             {

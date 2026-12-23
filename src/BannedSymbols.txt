@@ -17,4 +17,6 @@ P:System.DateTimeOffset.UtcNow;Use the engine's TimeProvider (docs/architecture/
 T:System.Diagnostics.Stopwatch;Use the engine's TimeProvider (docs/architecture/host-ports.md R2)
 P:System.Random.Shared;Random state belongs to the engine (docs/architecture/host-ports.md R8)
 M:System.Random.#ctor;Seed it from the engine (docs/architecture/host-ports.md R8)
+T:System.Runtime.DependentHandle;The collector takes quadratic time over a chain of them, which no limit can interrupt (docs/architecture/engine.md R4, D-081)
+T:System.Runtime.CompilerServices.ConditionalWeakTable`2;It is made of dependent handles, and the collector takes quadratic time over a chain of them (docs/architecture/engine.md R4, D-081)
 M:System.Threading.Thread.Sleep(System.Int32);The host drives the engine; never block it (docs/architecture/engine.md R8)

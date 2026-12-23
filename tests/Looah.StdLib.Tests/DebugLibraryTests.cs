@@ -68,31 +68,66 @@ public sealed class DebugLibraryTests
     }
 
     [Fact]
-    public void Level_zero_environment_stays_fixed()
+    public void Setfenv_takes_no_level()
     {
         var lua = WithDebug();
         Assert.Equal("false\t'setfenv' cannot change environment of given object\n", lua.Run("print(pcall(debug.setfenv, 0, {}))"));
         Assert.Equal("true\n", lua.Run("print(debug.getfenv(print) == _G)"));
     }
 
-    // Divergences from PUC-Rio, decided in looah: only functions have environments, and .NET functions keep theirs.
+    // Divergences from PUC-Rio, decided in looah: userdata have no environments, and .NET functions keep theirs.
     [Fact]
-    public void Only_Lua_functions_have_changeable_environments()
+    public void Only_Lua_functions_and_threads_have_changeable_environments()
     {
         var lua = WithDebug();
-        Assert.Equal("nil\n", lua.Run("print(debug.getfenv(coroutine.create(function() end)))"));
         lua.Engine.Globals[lua.Engine.CreateString("ud")] = new LuaUserdata(new object());
         Assert.Equal("nil\n", lua.Run("print(debug.getfenv(ud))"));
         Assert.Equal("false\t'setfenv' cannot change environment of given object\n", lua.Run("print(pcall(debug.setfenv, print, {}))"));
         Assert.Equal("false\t'setfenv' cannot change environment of given object\n", lua.Run("print(pcall(debug.setfenv, ud, {}))"));
     }
 
+    // A divergence: PUC-Rio's traceback has the callback and its error too. Here a call from .NET drops its frames as the
+    // error leaves it, so what is left of the coroutine starts at the .NET function that made the call.
     [Fact]
-    public void A_NET_frame_has_no_locals()
+    public void A_coroutine_that_failed_in_a_callback_keeps_the_frames_below_it()
     {
         var lua = WithDebug();
-        Assert.Equal("nil\n", lua.Run("print(debug.getlocal(0, 1))"));
+        Assert.Equal(
+            "test:1: stop\nstack traceback:\n\t[C]: in function 'gsub'\n\ttest:1: in function <test:1>\n",
+            lua.Run("local co = coroutine.create(function() string.gsub('a', 'a', function() error('stop') end) end) print(select(2, coroutine.resume(co))) print(debug.traceback(co))"));
+    }
+
+    // PUC-Rio writes a C function's arguments too; here they are read-only, as every temporary is (D-075).
+    [Fact]
+    public void A_NET_frame_s_arguments_can_be_read_but_not_written()
+    {
+        var lua = WithDebug();
+        Assert.Equal("(*temporary)\t0\n", lua.Run("print(debug.getlocal(0, 1))"));
         Assert.Equal("nil\n", lua.Run("print(debug.setlocal(0, 1, 1))"));
+        Assert.Equal("nil\tkept\n", lua.Run("""
+            local wrote
+            local s = string.gsub("kept", "k", function(c) wrote = debug.setlocal(2, 1, "changed") return c end)
+            print(wrote, s)
+            """));
+    }
+
+    [Fact]
+    public void Load_s_buffer_is_not_among_its_arguments()
+    {
+        // load pushes its buffer as a userdata while it calls the reader: no script may reach it.
+        var lua = WithDebug();
+        Assert.Equal("function\tnil\tnil\tnil\tnil\n", lua.Run("""
+            local seen = {}
+            local done
+            load(function()
+              if done then return nil end
+              done = true
+              for i = 1, 5 do seen[i] = type(select(2, debug.getlocal(2, i))) end
+              return "x = 1"
+            end)
+            for i = 1, 5 do if seen[i] == "nil" then seen[i] = nil end end
+            print(seen[1], seen[2], seen[3], seen[4], seen[5])
+            """));
     }
 
     [Fact]

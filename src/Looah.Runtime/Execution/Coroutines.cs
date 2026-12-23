@@ -32,12 +32,13 @@ internal static class Coroutines
             return Refused(co, "stack overflow");
         }
 
+        // Before the nesting level is taken, as the budget may refuse it. The coroutine then stays as it was.
+        co.EnsureStack(at + arguments.Length + Interpreter.MinStack);
         if (!engine.TryEnterNested())
         {
             return Refused(co, "C stack overflow");
         }
 
-        co.EnsureStack(at + arguments.Length + Interpreter.MinStack);
         arguments.CopyTo(co.Stack.AsSpan(at));
         co.Top = at + arguments.Length;
 
@@ -51,6 +52,7 @@ internal static class Coroutines
         if (sharedCount)
         {
             co.HookCountdown = from.HookCountdown;
+            co.HookOwed = from.HookOwed;
         }
 
         from.State = LuaThreadStatus.Normal;
@@ -87,17 +89,27 @@ internal static class Coroutines
         {
             if (failed)
             {
-                // An error or a fault ends the coroutine: drop its frames, close its upvalues, and keep nothing alive.
+                // An error or a fault ends the coroutine. After a Lua error its frames stay readable; after a fault
+                // (or a script's exit) drop them, close its upvalues, and keep nothing alive.
                 co.Yielding = false;
-                co.DropFrames(-1, 0);
-                co.Top = 0;
-                co.ResultBase = 0;
+                if (error is not null)
+                {
+                    co.KeepDeadFrames();
+                }
+                else
+                {
+                    co.DropFrames(-1, 0);
+                    co.Top = 0;
+                }
+
+                co.ResultBase = co.Top;
                 co.Fault = null;
             }
 
             if (sharedCount && LuaThread.SharesCount(co, from))
             {
                 from.HookCountdown = co.HookCountdown;
+                from.HookOwed = co.HookOwed;
             }
 
             engine.LeaveNested();
@@ -137,6 +149,6 @@ internal static class Coroutines
     private static LuaResumeResult Refused(LuaThread co, string message)
     {
         co.ResultBase = co.Top;
-        return new LuaResumeResult(new LuaValue(co.Engine.Strings.Get(message)), null);
+        return new LuaResumeResult(new LuaValue(co.Engine.Strings.Pin(LuaString.Utf8.GetBytes(message), owner: null)), null);
     }
 }

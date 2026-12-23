@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- looah as it is. -->
+  <Import Project="../Variant.props" />
+</Project>

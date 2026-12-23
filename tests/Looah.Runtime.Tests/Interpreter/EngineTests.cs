@@ -34,6 +34,69 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public void A_host_loads_a_chunk_in_pieces()
+    {
+        var engine = new LuaEngine(new LuaEngineOptions { CheckedMode = true });
+        var buffer = new byte[4];
+        var source = new MemoryStream("return x + 1"u8.ToArray());
+        LuaSourceReader reader = () => buffer.AsSpan(0, source.Read(buffer));
+        var env = engine.CreateTable();
+        env[engine.CreateString("x")] = 41;
+        var loaded = Assert.IsType<LuaLoadResult.Loaded>(engine.Load(reader, "=pieces", env));
+        Assert.True(engine.Call(loaded.Function) == 42);
+
+        source = new MemoryStream("x = = 1 and more"u8.ToArray());
+        var rejected = Assert.IsType<LuaLoadResult.Rejected>(engine.Load(reader, "=pieces"));
+        Assert.Equal("pieces:1: unexpected symbol near '='", rejected.Message);
+        Assert.Equal(8, source.Position); // it stopped there
+
+        source = new MemoryStream("\u001bLua and more"u8.ToArray());
+        rejected = Assert.IsType<LuaLoadResult.Rejected>(engine.Load(reader, "=pieces"));
+        Assert.Equal("pieces: attempt to load a binary chunk", rejected.Message);
+        Assert.Equal(4, source.Position);
+
+        var thrown = new InvalidOperationException();
+        Assert.Same(thrown, Assert.Throws<InvalidOperationException>(() => engine.Load(() => throw thrown, "=pieces")));
+        Assert.Throws<ArgumentNullException>(() => engine.Load((LuaSourceReader)null!, "=pieces"));
+    }
+
+    // CaughtValue: a .NET function that catches a Lua error to return it, under pcall, xpcall and neither.
+    [Fact]
+    public void A_caught_error_has_been_through_the_handler_around_it_once()
+    {
+        var output = new System.Text.StringBuilder();
+        var engine = TestLua.Engine(output);
+        engine.Globals[engine.CreateString("catch")] = engine.CreateFunction("catch", static (ref LuaCallContext c) =>
+        {
+            try
+            {
+                return c.Return(c.Engine.Call(c[0]));
+            }
+            catch (LuaException e)
+            {
+                return c.Return(c.CaughtValue(e));
+            }
+        });
+        engine.Globals[engine.CreateString("raise")] =
+            engine.CreateFunction("raise", static (ref LuaCallContext c) => throw new LuaException(c.Engine.CreateString("host")));
+        engine.Run("""
+            local runs = 0
+            local function handler(m) runs = runs + 1 return "handled " .. m end
+            local function fail() raise() end
+            print(catch(fail), catch(raise))
+            print(pcall(catch, fail))
+            print(xpcall(function() return catch(fail) end, handler))
+            print(xpcall(function() return catch(raise) end, handler))
+            print(xpcall(function() return catch(function() return catch(fail) end) end, handler))
+            print(xpcall(function() local ok, m = pcall(catch, fail) return m end, handler))
+            print(runs)
+            """);
+        Assert.Equal(
+            "host\thost\ntrue\thost\ntrue\thandled host\ntrue\thandled host\ntrue\thandled host\ntrue\thost\n3\n",
+            output.ToString());
+    }
+
+    [Fact]
     public void A_chunk_runs_in_the_environment_it_was_loaded_with()
     {
         var engine = TestLua.Engine();

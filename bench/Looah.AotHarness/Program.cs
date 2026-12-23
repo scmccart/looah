@@ -1,12 +1,24 @@
 using Looah;
 using Looah.Conformance.Tests;
+using Looah.Runtime.Tests;
 using Looah.Runtime.Tests.Interpreter;
 
-// The interpreter under NativeAOT (engine R6): the PUC-Rio fixtures, the bench scripts' results, and the containment
-// limits on a small stack. Prints nothing that differs between JIT and AOT, so CI can compare the two outputs; the
-// exit code is 1 if a fixture differs from PUC-Rio's recorded output.
+if (HashProbe.Answer())
+{
+    return 0;
+}
+
+// The interpreter under NativeAOT (engine R6): the PUC-Rio fixtures, the conformance corpus, the official suite, the bench
+// scripts' results, and the containment limits on a small stack. Prints nothing that differs between JIT and AOT, so CI
+// can compare the two outputs; the exit code is 1 if a recording differs or an official suite file fails.
 var aot = System.Runtime.JitInfo.GetCompiledMethodCount() == 0;
 Console.Error.WriteLine($"Runtime: {(aot ? "NativeAOT" : "JIT")}, {Environment.Version}");
+
+if (args is ["bench"])
+{
+    Looah.AotHarness.ScriptTimer.Run();
+    return 0;
+}
 
 var failed = 0;
 var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
@@ -44,6 +56,40 @@ foreach (var name in Conformance.Scripts())
             Console.WriteLine(difference);
         }
     }
+}
+
+// The official Lua 5.1 suite (add-official-test-suite 5.1), with the counts the milestone reports give. What the files
+// print isn't shown: it holds timings and addresses.
+foreach (var tier in Tier.All)
+{
+    var (passed, whole) = (0, 0);
+    foreach (var file in OfficialSuite.Files)
+    {
+        var outcome = "passes";
+        switch (OfficialSuite.Run(tier, file))
+        {
+            case OfficialResult.Passed:
+                passed++;
+                break;
+            case OfficialResult.Skipped { Skip: var skip }:
+                whole++;
+                outcome = $"skipped: {skip.Category}";
+                break;
+            case OfficialResult.Failed failure:
+                failed++;
+                outcome = "FAILS: " + failure.Error;
+                break;
+        }
+
+        Console.WriteLine($"{tier.Name + " official " + file.Name,-36} {outcome}");
+    }
+
+    Console.WriteLine($"{tier.Name} official: {OfficialSuite.Files.Count} files, {passed} pass, {whole} skipped whole");
+}
+
+foreach (var category in OfficialSuite.Skips.Where(skip => !skip.IsWholeFile).GroupBy(skip => skip.Category).OrderBy(group => group.Key, StringComparer.Ordinal))
+{
+    Console.WriteLine($"official lines skipped in files that run, {category.Key}: {category.Sum(skip => skip.Last - skip.First + 1)}");
 }
 
 foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls" })
@@ -126,6 +172,32 @@ var thread = new Thread(
 thread.Start();
 thread.Join();
 Console.WriteLine(containment);
+
+// The memory budget (engine R4, D-080): its sizes are right for this runtime's layouts, and a refusal comes at the same
+// allocation under both.
+foreach (var (name, charged, allocated) in Looah.Runtime.Tests.MemoryLayout.Check())
+{
+    failed += charged == allocated ? 0 : 1;
+    Console.WriteLine($"size {name,-20} {charged} {(charged == allocated ? "ok" : $"FAILED: {allocated} allocated")}");
+}
+
+{
+    var engine = TestLua.Engine(new LuaEngineOptions { MaxMemory = 4 << 20 });
+    Console.WriteLine("memory " + engine.Eval("local n, t = 0, {} local ok, e = pcall(function() while true do n = n + 1 t[n] = { n } end end) t = nil return n, e"));
+}
+
+// Colliding keys (engine R4, D-082): the hash they fall back on is a secret of each process, and no order shows it. The
+// digest is of the entries in order, so that the JIT's output and NativeAOT's are compared too.
+{
+    var first = HashProbe.FromAnotherProcess("Looah.AotHarness.dll");
+    var second = HashProbe.FromAnotherProcess("Looah.AotHarness.dll");
+    var keyed = first[0] != second[0];
+    var ordered = first.AsSpan(1).SequenceEqual(second.AsSpan(1));
+    failed += (keyed ? 0 : 1) + (ordered ? 0 : 1);
+    Console.WriteLine($"keyed hash {(keyed ? "differs between processes" : "FAILED: is the same in two processes")}");
+    var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', first[1..])));
+    Console.WriteLine($"order {(ordered ? "is the same" : "FAILED: differs")}, {first.Length - 1} lines, {Convert.ToHexStringLower(digest)}");
+}
 
 return failed == 0 ? 0 : 1;
 

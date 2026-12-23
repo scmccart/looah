@@ -4,7 +4,8 @@ namespace Looah;
 
 /// <summary>
 /// Lua 5.1's basic functions (§5.1), with PUC-Rio 5.1.5's results and messages, written on the runtime's public API
-/// alone (host-ports R9). Functions that call Lua use <see cref="LuaCallContext.CallThen"/>, so none nests a loop.
+/// alone (host-ports R9). Functions that call Lua use <see cref="LuaCallContext.CallThen"/>, so none nests a loop but
+/// <c>load</c>, whose reader function runs while the compiler waits for it.
 /// </summary>
 internal sealed class BaseLibrary : LuaLibrary
 {
@@ -46,6 +47,8 @@ internal sealed class BaseLibrary : LuaLibrary
         Set("load", Load);
         Set("loadstring", Load); // LuaJIT's loadstring is load's body, but a function of its own (loadstring ~= load)
         Set("collectgarbage", CollectGarbage);
+        Set("gcinfo", static (ref LuaCallContext c) => c.Return(Math.Floor(HeapCount())));
+        Set("newproxy", new Proxies().New);
 
         // The iterators pairs and ipairs hand out: the same function every time, as PUC-Rio's upvalues. pairs's is
         // a function of its own, not the global next (PUC-Rio: pairs({}) ~= next).
@@ -391,11 +394,16 @@ internal sealed class BaseLibrary : LuaLibrary
 
         if (total > c.Engine.Options.MaxStringLength)
         {
-            c.Error("memory allocation error: block too big");
+            c.Error(ChunkFiles.TooBig);
         }
 
         var length = (int)total;
         byte[]? rented = null;
+        if (length > 512)
+        {
+            c.Engine.ChargeMemory(length);
+        }
+
         var buffer = length <= 512 ? stackalloc byte[512] : (rented = ArrayPool<byte>.Shared.Rent(length));
         try
         {
@@ -426,66 +434,115 @@ internal sealed class BaseLibrary : LuaLibrary
 
     // load(chunk [, chunkname [, mode [, env]]]), as LuaJIT 2.1's (add-luajit-extensions D4), which loadstring also is:
     // a string (or number) is the source itself, named after itself; otherwise chunk is a reader function, called for
-    // pieces until it returns nil or "", each protected, as lua_load does. A failing reader or bad source gives nil and
-    // the message. The pieces go into one buffer, which waits on the stack as userdata no script can reach, and the
-    // source is capped at MaxStringLength like any string. LuaJIT checks the name, then the mode, then the chunk.
+    // pieces while the chunk compiles, until it returns nil or "", or the chunk has a syntax error, as lua_load does. A
+    // failing reader or bad source gives nil and the message. The calls nest, as string.gsub's do, since the compiler
+    // waits for them: a yield inside the reader fails, as in 5.1. LuaJIT checks the name, then the mode, then the chunk.
     private static int Load(ref LuaCallContext c)
     {
-        var name = c[1].IsNil ? null : c.CheckString(1).ToString();
+        var name = c[1].IsNil ? null : Charged.ToText(c.Engine, c.CheckString(1));
         var mode = ChunkFiles.OptionalMode(ref c, 2);
         if (c[0].IsString || c[0].IsNumber)
         {
             var source = c.CheckString(0);
+            name ??= Charged.ToText(c.Engine, source);
             return ChunkFiles.LoadAndReturn(
-                ref c, source.ToArray(), name ?? source.ToString(), mode, ChunkFiles.OptionalEnvironment(ref c, 3));
+                ref c, Charged.ToArray(c.Engine, source.AsSpan()), name, mode, ChunkFiles.OptionalEnvironment(ref c, 3));
         }
 
-        c.CheckFunction(0);
-        c.Push(new LuaUserdata(new ArrayBufferWriter<byte>()));
-        return LoadNext(ref c);
+        var reader = new ChunkReader(c.Engine, c.CheckFunction(0));
+        LuaException error;
+        try
+        {
+            return ChunkFiles.LoadPiecesAndReturn(ref c, reader, name ?? "=(load)", mode, ChunkFiles.OptionalEnvironment(ref c, 3));
+        }
+        catch (LuaException e)
+        {
+            error = e;
+        }
+
+        if (reader.TooBig)
+        {
+            c.Error(ChunkFiles.TooBig); // not a result: the script can't do anything about the host's limit
+        }
+
+        // As lua_load, which runs its protected call under the handler of the xpcall around it.
+        return c.Return(LuaValue.Nil, c.CaughtValue(reader.NotAString ? WithPosition(ref c, error) : error));
     }
 
-    private static int LoadNext(ref LuaCallContext c) =>
-        c.CallProtectedThen(c[0], [], static (ref LuaCallContext c, bool ok, int count) =>
+    // The error with the caller's position before its message, as luaL_error raises it.
+    private static LuaException WithPosition(ref LuaCallContext c, LuaException error)
+    {
+        try
         {
-            if (!ok)
+            c.Error(error.Message);
+        }
+        catch (LuaException positioned)
+        {
+            error = positioned;
+        }
+
+        return error;
+    }
+
+    // newproxy([boolean or proxy]): a userdata with nothing in it (undocumented in 5.1): newproxy(true)'s has a new,
+    // empty metatable, and newproxy(p)'s shares p's, if newproxy(true) made that. One per engine. A measurement finds it as
+    // the target of the function's delegate.
+    private sealed class Proxies : ILuaMemoryHolder
+    {
+        // What a proxy's userdata holds, for a host that looks: nothing it can use. Immutable, so engines may share it.
+        private static readonly object Content = new();
+
+        // The metatables newproxy(true) made, held weakly, so it keeps none alive (engine R4). Made on first use: few
+        // scripts call newproxy, and a weak table's finalizer keeps a dropped engine for one more collection.
+        private LuaTable? _made;
+
+        public void MeasureMemory(LuaMemoryMeter meter)
+        {
+            if (_made is { } made)
             {
-                return c.Return(LuaValue.Nil, c.Pushed(1)[0]);
+                meter.Add(made);
+            }
+        }
+
+        public int New(ref LuaCallContext c)
+        {
+            var argument = c[0];
+            c.Engine.ChargeMemory(Charged.UserdataSize);
+            var proxy = new LuaUserdata(Content);
+            if (argument.IsTruthy)
+            {
+                if (argument.IsBoolean)
+                {
+                    var metatable = c.Engine.CreateTable();
+                    _made ??= WeakKeyed(c.Engine);
+                    _made[metatable] = true;
+                    proxy.Metatable = metatable;
+                }
+                else if (c.Engine.GetMetatable(argument) is { } shared && _made is { } made && !made[shared].IsNil)
+                {
+                    proxy.Metatable = shared;
+                }
+                else
+                {
+                    c.ArgumentError(0, "boolean or proxy expected");
+                }
             }
 
-            One(ref c, count);
-            var piece = c.Pushed(1)[0];
-            c.Pop(1);
-            var source = (ArrayBufferWriter<byte>)c.Pushed(1)[0].AsUserdata().Value;
-            if (piece.IsNil || (piece.TryGetString(out var s) && s.Length == 0))
-            {
-                return ChunkFiles.LoadAndReturn(
-                    ref c, source.WrittenMemory, OptionalString(ref c, 1, "=(load)"), ChunkFiles.OptionalMode(ref c, 2),
-                    ChunkFiles.OptionalEnvironment(ref c, 3));
-            }
+            return c.Return(proxy);
+        }
 
-            if (!piece.IsString && !piece.IsNumber)
-            {
-                return c.Return(LuaValue.Nil, c.Engine.CreateString("reader function must return a string"));
-            }
+        private static LuaTable WeakKeyed(LuaEngine engine)
+        {
+            var mode = engine.CreateTable();
+            mode[engine.CreateString("__mode")] = engine.CreateString("k");
+            var table = engine.CreateTable();
+            table.Metatable = mode;
+            return table;
+        }
+    }
 
-            // lua_load's reader takes what lua_tostring does, so a number is its text.
-            var text = c.Engine.ToText(piece).AsSpan();
-            // LuaJIT decides the mode on the chunk's first byte, so a chunk of the wrong kind reads no further pieces. A
-            // binary one it reads on, to its header; looah reads it all and refuses it at the end.
-            if (source.WrittenCount == 0 && !ChunkFiles.ModeAllows(ChunkFiles.OptionalMode(ref c, 2), text))
-            {
-                return c.Return(LuaValue.Nil, c.Engine.CreateString(ChunkFiles.WrongMode));
-            }
-
-            if ((long)source.WrittenCount + text.Length > c.Engine.Options.MaxStringLength)
-            {
-                c.Error("memory allocation error: block too big");
-            }
-
-            source.Write(text);
-            return LoadNext(ref c);
-        });
+    // The managed heap in KB. .NET has no count per engine, so it is the whole process's (D-065).
+    private static double HeapCount() => GC.GetTotalMemory(forceFullCollection: false) / 1024.0;
 
     private static int CollectGarbage(ref LuaCallContext c)
     {
@@ -501,15 +558,10 @@ internal sealed class BaseLibrary : LuaLibrary
                 c.Engine.Collect();
                 return c.Return(true);
             case 3: // count
-                return c.Return(GC.GetTotalMemory(forceFullCollection: false) / 1024.0);
+                return c.Return(HeapCount());
             default:
                 // Tuning options are accepted and have no effect: .NET's collector has no such settings.
                 return c.Return(0);
         }
     }
-
-
-    // luaL_optstring: a string (numbers converted), or the default if the argument is nil or absent.
-    private static string OptionalString(ref LuaCallContext c, int index, string @default) =>
-        c[index].IsNil ? @default : c.CheckString(index).ToString();
 }

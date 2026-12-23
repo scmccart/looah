@@ -1,15 +1,40 @@
 namespace Looah;
 
+/// <summary>When what a script writes reaches the file, where other handles see it: <c>file:setvbuf</c>'s modes.</summary>
+internal enum IoBuffering : byte
+{
+    /// <summary>When the stream's buffer fills, or it is flushed or closed. How a file starts.</summary>
+    Full,
+
+    /// <summary>As each line ends.</summary>
+    Line,
+
+    /// <summary>At each write.</summary>
+    None,
+}
+
 /// <summary>
 /// One <c>io</c> file handle, the object inside the userdata a script holds (add-host-libraries D4). Reads go through a
-/// 4 KB buffer of its own, so nothing is allocated per byte (D9); writes go straight to the stream or the output.
+/// 4 KB buffer of its own, so nothing is allocated per byte (D9); writes go straight to the stream, whose buffer is
+/// flushed as <c>setvbuf</c> asks, or to the output.
 /// </summary>
 /// <remarks>
 /// A file opened from the file system holds the stream the port gave it, which it owns. The standard output and error
 /// write to an <see cref="ILuaOutput"/> (or nowhere); the standard input reads the host's stream, which the host owns.
 /// </remarks>
-internal sealed class IoFile
+internal sealed class IoFile : ILuaMemoryHolder
 {
+    /// <summary>What an open file is taken to hold: this buffer, a stream's own of the same size, and the stream.</summary>
+    public const int OpenSize = (2 * BufferSize) + 512;
+
+    /// <summary>What a handle keeps once closed, with its userdata: this object.</summary>
+    public const int ClosedSize = Charged.UserdataSize + ObjectSize;
+
+    private const int ObjectSize = 96;
+
+    /// <summary>What the handle a script holds adds; <see cref="IoState"/> counts what being open takes.</summary>
+    public void MeasureMemory(LuaMemoryMeter meter) => meter.AddBytes(ObjectSize + (TemporaryPath is { } path ? Charged.TextSize(path.Length) : 0));
+
     /// <summary>The read buffer's size: C's <c>BUFSIZ</c>, and the most a read takes from the stream at once.</summary>
     public const int BufferSize = 4096;
 
@@ -18,6 +43,7 @@ internal sealed class IoFile
     private byte[]? _buffer;
     private int _start;
     private int _end;
+    private IoBuffering _buffering;
 
     /// <summary>A file opened from the file system as <paramref name="mode"/>, which takes <paramref name="stream"/>.</summary>
     public IoFile(Stream stream, LuaFileMode mode, string? temporaryPath)
@@ -124,16 +150,51 @@ internal sealed class IoFile
     /// <summary>The file's length, for a seekable stream.</summary>
     public long Length => _stream!.Length;
 
-    /// <summary>Writes <paramref name="bytes"/> where <see cref="PrepareWrite"/> left the stream, or to the output.</summary>
+    /// <summary>
+    /// Writes <paramref name="bytes"/> where <see cref="PrepareWrite"/> left the stream, and flushes what the buffering
+    /// mode says must be seen now; or writes to the output, which has no buffer here.
+    /// </summary>
+    /// <exception cref="IOException">The stream failed to write or to flush.</exception>
     public void Write(ReadOnlySpan<byte> bytes)
     {
-        if (_stream is not null)
+        if (_stream is null)
+        {
+            _output?.Write(bytes);
+            return;
+        }
+
+        // How much of it must reach the file now: in line mode, up to the last line's end, as glibc does.
+        var now = _buffering switch
+        {
+            IoBuffering.Full => 0,
+            IoBuffering.Line => bytes.LastIndexOf((byte)'\n') + 1,
+            IoBuffering.None => bytes.Length,
+            _ => throw new System.Diagnostics.UnreachableException(),
+        };
+        if (now > 0)
+        {
+            _stream.Write(bytes[..now]);
+            _stream.Flush();
+            bytes = bytes[now..];
+        }
+
+        if (!bytes.IsEmpty)
         {
             _stream.Write(bytes);
         }
-        else
+    }
+
+    /// <summary>
+    /// Sets when writes reach the file. <see cref="IoBuffering.None"/> flushes what is waiting, as glibc does; the other
+    /// modes leave it. No effect on a file only read, or on a standard file, whose buffering is the host's.
+    /// </summary>
+    /// <exception cref="IOException">The stream failed to flush. The mode is set anyway.</exception>
+    public void SetBuffering(IoBuffering buffering)
+    {
+        _buffering = buffering;
+        if (buffering == IoBuffering.None && Writable)
         {
-            _output?.Write(bytes);
+            Flush();
         }
     }
 

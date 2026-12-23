@@ -108,6 +108,73 @@ public sealed class ThreadReuseTests
     }
 
     [Fact]
+    public void A_reused_thread_has_no_frames_locals_or_environment_of_its_past()
+    {
+        var lua = new Lua();
+        lua.Engine.Open(LuaLibraries.Environments, LuaLibraries.Debug);
+
+        // The second wrap gets the first one's thread. Its variable stays with the closure that has it.
+        Assert.Equal("true\t0\tnil\tstack traceback:\n\ttest:16: in function <test:14>\n7\n", lua.Run("""
+            local get
+            local failing = coroutine.wrap(function(...)
+              setfenv(0, {})
+              local kept = 7
+              get = function() return kept end
+              local function deep(n)
+                if n == 0 then error("stop") end
+                deep(n - 1)
+              end
+              deep(1)
+            end)
+            pcall(failing, 1, 2, 3)
+
+            local fresh = coroutine.wrap(function(...)
+              local a
+              print(getfenv(0) == _G, select("#", ...), a, (string.gsub(debug.traceback(), "\n[^\n]*traceback'", "")))
+            end)
+            fresh()
+            print(get())
+            """));
+    }
+
+    [Fact]
+    public void Failing_wraps_reuse_their_threads()
+    {
+        // Both loops raise the same errors with a variable still captured, but coroutine.running makes a thread visible,
+        // which stops its reuse: the difference is the thread.
+        var lua = new Lua();
+        LuaValue Loop(string first) => lua.Engine.Call(lua.Compile($$"""
+            local running, status = coroutine.running, coroutine.isyieldable
+            local f = function() {{first}}() local u = 1 local g = function() return u end error("stop", 0) end
+            return function() for i = 1, 100 do pcall(coroutine.wrap(f)) end end
+            """));
+        var hidden = Loop("status");
+        var visible = Loop("running");
+        lua.Engine.Call(hidden);
+        lua.Engine.Call(visible);
+
+        var saved = (Measure(() => lua.Engine.Call(visible)) - Measure(() => lua.Engine.Call(hidden))) / 100;
+        Assert.True(saved > 600, $"a reused thread saves {saved} B");
+    }
+
+    // The stack grows for the arguments, and the function's own frame is then refused: no frame is ever pushed.
+    [Fact]
+    public void A_wrap_that_fails_before_its_first_frame_leaves_a_thread_that_works()
+    {
+        var lua = new Lua(new LuaEngineOptions { MaxStackSlots = 1024 });
+        Assert.Equal("false\t...\tstack overflow\n1\t2\t3\n", lua.Run("""
+            local names = {}
+            for i = 1, 60 do names[i] = 'a' .. i end
+            local body = loadstring('return function(...) local ' .. table.concat(names, ',') .. ' end')()
+            local failing = coroutine.wrap(body)
+            local ok, e = pcall(failing, string.byte(('x'):rep(980), 1, -1))
+            print(ok, '...', (e:gsub('^.*: ', '')))
+            local function deep(n, ...) if n == 0 then return ... end return (deep(n - 1, ...)), 2, 3 end
+            print(coroutine.wrap(function(...) return deep(5, ...) end)(1))
+            """));
+    }
+
+    [Fact]
     public void A_wrap_that_failed_to_resume_keeps_its_coroutine()
     {
         Assert.Equal("false\ttrue\n1\n", new Lua().Run("""

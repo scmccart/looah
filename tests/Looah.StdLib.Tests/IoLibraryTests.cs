@@ -511,6 +511,59 @@ public sealed class IoLibraryTests
             """));
     }
 
+    // What waits in a file on disk; tests/conformance/io/setvbuf.lua records what must be seen.
+    [Fact]
+    public void Setvbuf_decides_when_a_write_reaches_the_file()
+    {
+        var root = Directory.CreateTempSubdirectory("looah-setvbuf-").FullName;
+        try
+        {
+            var lua = Open(new LuaFolder(root));
+            Assert.Equal("[]\n[a]\n[ab]\n[ab]\n[abc|]\n[abc|d|]\n[abc|d|]\n[abc|d|e|]\n[abc|d|e|f|]\n[abc|d|e|f|gh]\n", lua.Run("""
+                local function see()
+                  local f = io.open('b.txt', 'rb')
+                  print('[' .. f:read('*a'):gsub('\n', '|') .. ']')
+                  f:close()
+                end
+                local f = io.open('b.txt', 'w')
+                f:write('a') see()          -- full, as a file starts
+                f:setvbuf('no') see()       -- flushes what waits
+                f:write('b') see()
+                f:setvbuf('line')
+                f:write('c') see()          -- no line's end yet
+                f:write('\n') see()
+                f:write('d\ne') see()       -- only up to the line's end
+                f:setvbuf('full')
+                f:write('\n') see()         -- full again
+                f:close() see()
+                f = io.open('b.txt', 'a')
+                f:setvbuf('line')
+                f:write('f\ng') see()
+                f:write('h') f:close() see()
+                """));
+            lua.Engine.Dispose();
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void A_flush_that_setvbuf_asks_for_fails_the_write()
+    {
+        var files = new FlushFailingFileSystem();
+        var lua = Open(files);
+        const string Full = "nil\tNo space left on device\t28\n";
+        Assert.Equal("true\n" + Full + Full, lua.Run(
+            "f = io.open('a.txt', 'w') print(f:write('a\\n')) print(f:setvbuf('no')) print(f:write('b'))"));
+        // The mode was set although the flush failed; a line that hasn't ended isn't flushed, so it can't fail yet.
+        Assert.Equal("true\ntrue\n" + Full + "true\n", lua.Run(
+            "f = io.open('b.txt', 'w') print(f:setvbuf('line')) print(f:write('a')) print(f:write('b\\n', 'c')) print(f:write('d'))"));
+        // Nothing to flush: a file only read, and the standard output.
+        Assert.Equal("true\ttrue\n", lua.Run("print(io.open('a.txt'):setvbuf('no'), io.stdout:setvbuf('no'))"));
+    }
+
     [Fact]
     public void Each_engine_has_its_own_handles()
     {
@@ -519,6 +572,31 @@ public sealed class IoLibraryTests
         var stdout = first.Engine.Call(first.Compile("return io.stdout"));
         var type = second.Engine.Call(second.Compile("return io.type"));
         Assert.True(second.Engine.Call(type, stdout).IsNil);
+    }
+
+    // Streams that take every write and fail every flush, as a full disk does under a buffer.
+    private sealed class FlushFailingFileSystem : ILuaFileSystem
+    {
+        public LuaIoResult Open(string path, LuaFileMode mode, out Stream? stream)
+        {
+            stream = new FlushFailingStream();
+            return LuaIoResult.Success;
+        }
+
+        public LuaIoResult Remove(string path) => LuaIoResult.Failure(LuaIoResult.NotFound);
+
+        public LuaIoResult Rename(string from, string to) => LuaIoResult.Failure(LuaIoResult.NotFound);
+
+        public LuaIoResult CreateTemporary(out string path)
+        {
+            path = "";
+            return LuaIoResult.Failure(LuaIoResult.AccessDenied);
+        }
+
+        private sealed class FlushFailingStream : MemoryStream
+        {
+            public override void Flush() => throw new IOException("", LuaIoResult.NoSpace);
+        }
     }
 
     // Records the calls a port receives, and the streams it hands out.

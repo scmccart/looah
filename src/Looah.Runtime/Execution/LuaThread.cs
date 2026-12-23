@@ -28,8 +28,8 @@ public sealed class LuaThread : LuaObject
     }
 
     /// <summary>
-    /// A coroutine that will run <paramref name="function"/>, suspended until its first resume, with the hook of
-    /// <paramref name="creator"/> (<see cref="InheritHook"/>).
+    /// A coroutine that will run <paramref name="function"/>, suspended until its first resume, with the environment and
+    /// the hook of <paramref name="creator"/> (<see cref="InheritHook"/>).
     /// </summary>
     internal LuaThread(LuaEngine engine, LuaFunction function, LuaThread creator)
     {
@@ -38,6 +38,44 @@ public sealed class LuaThread : LuaObject
         Frames = new CallInfo[CoroutineFrames];
         Depth = -1;
         Restart(function, creator);
+    }
+
+    private static long StackBytes(int slots) => MemoryBudget.ValueArrayBytes(slots);
+
+    private static long FrameBytes(int frames) => MemoryBudget.ArrayHeader + ((long)frames * Unsafe.SizeOf<CallInfo>());
+
+    /// <summary>What a new coroutine is charged.</summary>
+    internal static readonly long NewCoroutineBytes = MemoryBudget.ThreadSize + StackBytes(CoroutineStack) + FrameBytes(CoroutineFrames);
+
+    /// <summary>This thread's size, after marking what it refers to.</summary>
+    internal long MeasureMemory(MemoryTrace trace)
+    {
+        // Every slot: those above the live frames are clear (engine R10). Every frame too, as a frame popped keeps its
+        // function until it is pushed over.
+        trace.MarkAll(Stack);
+        trace.AddScan(4 * Frames.Length);
+        foreach (ref var ci in Frames.AsSpan())
+        {
+            if (ci.Function is { } function)
+            {
+                trace.Mark(function);
+            }
+
+            if (ci.Continuation?.Target is ILuaMemoryHolder state)
+            {
+                state.MeasureMemory(new LuaMemoryMeter(trace));
+            }
+        }
+
+        for (var upvalue = _open; upvalue is not null; upvalue = upvalue.Next)
+        {
+            trace.Mark(upvalue);
+        }
+
+        trace.Mark(HookFunction);
+        trace.Mark(_environment);
+        trace.Mark(Resumer);
+        return MemoryBudget.ThreadSize + StackBytes(Stack.Length) + FrameBytes(Frames.Length);
     }
 
     /// <inheritdoc/>
@@ -87,10 +125,34 @@ public sealed class LuaThread : LuaObject
     /// <summary>
     /// The function running at <paramref name="level"/> of this thread's calls, counted as
     /// <see cref="LuaCallContext.GetLevel"/> counts them (lua_getstack): level 0 is the frame on top. A suspended
-    /// coroutine's top is the <c>yield</c> it waits in, a normal one's the <c>resume</c> it waits on; a coroutine not
-    /// yet started or dead has no levels.
+    /// coroutine's top is the <c>yield</c> it waits in, a normal one's the <c>resume</c> it waits on, and that of one a
+    /// Lua error ended the function that raised it. A coroutine not yet started, or that returned, has no levels.
     /// </summary>
     public LuaCallLevel GetLevel(int level) => LuaCallLevel.At(this, level);
+
+    /// <summary>
+    /// The environment this thread gives the chunks a script loads on it (<c>load</c>, <c>loadstring</c>,
+    /// <c>loadfile</c>, <c>dofile</c>, <c>require</c>) and level 0 of <c>getfenv</c> and <c>setfenv</c> (manual §2.9):
+    /// the engine's <see cref="LuaEngine.Globals"/> until it is set. A new coroutine starts with that of the thread
+    /// creating it.
+    /// </summary>
+    /// <remarks>
+    /// It is a default for later loads and nothing else. <see cref="LuaEngine.Globals"/>, the functions already loaded
+    /// and the host's own <see cref="LuaEngine.Load(ReadOnlyMemory{byte}, string, LuaTable?)"/> don't change, so a
+    /// script that sets it can't redirect the host.
+    /// </remarks>
+    public LuaTable Environment
+    {
+        get => _environment ?? Engine.Globals;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            _environment = value;
+        }
+    }
+
+    // Null for the engine's globals.
+    private LuaTable? _environment;
 
     /// <summary>
     /// Sets this thread's hook, as <c>lua_sethook</c> and <c>debug.sethook</c> do (manual §3.8, §5.9):
@@ -153,6 +215,12 @@ public sealed class LuaThread : LuaObject
             mask = LuaHookMask.None;
         }
 
+        // A hook set again by itself or a function the script called still has the script's debt to collect.
+        if (Depth < 0 || (HookMask & mask & LuaHookMask.Count) == 0)
+        {
+            HookOwed = 0;
+        }
+
         var wasOn = HookMask != LuaHookMask.None;
         HookFunction = function;
         HookMask = mask;
@@ -189,6 +257,38 @@ public sealed class LuaThread : LuaObject
     /// <summary>The period of count events, and the instructions left until the next (decremented by the loop).</summary>
     internal int HookCount, HookCountdown;
 
+    /// <summary>
+    /// Counts <paramref name="steps"/> of work the engine did for the script, a measurement of its memory, as
+    /// instructions toward the count hook: it would otherwise be time a host's instruction budget can't see, which a
+    /// script at its memory limit could ask for again and again. Does nothing without a count hook.
+    /// </summary>
+    /// <remarks>
+    /// Steps worth several events are paid off one event at a time, each an instruction after the last: a hook that
+    /// counts its calls sees as many as the steps are worth, and one that raises an error stops the script at once.
+    /// </remarks>
+    internal void CountSteps(long steps)
+    {
+        if ((HookMask & LuaHookMask.Count) != 0)
+        {
+            HookOwed = (int)Math.Min(int.MaxValue, HookOwed + steps);
+            if (!InHook)
+            {
+                PayHookDebt();
+            }
+        }
+    }
+
+    /// <summary>Takes what is owed out of the countdown, but for the last instruction, which makes the event.</summary>
+    internal void PayHookDebt()
+    {
+        var paid = Math.Min(HookOwed, HookCountdown - 1);
+        if (paid > 0)
+        {
+            HookOwed -= paid;
+            HookCountdown -= paid;
+        }
+    }
+
     /// <summary>Whether the hook is running on this thread: hooks are off inside it (PUC-Rio's <c>allowhook</c>).</summary>
     internal bool InHook;
 
@@ -211,6 +311,7 @@ public sealed class LuaThread : LuaObject
         HookMask = creator.HookMask;
         HookCount = creator.HookCount;
         HookCountdown = creator.HookCount;
+        HookOwed = 0;
         HookInherited = creator.HookInherited;
         HookFunction = creator.HookInherited ? creator.HookFunction : default;
     }
@@ -260,10 +361,52 @@ public sealed class LuaThread : LuaObject
     /// </summary>
     internal bool Visible;
 
-    /// <summary>Clears a dead thread for reuse. Returns false if it grew too large to be worth keeping.</summary>
+    // The largest arrays a dead thread keeps whole: a larger one isn't reused, and one an error ended is trimmed.
+    private const int DeadStack = 256;
+    private const int DeadFrames = 32;
+
+    /// <summary>
+    /// After a Lua error ended the coroutine: keeps its frames, their slots and the upvalues open on them for tracebacks
+    /// and the debug library, as PUC-Rio does, and nothing else. What it holds is then what a suspended coroutine at
+    /// the same depth would, until it is dropped: the slots above the frames are cleared (engine R10), and arrays that
+    /// grew are cut to what the frames use.
+    /// </summary>
+    internal void KeepDeadFrames()
+    {
+        var end = 0;
+        for (var d = 0; d <= Depth; d++)
+        {
+            end = Math.Max(end, Frames[d].Top);
+        }
+
+        // Never below a new coroutine's sizes: the thread may be reused, and an error before the first frame leaves none.
+        if (Stack.Length > DeadStack && end < Stack.Length)
+        {
+            Array.Resize(ref Stack, Math.Max(end, CoroutineStack));
+        }
+
+        if (Frames.Length > DeadFrames)
+        {
+            Array.Resize(ref Frames, Math.Max(Depth + 1, CoroutineFrames));
+        }
+
+        // Above the frame on top nothing is live, though it may lie within its caller's registers: a .NET function's
+        // arguments end at its Top, and what it pushed follows. To the end of the array, as a call that failed before it
+        // pushed its frame has left arguments above Top.
+        ClearSlots(Depth < 0 ? 0 : Frames[Depth].Top, Stack.Length);
+        Top = end;
+
+        // Frames that returned before the error still name their functions.
+        Array.Clear(Frames, Depth + 1, Frames.Length - Depth - 1);
+    }
+
+    /// <summary>
+    /// Clears a dead thread for reuse. Returns false if it grew too large to be worth keeping, or its arrays are smaller
+    /// than a new coroutine's, which <see cref="Restart"/> and the first resume rely on.
+    /// </summary>
     internal bool Recycle()
     {
-        if (Stack.Length > 256 || Frames.Length > 32 || OpenUpvalues is not null)
+        if (Stack.Length is < CoroutineStack or > DeadStack || Frames.Length is < CoroutineFrames or > DeadFrames || HasOpenUpvalues)
         {
             return false;
         }
@@ -281,20 +424,22 @@ public sealed class LuaThread : LuaObject
         InHook = false;
         TracePc = 0;
 
-        // Kept nothing alive while spare; Restart sets the rest of the hook.
+        // Kept nothing alive while spare; Restart sets the environment and the rest of the hook.
         HookFunction = default;
+        _environment = null;
         return true;
     }
 
     /// <summary>
-    /// Makes a new or recycled thread an unstarted coroutine running <paramref name="function"/>, with the hook of
-    /// <paramref name="creator"/>.
+    /// Makes a new or recycled thread an unstarted coroutine running <paramref name="function"/>, with the environment
+    /// and the hook of <paramref name="creator"/>.
     /// </summary>
     internal void Restart(LuaFunction function, LuaThread creator)
     {
         Stack[0] = function;
         Top = 1;
         State = LuaThreadStatus.Suspended;
+        _environment = creator._environment;
         InheritHook(creator);
     }
 
@@ -316,8 +461,12 @@ public sealed class LuaThread : LuaObject
     /// </summary>
     internal int Top;
 
-    /// <summary>Open upvalues, highest slot first.</summary>
-    internal Upvalue? OpenUpvalues;
+    // The open upvalue with the highest slot, which leads to the others. A list, although the link makes every upvalue 8
+    // bytes larger: an array of them here made creating closures 5 to 8% slower (D-080).
+    private Upvalue? _open;
+
+    /// <summary>Whether a variable of a frame here, or one an error left, is still captured by reference.</summary>
+    internal bool HasOpenUpvalues => _open is not null;
 
     /// <summary>How many error handlers are running; errors inside them raise "error in error handling".</summary>
     internal int HandlerDepth;
@@ -350,6 +499,17 @@ public sealed class LuaThread : LuaObject
     /// </summary>
     internal bool PendingYield;
 
+    // Declared last: .NET lays out fields of one size in this order, and the interpreter reads those above it often.
+
+    /// <summary>Work counted toward the count hook and not yet taken out of its countdown (<see cref="CountSteps"/>).</summary>
+    internal int HookOwed;
+
+    /// <summary>Where the running hook was called: its frame's depth, and its function's slot (<see cref="LuaHooks.Fire"/>).</summary>
+    internal int HookDepth, HookBase;
+
+    /// <summary>The last trace that visited this thread (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
+
     /// <inheritdoc/>
     public override string ToString() => "thread: " + LuaObjectText.Address(this);
 
@@ -374,8 +534,20 @@ public sealed class LuaThread : LuaObject
         }
 
         var size = Math.Max(Stack.Length * 2, end + 16);
-        size = Math.Min(size, limit + 16);
-        Array.Resize(ref Stack, Math.Max(size, end));
+        size = Math.Max(Math.Min(size, limit + 16), end);
+        if (!Engine.Memory.TryCharge(StackBytes(size)))
+        {
+            // A script at its memory limit can't refuse the host's hook, as it can't at the others (D-075).
+            size = HookBase + LuaEngine.HookStackReserve;
+            if (!InHook || end > size)
+            {
+                LuaThrow.NotEnoughMemory();
+            }
+
+            Engine.Memory.ChargeAlways(StackBytes(size));
+        }
+
+        Array.Resize(ref Stack, size);
     }
 
     /// <summary>Pushes a frame and returns its index. Callers then fill it in.</summary>
@@ -441,7 +613,19 @@ public sealed class LuaThread : LuaObject
             LuaErrors.StackOverflow(this);
         }
 
-        Array.Resize(ref Frames, Math.Min(Math.Max(Frames.Length * 2, depth + 1), FrameLimit));
+        var size = Math.Min(Math.Max(Frames.Length * 2, depth + 1), FrameLimit);
+        if (!Engine.Memory.TryCharge(FrameBytes(size)))
+        {
+            size = Math.Min(size, HookDepth + 1 + LuaEngine.HookFrameReserve);
+            if (!InHook || depth >= size)
+            {
+                LuaThrow.NotEnoughMemory();
+            }
+
+            Engine.Memory.ChargeAlways(FrameBytes(size));
+        }
+
+        Array.Resize(ref Frames, size);
     }
 
     /// <summary>
@@ -489,7 +673,7 @@ public sealed class LuaThread : LuaObject
     internal Upvalue FindUpvalue(int index)
     {
         Upvalue? previous = null;
-        var current = OpenUpvalues;
+        var current = _open;
         while (current is not null && current.Index > index)
         {
             previous = current;
@@ -501,10 +685,11 @@ public sealed class LuaThread : LuaObject
             return current;
         }
 
+        Engine.Memory.Charge(MemoryBudget.UpvalueSize);
         var created = new Upvalue(this, index) { Next = current };
         if (previous is null)
         {
-            OpenUpvalues = created;
+            _open = created;
         }
         else
         {
@@ -518,7 +703,7 @@ public sealed class LuaThread : LuaObject
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void CloseUpvalues(int level)
     {
-        if (OpenUpvalues is { } open && open.Index >= level)
+        if (_open is { } open && open.Index >= level)
         {
             CloseUpvaluesSlow(level);
         }
@@ -526,7 +711,7 @@ public sealed class LuaThread : LuaObject
 
     private void CloseUpvaluesSlow(int level)
     {
-        var current = OpenUpvalues;
+        var current = _open;
         while (current is not null && current.Index >= level)
         {
             var next = current.Next;
@@ -535,7 +720,7 @@ public sealed class LuaThread : LuaObject
             current = next;
         }
 
-        OpenUpvalues = current;
+        _open = current;
     }
 
     /// <summary>Clears slots <paramref name="from"/> up to <paramref name="to"/> (exclusive), so they keep nothing alive (engine R10).</summary>

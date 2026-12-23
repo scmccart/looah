@@ -6,7 +6,7 @@ namespace Looah;
 /// it (<see cref="LuaEngine.Own"/>), and disposing it flushes and closes every file still open. Nothing is static
 /// (engine R9).
 /// </summary>
-internal sealed class IoState : IDisposable
+internal sealed class IoState : IDisposable, ILuaMemoryHolder
 {
     private readonly List<IoFile> _open = [];
 
@@ -29,6 +29,19 @@ internal sealed class IoState : IDisposable
         DefaultInput = Stdin;
         DefaultOutput = Stdout;
         Text = new StringState(engine);
+        engine.AddMemoryHolder(this);
+    }
+
+    /// <summary>
+    /// What a script can put things in or drop: the metatable, the default files, and the files open, which stay open,
+    /// with their buffers, when their handle is dropped.
+    /// </summary>
+    public void MeasureMemory(LuaMemoryMeter meter)
+    {
+        meter.Add(Metatable);
+        meter.Add(DefaultInput);
+        meter.Add(DefaultOutput);
+        meter.AddBytes((long)_open.Count * IoFile.OpenSize);
     }
 
     public LuaEngine Engine { get; }
@@ -86,6 +99,8 @@ internal sealed class IoState : IDisposable
         {
             return LuaPath.Refused;
         }
+
+        Engine.ChargeMemory(IoFile.OpenSize + IoFile.ClosedSize);   // before there is a stream to leak
 
         var admitted = Admit();
         if (!admitted.Succeeded)
@@ -145,6 +160,7 @@ internal sealed class IoState : IDisposable
             return admitted;
         }
 
+        Engine.ChargeMemory(IoFile.OpenSize + IoFile.ClosedSize);
         var created = Files.CreateTemporary(out var path);
         if (!created.Succeeded)
         {
@@ -304,7 +320,9 @@ internal sealed class IoState : IDisposable
     private LuaUserdata Register(IoFile file)
     {
         file.Slot = _open.Count;
+#pragma warning disable RS0030 // bounded by MaxOpenFiles (engine R4)
         _open.Add(file);
+#pragma warning restore RS0030
         return Wrap(file);
     }
 

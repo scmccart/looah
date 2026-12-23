@@ -9,7 +9,10 @@ opens them, each over a port it supplies (see [Give scripts files, a clock or th
 
 ## Open the standard library
 
-`LuaLibraries.Safe` is every library that reaches nothing outside the engine. Today that is:
+All of Lua 5.1's standard library is here, but for what needs native code or precompiled chunks, `debug.debug`, and
+finalizers (`__gc`). It comes in parts, so a host opens only what its scripts should have.
+
+`LuaLibraries.Safe` is every library that reaches nothing outside the engine:
 
 - **`LuaLibraries.Base`:** the basic functions of §5.1, such as `print`, `pcall`, `pairs` and `tostring`, without
   `loadfile` and `dofile`.
@@ -18,6 +21,19 @@ opens them, each over a port it supplies (see [Give scripts files, a clock or th
 - **`LuaLibraries.Table`:** the `table` table, with 5.1's `foreach`, `foreachi`, `getn` and `setn`.
 - **`LuaLibraries.Math`:** the `math` table, whose `random` draws from the engine's own generator (see below).
 - **`LuaLibraries.Bit`:** LuaJIT's `bit` table, operations on signed 32-bit integers.
+
+The rest are opened one by one:
+
+| Library | What scripts get | See |
+| --- | --- | --- |
+| `Environments` | `getfenv`, `setfenv` | below |
+| `Io` | `io` and file handles | [io](#io) |
+| `OsTime`, `OsFiles`, `OsEnvironment`, `OsProcess` | `os`, in four parts | [os](#os) |
+| `Package` | `require`, `module`, `package` | [Load modules](#load-modules) |
+| `FileLoading` | `loadfile`, `dofile` | [Load modules](#load-modules) |
+| `Debug` | `debug` | [Debugging and hooks](#debugging-and-hooks) |
+
+Open `Package` last, because `package.loaded` lists the libraries already open.
 
 `print` writes to the host's `ILuaOutput`, and without one its text is discarded.
 
@@ -36,6 +52,13 @@ included. A host's own library derives from `LuaLibrary` and is opened the same 
 `getfenv` and `setfenv` are a separate library, `LuaLibraries.Environments`, outside the safe set. They reach the
 environment of any Lua function a script can get hold of, and of the functions that called it. Open them when
 everything shares the globals, not when the host loads code with an environment of its own that scripts must not see.
+
+`setfenv(0, t)` sets the environment of the running thread, as in Lua 5.1: the default for what scripts load on it
+later (`load`, `loadstring`, `loadfile`, `dofile`, `require`), which coroutines it then creates start with. It doesn't
+touch the host: `engine.Globals` stays the same table, and `engine.Load` uses it unless given another, also from a
+function called on that thread. The main thread keeps its environment between calls, so one script's `setfenv(0, t)`
+applies to what the next script loads. A host reads or sets it with `LuaThread.Environment`, and a host function that
+loads code for a script can pass `c.ThreadEnvironment` to `Load`.
 
 `collectgarbage()` runs a full, blocking .NET collection, which a script can ask for in a loop.
 `LuaEngineOptions.AllowCollect = false` makes it do nothing.
@@ -111,6 +134,9 @@ switch (engine.Load("return 6 * 7", "@answer.lua"))
 The chunk name follows Lua's convention: `@file.lua` for a file (messages say `file.lua:3:`), `=name` for a name used
 as written, or anything else for source text. A chunk runs in `engine.Globals` unless `Load` is given another table as
 its environment.
+
+`Load` also takes a `LuaSourceReader`, a delegate that gives the source a piece at a time. The chunk is compiled as it is
+read, and nothing is read after the first syntax error. Scripts' `load` works this way with a reader function.
 
 ## Call Lua from .NET
 
@@ -217,8 +243,8 @@ while (thread.Status == LuaThreadStatus.Suspended)
 ```
 
 A coroutine may yield anywhere in Lua code, including inside `pcall`, metamethods and `for` iterators, which PUC-Rio
-5.1 refuses. It can't yield through .NET code that is waiting for Lua to return, such as a host function's `c.Call`:
-that raises "attempt to yield across a .NET call boundary", which a script can catch.
+5.1 refuses. It can't yield through .NET code that is waiting for Lua to return, such as a host function's `c.Call`, or
+`load` waiting for its reader function: that raises "attempt to yield across a .NET call boundary", which a script can catch.
 
 A host function can yield too, and continue when the coroutine is resumed. `c.Yield(values, then)` returns the marker
 the function must return; `then` runs in its place with the resume's values as the last `count` values pushed. Values
@@ -242,7 +268,7 @@ Console.WriteLine(results[0]); // hello, Ada
 ## Handle errors
 
 A Lua error reaches the host as a `LuaException`. Its `Value` is the error object (any Lua value, not only a string),
-and `LuaTraceback` says where it happened, in PUC-Rio's format.
+and `LuaTraceback` says where it happened, in PUC-Rio's format. A function name over 256 bytes is cut there.
 
 ```csharp
 var engine = new LuaEngine();
@@ -301,6 +327,50 @@ Two more limits bound what one library call can do, since a host can't interrupt
   for minutes. An honest `gsub` takes one to two steps per byte, so the default covers subjects up to about 50 MB. A
   host that allows longer strings should raise this limit too.
 
+### Memory
+
+`MaxMemory` bounds what an engine's scripts can keep, 256 MB by default: tables, strings, functions, coroutines, loaded
+code and the libraries' buffers. An allocation that would pass it raises "not enough memory", which a script can catch.
+Only what scripts can still reach counts, so a script may allocate and drop any amount. The refusal comes at the same
+allocation in every run, whatever .NET's collector does, unless the script uses weak tables.
+
+```csharp
+var engine = new LuaEngine(new LuaEngineOptions { MaxMemory = 8 << 20 }); // 8 MB
+var greedy = (LuaLoadResult.Loaded)engine.Load("kept = {} for i = 1, 1e9 do kept[i] = { i } end", "=mod");
+LuaCallResult r = engine.TryCall(greedy.Function, [], []);
+Console.WriteLine(r.Error.AsString()); // not enough memory
+engine.Globals[engine.CreateString("kept")] = LuaValue.Nil; // let go of what the script kept
+var next = (LuaLoadResult.Loaded)engine.Load("local t = {} for i = 1, 1000 do t[i] = i end return #t", "=mod");
+Console.WriteLine(engine.Call(next.Function).AsNumber()); // 1000
+```
+
+What to know when choosing a value:
+
+- **It is measured now and then, not at every allocation.** An engine can hold up to an eighth more than `MaxMemory`
+  before it notices. Each measurement visits everything the scripts hold. `engine.MeasureMemory()` makes one when it
+  suits the host, such as on a loading screen, and returns the size in bytes.
+- **It doesn't bound the process.** What scripts drop stays in the process until .NET collects it, on top of
+  `MaxMemory` and of what other engines hold. A script that retries at the limit can make the process several times
+  larger than its budget for a while. A host that needs a hard bound sets the collector's heap limit as well
+  (`System.GC.HeapHardLimit` in `runtimeconfig.json`, or `DOTNET_GCHeapHardLimit`), well above the budgets' sum:
+  passing that one is an `OutOfMemoryException`, which no script can catch.
+- **Weak tables depend on the collector.** An entry with a weak key keeps its value until .NET has collected the key, and
+  counts until then. Before refusing for such values, the engine runs one full, blocking collection, at most once per
+  eighth of `MaxMemory` allocated. `AllowCollect = false` turns that off, as it does for `collectgarbage`; a script that
+  fills a weak-keyed table with large values may then be refused memory that a collection would have freed.
+- **Only a running script is refused.** What the host allocates between calls counts, but never fails. `engine.Load`
+  is the exception: it rejects source that doesn't fit, with "not enough memory" as the message.
+- **After a refusal the engine stays usable.** If scripts still hold the memory, drop it as above, or drop the engine.
+- **A count hook sees the measuring.** The work is taken from the hook's countdown, so an instruction budget also
+  stops a script that keeps the engine measuring. A script's own count hook then runs earlier than its count says.
+
+Host functions take part too. Call `engine.ChargeMemory(bytes)` before allocating something whose size a script chooses.
+If the memory outlives the call, let its owner implement `ILuaMemoryHolder`. The engine finds a holder that a userdata
+wraps or that is the target of a host function's delegate; register any other with `engine.AddMemoryHolder`. A holder
+of Lua values must report them, or they aren't counted.
+
+### Threads
+
 An engine is not thread-safe: use it from one thread at a time. `CheckedMode` detects violations in testing.
 
 ## Give scripts files, a clock or the process
@@ -349,7 +419,8 @@ allowed", 13`:
 - any `:`, which covers drives and alternate data streams;
 - `..` that would leave the root (`a/../b` is fine);
 - a Windows device name as a segment (`CON`, `nul.txt`, `COM1`, `CONIN$` and the rest, in any case);
-- a segment ending in a dot or a space, `< > " | ? *`, control bytes and invalid UTF-8.
+- a segment ending in a dot or a space, `< > " | ? *`, control bytes and invalid UTF-8;
+- a path longer than `LuaPath.MaxLength` (32,767 bytes).
 
 `LuaFolder(root)` maps the path under `root`. It then resolves it as the operating system will, one component at a
 time, following symbolic links and junctions. If the result leaves the root, the call is refused the same way. Links
@@ -474,8 +545,10 @@ builds and trusted tools, not to mods.
 The same information is host API. A host's own debugger or error reporter doesn't need the library:
 
 - **`LuaCallContext.GetLevel(n)` and `LuaThread.GetLevel(n)`:** the level's `Source`, `ShortSource`, `CurrentLine`,
-  `Name` and `NameWhat`, and `GetLocal`/`SetLocal`. A suspended coroutine's levels can be read too. Unnamed
-  temporaries can be read but not written.
+  `Name` and `NameWhat`, and `GetLocal`/`SetLocal`. A suspended coroutine's levels can be read too, and
+  those of one a Lua error ended, until it is dropped: it holds its stack as a suspended one does. One made with
+  `coroutine.wrap` gives its stack up when it ends, unless the script got hold of it with `coroutine.running`. Unnamed
+  temporaries can be read but not written; a .NET function's level shows its arguments that way, and nothing it pushed.
 - **`LuaFunction`:** `Source`, `LineDefined`, `GetUpvalue` and `SetUpvalue`.
 - **`LuaEngine.Traceback(thread, message, level)`:** the traceback `debug.traceback` prints.
 - **`LuaEngine.CreateNameString(name)`:** the Lua string for one of these names, or for a traceback. Names in Lua source

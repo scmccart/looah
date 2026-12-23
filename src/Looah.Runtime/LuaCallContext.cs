@@ -52,6 +52,17 @@ public ref struct LuaCallContext
     /// <summary>The thread running the call, for the runtime's own use, which doesn't make it visible.</summary>
     internal readonly LuaThread RunningThread => _thread;
 
+    /// <summary>
+    /// The environment of the thread running the call, as <see cref="LuaThread.Environment"/>: what a function that
+    /// loads code for a script passes to <see cref="LuaEngine.Load(ReadOnlyMemory{byte}, string, LuaTable?)"/>.
+    /// </summary>
+    /// <remarks>Doesn't make the thread visible, as reading <see cref="Thread"/> would.</remarks>
+    public readonly LuaTable ThreadEnvironment
+    {
+        get => _thread.Environment;
+        set => _thread.Environment = value;
+    }
+
     /// <summary>The number of arguments.</summary>
     public int ArgumentCount { get; }
 
@@ -258,6 +269,21 @@ public ref struct LuaCallContext
     /// <returns>The number of results, copied into <paramref name="results"/> as far as it holds them.</returns>
     public readonly int Call(LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results) =>
         Engine.Call(function, arguments, results);
+
+    /// <summary>
+    /// The error object for a function that catches <paramref name="error"/> and returns it as a result, as PUC-Rio's
+    /// <c>lua_load</c> does: what the handler of the <c>xpcall</c> around this function made of it, or, if a <c>pcall</c>
+    /// or nothing is around it, <see cref="LuaException.Value"/>.
+    /// </summary>
+    /// <remarks>
+    /// The handler runs at most once per error. An error a nested <see cref="Call"/> raised in Lua code has already been
+    /// through it, while the frames it came from were in place.
+    /// </remarks>
+    public readonly LuaValue CaughtValue(LuaException error)
+    {
+        ArgumentNullException.ThrowIfNull(error);
+        return Interpreter.RunOuterHandler(_thread, _thread.Depth, error);
+    }
 
     /// <summary>
     /// What a function returns after <see cref="CallThen"/> or <see cref="CallProtectedThen"/>: <c>return
@@ -505,6 +531,9 @@ internal sealed class HostFunction : LuaFunction
 
     /// <summary>Whether the interpreter treats a call to it specially, as a protected call.</summary>
     public HostFunctionKind Kind { get; }
+
+    /// <summary>The last trace that visited this function (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
 }
 
 /// <summary>.NET functions the interpreter runs as frames rather than as calls (design D3).</summary>

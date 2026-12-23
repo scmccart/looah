@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="src/HashFlooding.csproj" />
+  <Project Path="tests/HashFlooding.Tests.csproj" />
+  <Project Path="variants/Base/Looah.Base.csproj" />
+  <Project Path="variants/Keyed/Looah.Keyed.csproj" />
+  <Project Path="variants/Finished/Looah.Finished.csproj" />
+</Solution>

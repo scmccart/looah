@@ -119,13 +119,14 @@ public class LuaStringTests
         Assert.Throws<LuaException>(() => cache.Get("abcd"));
     }
 
-    // Recorded once; a change means table traversal order changes between versions, and must be deliberate.
+    // Recorded once; a change means table traversal order changes between versions, and must be deliberate. Recorded again
+    // for the hash's last multiply (D-082).
     [Theory]
-    [InlineData("", -371017910)]
-    [InlineData("a", 1335522593)]
-    [InlineData("print", 395214218)]
-    [InlineData("abcdefgh", -1788277275)]
-    [InlineData("the quick brown fox jumps over the lazy dog", -507837049)]
+    [InlineData("", -1364593587)]
+    [InlineData("a", 933693231)]
+    [InlineData("print", -1884586596)]
+    [InlineData("abcdefgh", 1023008298)]
+    [InlineData("the quick brown fox jumps over the lazy dog", 2013414085)]
     public void Hashes_are_the_same_in_every_process(string text, int expected) =>
         Assert.Equal(expected, LuaString.FromString(text).GetHashCode());
 

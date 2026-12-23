@@ -1,0 +1,22 @@
+userdata	1
+nil	nil	nil
+false
+nil
+userdata	table	nil	nil
+false
+true	true	true
+false	bad argument #1 to '?' (boolean or proxy expected)
+false	bad argument #1 to '?' (boolean or proxy expected)
+false	bad argument #1 to '?' (boolean or proxy expected)
+false	bad argument #1 to '?' (boolean or proxy expected)
+false	bad argument #1 to '?' (boolean or proxy expected)
+false	bad argument #1 to '?' (boolean or proxy expected)
+false	newproxy.lua:27: bad argument #1 to 'newproxy' (boolean or proxy expected)
+true
+42	x?	3	true	false	a proxy
+false	newproxy.lua:37: attempt to index upvalue 'p' (a userdata value)
+locked	locked
+true	kept
+1
+number	0	1
+true

@@ -132,7 +132,9 @@ internal sealed partial class IoLibrary : LuaLibrary
         var result = state.Open(name.AsSpan(), new IoMode(mode, Exclusive: false), out var handle);
         if (!result.Succeeded)
         {
-            c.ArgumentError(index, $"{name}: {result.Message}");
+            var text = Charged.ToText(c.Engine, name);
+            Charged.ChargeText(c.Engine, text.Length);
+            c.ArgumentError(index, $"{text}: {result.Message}");
         }
 
         return handle!;
@@ -156,7 +158,19 @@ internal sealed partial class IoLibrary : LuaLibrary
             return c.Return(LineIterator(state, state.DefaultInput, close: false, formats));
         }
 
-        return c.Return(LineIterator(state, OpenOrRaise(ref c, state, 0, LuaFileMode.Read), close: true, formats));
+        var handle = OpenOrRaise(ref c, state, 0, LuaFileMode.Read);
+        LuaFunction iterator;
+        try
+        {
+            iterator = LineIterator(state, handle, close: true, formats);
+        }
+        catch
+        {
+            state.CloseQuietly((IoFile)handle.Value);   // no script has the handle to close it with
+            throw;
+        }
+
+        return c.Return(iterator);
     }
 
     // The default input or output, which may have been closed (5.1's getiofile).

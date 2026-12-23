@@ -1,0 +1,5 @@
+globals	globals
+thread	thread	true
+thread
+globals	true
+globals	thread

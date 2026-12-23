@@ -90,7 +90,9 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
             _used += EntrySize(normalized);
         }
 
+#pragma warning disable RS0030 // the host's call, and within the capacity (engine R4)
         _files[normalized] = new Content(contents.ToArray());
+#pragma warning restore RS0030
         _used += contents.Length;
     }
 
@@ -120,10 +122,12 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
     }
 
     /// <summary>A copy of the file at <paramref name="path"/>, or <see langword="null"/> if there is none.</summary>
+#pragma warning disable RS0030 // the host's call, not a script's (engine R4)
     public byte[]? GetFile(string path) =>
         LuaPath.TryNormalize(path, out var normalized) && _files.TryGetValue(normalized, out var content)
             ? content.Bytes.AsSpan(0, content.Length).ToArray()
             : null;
+#pragma warning restore RS0030
 
     /// <inheritdoc/>
     public LuaIoResult Open(string path, LuaFileMode mode, out Stream? stream)
@@ -405,7 +409,9 @@ public sealed class LuaMemoryFileSystem : ILuaFileSystem
         {
             var limit = Math.Min(Array.MaxLength, length + (_capacity - _used));
             var size = Math.Clamp(content.Bytes.Length * 2L, length, limit);
+#pragma warning disable RS0030 // bounded by the file system's capacity, which the host sets (engine R4)
             Array.Resize(ref content.Bytes, (int)size);
+#pragma warning restore RS0030
         }
     }
 

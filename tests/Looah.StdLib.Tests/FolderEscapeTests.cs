@@ -251,6 +251,31 @@ public sealed class FolderEscapeTests : IDisposable
         Assert.True(folder.Remove("shared.txt").Succeeded); // open files can be removed, as on POSIX
     }
 
+    // The official suite's files.lua does both: line 59 renames a file still open for writing, and lines 89 and 125
+    // remove files still open for reading, whose names lines 131 and 173 then write anew.
+    [Fact]
+    public void An_open_file_can_be_renamed_and_its_name_reused_after_removal()
+    {
+        var folder = Folder();
+        using var writer = Opened(folder, "from.txt", LuaFileMode.Write);
+        writer.Write("ab"u8);
+        writer.Flush();
+        Opened(folder, "to.txt", LuaFileMode.Write).Dispose();
+        Assert.True(folder.Rename("from.txt", "to.txt").Succeeded);
+        writer.Write("c"u8);
+        writer.Flush();
+        using var reader = Opened(folder, "to.txt", LuaFileMode.Read);
+        Assert.True(folder.Remove("to.txt").Succeeded);
+        Assert.Equal(LuaIoResult.NotFound, folder.Remove("to.txt").Code);
+        using (var again = Opened(folder, "to.txt", LuaFileMode.Write))
+        {
+            again.Write("new"u8);
+        }
+
+        Assert.Equal("abc", ReadAll(reader)); // the removed file, until its last stream closes
+        Assert.Equal("new", Read(folder, "to.txt"));
+    }
+
     [Fact]
     public void CreateTemporary_makes_distinct_empty_files_under_tmp()
     {

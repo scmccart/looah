@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    Runs the interpreter's PUC-Rio fixtures, the bench scripts and the containment checks as a NativeAOT binary (engine R6,
-    add-interpreter 6.1). CI publishes it with warnings as errors and compares its output with a JIT run's.
+    Runs the interpreter's PUC-Rio fixtures, the conformance corpus, the official Lua 5.1 suite, the bench scripts and the
+    containment checks as a NativeAOT binary (engine R6, add-interpreter 6.1). CI publishes it with warnings as errors and compares its output with a JIT run's.
   -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -21,9 +21,20 @@
     <!-- The conformance corpus and its runner, as the conformance tests run them (add-base-library 4.2). -->
     <Compile Include="..\..\tests\Looah.Conformance.Tests\Conformance.cs" Link="Conformance.cs" />
     <Compile Include="..\..\tests\Shared\Recording.cs" Link="Recording.cs" />
+    <Compile Include="..\..\tests\Shared\TestThread.cs" Link="TestThread.cs" />
     <None Include="..\..\tests\conformance\**\*.lua;..\..\tests\conformance\**\*.puc;..\..\tests\conformance\**\*.luajit;..\..\tests\conformance\**\*.stdin;..\..\tests\conformance\**\*.files\**" Link="conformance\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The official Lua 5.1 suite and its runner, as the conformance tests run them (add-official-test-suite 5.1). -->
+    <Compile Include="..\..\tests\Looah.Conformance.Tests\OfficialSuite.cs" Link="OfficialSuite.cs" />
+    <Compile Include="..\..\tests\Looah.Conformance.Tests\OfficialSkipList.cs" Link="OfficialSkipList.cs" />
+    <None Include="..\..\tests\lua5.1-tests\**" Link="lua5.1-tests\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tests\Looah.Conformance.Tests\official-*.txt" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- The test functions the fixtures use (print, pcall, error, ...), shared with the runtime tests. -->
     <Compile Include="..\..\tests\Looah.Runtime.Tests\Interpreter\TestLua.cs" Link="TestLua.cs" />
+    <!-- The memory budget's sizes, which NativeAOT's layouts must match too (D-080). -->
+    <Compile Include="..\..\tests\Looah.Runtime.Tests\MemoryLayout.cs" Link="MemoryLayout.cs" />
+    <!-- The keyed hash, which must differ between processes under NativeAOT too, and traversal order, which must not (D-082). -->
+    <Compile Include="..\..\tests\Looah.Runtime.Tests\HashProbe.cs" Link="HashProbe.cs" />
+    <Compile Include="..\..\tests\Shared\CollidingKeys.cs" Link="CollidingKeys.cs" />
     <None Include="..\..\tests\Looah.Runtime.Tests\Fixtures\Interpreter\*" LinkBase="Fixtures" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\Looah.Benchmarks\Scripts\*.lua" LinkBase="Scripts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

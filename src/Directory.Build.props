@@ -9,5 +9,6 @@
     <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="all" />
     <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" Visible="false" />
     <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.DynamicCode.txt" Visible="false" Condition="'$(MSBuildProjectName)' != 'Looah.IlTier'" />
+    <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.StdLib.txt" Visible="false" Condition="'$(MSBuildProjectName)' == 'Looah.StdLib'" />
   </ItemGroup>
 </Project>

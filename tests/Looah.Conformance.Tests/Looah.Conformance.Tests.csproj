@@ -5,6 +5,9 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../conformance/**/*.lua;../conformance/**/*.puc;../conformance/**/*.luajit;../conformance/**/*.stdin;../conformance/**/*.files/**" Link="conformance/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The official Lua 5.1 suite as distributed, with what is skipped in it and what is known to fail (add-official-test-suite). -->
+    <None Include="../lua5.1-tests/**" Link="lua5.1-tests/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="official-skips.txt;official-known-failures.txt" CopyToOutputDirectory="PreserveNewest" />
     <!-- The runner's own fixtures (ExpectedOutputTests): scripts outside the corpus, with each kind of recorded output. -->
     <None Update="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

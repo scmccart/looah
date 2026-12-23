@@ -1,0 +1,19 @@
+-1	nil
+0	nil
+1	(*temporary)	0
+2	(*temporary)	2
+3	nil
+4	nil
+(*temporary)	2
+(*temporary)	third
+nil
+gsub	(*temporary)	subject
+gsub	(*temporary)	ubj
+gsub	(*temporary)	function
+sort	(*temporary)	table
+sort	(*temporary)	function
+nil
+pcall	nil
+nil
+x	5
+thread

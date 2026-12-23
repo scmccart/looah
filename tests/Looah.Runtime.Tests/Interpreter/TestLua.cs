@@ -57,6 +57,13 @@ internal static partial class TestLua
         return output.ToString();
     }
 
+    /// <summary>The global <paramref name="name"/>.</summary>
+    public static LuaValue Global(this LuaEngine engine, string name) => engine.Globals[engine.CreateString(name)];
+
+    /// <summary>Makes <paramref name="body"/> the global function <paramref name="name"/>.</summary>
+    public static void Define(this LuaEngine engine, string name, LuaHostFunction body) =>
+        engine.Globals[engine.CreateString(name)] = engine.CreateFunction(name, body);
+
     /// <summary>Loads a chunk, failing the test if it doesn't compile.</summary>
     public static LuaFunction Compile(this LuaEngine engine, string source, string chunkName = "=test")
     {

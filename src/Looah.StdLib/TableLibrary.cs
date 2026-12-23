@@ -125,69 +125,144 @@ internal sealed partial class TableLibrary : LuaLibrary
     private static int Insert(ref LuaCallContext c)
     {
         var t = c.CheckTable(0);
-        var end = t.Length + 1; // the first empty slot
-        int pos;
         switch (c.ArgumentCount)
         {
             case 2:
-                pos = end;
-                break;
+                t[t.Length + 1] = c[1];
+                return 0;
             case 3:
-                pos = c.CheckInt(1);
-                end = Math.Max(end, pos);
-
-                // Above zero the shift is bounded by #t; below it, by the keys present (ShiftBelowZero).
-                for (var i = end; i > Math.Max(pos, 0); i--)
-                {
-                    t[i] = t.RawGet(i - 1);
-                }
-
-                if (pos < 0)
-                {
-                    ShiftBelowZero(t, pos);
-                }
-
-                break;
+                InsertAt(c.Engine, t, c.CheckInt(1), c[2]);
+                return 0;
             default:
                 c.Error("wrong number of arguments to 'insert'");
                 return 0;
         }
-
-        t[pos] = c[c.ArgumentCount - 1];
-        return 0;
     }
 
-    // The rest of insert's shift, for a position below zero: t[i] = t[i - 1] for i from 0 down to pos + 1, as PUC-Rio
-    // does one key at a time. A position such as -2^31 would make that two billion steps inside one host call, which
-    // nothing can interrupt, so only the keys present move: those in pos+1..0 are cleared, then those in pos..-1 go up
-    // by one. The result is the same; the cost is the table's size. Rare, so the list may allocate.
-    private static void ShiftBelowZero(LuaTable t, int pos)
+    private static void InsertAt(LuaEngine engine, LuaTable t, int pos, LuaValue value)
     {
-        var present = new List<(int Key, LuaValue Value)>();
-        LuaValue key = default;
-        while (t.Next(ref key, out var value))
+        // While it moves values and no nils, only the first write makes a key, so only that one can be refused. A weak
+        // table may lose a value at any time.
+        var end = Math.Max(t.Length + 1, pos);
+        var i = end;
+        if (!t.IsWeak)
         {
-            if (key.TryGetNumber(out var d) && d >= pos && d <= 0 && d == Math.Floor(d))
+            for (; i > Math.Max(pos, 0) && t.RawGet(i - 1) is { IsNil: false } moved; i--)
             {
-                present.Add(((int)d, value));
+                t[i] = moved;
             }
         }
 
-        foreach (var (k, _) in present)
+        if (i == pos)
         {
-            if (k > pos)
+            t[pos] = value;   // there, or the first empty slot and all this call writes
+            return;
+        }
+
+        try
+        {
+            InsertSparse(engine, t, pos, i, value);
+        }
+        catch
+        {
+            // Every one of these keys is there, so none of the writes can be refused.
+            for (var k = i + 1; k < end; k++)
             {
-                t[k] = LuaValue.Nil;
+                t[k] = t.RawGet(k + 1);
+            }
+
+            if (i < end)
+            {
+                t[end] = LuaValue.Nil;
+            }
+
+            throw;
+        }
+    }
+
+    // The rest of insert's shift, where there are holes, or for a position below zero: t[i] = t[i - 1] from last down to
+    // pos + 1, as PUC-Rio does one key at a time, then t[pos] = value. A position such as -2^31 would make that two
+    // billion steps inside one host call, which nothing can interrupt, so only the keys present move: above zero there
+    // are at most #t to look at, and below it the table is searched. The result is the same; the cost is the table's size.
+    // Rare, so the list may allocate.
+    private static void InsertSparse(LuaEngine engine, LuaTable t, int pos, int last, LuaValue value)
+    {
+        var writes = new List<(int Key, LuaValue Value)>();
+        for (var k = last - 1; k >= Math.Max(pos, 1); k--)
+        {
+            if (t.RawGet(k) is { IsNil: false } moved)
+            {
+                Charged.Add(engine, writes, (k + 1, moved));
             }
         }
 
-        foreach (var (k, value) in present)
+        if (pos <= 0)
         {
-            if (k < 0)
+            LuaValue key = default;
+            while (t.Next(ref key, out var moved))
             {
-                t[k + 1] = value;
+                if (key.TryGetNumber(out var d) && d >= pos && d <= 0 && d < last && d == Math.Floor(d))
+                {
+                    Charged.Add(engine, writes, ((int)d + 1, moved));
+                }
             }
         }
+
+        var shifted = writes.Count;
+        if (!value.IsNil)
+        {
+            Charged.Add(engine, writes, (pos, value));
+        }
+
+        MakeRoom(engine, t, writes);
+        t[last] = LuaValue.Nil;
+        for (var i = 0; i < shifted; i++)
+        {
+            t[writes[i].Key - 1] = LuaValue.Nil;
+        }
+
+        foreach (var (k, moved) in writes)
+        {
+            t[k] = moved;
+        }
+    }
+
+    /// <summary>
+    /// Gives <paramref name="t"/> the keys of <paramref name="writes"/> it doesn't have, so that none of these writes can
+    /// be refused after this, nor clearing any key first: a key that was removed keeps its place until another is added.
+    /// If one is refused here, the table is left as it was (engine R4).
+    /// </summary>
+    private static void MakeRoom(LuaEngine engine, LuaTable t, List<(int Key, LuaValue Value)> writes)
+    {
+        var added = new List<int>();
+        var held = new List<LuaValue>();   // a weak table's own values: an entry whose value died could lose its place
+        try
+        {
+            foreach (var (key, value) in writes)
+            {
+                var old = t.RawGet(key);
+                if (old.IsNil)
+                {
+                    Charged.Add(engine, added, key);
+                    t[key] = value;
+                }
+                else if (t.IsWeak)
+                {
+                    Charged.Add(engine, held, old);
+                }
+            }
+        }
+        catch
+        {
+            foreach (var key in added)
+            {
+                t[key] = LuaValue.Nil;
+            }
+
+            throw;
+        }
+
+        GC.KeepAlive(held);
     }
 
     // D1: a position outside 1..#t removes nothing and returns nothing.

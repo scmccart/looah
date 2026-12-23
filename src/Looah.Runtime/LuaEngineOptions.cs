@@ -22,6 +22,20 @@ public sealed record LuaEngineOptions
     public int MaxStringLength { get; init; } = StringCache.DefaultMaxLength;
 
     /// <summary>
+    /// The most memory, in bytes, the engine's scripts can make it hold: tables, strings, functions, coroutines, loaded
+    /// code and the libraries' buffers. An allocation that would pass it raises "not enough memory". At least 1 MB; 256
+    /// MB by default. There is no way to turn it off, but a value of any size is accepted.
+    /// </summary>
+    /// <remarks>
+    /// Only what scripts can still reach counts, so they may allocate and drop any amount. The engine can hold up to an
+    /// eighth more before it notices, and what was dropped stays in the process until .NET collects it, on top of this:
+    /// a host that needs a bound on the process sets the collector's heap limit as well (docs/embedding.md). What a weak
+    /// table holds for a dead key counts until .NET has collected the key, so the engine makes it collect before a refusal
+    /// that this could prevent, if <see cref="AllowCollect"/> is on.
+    /// </remarks>
+    public long MaxMemory { get; init; } = 256L << 20;
+
+    /// <summary>
     /// Whether each entry into the engine checks that no other .NET thread is inside it, throwing
     /// <see cref="InvalidOperationException"/> if one is. Engines aren't thread-safe; this finds misuse in testing.
     /// </summary>
@@ -32,7 +46,8 @@ public sealed record LuaEngineOptions
 
     /// <summary>
     /// Whether <c>collectgarbage("collect")</c> and <c>("step")</c> run a full, blocking .NET collection. With false,
-    /// they only clear dead stack slots, so a script can't stall the host with collections (add-base-library D5).
+    /// they only clear dead stack slots, so a script can't stall the host with collections (add-base-library D5). Nor does
+    /// the engine then make .NET collect before it refuses a script memory (<see cref="MaxMemory"/>).
     /// </summary>
     public bool AllowCollect { get; init; } = true;
 
@@ -58,6 +73,7 @@ public sealed record LuaEngineOptions
             throw new ArgumentOutOfRangeException(nameof(RandomSeed), RandomSeed, "The random seed must be a finite number.");
         }
 
+        ArgumentOutOfRangeException.ThrowIfLessThan(MaxMemory, 1 << 20, nameof(MaxMemory));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(MaxPatternSteps, nameof(MaxPatternSteps));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxCallDepth, 16, nameof(MaxCallDepth));
         ArgumentOutOfRangeException.ThrowIfLessThan(MaxStackSlots, 1024, nameof(MaxStackSlots));

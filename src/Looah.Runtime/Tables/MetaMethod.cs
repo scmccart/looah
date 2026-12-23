@@ -60,9 +60,19 @@ internal sealed class MetaCache
         _ => null,
     };
 
-    public readonly LuaValue[] Values = new LuaValue[Count];
+    /// <summary>The cached values, made by the first lookup: a bit of <see cref="Valid"/> is only set once it exists.</summary>
+    public LuaValue[]? Values;
 
     public uint Valid;
+
+    /// <summary>The table's weak store, kept here because few tables have one and every table has a budget.</summary>
+    public WeakStore? Weak;
+
+    /// <summary>
+    /// Once the table's keys have collided too often (D-082): for each bucket of the keyed hash, one more than the index
+    /// of its first node, or 0. As long as the node array. Here for the same reason.
+    /// </summary>
+    public int[]? Buckets;
 
     private static LuaString Name(string name) => LuaString.FromString(name);
 }

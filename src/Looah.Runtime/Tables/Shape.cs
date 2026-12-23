@@ -32,6 +32,9 @@ internal sealed class ShapeTree
         Root = new Shape(this, null, []);
     }
 
+    /// <summary>The engine's budget, which tables made with this tree charge; null in tests of the tree alone.</summary>
+    public MemoryBudget? Memory { get; init; }
+
     /// <summary>The shape with no keys, where every table with shapes starts.</summary>
     public Shape Root { get; }
 
@@ -49,7 +52,7 @@ internal sealed class ShapeTree
             return existing;
         }
 
-        if (from.Count >= MaxKeys || !from.HasRoomForTransition())
+        if (from.Count >= MaxKeys || !from.HasRoomForTransition(key))
         {
             return null;
         }
@@ -72,6 +75,8 @@ internal sealed class ShapeTree
             }
         }
 
+        // Not charged: whether a dropped shape is made again depends on .NET's collector, and a refusal must not. The
+        // tree is capped, and a trace counts the shapes that tables use.
         var next = new Shape(this, from, [.. from.Keys, key]);
         from.AddTransition(key, next);
         _count++;
@@ -85,9 +90,12 @@ internal sealed class ShapeTree
 /// </summary>
 internal sealed class Shape
 {
-    private Dictionary<LuaString, WeakReference<Shape>>? _transitions;
+    private TransitionMap? _transitions;
     private LuaString? _lastKey;
     private WeakReference<Shape>? _lastNext;
+
+    /// <summary>The last trace that visited this shape (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
 
     internal Shape(ShapeTree tree, Shape? parent, LuaString[] keys)
     {
@@ -137,14 +145,14 @@ internal sealed class Shape
     internal bool TryGetTransition(LuaString key, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Shape? next)
     {
         // Most shapes are followed by one key most of the time (records built the same way): try the last one taken
-        // before the dictionary. The memo holds the same weak reference, so it keeps nothing alive.
+        // before the map. The memo holds the same weak reference, so it keeps nothing alive.
         if (ReferenceEquals(key, _lastKey) && _lastNext!.TryGetTarget(out next))
         {
             return true;
         }
 
         next = null;
-        if (_transitions is not null && _transitions.TryGetValue(key, out var weak) && weak.TryGetTarget(out next))
+        if (_transitions?.Find(key) is { } weak && weak.TryGetTarget(out next))
         {
             _lastKey = key;
             _lastNext = weak;
@@ -155,29 +163,34 @@ internal sealed class Shape
     }
 
     // The root is bounded only by the tree's shape cap: its transitions are the first keys of every record type, and a
-    // per-shape limit there would let 64 record types turn shapes off for everything after them.
-    internal bool HasRoomForTransition()
+    // per-shape limit there would let 64 record types turn shapes off for everything after them. A key too many others
+    // collide with gets no transition either (TransitionMap), unless it has one, whose shape was collected.
+    internal bool HasRoomForTransition(LuaString key)
     {
-        var limit = Parent is null ? Tree.MaxShapes : ShapeTree.MaxTransitions;
-        if (_transitions is null || _transitions.Count < limit)
+        if (_transitions is null)
         {
             return true;
         }
 
-        RemoveDeadTransitions();
-        return _transitions.Count < limit;
+        var limit = Parent is null ? Tree.MaxShapes : ShapeTree.MaxTransitions;
+        if (_transitions.Count >= limit)
+        {
+            _transitions.RemoveDead();
+        }
+
+        return _transitions.Count < limit && (_transitions.HasRoom(key) || _transitions.Find(key) is not null);
     }
 
     internal void AddTransition(LuaString key, Shape next)
     {
-        _transitions ??= [];
-        if (_transitions.TryGetValue(key, out var weak))
+        _transitions ??= new TransitionMap();
+        if (_transitions.Find(key) is { } weak)
         {
             weak.SetTarget(next);
         }
         else
         {
-            _transitions.Add(key, new WeakReference<Shape>(next));
+            _transitions.Add(key, next);
         }
     }
 
@@ -189,28 +202,16 @@ internal sealed class Shape
             return 0;
         }
 
-        RemoveDeadTransitions();
+        _transitions.RemoveDead();
         var count = 0;
-        foreach (var weak in _transitions.Values)
+        for (var i = 0; i < _transitions.Count; i++)
         {
-            if (weak.TryGetTarget(out var child))
+            if (_transitions.ShapeAt(i) is { } child)
             {
                 count += 1 + child.CountLiveBelow();
             }
         }
 
         return count;
-    }
-
-    // Callers have checked that there are transitions. Removing during enumeration is allowed for Dictionary.
-    private void RemoveDeadTransitions()
-    {
-        foreach (var (key, weak) in _transitions!)
-        {
-            if (!weak.TryGetTarget(out _))
-            {
-                _transitions.Remove(key);
-            }
-        }
     }
 }

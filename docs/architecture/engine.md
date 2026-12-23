@@ -25,11 +25,11 @@ public enum CompiledResult { Returned, Yielded, TailCall }
 | Area | Decided shape | Why |
 | --- | --- | --- |
 | Values | 16 bytes: an object reference plus NaN-boxed scalar bits; `default` is nil. Public as `LuaValue`, which these docs call `Value` | D-009 |
-| Strings | byte strings with a fixed-seed hash; up to 40 bytes shared through the engine's bounded string cache | D-010 |
+| Strings | byte strings with a fixed-seed hash; up to 40 bytes shared through the engine's bounded string cache. A script can make any number collide, so a table with more than 32 keys in one chain keeps insertion order and finds its keys by a hash keyed with a per-process secret, which must never decide an order | D-010, D-082 |
 | Interpreter | register bytecode in 32-bit words, one `switch` loop, resumable from saved frames | D-017, D-025 |
 | Tables | array part plus chained node array; string-keyed records use bounded shapes | D-021, D-038 |
 | Metatables | cached metamethod lookups, cleared on any raw write | D-023 |
-| Weak tables | a separate store on `DependentHandle` | D-024 |
+| Weak tables | a separate store on weak handles; a weak key's value is held until the key dies, as in Lua 5.1, then dropped by a sweep that does bounded work per write. Never `DependentHandle` | D-024, D-081 |
 | .NET functions | `ref LuaCallContext`, with explicit continuations to yield | D-026 |
 | Calling Lua | rented stack slots, typed `Invoke`, generated adapters | D-027 |
 | IL tier | one `DynamicMethod` per function, tiered up by counters | D-032, D-033 |
@@ -41,6 +41,9 @@ public enum CompiledResult { Returned, Yielded, TailCall }
 - **R2. An operation's semantics MUST be written once**, in a runtime helper every tier uses. A tier may specialise operands or skip a check it has proved unnecessary; it must not reimplement arithmetic, comparison, indexing, calling or error behaviour.
 - **R3. A Lua-to-Lua call MUST NOT recurse in .NET.** It pushes a frame and continues. Every .NET-level re-entry (host call, resume, metamethod called from .NET) counts against the nesting limit and checks `TryEnsureSufficientExecutionStack` (D-018, D-025).
 - **R4. A script MUST NOT be able to end the process.** Runaway recursion becomes a Lua error, and anything else a script can grow without limit has a cap or is owned by its engine, where the host can drop it. An uncatchable .NET failure (stack overflow, access violation) reachable from Lua is a security bug.
+  - **Every allocation whose size or number a script chooses MUST be charged to the engine's `MemoryBudget` before it is made**, and before any state changes, so that a refusal leaves everything as it was. A library charges through `LuaEngine.ChargeMemory`.
+  - **.NET state that holds Lua values or script-made buffers MUST report them** through `ILuaMemoryHolder` (libraries) or the engine's trace (`MemoryTrace`, runtime types). What isn't reported is forgotten at the next measurement.
+  - Something left uncharged needs a bound of its own, stated beside it.
 - **R5. The hot path MUST NOT allocate in steady state**, beyond the objects Lua itself creates (tables, closures, strings, coroutines). No boxing, LINQ, captured lambdas, iterators, `params` arrays or string formatting there. The budgets are in D-041.
 - **R6. Only `Looah.IlTier` may generate code at run time**, and hosts install it behind `RuntimeFeature.IsDynamicCodeSupported` and its feature switch. No other assembly uses `Reflection.Emit`, compiled expression trees or `MakeGenericType` on unknown types. The runtime never references the tier (D-034).
 - **R7. Interop MUST NOT use reflection** to find or call members. Generated code does it. A reflective convenience API needs a design, trimming annotations and no trim or AOT warnings.
@@ -65,6 +68,7 @@ public enum CompiledResult { Returned, Yielded, TailCall }
 - [ ] New or changed operations live in a shared helper, and every tier uses it (R1, R2).
 - [ ] No new .NET recursion without the nesting and stack checks (R3).
 - [ ] Anything a script can grow is capped or owned by its engine (R4, R9).
+- [ ] New script-driven allocations are charged before they happen, and new state holding Lua values is traced or reported, with a case in `MemoryBudgetTests` or `MemoryAttackTests` (R4).
 - [ ] No new steady-state allocation, with an allocation test for a new path (R5).
 - [ ] No dynamic code outside the IL tier, no reflective interop, no AOT warnings (R6, R7).
 - [ ] New unchecked access states its invariant (R12).

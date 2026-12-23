@@ -303,7 +303,7 @@ internal static class Interpreter
     {
         if (error.InHandler)
         {
-            return new LuaValue(thread.Engine.Strings.Get("error in error handling"));
+            return ErrorInErrorHandling(thread);
         }
 
         if (handler.IsNil)
@@ -320,17 +320,22 @@ internal static class Interpreter
         return error.HandledValue;
     }
 
-    // An error is leaving the loop at stopDepth without meeting a protected frame. If the innermost protected frame below
-    // it belongs to xpcall, run the handler now, while the frames where the error happened are still in place (design
-    // D3); the frame's Unwind then reports its result. Stops at pcall run as a .NET function, which catches the error
-    // itself.
-    private static void RunOuterHandler(LuaThread thread, int stopDepth, LuaException error)
+    /// <summary>
+    /// For an error that no protected frame above <paramref name="stopDepth"/> catches: if the innermost protected frame
+    /// from there down belongs to <c>xpcall</c>, runs its handler now, while the frames where the error happened are still
+    /// in place (design D3). Stops at <c>pcall</c> run as a .NET function, which catches the error itself.
+    /// </summary>
+    /// <returns>
+    /// What the handler made of the error, or the error's value. The frame's <see cref="Unwind"/> reports it when the error
+    /// is leaving a loop; a .NET function that caught the error returns it (<see cref="LuaCallContext.CaughtValue"/>).
+    /// </returns>
+    public static LuaValue RunOuterHandler(LuaThread thread, int stopDepth, LuaException error)
     {
         // Inside a handler, an error belongs to CallHandler, which retries the handler itself; running the xpcall's
         // handler from here as well would recurse.
         if (error.InHandler || thread.HandlerDepth > 0)
         {
-            return;
+            return error.Value;
         }
 
         for (var d = Math.Min(stopDepth, thread.Depth); d >= 0; d--)
@@ -338,19 +343,16 @@ internal static class Interpreter
             ref var ci = ref thread.Frames[d];
             if (ci.Function is HostFunction { Kind: not HostFunctionKind.Plain })
             {
-                return;
+                return error.Value;
             }
 
             if (ci.Protected)
             {
-                if (ci.Aux != 0)
-                {
-                    HandledValue(thread, error, thread.Stack[ci.Func - 1], ci.Func);
-                }
-
-                return;
+                return HandledValue(thread, error, ci.Aux != 0 ? thread.Stack[ci.Func - 1] : default, ci.Func);
             }
         }
+
+        return error.Value;
     }
 
     /// <summary>
@@ -397,7 +399,7 @@ internal static class Interpreter
                     thread.Top = top;
                     if (e.InHandler || attempt >= thread.Engine.Options.MaxNesting)
                     {
-                        return new LuaValue(thread.Engine.Strings.Get("error in error handling"));
+                        return ErrorInErrorHandling(thread);
                     }
 
                     error = e.Value;
@@ -412,6 +414,10 @@ internal static class Interpreter
             }
         }
     }
+
+    // Pinned and so not charged: at the memory limit it must not become an error of its own on the way out.
+    private static LuaValue ErrorInErrorHandling(LuaThread thread) =>
+        new(thread.Engine.Strings.Pin("error in error handling"u8, owner: null));
 
     // Stores a protected call's status and values at status: true or false, then the values, adjusted to wanted
     // (which counts the status). Returns one past the last slot written.
@@ -717,6 +723,9 @@ internal static class Interpreter
 
     // Runs a host function's body or continuation. Its exceptions, other than Lua errors and failures of the process,
     // become Lua errors whose value is the exception as userdata (types-and-errors R6, D-028).
+    //
+    // Never inlined: .NET can inline a method with a try, and in Execute that keeps the loop's variables out of registers.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static int Invoke(LuaThread thread, LuaHostFunction body, ref LuaCallContext context)
     {
         int count;
@@ -733,10 +742,17 @@ internal static class Interpreter
 
         if (hostError is not null)
         {
-            throw new LuaException(new LuaValue(new LuaUserdata(hostError)), hostError);
+            throw HostError(thread, hostError);
         }
 
         return CheckPending(thread, count);
+    }
+
+    // The exception as a Lua error. It exists already, so it is counted but never refused.
+    private static LuaException HostError(LuaThread thread, Exception error)
+    {
+        thread.Engine.Memory.ChargeAlways(MemoryBudget.UserdataSize + MemoryBudget.HostErrorSize);
+        return new LuaException(new LuaValue(new LuaUserdata(error)), error);
     }
 
     // An exception filter: a function that asked for a call and then failed doesn't get it. Always true, and a filter
@@ -747,6 +763,8 @@ internal static class Interpreter
         return true;
     }
 
+    // Never inlined, as the other.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static int Invoke(LuaThread thread, LuaContinuation then, ref LuaCallContext context, bool succeeded, int count)
     {
         int result;
@@ -763,7 +781,7 @@ internal static class Interpreter
 
         if (hostError is not null)
         {
-            throw new LuaException(new LuaValue(new LuaUserdata(hostError)), hostError);
+            throw HostError(thread, hostError);
         }
 
         return CheckPending(thread, result);
@@ -1126,7 +1144,9 @@ internal static class Interpreter
         }
 
         ref var ci = ref thread.Frames[thread.Depth];
-        var (_, name) = LuaErrors.ObjectName(Unsafe.As<LuaClosure>(ci.Function).Proto, ci.Pc - 1, register);
+        var budget = thread.Engine.Memory;
+        var (_, name) = LuaErrors.ObjectName(Unsafe.As<LuaClosure>(ci.Function).Proto, ci.Pc - 1, register, budget);
+        LuaErrors.ChargeQuoted(budget, name);
         LuaErrors.Run(thread, $"bad argument #{n} to '{name ?? "?"}' (value expected)");
     }
 
@@ -1341,7 +1361,8 @@ internal static class Interpreter
     {
         var proto = parent.Proto.Protos[index];
         var descriptors = proto.Upvalues;
-        var upvalues = descriptors.Length == 0 ? [] : new Upvalue[descriptors.Length];
+        thread.Engine.Memory.Charge(MemoryBudget.ClosureSize + LuaClosure.UpvaluesBytes(descriptors.Length));
+        var upvalues = LuaClosure.NewUpvalues(descriptors.Length);
         for (var j = 0; j < descriptors.Length; j++)
         {
             var desc = descriptors[j];

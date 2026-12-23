@@ -1,0 +1,38 @@
+# What can't pass in the official Lua 5.1 suite (tests/lua5.1-tests), and why (add-official-test-suite D3).
+#
+#   file:lines sha256 category reason
+#
+# - The lines are a number, a range such as 12-15, or * for the whole file. The runner blanks them in memory before
+#   compiling, so an entry must cover whole statements.
+# - The hash is of the lines' bytes with their line ends: sed -n '12,15p' file.lua | sha256sum
+# - The category is internal, standalone, bytecode, gc, luajit, limit or platform. A failure for any other reason is a
+#   bug: fix it, or name it in official-known-failures.txt until it is.
+
+main.lua:* d0b7b2e5bb806973fc5c853702f346258669cf4bc708f9fb292edfe1d4d4ec65 standalone Runs the lua executable through os.execute; looah has none.
+api.lua:* 68994a85415486217e6852ad30245a4987cbf14cc60381be9c66f886e4af7123 internal Tests PUC-Rio's C API through testC, which only a debug build of PUC-Rio has.
+code.lua:* 25265ced9789e6a4d6d996093d3aa2645765ae026149eba8f2620ad12b8926bb internal Compares opcodes through testC's listcode, which only a debug build of PUC-Rio has.
+
+# Blocks the suite leaves out by itself when testC or native libraries are missing, listed so the counts include them.
+closure.lua:368-395 e302d3e8cb2e37581d76952b0de386253f6c8a72468273afbb132a3e5f4667ec internal Yields inside a hook through testC's setyhook and resume.
+nextvar.lua:16-133 8204ff5509323a64a05253e6ad61003333e68bc73898ca186c446c0f8adb0a6d internal Checks the sizes of tables' array and hash parts through testC's querytab.
+attrib.lua:187-206 5a81893a541c1194a3197d021505e3df6ace9acbd37155a832b927b691d2505e platform Calls into the native libraries of libs/, which looah never loads.
+
+calls.lua:243-246 b986087b3d11e7733ad360722c2bcc004a37f62546cd2e8f5812f511354e3edb bytecode Loads string.dump's output; looah has neither string.dump nor binary chunks (D-062).
+calls.lua:271-285 a635404da12a01042eef69fab62cef164b4fbba7c9bcc507cbeb123b2c91d5e1 bytecode Sets the upvalues of a function loaded from string.dump's output (D-062).
+
+closure.lua:26-29 808aaba7d9e607a22bf2f0ce0cf068e58f1880975cece7e72db564c351c1d66e gc Waits for an automatic collection to clear a weak entry it reads on every turn; the running loop can hold what it read last (D-060), so it may never end.
+gc.lua:107 9e90124243f7bc6e9802b6635f63552c555ed51cf45652d37d20dfe389959068 gc Expects the memory count to fall after a small collection; looah's is the whole process's managed heap, which other engines grow meanwhile (D-065).
+gc.lua:111-112 03dd4aa14fab5bb428e46075fd960da1cf4228b382deef531957801bd2ec6157 gc Counts the steps of an incremental collection; collectgarbage("step") always collects fully (D-065).
+gc.lua:118-129 797a24c833ba37349909bc2d93f2c2ea151739bdc40f0cb87b27671628ff7ef2 gc Waits for the memory count to fall below 1 MB, which the process's managed heap may never do (D-065).
+gc.lua:228 ec35ed667eb166511df643d21802055b42c4e479b34976ed060aa539f9a62c2c gc Counts the runs of userdata's __gc (D-031).
+gc.lua:248 f1d6c3b555541052a533e9fc28a24fd93cb2f44e7ca7be51c64bcdbe85e9b750 gc Checks a variable that a userdata's __gc sets (D-031).
+gc.lua:255 f8321b3992e447abf39f8269d8ab1658091777ac952573193b9d0b968de13ee9 gc Expects collectgarbage to raise the error of a userdata's __gc (D-031).
+files.lua:43-45 1771f7fea4e387850e63d5a41a5484262f643868af763a60590ffa405d55f21e gc Drops an open file for __gc to flush and close (D-031); skipped, it stays the default output, and line 64 closes it.
+files.lua:50-57 6e84f2f11d4aef6effd2517674c700c88f4b9fdf6d66e453931e8c011b7499ba gc Opens 1,800 files for __gc to close (D-031); LuaIoOptions.MaxOpenFiles stops it.
+files.lua:62 81d22b9eb5a180946d3fe4bab1d68a61e8bdf886bc4aab3d3c95641036a6520a gc Appends to the file lines 43 to 45 leave to __gc; skipped, line 63 writes at its end through the handle that is still open.
+
+db.lua:237 2c1774b54e4e9a5c1d8625c855412578e24169ecba42b6457e3984ad3c7270ac limit Writes a temporary of a running function; looah keeps them read-only, since the interpreter relies on their types (D-075).
+db.lua:243 87435e4cbd068bdb807c4cbaf2fe3f864ed0b147a2dd458aea64afcdf1e20b64 limit Expects the result of the write that line 237 makes (D-075).
+
+strings.lua:105 0c0c635d160bb5395f6992d88f65546dd4b861e45edda749ce053fc6213043c1 luajit Expects %q to write a zero byte as \000; LuaJIT writes \0 (D-076).
+errors.lua:196 f9d67de8b18fc0e6cbfda0e9836fb01b840cc6af4a3142c818164bc3515a2bf8 luajit Expects byte 255 to start no name; LuaJIT allows bytes from 128 in names (D-076).

@@ -112,6 +112,7 @@ These change how far the numbers in the results files can be trusted.
 - **M1 (`add-tables`):** one cache of 17 entries, one per metamethod the interpreter knows (`__mode` included, so `setmetatable` reads it once per metatable), allocated the first time a table is used as a metatable. In `TableBenchmarks.method` (D-021), a two-level `__index` lookup through the cache takes 747 µs per 100,000, against 1,003 µs for the spike's shaped layout and 2,926 µs for MoonSharp.
 
 ### D-024 Weak tables on `DependentHandle`; the VM must clear dead stack slots
+- **Superseded in part by D-081:** weak keys are no longer ephemerons, and the store uses weak handles. The rest stands.
 - **Decided:** `__mode` switches a table to a separate store built on `DependentHandle`: an ephemeron for weak keys, a weak handle for weak values. Strings and scalars are never weak. Hot paths never see weak tables. Because .NET collects the whole Lua heap, cycles through .NET objects need no special handling. The M1 VM must clear thread-stack slots above the live frames (on return or at a safepoint before collection), or objects referenced only from those slots stay alive.
 - **Alternatives:** `ConditionalWeakTable` (no `next` traversal order, no weak values); `WeakReference` slots (no ephemeron semantics, so a value that refers to its key leaks it).
 - **Evidence:** `WeakTableTests` (k, v, kv, ephemeron, a Lua↔.NET cycle collected; stale slots shown to keep a key alive) and the `WeakTables` costs (lookups 1.4–2.2×, inserts about 5× a strong table) in `RESULTS-tables.md`.
@@ -182,6 +183,9 @@ These change how far the numbers in the results files can be trusted.
 - **Revisit if:** element conversion in views and spans needs the primitive fast path (`total` over 16 doubles costs 55 ns pooled against 15 ns for a hand loop).
 
 ### D-031 Identity-cached userdata; `__gc` through a host-pumped queue
+- **Superseded in part by D-081:** the identity cache can't be a `ConditionalWeakTable`, whose dependent handles would lengthen every collection and let scripts build chains.
+  - **For M3 to try (argued, not built):** a map per engine and wrapper type, from the object's identity hash to a weak handle on its userdata, which holds the object strongly and is compared by reference. An object Lua has let go of then gets a new userdata next time. Only state put on the old userdata itself, or its use as a weak key, shows the difference; an object that needs one userdata for life can hold it in a field.
+  - The ban on these types covers `src/`, not generated code in a host's project, so the generator's tests must check it.
 - **Decided:** each .NET object crosses as one userdata per wrapper, kept in a `ConditionalWeakTable` that is weak on the object. Each wrapper type has its own cache, and in M1 each Lua state does too. A shared cache would give an object crossing under a second wrapper the first wrapper's metatable, exposing members the second one hides. Types opt out with `[LuaObject(Identity = false)]`. A type with a `Gc` metamethod crosses as a userdata whose finalizer only enqueues it, and the host runs `__gc` handlers on its own thread by pumping `LuaFinalizers.Run()` (from the scheduler tick in M1). Cycles between Lua tables and .NET objects need nothing special.
 - **Alternatives:** a new userdata per crossing (breaks `rawequal` and loses per-userdata metatables, and allocates every time); running `__gc` on the finalizer thread (races with the VM).
 - **Evidence:** `IdentityTests` and `LifetimeTests`. A cache hit costs 11.1 ns and 0 B, against 7.7 ns and 32 B for a fresh userdata. The NativeAOT smoke run has every sample, no warnings, and matching checksums (`24A500CD25988E2A`).
@@ -337,6 +341,7 @@ Decisions made while building `add-values-and-strings`. Its measurements for the
 Decisions made while building `add-tables`. Its measurements for layouts, shapes and the metamethod cache are under D-021, D-023 and D-038.
 
 ### D-051 A host's `new LuaTable()` has no shapes; engine tables share the engine's tree
+- **Superseded by D-080:** the public constructors are gone, since such a table's growth would escape the memory budget. Hosts call `LuaEngine.CreateTable`.
 - **Decided:** shapes belong to an engine (D-038), but `LuaTable` has a public constructor that hosts can call without one. A table made that way uses the array part and nodes only. The internal constructor takes the engine's `ShapeTree`; `add-interpreter` gives every table a script creates the tree of its engine. Results are the same either way: every table test runs with shapes on and off.
 - **Alternatives:** a process-wide default tree (a static that scripts can grow, against engine R9); no public constructor (hosts couldn't build arguments before M3's interop).
 - **Evidence:** `TableTests`, `MetatableCacheTests` and the model test, each run with and without a tree.
@@ -361,6 +366,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Revisit if:** a host needs prompt release, for example an entity table that is cleared and then never written again.
 
 ### D-055 Hash flooding is an open question for a spike, not solved in `add-tables`
+- **Answered by D-082:** chains are bounded, and an attacked table keeps insertion order, so order stays the same in every run. What follows is the question as it stood.
 - **Decided:** string hashes use a fixed seed (values-and-strings D3) so that traversal order is the same in every run, which replays and lockstep games rely on. A script that knows the hash can therefore build many keys with one main position, and each lookup in that table then walks a long chain: quadratic work that one Lua instruction hides. `add-tables` ships without a defence, as PUC-Rio 5.1 does. Bounding it is left to a spike before M2 completes containment (engine R3, R4): candidates are a per-table fallback once a chain passes a length no honest hash reaches (rehash that table's strings with a random seed, giving up deterministic order only for an attacked table), or a seed the host sets through `LuaEngineOptions`.
 - **Alternatives:** a random seed per process (loses deterministic order everywhere); capping chain length with an error (an honest program could hit it by bad luck, however rarely).
 - **Evidence:** none yet; the security review of `add-values-and-strings` raised it.
@@ -445,6 +451,8 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Alternatives:** allow only environments equal to the caller's (breaks `setfenv(f, a)` followed by `setfenv(f, b)`, and `getfenv(f)` of a function the script set itself); keep them in `Safe` and document the risk (unsafe by default, against host-ports R1).
 - **Evidence:** `ReachabilityTests`; `LibraryTests.Environment_functions_are_opened_apart_from_the_safe_set`, `Setfenv_level_zero_is_refused`, `Load_caps_its_source_at_the_string_limit`, `Print_caps_a_line_at_the_string_limit`; `load.lua` in the corpus, run with `Environments` opened.
 - **Revisit if:** M2 adds a module system, whose environments may want a safe `getfenv`; or coroutines give threads their own environments.
+  - **Answered for threads (D-078):** the official suite tests `setfenv(0, t)`, so threads now have environments. Both functions stay opt-in, and the engine's globals stay fixed.
+  - **`load`'s buffer and cap** moved with D-079: the pieces are compiled as they are read, under the same cap.
   - **Answered for the module system (D-074):** `module` sets only the environment of the Lua function that calls it, through the public `TrySetEnvironment`, and never reads one it didn't make, so no safe `getfenv` is needed. Because `module` can still change a host-loaded function's environment if a script hands it over, `LuaLibraries.Package` stays out of `Safe`, as `Environments` does.
 
 ## Front end fixes
@@ -700,8 +708,8 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Negative levels** act as lost tail calls, as `lua_getstack` treats them. `traceback(msg, -k)` prints k "(tail call): ?" lines, capped at 100 (engine R4); PUC has no cap.
   - **Traceback truncation counts absolute levels,** as `db_errorfb` does. An error's `LuaTraceback` is the view an `xpcall` handler gets (offset 1), so it is unchanged. A coroutine's traceback no longer ends in `[C]: ?`, because in PUC nothing is below a coroutine's function.
   - **`pcall` and `xpcall` levels have no function** (`getinfo(n, 'f').func` is nil; PUC gives the function). `xpcall`'s handler overwrites the slot that would say it, and keeping it would cost a `CallInfo` field on the hot path.
-  - **.NET frames have no locals and .NET functions no upvalues:** PUC shows a C frame's slots as `(*temporary)`, and its `ipairs`, `pairs` and `gmatch` have C upvalues.
-  - **Environments:** only Lua functions have environments that can be changed. `debug.getfenv` of a thread or a userdata is nil, and `debug.setfenv` on a .NET function fails. PUC gives the globals and succeeds.
+  - **.NET frames have no locals (since D-078, they show their arguments) and .NET functions no upvalues:** PUC shows a C frame's slots as `(*temporary)`, and its `ipairs`, `pairs` and `gmatch` have C upvalues.
+  - **Environments:** only Lua functions (and, since D-078, threads) have environments that can be changed. `debug.getfenv` of a userdata is nil, and `debug.setfenv` on a .NET function fails. PUC gives the globals and succeeds.
   - **`getinfo` refuses a `>` option given with a level:** in PUC that form reads an arbitrary stack value; the probe crashed `lua5.1`.
   - **`debug.setlocal` can't write an unnamed temporary** and returns nil. PUC allows it, but a script could then overwrite a register the interpreter is about to use as a table (`SETLIST`), and the fault escaped `pcall`. A temporary can still be read.
   - **`debug.traceback` with a message** is refused with "string length overflow" the moment it would pass `MaxStringLength`, as the string library's results are (`StringState`).
@@ -796,7 +804,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **`table.new` presizes** to at most 2^20 array and 2^16 hash slots (engine R4). Lua can't observe this.
   - **`coroutine.isyieldable`** is looah's own yield test, so it is false inside a `__tostring` called by `tostring()`, where LuaJIT's is true.
   - **`load`:**
-    - With an explicit binary mode, it reads every piece of a reader's chunk before refusing it; LuaJIT stops at the header.
+    - A reader's binary chunk is refused once its 12-byte header is read, as in LuaJIT (D-079).
     - A non-table `env` is ignored, as in LuaJIT.
   - **`package.searchpath`** reads a candidate through `ILuaModuleSource.TryRead`, capped at `MaxStringLength`, to learn that it exists.
   - **`debug`:**
@@ -832,3 +840,125 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **`searchpath` cost:** it reads large modules. Add an optional `Exists` to `ILuaModuleSource`.
   - **LuaJIT's argument-error wording:** a test suite or host compares it.
   - **Re-pinning:** LuaJIT moves on. Re-pinning to a newer commit is its own change, with the whole corpus re-recorded and reviewed.
+
+## Official test suite and closing M2
+
+### D-077 The official 5.1 suite: how it runs, and what is skipped
+- **Decided:** each file `all.lua` runs is a test of its own per tier. `official-skips.txt` lists the lines that can never pass, with a hash, a category and a reason. Files that a bug stops go in a separate list, `official-known-failures.txt`, whose tests fail once the file passes or stops at another line, so a bug never looks like a skip. That list is empty when a milestone closes.
+- **Where the suite differs from what the design expected:**
+  - No file of the 5.1 archive reads `_U`; that advice is for later suites. The runner sets it anyway. 5.1's own switch is `_soft`, which shortens tests, and it isn't set.
+  - The runner also checks the results `all.lua` expects from `attrib`, `locals`, `events`, `verybig`, `calls` and `big`.
+  - It leaves out two parts of `all.lua`: sending every file through `string.dump` (D-062), and a userdata whose `__gc` remakes itself (D-031).
+  - `checktable.lua`'s users aren't skipped. Without `testC` it defines a stub, and they pass.
+  - PUC-Rio's own `lua5.1` fails `main.lua` and `big.lua` on 64-bit Linux, so "PUC-Rio passes it" has to be checked per line.
+- **Skips that needed a judgement:**
+  - `db.lua:237` and `243` write a temporary, which D-075 refuses for containment. They are `limit`.
+  - `closure.lua:26-29` polls a weak entry in a tight loop until a collection clears it. The loop's own .NET locals can hold what it read last (D-060), so it may never end. A real script that waits this way would hang too.
+- **Result:** all 19 files that aren't skipped whole pass on the interpreter tier. Triage found seven bugs, none in the interpreter loop (D-078, D-079).
+- **Evidence:** `OfficialSuiteTests`, `SkipListTests`, `SuiteManifestTests`.
+- **Revisit if:** M3 gives userdata `__gc` (its `gc` skips), or a new tier fails a file the interpreter passes.
+
+### D-078 Threads have environments, .NET frames show their arguments, and failed coroutines keep their stack
+- **Problem:** `locals.lua`, `closure.lua` and `db.lua` test three things D-066 and D-075 had left out.
+- **A thread's environment** is the default for what a script loads on that thread (`load`, `loadstring`, `loadfile`, `dofile`, `require`), and what level 0 of `getfenv` and `setfenv` names. A new coroutine copies its creator's.
+  - `LuaEngine.Globals`, functions already loaded and the host's own `LuaEngine.Load` never change, so a script can't redirect the host.
+  - The main thread keeps its environment between host calls. If a host runs several scripts on one engine, one script's `setfenv(0, t)` affects what the next one loads, as in PUC-Rio (documented in `embedding.md`).
+  - **Divergence:** in PUC-Rio, C functions use the thread's environment too: `print` looks up `tostring` there, and `module` and `package.seeall` treat it as the globals. looah's keep using `Globals`.
+- **A .NET frame shows its own arguments,** read-only, as `(*temporary)`. PUC-Rio shows the whole C stack and lets a script write to it. looah's library functions may keep objects there that no script should reach.
+- **A coroutine that a Lua error ended keeps its frames,** so `debug.traceback(co)` works.
+  - What it holds is bounded by what a suspended coroutine of the same depth would. Slots above the live frames are cleared, and arrays that grew are trimmed, though never below a new coroutine's sizes, since `wrap` reuses threads.
+  - Its captured variables stay shared with the closures using them, as in PUC-Rio, so a closure that escapes it keeps the stack alive.
+  - A `wrap` thread no script can see drops everything when it dies.
+- **Known gap:** when the error came from a callback that .NET code called (`gsub`, `sort`, `tostring`), the traceback starts at that .NET function. PUC-Rio also shows the callback. The frames are dropped while the error passes through .NET, before the resume sees it. The message still has its position.
+- **New public API:** `LuaThread.Environment` and `LuaCallContext.ThreadEnvironment` (which leaves a `wrap` thread reusable).
+- **Evidence:** `debug/{thread_env,host_frames,dead}` and `package/thread_env` in the corpus; `CoroutineMemoryTests`, `ThreadReuseTests`, `DebugLibraryTests`. The zero-allocation tests for resume and yield are unchanged.
+- **Revisit if:** a host needs the callback's frames in a dead coroutine's traceback. `Interpreter.RunOuterHandler` could copy them when nothing on the coroutine catches the error.
+
+### D-079 `load` compiles as it reads; `setvbuf` flushes; `gcinfo` and `newproxy` join `Base`
+- **`load` with a reader function** compiles while it reads and asks for nothing after the first syntax error, as `calls.lua` tests. The lexer has a subclass that asks a delegate for more at the end of what it holds.
+  - The reader is a nested call, so a yield in it fails and `load` returns nil and the message, as in PUC-Rio. looah allowed it before.
+  - Errors the reader raises go through the handler of the `xpcall` around `load`, as in PUC-Rio.
+  - An empty first piece is asked for twice, as in PUC-Rio. A byte-order mark is skipped only if the first piece holds all of it, as in LuaJIT.
+  - The source is still capped at `MaxStringLength`, but its syntax tree now grows while it is read. With a 16 MB cap, an endless reader giving `x=1 ` peaked at about 1 GB. `loadstring` of a string that long already cost as much. The memory budget has to cover compiling.
+  - **Alternative:** compile what has been read each time it doubles. It needs no front-end change, but it reads past the error and passes the suite only because the error is at the second piece.
+- **`file:setvbuf`:** `"no"` flushes the port's stream after each write and `"line"` after each line. A failed flush is the write's failure. The size is ignored. `ILuaFileSystem.Open` now says that `Flush` must make writes visible to the file's other streams.
+- **`gcinfo` and `newproxy` (add-official-test-suite D4): added,** because `gc.lua` and `events.lua` use them outside skipped lines. `gcinfo()` is the process's heap in whole KB (D-065). `newproxy(p)` shares only a metatable that `newproxy(true)` made, which each engine records weakly, so nothing grows (engine R4). A proxy's `__gc` never runs (D-031).
+- **New public API:** `LuaSourceReader`, `LuaEngine.Load(LuaSourceReader, …)` and `LuaCallContext.CaughtValue`.
+- **Evidence:** `base/{load-pieces,newproxy}`, `debug/load-reader`, `io/setvbuf` and `luajit/base/load-pieces` in the corpus; `PieceTests`, `LoadReaderTests` (endless, failing and re-entrant readers, on 256 KB threads too), `ReachabilityTests`. Compiling a string allocates what it did before.
+
+### D-080 A memory budget measured by tracing
+- **Decided:** an engine charges what its scripts allocate against `LuaEngineOptions.MaxMemory`, 256 MB by default (add-official-test-suite's open question 1). When the charges run out, it traces what its scripts can reach and starts again from that size. It raises "not enough memory" only if the allocation still doesn't fit. The trace frees nothing, so what it misses costs accuracy, not safety.
+- **What it doesn't bound:** an engine can pass the limit by an eighth between traces, and garbage .NET hasn't collected comes on top. Scripts hitting a 256 MB limit 20 times in a loop took a process to 1.5 GB. With .NET's heap limit at 700 MB, the five attacks tried still ended cleanly. A host that needs a hard bound on the process sets both (`embedding.md`).
+- **Alternatives (design D5), at 64 MB:**
+
+  | Strategy | Attacks contained | Honest high-churn programs passed |
+  |---|---|---|
+  | A budget per period, reset by the host | 32 of 32 | 0 of 7 |
+  | Recount after a .NET collection | 32 of 32 | 2 of 7, and it depends on collector settings |
+  | The same, forgetting small charges | no, held up to 260 MB | 2 of 7 |
+  | **Trace** | 32 of 32 | 7 of 7 |
+
+  Caps per object can't bound many small objects (argued, not built). A slack of a quarter instead of an eighth would halve the tracing near the limit and double the excess.
+- **Weak tables depend on the collector.** A weak key's value counts until .NET has collected the key, since a value that leads to its own key is never freed (D-081). Before a refusal that such values could prevent, the engine forces one full collection and measures again, at most once per eighth of the limit charged. `AllowCollect = false` turns that off, at the price of false refusals. What still varies between runs:
+  - when a refusal comes in an engine whose weak tables grow or hold values under dead keys. Without weak tables, it comes at the same allocation every time;
+  - a dead chain loses one link per collection, so nearly all of it still counts.
+- **Time near the limit:** each measurement comes out of a count hook's countdown, so an instruction budget sees it. A script's own count hook then runs early for a while. A pure allocation loop took about twice as long with 75% of the budget live.
+- **Speed:** the first version made `fib` 9 to 17% slower and `closures` about 10%. Against the commit before the budget, `fib`, `closures`, `coroutines` and `frame_events` are now within 1% or faster; `nbody` is 3.3% slower and `frame_ui` 3.9% (medians of three to six interleaved medium-job rounds, noise about 3%). `nbody`'s gap vanishes with PGO, tiering or on-stack replacement off, so it is most likely how the JIT lays out `Execute`. `frame_ui`'s wasn't investigated. Two rules come from it:
+  - a method with a `try` that `Execute` calls is `NoInlining`, since inlining one keeps the loop's variables out of registers;
+  - open upvalues stay a linked list, as an array of them per thread was slower.
+- **A trace's marks** are kept where they cost nothing, so they wrap around: a closure's after 128 traces (the spare last element of its upvalue array), a string's after 255. An object last visited exactly that many traces ago, and unreachable in all those since, can be missed by one measurement.
+- **Compiling** is bounded by a weight per token, since the front end is pure and holds a tree no root shows. Every piece a reader gives counts, the first included, and so does a message that quotes a long token.
+- **Refusals inside one operation:** a change of `__mode` builds the new storage beside the old one with ordinary charges, then swaps it in. `table.insert` and a sparse `table.move` add the keys they lack before they clear any. A refusal then leaves the table as it was. **Known gap:** `table.move`'s element-by-element loop, and perhaps `table.remove` in a table with holes (not tested), may stop part-way.
+- **Names a script chooses** are charged where a message repeats them, from 256 bytes. A traceback can't be refused, so it cuts a function's name to 256 bytes and `...`. **Divergence:** PUC-Rio shows it whole.
+- **The default** is a judgement: the largest file of the official suite holds 32 MB at its peak and the frame workloads 0.3 MB.
+- **Consequences:**
+  - Every script-driven allocation is charged before it happens, and .NET state holding Lua values reports it through `ILuaMemoryHolder` (engine R4).
+  - A path longer than 32,767 bytes is refused as "path not allowed".
+  - With the opt-in `debug` library, a script can make `upvalueid`'s ids keep themselves alive. The budget still holds, but the host must then drop the engine.
+- **New public API:** `LuaEngineOptions.MaxMemory`; `LuaEngine.ChargeMemory`, `AddMemoryHolder` and `MeasureMemory`; `ILuaMemoryHolder`; `LuaMemoryMeter`; `LuaPath.MaxLength`. **Removed:** `LuaTable`'s public constructors.
+- **Evidence:** `MemoryBudgetTests`, `WeakBudgetTests`, `MemoryAttackTests`, `MemoryLayoutTests` (the size of each type, under NativeAOT too). The spike's probe is in history at 04f805a. A trace took 13 ms per million objects.
+- **Revisit if:** a host needs budgets per script rather than per engine, or M3's userdata holds large .NET objects the engine can't see.
+
+### D-081 Weak keys hold their values strongly, as Lua 5.1 does; no dependent handles
+- **Decided:** an entry with a weak key holds its value until the key dies, as in PUC-Rio 5.1 and LuaJIT, so a value that leads to its own key keeps the entry. This replaces D-024's ephemerons.
+  - Weak tables use weak handles only. `DependentHandle` and `ConditionalWeakTable` are banned in `src/`, and `tostring`'s ids, `newproxy` and `debug.upvalueid` no longer use them.
+  - A `WeakSweeper` per engine drops the values of dead keys: all of them in `Collect`, and otherwise at most 32 slots per weak-table write, in a pass that starts after a full collection. An entry whose value died keeps its key while the key is alive, so a traversal can go on from it.
+  - The weak handles are short: they give nothing once .NET finds the object dead. A long one could give back a table whose finalizer had freed its handles. When `__gc` is added, a key being finalized (§2.10.2) must be kept alive by other means.
+- **Why:** a script could hang the host. A chain of 10,000 entries (`hold[k] = n; k = n`) stopped the process for 15 s inside a collection, where no hook or budget reaches (engine R4). .NET resolves dependent handles by rescanning every one in the process until nothing changes, and its 16-slot mark queue makes a chain cost about 16 scans per link. Insertion order, splitting the chain over tables, the generation and server mode don't change that. 5.1 has no ephemerons, so its programs can't rely on them.
+- **Alternatives:**
+  - at most 64 ephemerons per engine: 0.4 ms worst pause, but which entries are ephemerons depends on insertion order;
+  - an error at a limit: breaks big object maps that 5.1 runs;
+  - ordering the handles: no effect with .NET's default collector;
+  - values stored on their keys: 8 B per object, and leaks 5.1 doesn't have;
+  - no sweeper: a table filled once would keep dead keys' values for ever.
+- **Evidence:** `tables/weak-chains`, recorded from PUC-Rio; `gc.lua:161` of the official suite, no longer skipped; `WeakSweepTests` and `UpvalueIdsTests`, which count work rather than time; `spikes/weak-chains`. A 4,000-link chain took about 1,600 ms per full collection before and 0.2 ms after; 200,000 links take 10 ms. A weak-key cache whose keys die runs about 11% slower; the other weak-table scripts measured are within 4%. The NativeAOT harness's output equals the JIT's.
+- **Consequences:** an engine that writes no weak table and never calls `Collect` keeps dead keys' values.
+- **Not measured:** background collections. The attempts to induce one ran as blocking collections.
+- **Revisit if:** 5.2 semantics are added, which include ephemerons, and .NET resolves dependent handles in linear time; or a script gets long uninterruptible work from switching a big table's `__mode` back and forth, which copies every entry each time.
+
+### D-082 Colliding keys: a bounded chain, then insertion order and a keyed hash
+- **Decided:** a chain in a table's nodes holds at most 32 keys. An insert that would pass that makes the table *keyed*: its entries are kept in insertion order and found through buckets of a hash keyed by .NET's per-process secret. Every other table keeps the fixed hash. This answers D-055.
+  - Order never depends on the secret, so it is the same in every process, for attacked tables too.
+  - A dead node leaves its chain before it is reused. Otherwise chains that are each short enough can be joined without limit.
+  - Weak tables always keep insertion order, chained from buckets, with the same bound and second hash.
+  - Shapes and pinned constants are only shared as an optimisation: past 32 in a chain, or 32 probes, a table uses nodes and a constant isn't shared.
+  - The front end's names and constants, and `debug.upvalueid`'s map, always use the keyed hash, since nothing shows their order. In the generators the front end keeps FNV-1a.
+  - The string hash ends with one more multiply. Without it, honest numbered names make chains of up to 32; with it, 10.
+  - When a rehash finds removed keys, or shrinks the array part, it leaves at least a quarter of the nodes free, and one free node per 32 array slots. Each insert takes at most one free node, so this bounds the slots a rehash visits per insert. Tables that only grow keep Lua 5.1's sizes, and an array with no other keys gets no nodes.
+- **Why:** 100,000 crafted string keys took 91 s to insert and look up, inside instructions no hook interrupts, and a chunk of 80,000 crafted constants slowed every other script's string creation 24 times. A table with one free node rehashed at nearly every insert after a removal; with 2^20 array items and 2 other keys, 3,000 replacements caused 1,073 rehashes of all 2^20 slots.
+- **Alternatives:**
+  - a seed, per table or from the host, with the present hash: defeated for every seed, even a secret one;
+  - SipHash-1-3 with a host's seed: defeated once the seed is known;
+  - an error at the cap: honest tables pass it (`x * 2^32 + y` as a key: a chain of 111 at 65,536 keys);
+  - nodes for 1/16 of the array's length, used or not: when other keys fill most of them, few are free and the bound is lost;
+  - a balanced tree: about ten times the comparisons.
+- **Evidence:** `spikes/hash-flooding/RESULTS.md`, whose times are single runs on a busy machine; `HashFloodingTests` and `RehashTests`, which count comparisons and slots; the NativeAOT harness, where two processes hash differently and traverse alike.
+- **Cost for honest scripts:** none that could be measured, at 77b6e75 against f74fe55 (three alternating rounds, medium job, on a machine with other work, where one script's rounds differ by 5 to 15%). Number keys were 5% slower, which is within that spread, and may be the walk when an insert collides. String keys were 10% faster, a script that replaces keys was level, and weak tables were 14 to 22% faster but allocate 11 to 16% more. The scripts and library workloads measured were level or faster.
+- **Consequences:**
+  - The traversal order of tables with string keys changes once. Weak tables traverse in insertion order.
+  - A weak table's slot takes 68 bytes instead of 56. A keyed table takes 4 more bytes per node. A table with other keys beside an array takes up to 2.5 more bytes per array slot once keys were removed.
+  - A string's trace mark has 8 bits, the other 24 being its keyed hash, so that strings are no larger.
+- **Known gaps:**
+  - A script can still make one lookup compare 32 keys, and read 32 long strings if they share a hash. That is a bound, not a cost of zero.
+  - Past an engine's shape limits (64 transitions from one shape, 4,096 shapes), whether a dead shape has made room decides if a table keeps its shape, and so its order. That depends on when .NET collects. It is older than this decision, and found by reading, not demonstrated.
+- **Revisit if:** .NET stops keying `string.GetHashCode` per process (tests check, under NativeAOT too); a script needs more than 16 million nodes in one keyed table; or a lockstep game reaches the shape limits.

@@ -89,6 +89,9 @@ internal enum LuaDiagnosticKind
 
     /// <summary>A <c>goto</c> jumps forward into the scope of a local (<see cref="LuaDiagnostic.Label"/>).</summary>
     JumpIntoScope,
+
+    /// <summary>Compiling the source would pass the caller's memory limit (<see cref="CompileMeter"/>).</summary>
+    NotEnoughMemory,
 }
 
 /// <summary>
@@ -158,7 +161,15 @@ internal abstract record LuaDiagnostic
     /// <param name="size">The buffer size PUC-Rio uses: 80 in the lexer, 60 (LUA_IDSIZE) at run time.</param>
     public static byte[] ChunkId(string chunkName, int size)
     {
-        var source = ByteText.CString(ByteText.Utf8(chunkName)).ToArray();
+        // A chunk's name may be its whole source, so only the part that can show is copied. A character is at least a byte:
+        // size of them from the end hold all that a file's name keeps, and size + 1 from the start one more byte than
+        // any other name does, which is enough to see that it was cut.
+        var zero = chunkName.IndexOf('\0');
+        var length = zero < 0 ? chunkName.Length : zero;
+        var shown = length <= size + 1 ? chunkName.Substring(0, length)
+            : chunkName[0] == '@' ? "@" + chunkName.Substring(length - size, size)
+            : chunkName.Substring(0, size + 1);
+        var source = ByteText.Utf8(shown);
 
         if (source.Length > 0 && source[0] == '=')
         {
@@ -205,7 +216,7 @@ internal abstract record LuaDiagnostic
     }
 
     /// <summary>Whether the message starts with the chunk name and line. PUC-Rio raises some limits without them.</summary>
-    private bool HasPosition => Kind is not (LuaDiagnosticKind.ConstantTableOverflow or LuaDiagnosticKind.TooManyLocalVariables);
+    private bool HasPosition => Kind is not (LuaDiagnosticKind.NotEnoughMemory or LuaDiagnosticKind.ConstantTableOverflow or LuaDiagnosticKind.TooManyLocalVariables);
 
     private protected abstract string Text();
 
@@ -312,6 +323,7 @@ internal abstract record LuaDiagnostic
             LuaDiagnosticKind.ConstantTableOverflow => "constant table overflow",
             LuaDiagnosticKind.TooManyLocalVariables => "too many local variables",
             LuaDiagnosticKind.InvalidEscapeSequence => "invalid escape sequence",
+            LuaDiagnosticKind.NotEnoughMemory => "not enough memory",
             LuaDiagnosticKind.Expected or LuaDiagnosticKind.ExpectedToClose or LuaDiagnosticKind.LimitExceeded
                 or LuaDiagnosticKind.UndefinedLabel or LuaDiagnosticKind.DuplicateLabel or LuaDiagnosticKind.JumpIntoScope
                 => throw new System.Diagnostics.UnreachableException(),

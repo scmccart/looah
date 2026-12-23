@@ -20,7 +20,9 @@ public interface ILuaFileSystem
     /// The open file, readable and writable as the mode says, and seekable; <see langword="null"/> on failure. It starts
     /// at the file's start, except for <see cref="LuaFileMode.Append"/>, which starts at its end, as glibc's
     /// <c>fopen</c> does (<c>a+</c> reads from the start). The stream need not append by itself: in the append modes the
-    /// io library seeks to the end before each write, as C does.
+    /// io library seeks to the end before each write, as C does. It may keep writes in a buffer until
+    /// <see cref="Stream.Flush()"/>, which must make them visible to the file's other streams: <c>file:flush</c> and
+    /// <c>file:setvbuf</c>'s <c>"no"</c> and <c>"line"</c> modes call it.
     /// </param>
     /// <remarks>
     /// A directory at <paramref name="path"/> is <see cref="LuaIoResult.IsADirectory"/> in every mode. Once open, a

@@ -164,14 +164,23 @@ internal sealed partial class IoLibrary
         }
     }
 
-    // file:setvbuf(mode [, size]): accepted; buffering is the stream's (D4).
+    // file:setvbuf(mode [, size]): the size is accepted and ignored, as glibc does when it isn't given the buffer too.
     private static int SetBuffering(ref LuaCallContext c, IoState state)
     {
-        CheckOpenFile(ref c, state, 0);
-        CText.CheckOption(ref c, 1, null, "no", "full", "line");
+        var file = CheckOpenFile(ref c, state, 0);
+        var mode = CText.CheckOption(ref c, 1, null, "no", "full", "line");
         if (!c[2].IsNil)
         {
             c.CheckInteger(2);
+        }
+
+        try
+        {
+            file.SetBuffering(mode switch { 0 => IoBuffering.None, 1 => IoBuffering.Full, _ => IoBuffering.Line });
+        }
+        catch (Exception e) when (IoState.IsStreamFailure(e))
+        {
+            return Fail(ref c, IoState.StreamFailure(e));
         }
 
         return c.Return(true);
@@ -182,10 +191,31 @@ internal sealed partial class IoLibrary
     // is called, numbered from 1. A file io.lines opened by name is closed at its end instead, and nothing returned.
     private static LuaFunction LineIterator(IoState state, LuaUserdata handle, bool close, ReadOnlySpan<LuaValue> formats)
     {
-        var file = (IoFile)handle.Value;
-        var kept = formats.ToArray();
-        return state.Engine.CreateFunction("lines", (ref LuaCallContext c) =>
+        state.Engine.ChargeMemory(LineReader.Size(formats.Length));
+#pragma warning disable RS0030 // charged on the line above, with the reader (engine R4)
+        return state.Engine.CreateFunction("lines", new LineReader(state, handle, close, formats.ToArray()).Next);
+#pragma warning restore RS0030
+    }
+
+    // A class, not a lambda's closure, so that a measurement of the engine's memory finds the formats and the handle.
+    private sealed class LineReader(IoState state, LuaUserdata handle, bool close, LuaValue[] formats) : ILuaMemoryHolder
+    {
+        // The formats, and this object beyond what a host function's state is taken to be.
+        public static long Size(int formats) => 16 + 24 + (16L * formats);
+
+        public void MeasureMemory(LuaMemoryMeter meter)
         {
+            meter.AddBytes(Size(formats.Length));
+            meter.Add(handle);
+            foreach (var format in formats)
+            {
+                meter.Add(format);
+            }
+        }
+
+        public int Next(ref LuaCallContext c)
+        {
+            var file = (IoFile)handle.Value;
             if (file.Closed)
             {
                 c.Error("file is already closed");
@@ -196,7 +226,7 @@ internal sealed partial class IoLibrary
                 c.Error(LuaIoResult.Describe(LuaIoResult.BadFile));
             }
 
-            var count = Read(ref c, state, file, kept, number: 0, raise: true);
+            var count = Read(ref c, state, file, formats, number: 0, raise: true);
             if (close && c.Pushed(count)[0].IsNil)
             {
                 state.CloseQuietly(file); // 5.1's aux_close result is dropped here too
@@ -204,6 +234,6 @@ internal sealed partial class IoLibrary
             }
 
             return count;
-        });
+        }
     }
 }

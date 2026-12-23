@@ -103,23 +103,52 @@ public sealed class LibraryTests
     }
 
     [Fact]
-    public void Setfenv_level_zero_is_refused()
+    public void Setfenv_level_zero_changes_what_scripts_load_and_nothing_of_the_host_s()
     {
-        // The engine's globals are fixed (D-066): changing the thread's environment is PUC-Rio's only use of level 0.
+        // The engine's globals are fixed (D-066): level 0 is the thread's default for what a script loads later.
         var lua = new Lua();
-        lua.Engine.Open(LuaLibraries.Environments);
-        Assert.Equal("false\t'setfenv' cannot change environment of given object\n", lua.Run("print(pcall(setfenv, 0, {}))"));
+        var engine = lua.Engine;
+        engine.Open(LuaLibraries.Environments);
+        var globals = engine.Globals;
+        LuaTable? inCallback = null;
+        LuaTable? callbackThread = null;
+        engine.Globals[engine.CreateString("host_load")] = engine.CreateFunction("host_load", (ref LuaCallContext c) =>
+        {
+            inCallback = c.Engine.GetEnvironment(((LuaLoadResult.Loaded)c.Engine.Load("return 1", "=host")).Function);
+            callbackThread = c.ThreadEnvironment;
+            return 0;
+        });
+
+        Assert.Equal("true\ttrue\n", lua.Run("""
+            fake = {}
+            setfenv(0, fake)
+            host_load()
+            print(getfenv(0) == fake, getfenv(loadstring("")) == fake)
+            """));
+
+        var fake = globals[engine.CreateString("fake")].AsTable();
+        Assert.Same(fake, callbackThread);
+        Assert.Same(fake, engine.MainThread.Environment);
+        Assert.Same(globals, inCallback);
+        Assert.Same(globals, engine.Globals);
+        Assert.Same(globals, engine.GetEnvironment(lua.Compile("return 1")));
     }
 
     [Fact]
-    public void Load_caps_its_source_at_the_string_limit()
+    public void A_host_can_set_a_thread_s_environment()
     {
-        var lua = new Lua(new LuaEngineOptions { MaxStringLength = 1000 });
-        // A reader that never ends.
-        Assert.Equal(
-            "false\tmemory allocation error: block too big\n",
-            lua.Run("print(pcall(load, function() return '-- 123456789 123456789 123456789\\n' end))"));
-        Assert.Equal("function\n", lua.Run("local n = 0 print(type(load(function() n = n + 1 if n < 20 then return 'x = 1 ' end end)))"));
+        var lua = new Lua();
+        var engine = lua.Engine;
+        Assert.Same(engine.Globals, engine.MainThread.Environment);
+        var mod = engine.CreateTable();
+        mod[engine.CreateString("name")] = engine.CreateString("mod");
+        var thread = engine.CreateThread(lua.Compile("return loadstring('return name')()"));
+        thread.Environment = mod;
+        var results = new LuaValue[1];
+        Assert.True(thread.Resume([], results).Succeeded);
+        Assert.Equal("mod", results[0].AsString().ToString());
+        Assert.Same(engine.Globals, engine.MainThread.Environment);
+        Assert.Throws<ArgumentNullException>(() => thread.Environment = null!);
     }
 
     [Fact]

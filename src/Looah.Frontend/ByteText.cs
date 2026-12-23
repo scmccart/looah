@@ -49,9 +49,19 @@ internal static class ByteText
         return end < 0 ? bytes : bytes.Slice(0, end);
     }
 
-    /// <summary>FNV-1a over the bytes: fixed, so the front end's tables behave the same in every process.</summary>
+    /// <summary>
+    /// A hash for the front end's own lookups, and for the runtime's <c>KeyedHash</c>. It must decide nothing that the
+    /// output shows. In the runtime it is keyed by .NET's per-process secret, since a script can name its variables to
+    /// collide under any fixed hash (D-082). In the generators, whose input is the developer's own, it is
+    /// FNV-1a: netstandard2.0 can't hash a span with the secret.
+    /// </summary>
     public static int Hash(ReadOnlySpan<byte> bytes)
     {
+#if NET
+        // The odd last byte joins by addition: for one length and one prefix, different last bytes give different hashes.
+        var keyed = string.GetHashCode(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, char>(bytes));
+        return (bytes.Length & 1) == 0 ? keyed : (keyed * 31) + bytes[^1] + 1;
+#else
         var h = 2166136261u;
         foreach (var b in bytes)
         {
@@ -59,6 +69,18 @@ internal static class ByteText
         }
 
         return (int)h;
+#endif
+    }
+
+    /// <summary>The same for a number, with 0 and -0 alike.</summary>
+    public static int Hash(double number)
+    {
+        number += 0.0;
+#if NET
+        return Hash(System.Runtime.InteropServices.MemoryMarshal.AsBytes(new ReadOnlySpan<double>(in number)));
+#else
+        return number.GetHashCode();
+#endif
     }
 
     /// <summary>Decodes UTF-8, replacing invalid sequences.</summary>
