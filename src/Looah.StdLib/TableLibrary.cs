@@ -144,7 +144,7 @@ internal sealed partial class TableLibrary : LuaLibrary
 
                 if (pos < 0)
                 {
-                    ShiftBelowZero(t, pos);
+                    ShiftBelowZero(c.Engine, t, pos);
                 }
 
                 break;
@@ -161,7 +161,7 @@ internal sealed partial class TableLibrary : LuaLibrary
     // does one key at a time. A position such as -2^31 would make that two billion steps inside one host call, which
     // nothing can interrupt, so only the keys present move: those in pos+1..0 are cleared, then those in pos..-1 go up
     // by one. The result is the same; the cost is the table's size. Rare, so the list may allocate.
-    private static void ShiftBelowZero(LuaTable t, int pos)
+    private static void ShiftBelowZero(LuaEngine engine, LuaTable t, int pos)
     {
         var present = new List<(int Key, LuaValue Value)>();
         LuaValue key = default;
@@ -169,7 +169,7 @@ internal sealed partial class TableLibrary : LuaLibrary
         {
             if (key.TryGetNumber(out var d) && d >= pos && d <= 0 && d == Math.Floor(d))
             {
-                present.Add(((int)d, value));
+                Charged.Add(engine, present, ((int)d, value));
             }
         }
 

@@ -9,6 +9,8 @@ internal sealed partial class StringState
 {
     private const int InitialChoices = 64;
 
+    private static int ChoiceSize => System.Runtime.CompilerServices.Unsafe.SizeOf<Choice>();
+
     /// <summary>
     /// The most entries the stack may hold; one more is "pattern too complex" (D1). Each pattern item on the current
     /// path keeps at most one entry, so only a pattern with this many backtracking items reaches it.
@@ -29,7 +31,9 @@ internal sealed partial class StringState
             return false;
         }
 
-        var grown = new Choice[Math.Min(Choices.Length * 2, MaxChoices)];
+        var size = Math.Min(Choices.Length * 2, MaxChoices);
+        Engine.ChargeMemory((long)size * ChoiceSize);
+        var grown = new Choice[size];
         Choices.AsSpan(0, count).CopyTo(grown);
         Choices = grown;
         return true;

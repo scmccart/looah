@@ -22,8 +22,19 @@ internal enum IoBuffering : byte
 /// A file opened from the file system holds the stream the port gave it, which it owns. The standard output and error
 /// write to an <see cref="ILuaOutput"/> (or nowhere); the standard input reads the host's stream, which the host owns.
 /// </remarks>
-internal sealed class IoFile
+internal sealed class IoFile : ILuaMemoryHolder
 {
+    /// <summary>What an open file is taken to hold: this buffer, a stream's own of the same size, and the stream.</summary>
+    public const int OpenSize = (2 * BufferSize) + 512;
+
+    /// <summary>What a handle keeps once closed, with its userdata: this object.</summary>
+    public const int ClosedSize = 40 + ObjectSize;
+
+    private const int ObjectSize = 96;
+
+    /// <summary>What the handle a script holds adds; <see cref="IoState"/> counts what being open takes.</summary>
+    public void MeasureMemory(LuaMemoryMeter meter) => meter.AddBytes(ObjectSize + (TemporaryPath is { } path ? 24 + (2L * path.Length) : 0));
+
     /// <summary>The read buffer's size: C's <c>BUFSIZ</c>, and the most a read takes from the stream at once.</summary>
     public const int BufferSize = 4096;
 

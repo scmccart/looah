@@ -13,7 +13,7 @@ internal sealed partial class StringState : ILuaMemoryHolder
         engine.AddMemoryHolder(this);
     }
 
-    public void MeasureMemory(LuaMemoryMeter meter) => meter.AddBytes(Scratch.Length + (20L * Choices.Length));
+    public void MeasureMemory(LuaMemoryMeter meter) => meter.AddBytes(Scratch.Length + ((long)Choices.Length * ChoiceSize));
 
     private const int InitialSize = 4096;
     private const int ShrinkAbove = 1 << 20;

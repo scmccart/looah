@@ -45,6 +45,21 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void Limit_memory_and_recover()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine(new LuaEngineOptions { MaxMemory = 8 << 20 }); // 8 MB
+        var greedy = (LuaLoadResult.Loaded)engine.Load("kept = {} for i = 1, 1e9 do kept[i] = { i } end", "=mod");
+        LuaCallResult r = engine.TryCall(greedy.Function, [], []);
+        Console.WriteLine(r.Error.AsString()); // not enough memory
+        engine.Globals[engine.CreateString("kept")] = LuaValue.Nil; // let go of what the script kept
+        var next = (LuaLoadResult.Loaded)engine.Load("local t = {} for i = 1, 1000 do t[i] = i end return #t", "=mod");
+        Console.WriteLine(engine.Call(next.Function).AsNumber()); // 1000
+
+        Assert.Equal(["not enough memory", "1000"], Console.Lines);
+    }
+
+    [Fact]
     public void Open_the_standard_library()
     {
         var Console = new Output();

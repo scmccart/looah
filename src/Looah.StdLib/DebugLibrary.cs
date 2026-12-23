@@ -24,6 +24,7 @@ internal sealed class DebugLibrary : LuaLibrary
         void Set(string name, LuaHostFunction body) => debug[engine.CreateString(name)] = engine.CreateFunction(name, body);
 
         var registry = engine.CreateTable();
+        engine.AddMemoryHolder(new Registry(registry));
         var keys = new InfoKeys(engine);
         var text = new StringState(engine); // one per engine, for tracebacks with a message
         Set("getregistry", (ref LuaCallContext c) => c.Return(registry));
@@ -270,6 +271,12 @@ internal sealed class DebugLibrary : LuaLibrary
         }
 
         return n;
+    }
+
+    // getregistry's table, which only its function refers to: a script can fill it and drop that.
+    private sealed class Registry(LuaTable table) : ILuaMemoryHolder
+    {
+        public void MeasureMemory(LuaMemoryMeter meter) => meter.Add(table);
     }
 
     // What every upvalueid userdata holds: nothing, since only the userdata's own identity matters.

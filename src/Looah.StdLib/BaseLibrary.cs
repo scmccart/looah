@@ -401,6 +401,11 @@ internal sealed class BaseLibrary : LuaLibrary
 
         var length = (int)total;
         byte[]? rented = null;
+        if (length > 512)
+        {
+            c.Engine.ChargeMemory(length);
+        }
+
         var buffer = length <= 512 ? stackalloc byte[512] : (rented = ArrayPool<byte>.Shared.Rent(length));
         try
         {
@@ -436,14 +441,15 @@ internal sealed class BaseLibrary : LuaLibrary
     // waits for them: a yield inside the reader fails, as in 5.1. LuaJIT checks the name, then the mode, then the chunk.
     private static int Load(ref LuaCallContext c)
     {
-        var name = c[1].IsNil ? null : c.CheckString(1).ToString();
+        var name = c[1].IsNil ? null : Charged.ToText(c.Engine, c.CheckString(1));
         var mode = ChunkFiles.OptionalMode(ref c, 2);
         if (c[0].IsString || c[0].IsNumber)
         {
             var source = c.CheckString(0);
-            c.Engine.ChargeMemory(source.Length * (name is null ? 3L : 1L));   // the copy, and the name as UTF-16
+            name ??= Charged.ToText(c.Engine, source);
+            c.Engine.ChargeMemory(source.Length);
             return ChunkFiles.LoadAndReturn(
-                ref c, source.ToArray(), name ?? source.ToString(), mode, ChunkFiles.OptionalEnvironment(ref c, 3));
+                ref c, source.ToArray(), name, mode, ChunkFiles.OptionalEnvironment(ref c, 3));
         }
 
         var reader = new ChunkReader(c.Engine, c.CheckFunction(0));
