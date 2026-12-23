@@ -24,6 +24,11 @@ internal static class ChunkFiles
     {
         var stop = (int)Math.Min((long)Math.Max(limit, 0) + 1, Array.MaxLength);
         var size = Math.Min(16 * 1024, stop);
+        if (stream.CanSeek && stream.Length - stream.Position is > 0 and var left)
+        {
+            size = (int)Math.Min(left + 1, stop);   // one more byte, so the end is seen without growing
+        }
+
         engine?.ChargeMemory(size);
         var buffer = new byte[size];
         var length = 0;
@@ -33,7 +38,9 @@ internal static class ChunkFiles
             {
                 size = (int)Math.Min(2L * buffer.Length, stop);
                 engine?.ChargeMemory((long)buffer.Length + size);   // both are alive while one is copied
+#pragma warning disable RS0030 // charged on the line above, where there is an engine (engine R4)
                 Array.Resize(ref buffer, size);
+#pragma warning restore RS0030
             }
 
             var read = stream.Read(buffer, length, buffer.Length - length);
@@ -64,11 +71,16 @@ internal static class ChunkFiles
     public static int LoadAndReturn(
         ref LuaCallContext c, ReadOnlyMemory<byte> source, string chunkName, LuaString? mode, LuaTable? environment)
     {
-        var message = RefusedByMode(c.Engine, mode, source.Span, chunkName);
-        return message is null && TryFunction(c.Engine.Load(source, chunkName, environment ?? c.ThreadEnvironment), out var function, out message)
+        return RefusedByMode(c.Engine, mode, source.Span, chunkName) is { } refusal
+            ? c.Return(LuaValue.Nil, c.Engine.CreateString(refusal))
+            : ReturnLoaded(ref c, c.Engine.Load(source, chunkName, environment ?? c.ThreadEnvironment));
+    }
+
+    // The function, or nil and the message.
+    private static int ReturnLoaded(ref LuaCallContext c, LuaLoadResult result) =>
+        TryFunction(result, out var function, out var message)
             ? c.Return(function)
             : c.Return(LuaValue.Nil, c.Engine.CreateString(message));
-    }
 
     /// <summary>
     /// As <see cref="LoadAndReturn"/>, for a chunk <c>load</c>'s reader function gives: compiled as it is read, so no
@@ -90,9 +102,7 @@ internal static class ChunkFiles
             return LoadAndReturn(ref c, new byte[] { 0x1B }, chunkName, mode, environment); // refused by its first byte
         }
 
-        return TryFunction(c.Engine.Load(reader.Next, chunkName, environment ?? c.ThreadEnvironment), out var function, out var message)
-            ? c.Return(function)
-            : c.Return(LuaValue.Nil, c.Engine.CreateString(message));
+        return ReturnLoaded(ref c, c.Engine.Load(reader.Next, chunkName, environment ?? c.ThreadEnvironment));
     }
 
     /// <summary>A load function's mode argument (luaL_optstring), or null for none given.</summary>
