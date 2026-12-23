@@ -2,5 +2,7 @@
 *.sln text eol=crlf
 # Front-end fixtures are byte-exact source and PUC-Rio output, line endings included.
 tests/Looah.Frontend.Tests/Fixtures/** -text
+# The official Lua 5.1 suite is vendored byte for byte (testing R3); SuiteManifestTests checks every file's hash.
+tests/lua5.1-tests/** -text linguist-vendored
 *.png binary
 *.dll binary
