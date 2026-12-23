@@ -66,20 +66,12 @@ public sealed partial class LuaEngine : IDisposable
         }
     }
 
-    // An id tostring gave: a table entry, a boxed number and a dependent handle. Only those of objects still reachable,
-    // since when .NET drops the others isn't the script's doing. Called once everything is marked.
-    private const int ObjectIdSize = 24 + 40 + 24;
+    // An id tostring gave: about two slots of the store and a weak handle. Charged by the id, not as the store grows, and
+    // counted for objects still reached, since when .NET drops the others isn't the script's doing.
+    private const int ObjectIdSize = (2 * WeakStore.EntrySize) + WeakStore.HandleSize;
 
-    internal long MeasureIds(MemoryTrace trace)
-    {
-        long size = 0;
-        foreach (var (o, _) in _ids)
-        {
-            size += trace.IsMarked(o) ? ObjectIdSize : 0;
-        }
-
-        return size;
-    }
+    /// <summary>The size of the ids of what <paramref name="trace"/> has reached. Call it once everything is marked.</summary>
+    internal long MeasureIds(MemoryTrace trace) => (long)_ids.CountKeys(trace) * ObjectIdSize;
 
     /// <summary>
     /// Whether a script is running, or a .NET function one called: then an allocation can be refused (R4). Calls made
@@ -662,20 +654,23 @@ public sealed partial class LuaEngine : IDisposable
         return Strings.Get(value.ToString());
     }
 
-    // Ids for objects that tostring shows, assigned on first use. Weak, so an id keeps nothing alive.
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<LuaObject, System.Runtime.CompilerServices.StrongBox<long>> _ids = new();
+    // Ids for objects that tostring shows, assigned on first use. Weak, so an id keeps nothing alive. The sweeper of its
+    // own has nothing to sweep, as ids aren't objects, and no budget, as ObjectId charges.
+    private readonly WeakStore _ids = new(weakKeys: true, weakValues: false, new WeakSweeper());
     private long _nextId;
 
     private long ObjectId(LuaObject o)
     {
-        if (!_ids.TryGetValue(o, out var id))
+        var key = new LuaValue(o);
+        var id = _ids.Get(key);
+        if (id.IsNil)
         {
             Memory.Charge(ObjectIdSize);
-            id = new System.Runtime.CompilerServices.StrongBox<long>(++_nextId);
-            _ids.Add(o, id);
+            id = ++_nextId;
+            _ids.Set(key, id);
         }
 
-        return id.Value;
+        return (long)id.AsNumber();
     }
 
     /// <summary>
@@ -780,6 +775,9 @@ public sealed partial class LuaEngine : IDisposable
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
+
+        // After the collections, so what a dead key's value kept alive goes at the next Collect, as in Lua 5.1.
+        Memory.WeakSweeper.SweepAll();
         Strings.Sweep();
     }
 

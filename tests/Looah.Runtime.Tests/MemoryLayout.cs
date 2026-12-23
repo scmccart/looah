@@ -22,7 +22,17 @@ internal static class MemoryLayout
         yield return ("upvalue", MemoryBudget.UpvalueSize, Measure(static () => Upvalue.Closed(default)));
         yield return ("userdata", MemoryBudget.UserdataSize, Measure(() => new LuaUserdata(content)));
         yield return ("metamethod cache", MemoryBudget.MetaCacheSize, Measure(static () => new MetaCache()));
-        yield return ("weak store", MemoryBudget.WeakStoreSize,Measure(static () => new WeakStore(weakKeys: true, weakValues: false)));
+        yield return ("weak store", MemoryBudget.WeakStoreSize, Measure(() => new WeakStore(weakKeys: true, weakValues: false, engine.Memory.WeakSweeper)));
+        yield return ("weak store grown to 8 slots", MemoryBudget.WeakStoreSize + MemoryBudget.ArrayHeader + (8 * WeakStore.EntrySize), Measure(() =>
+        {
+            var store = new WeakStore(weakKeys: true, weakValues: false, engine.Memory.WeakSweeper);
+            for (var i = 0; i < 4; i++)
+            {
+                store.Set(i, i);   // numbers, so no handles
+            }
+
+            return store;
+        }));
         yield return ("coroutine", LuaThread.NewCoroutineBytes, Measure(() => new LuaThread(engine, function, engine.MainThread)));
 
         yield return ("host function", MemoryBudget.HostFunctionObjectSize, Measure(() => new HostFunction("f", body)));

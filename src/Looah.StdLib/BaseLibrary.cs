@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Runtime.CompilerServices;
 
 namespace Looah;
 
@@ -49,7 +48,11 @@ internal sealed class BaseLibrary : LuaLibrary
         Set("loadstring", Load); // LuaJIT's loadstring is load's body, but a function of its own (loadstring ~= load)
         Set("collectgarbage", CollectGarbage);
         Set("gcinfo", static (ref LuaCallContext c) => c.Return(Math.Floor(HeapCount())));
-        var proxyMetatables = new ConditionalWeakTable<LuaTable, object>();
+        var proxyMetatables = engine.CreateTable();
+        var weakKeys = engine.CreateTable();
+        weakKeys[engine.CreateString("__mode")] = engine.CreateString("k");
+        proxyMetatables.Metatable = weakKeys;
+        engine.AddMemoryHolder(new HeldTable(proxyMetatables));
         Set("newproxy", (ref LuaCallContext c) => NewProxy(ref c, proxyMetatables));
 
         // The iterators pairs and ipairs hand out: the same function every time, as PUC-Rio's upvalues. pairs's is
@@ -490,7 +493,7 @@ internal sealed class BaseLibrary : LuaLibrary
     // newproxy([boolean or proxy]): a userdata with nothing in it (undocumented in 5.1): newproxy(true)'s has a new,
     // empty metatable, and newproxy(p)'s shares p's, if newproxy(true) made that. made holds those metatables weakly, so
     // it keeps none alive (engine R4), and belongs to one engine.
-    private static int NewProxy(ref LuaCallContext c, ConditionalWeakTable<LuaTable, object> made)
+    private static int NewProxy(ref LuaCallContext c, LuaTable made)
     {
         var argument = c[0];
         c.Engine.ChargeMemory(40);
@@ -500,10 +503,10 @@ internal sealed class BaseLibrary : LuaLibrary
             if (argument.IsBoolean)
             {
                 var metatable = c.Engine.CreateTable();
-                made.Add(metatable, ProxyContent);
+                made[metatable] = true;
                 proxy.Metatable = metatable;
             }
-            else if (c.Engine.GetMetatable(argument) is { } shared && made.TryGetValue(shared, out _))
+            else if (c.Engine.GetMetatable(argument) is { } shared && !made[shared].IsNil)
             {
                 proxy.Metatable = shared;
             }

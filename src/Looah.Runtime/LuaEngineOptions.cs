@@ -29,7 +29,9 @@ public sealed record LuaEngineOptions
     /// <remarks>
     /// Only what scripts can still reach counts, so they may allocate and drop any amount. The engine can hold up to an
     /// eighth more before it notices, and what was dropped stays in the process until .NET collects it, on top of this:
-    /// a host that needs a bound on the process sets the collector's heap limit as well (docs/embedding.md).
+    /// a host that needs a bound on the process sets the collector's heap limit as well (docs/embedding.md). What a weak
+    /// table holds for a dead key counts until .NET has collected the key, so the engine makes it collect before a refusal
+    /// that this could prevent, if <see cref="AllowCollect"/> is on.
     /// </remarks>
     public long MaxMemory { get; init; } = 256L << 20;
 
@@ -44,7 +46,8 @@ public sealed record LuaEngineOptions
 
     /// <summary>
     /// Whether <c>collectgarbage("collect")</c> and <c>("step")</c> run a full, blocking .NET collection. With false,
-    /// they only clear dead stack slots, so a script can't stall the host with collections (add-base-library D5).
+    /// they only clear dead stack slots, so a script can't stall the host with collections (add-base-library D5). Nor does
+    /// the engine then make .NET collect before it refuses a script memory (<see cref="MaxMemory"/>).
     /// </summary>
     public bool AllowCollect { get; init; } = true;
 

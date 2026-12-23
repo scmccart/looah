@@ -11,7 +11,7 @@ namespace Looah;
 /// </remarks>
 public interface ILuaMemoryHolder
 {
-    /// <summary>Reports what this object holds. Must not call Lua or change anything.</summary>
+    /// <summary>Reports what this object holds. Must not call Lua or change anything a script or host can see.</summary>
     void MeasureMemory(LuaMemoryMeter meter);
 }
 
@@ -27,4 +27,10 @@ public readonly ref struct LuaMemoryMeter
 
     /// <summary>Counts memory that isn't a Lua value, such as a buffer.</summary>
     public void AddBytes(long bytes) => _trace.AddBytes(bytes);
+
+    /// <summary>
+    /// Counts a value, or nil, and <paramref name="bytes"/> kept with it, that the holder lets go once .NET has collected
+    /// some other object, such as a weak key. Before it refuses an allocation for them, the engine has .NET collect.
+    /// </summary>
+    public void AddWeaklyHeld(LuaValue value, long bytes) => _trace.AddWeaklyHeld(value, bytes);
 }

@@ -43,7 +43,8 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     // Present once this table has been asked for a metamethod, which only happens to metatables, or is weak.
     private MetaCache? _meta;
 
-    // What this table's growth is charged to; null for a table made without an engine.
+    // What this table's growth is charged to, and where a weak table finds its engine's sweeper; null for a table made
+    // without an engine.
     private readonly MemoryBudget? _memory;
 
     private WeakStore? _weak => _meta?.Weak;
@@ -695,9 +696,9 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         }
 
         // Charged as a whole before anything changes: the copy, and the new storage at its largest, which is weak
-        // entries with room to spare and their handles, after a store's first 8.
+        // entries with room to spare and their handles, after a store's first few and its place in the sweeper.
         long count = _array.Length + _slots.Length + _nodes.Length + (_weak?.Capacity ?? 0);
-        _memory.Charge(MemoryBudget.MetaCacheSize + MemoryBudget.WeakStoreSize + (count * 200));
+        _memory.Charge(MemoryBudget.MetaCacheSize + MemoryBudget.WeakStoreSize + WeakSweeper.StoreSize + (count * 200));
         _memory.Uncharged((this, weakKeys, weakValues), Change);
         static void Change((LuaTable Table, bool WeakKeys, bool WeakValues) to) => to.Table.CopyToMode(to.WeakKeys, to.WeakValues);
     }
@@ -711,7 +712,8 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         _slots = [];
         _nodes = [];
         _lastFree = 0;
-        var weak = weakKeys || weakValues ? new WeakStore(weakKeys, weakValues, _memory) : null;
+        // A table made without an engine sweeps itself as it is written.
+        var weak = weakKeys || weakValues ? new WeakStore(weakKeys, weakValues, _memory?.WeakSweeper ?? new WeakSweeper()) : null;
         if (weak is not null || _meta is not null)
         {
             (_meta ??= new MetaCache()).Weak = weak;

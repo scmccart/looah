@@ -99,7 +99,7 @@ public sealed class MemoryBudgetTests
         engine.Eval("mode = { __mode = 'k' } plain = {} t = {} setmetatable({}, mode) function weaken() setmetatable(t, mode) end");
         var mode = engine.Globals[engine.CreateString("mode")].AsTable();
         var t = engine.Globals[engine.CreateString("t")].AsTable();
-        Assert.True(Charged(engine, () => engine.CreateTable().Metatable = mode) >= MemoryBudget.TableSize + MemoryBudget.MetaCacheSize + MemoryBudget.WeakStoreSize);
+        Assert.True(Charged(engine, () => engine.CreateTable().Metatable = mode) >= MemoryBudget.TableSize + MemoryBudget.MetaCacheSize + MemoryBudget.WeakStoreSize + WeakSweeper.StoreSize);
 
         engine.Globals[engine.CreateString("fill")] = Fill(engine);
         Assert.Equal("false\tnot enough memory", engine.Eval("return pcall(function() fill() weaken() end)"));
@@ -294,6 +294,8 @@ public sealed class MemoryBudgetTests
     [InlineData("for i = 1, 20000 do t = { t } end")]
     [InlineData("for i = 1, 20000 do local u = t t = function() return u end end")]
     [InlineData("for i = 1, 20000 do t = setmetatable({}, t) end")]
+    [InlineData("w = setmetatable({}, { __mode = 'k' }) local k = t for i = 1, 20000 do local n = {} w[k] = n k = n end")]
+    [InlineData("for i = 1, 20000 do t = setmetatable({ [t] = t }, { __mode = 'k' }) end")]
     public void Deep_structures_are_measured_on_a_small_stack(string build)
     {
         var steps = TestThread.Run(

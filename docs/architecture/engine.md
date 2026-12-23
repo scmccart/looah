@@ -29,7 +29,7 @@ public enum CompiledResult { Returned, Yielded, TailCall }
 | Interpreter | register bytecode in 32-bit words, one `switch` loop, resumable from saved frames | D-017, D-025 |
 | Tables | array part plus chained node array; string-keyed records use bounded shapes | D-021, D-038 |
 | Metatables | cached metamethod lookups, cleared on any raw write | D-023 |
-| Weak tables | a separate store on `DependentHandle` | D-024 |
+| Weak tables | a separate store on weak handles; a weak key's value is held until the key dies, as in Lua 5.1, then dropped by a sweep that does bounded work per write. Never `DependentHandle` | D-024, D-081 |
 | .NET functions | `ref LuaCallContext`, with explicit continuations to yield | D-026 |
 | Calling Lua | rented stack slots, typed `Invoke`, generated adapters | D-027 |
 | IL tier | one `DynamicMethod` per function, tiered up by counters | D-032, D-033 |

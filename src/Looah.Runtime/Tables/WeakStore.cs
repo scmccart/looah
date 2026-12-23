@@ -1,83 +1,103 @@
-using System.Runtime;
+using System.Runtime.InteropServices;
 
 namespace Looah;
 
 /// <summary>
-/// The contents of a weak table (<c>__mode</c> with <c>k</c>, <c>v</c> or both; design D5, D-024), on
-/// <see cref="DependentHandle"/>:
-/// <list type="bullet">
-/// <item>a weak key is a handle whose primary is the key and whose dependent is the value, when the value is a strong
-/// object: a value that refers back to its key then doesn't keep it alive (an ephemeron);</item>
-/// <item>a weak value is a handle whose primary is the value.</item>
-/// </list>
-/// Only objects (tables, functions, threads, userdata) are held weakly. Strings, numbers and booleans are values and
-/// stay (§2.10.2). A collected entry reads as absent at once; its slot is reclaimed at the next rehash.
+/// The contents of a weak table (<c>__mode</c> with <c>k</c>, <c>v</c> or both; design D5, D-024, D-081). A weak key or
+/// weak value is a weak handle. A weak key's value is held strongly until the key dies, as in Lua 5.1: a value that leads
+/// to its own key keeps the entry.
 /// </summary>
 /// <remarks>
-/// Open addressing with linear probing. A removed or collected entry keeps its place, so <c>next</c> can continue
-/// from it. Handles are freed when their entry is dropped at a rehash, and by the finalizer when the table is dropped.
+/// <para>Only objects (tables, functions, threads, userdata) are held weakly. Strings, numbers and booleans are values
+/// and stay (§2.10.2). A collected entry reads as absent at once. What it still holds is dropped by the engine's
+/// <see cref="WeakSweeper"/>, or at the table's next rehash, which also reclaims its slot.</para>
+/// <para>Not on <c>DependentHandle</c>, which would free such values at once and collect entries that keep themselves
+/// alive: .NET's collector takes quadratic time over a chain of them, inside one collection, where nothing can stop it
+/// (D-081).</para>
+/// <para>Open addressing with linear probing. A removed or collected entry keeps its place, so <c>next</c> can continue
+/// from it. Handles are freed when their entry is dropped, and by the finalizer when the table is dropped.</para>
 /// </remarks>
 internal sealed class WeakStore
 {
-    private Entry[] _entries = new Entry[8];
+    private const int MinCapacity = 4;
+
+    /// <summary>A slot's size, and that of a weak handle: a slot in a native table, with what .NET keeps beside it.</summary>
+    public const int EntrySize = 56, HandleSize = 16;
+
+    private readonly WeakSweeper _sweeper;
+    private Entry[] _entries = new Entry[MinCapacity];
     private int _used;
+    private bool _registered;
 
-    // A dependent handle's cost: a slot in a native handle table and its secondary object.
-    private const int HandleSize = 24;
-
-    private readonly MemoryBudget? _memory;
-
-    public WeakStore(bool weakKeys, bool weakValues, MemoryBudget? memory = null)
+    public WeakStore(bool weakKeys, bool weakValues, WeakSweeper sweeper)
     {
+        _sweeper = sweeper;
         WeakKeys = weakKeys;
         WeakValues = weakValues;
-        _memory = memory;
     }
 
-    /// <summary>The entries there is room for.</summary>
-    public int Capacity => _entries.Length;
-
     /// <summary>
-    /// The store's size, after marking what it holds strongly. Objects held weakly aren't marked; the value of a weak
-    /// key is an ephemeron, counted once its key is (<see cref="MarkEphemerons"/>).
+    /// The store's size, after marking what it holds strongly, but for the values of weak keys: the trace counts those
+    /// last (<see cref="MarkWeakKeysValues"/>). Objects held weakly aren't marked.
     /// </summary>
     public long MeasureMemory(MemoryTrace trace)
     {
-        var size = 64 + MemoryBudget.ArrayHeader + ((long)_entries.Length * System.Runtime.CompilerServices.Unsafe.SizeOf<Entry>());
-        var ephemerons = false;
+        // The slots go with dead entries too, at the next rehash.
+        trace.AddWeaklyHeld(default, (long)(_entries.Length - MinCapacity) * EntrySize);
+        trace.AddScan(3 * _entries.Length);
+        long size = MemoryBudget.WeakStoreSize + (_registered ? WeakSweeper.StoreSize : 0);
+        var deferred = false;
         foreach (ref var e in _entries.AsSpan())
         {
             size += (e.WeakKey ? HandleSize : 0) + (e.WeakValue ? HandleSize : 0);
             trace.Mark(e.Key);
-            trace.Mark(e.Value);
-            ephemerons |= e.DependentValue;
+            if (!e.WeakKey)
+            {
+                trace.Mark(e.Value);
+            }
+            else if (e.Value.AsObject() is not null)
+            {
+                deferred = true;
+            }
         }
 
-        if (ephemerons)
+        if (deferred)
         {
-            trace.AddEphemerons(this);
+            trace.AddWeakKeyed(this);
         }
 
-        GC.KeepAlive(this);
         return size;
     }
 
-    /// <summary>Marks the values whose keys are marked, or <paramref name="all"/>. Returns whether any was new.</summary>
-    public bool MarkEphemerons(MemoryTrace trace, bool all)
+    /// <summary>
+    /// Marks the values of weak keys. All of them, whether the trace has reached the key or not: .NET holds the value until
+    /// it has collected the key, which is never if the value leads to it.
+    /// </summary>
+    public void MarkWeakKeysValues(MemoryTrace trace)
     {
-        var progress = false;
         foreach (ref var e in _entries.AsSpan())
         {
-            if (e.DependentValue && e.KeyHandle.Target is LuaObject key && e.KeyHandle.Dependent is LuaObject value
-                && (all || trace.IsMarked(key)) && !trace.IsMarked(value))
+            if (e.WeakKey)
             {
-                trace.Mark(new LuaValue(value));
-                progress = true;
+                trace.Mark(e.Value);
+            }
+        }
+    }
+
+    /// <summary>The weak keys that <paramref name="trace"/> has reached.</summary>
+    public int CountKeys(MemoryTrace trace)
+    {
+        var count = 0;
+        foreach (ref var e in _entries.AsSpan())
+        {
+            if (e.WeakKey && Target(e.KeyHandle) is { } key && trace.IsMarked(key))
+            {
+                count++;
             }
         }
 
         GC.KeepAlive(this);
-        return progress;
+        return count;
     }
 
     ~WeakStore() => FreeAll(_entries);
@@ -87,6 +107,9 @@ internal sealed class WeakStore
 
     /// <summary>Whether object values are held weakly.</summary>
     public bool WeakValues { get; }
+
+    /// <summary>The slots there are, used or not.</summary>
+    public int Capacity => _entries.Length;
 
     /// <summary>Frees every handle now, when the table stops using this store. The store must not be used again.</summary>
     public void Release()
@@ -123,6 +146,34 @@ internal sealed class WeakStore
         return value;
     }
 
+    /// <summary>
+    /// Drops the collected entries among <paramref name="count"/> slots from <paramref name="start"/>. They keep their
+    /// places, as after a removal. A rehash may have moved entries since the last call, which misses none that matter: it
+    /// drops every collected one itself.
+    /// </summary>
+    /// <returns>The slots visited: fewer than <paramref name="count"/> at the end.</returns>
+    public int Sweep(int start, int count)
+    {
+        if (start >= _entries.Length)
+        {
+            return 0;
+        }
+
+        var slots = _entries.AsSpan(start);
+        slots = slots[..Math.Min(count, slots.Length)];
+        foreach (ref var e in slots)
+        {
+            if (e.Used && !e.Removed && !IsAlive(ref e))
+            {
+                FreeEntry(ref e);
+                e = new Entry { Used = true, Removed = true, Hash = e.Hash };
+            }
+        }
+
+        GC.KeepAlive(this);
+        return slots.Length;
+    }
+
     /// <summary>Removes every entry and frees its handles, keeping the entry array's size (<c>table.clear</c>).</summary>
     public void Clear()
     {
@@ -140,6 +191,7 @@ internal sealed class WeakStore
     {
         try
         {
+            _sweeper.BeforeWrite();
             SetCore(key, value);
         }
         finally
@@ -203,7 +255,7 @@ internal sealed class WeakStore
         entry = new Entry { Used = true, Hash = hash };
         if (WeakKeys && IsObject(key))
         {
-            entry.KeyHandle = Allocate(key.AsObject()!, null);
+            entry.KeyHandle = Allocate(key.AsObject()!);
             entry.WeakKey = true;
         }
         else
@@ -258,10 +310,12 @@ internal sealed class WeakStore
     private static bool IsObject(LuaValue v) => v.Type is LuaType.Table or LuaType.Function or LuaType.Thread or LuaType.Userdata;
 
     private static bool IsAlive(ref Entry e) =>
-        (!e.WeakKey || e.KeyHandle.Target is not null) && (!e.WeakValue || e.ValueHandle.Target is not null);
+        (!e.WeakKey || Target(e.KeyHandle) is not null) && (!e.WeakValue || Target(e.ValueHandle) is not null);
+
+    private static LuaObject? Target(WeakGCHandle<LuaObject> handle) => handle.TryGetTarget(out var target) ? target : null;
 
     private static LuaValue KeyOf(ref Entry e) =>
-        e.WeakKey ? new LuaValue(e.KeyHandle.Target as LuaObject) : e.Key;
+        e.WeakKey ? new LuaValue(Target(e.KeyHandle)) : e.Key;
 
     private static LuaValue ValueOf(ref Entry e)
     {
@@ -270,23 +324,19 @@ internal sealed class WeakStore
             return default;
         }
 
-        if (e.WeakValue)
-        {
-            return new LuaValue(e.ValueHandle.Target as LuaObject);
-        }
-
-        return e.DependentValue ? new LuaValue(e.KeyHandle.Dependent as LuaObject) : e.Value;
+        return e.WeakValue ? new LuaValue(Target(e.ValueHandle)) : e.Value;
     }
 
-    private static DependentHandle Allocate(object primary, object? dependent)
+    // Tracks resurrection: a key that a finalizer still sees is still in the table (§2.10.2).
+    private static WeakGCHandle<LuaObject> Allocate(LuaObject target)
     {
 #if DEBUG
         Interlocked.Increment(ref LiveHandles);
 #endif
-        return new DependentHandle(primary, dependent);
+        return new WeakGCHandle<LuaObject>(target, trackResurrection: true);
     }
 
-    private static void Free(ref DependentHandle handle)
+    private static void Free(ref WeakGCHandle<LuaObject> handle)
     {
         if (handle.IsAllocated)
         {
@@ -317,12 +367,6 @@ internal sealed class WeakStore
     {
         Free(ref e.ValueHandle);
         e.WeakValue = false;
-        if (e.DependentValue)
-        {
-            e.KeyHandle.Dependent = null;
-            e.DependentValue = false;
-        }
-
         e.Value = default;
     }
 
@@ -338,7 +382,7 @@ internal sealed class WeakStore
                 return -1;
             }
 
-            if (e.Hash == hash && (e.WeakKey ? target is not null && ReferenceEquals(e.KeyHandle.Target, target) : LuaValue.RawEquals(e.Key, key)))
+            if (e.Hash == hash && (e.WeakKey ? target is not null && ReferenceEquals(Target(e.KeyHandle), target) : LuaValue.RawEquals(e.Key, key)))
             {
                 return i;
             }
@@ -348,32 +392,32 @@ internal sealed class WeakStore
     private void StoreValue(ref Entry e, LuaValue value)
     {
         e.Removed = false;
-        if (!IsObject(value))
+        if (WeakValues && IsObject(value))
         {
-            e.Value = value;   // strings and scalars are never weak
-        }
-        else if (WeakValues)
-        {
-            e.ValueHandle = Allocate(value.AsObject()!, null);
+            e.ValueHandle = Allocate(value.AsObject()!);
             e.WeakValue = true;
+            return;
         }
-        else if (e.WeakKey)
+
+        // Strings and scalars are never weak. A string can be as large as any object, so it is swept too.
+        if (e.WeakKey && !_registered && value.AsObject() is not null)
         {
-            // An ephemeron: the value lives as long as the key, and doesn't keep the key alive.
-            e.KeyHandle.Dependent = value.AsObject();
-            e.DependentValue = true;
+            _registered = true;
+            _sweeper.Register(this);
         }
-        else
-        {
-            e.Value = value;
-        }
+
+        e.Value = value;
     }
 
-    private void Rehash()
+    private long Bytes(int size) =>
+        MemoryBudget.ArrayHeader + ((long)size * (EntrySize + (WeakKeys ? HandleSize : 0) + (WeakValues ? HandleSize : 0)));
+
+    // The slots for the live entries and one more: at most half full, so the next rehash is at least a quarter of the size
+    // away. Any fuller, and a script that adds and removes one key could make every other write a rehash.
+    private int SizeForLive()
     {
-        var old = _entries;
         var live = 0;
-        foreach (ref var e in old.AsSpan())
+        foreach (ref var e in _entries.AsSpan())
         {
             if (e.Used && !e.Removed && IsAlive(ref e))
             {
@@ -381,14 +425,30 @@ internal sealed class WeakStore
             }
         }
 
-        var size = 8;
-        while (size * 3 < (live + 1) * 4)
+        var size = MinCapacity;
+        while (size < (live + 1) * 2)
         {
             size *= 2;
         }
 
-        _memory?.Charge(MemoryBudget.ArrayHeader + ((long)size * (System.Runtime.CompilerServices.Unsafe.SizeOf<Entry>() + HandleSize)));
+        return size;
+    }
+
+    private void Rehash()
+    {
+        // Charged before anything changes, as it may be refused. The budget may also sweep this very store, which only drops
+        // entries: they keep their places in old, and size is still enough. If it had .NET collect and that wasn't enough,
+        // fewer entries may be left than were counted.
+        var size = SizeForLive();
+        if (_sweeper.Memory is { } memory && !memory.TryCharge(Bytes(size), least: Bytes(MinCapacity)))
+        {
+            size = SizeForLive();
+            memory.Charge(Bytes(size));
+        }
+
+        var old = _entries;
         var entries = new Entry[size];
+        _sweeper.Work += old.Length + size;
         var mask = size - 1;
         _used = 0;
         foreach (ref var e in old.AsSpan())
@@ -424,11 +484,10 @@ internal sealed class WeakStore
         public bool Removed;
         public bool WeakKey;
         public bool WeakValue;
-        public bool DependentValue;
         public int Hash;
         public LuaValue Key;
         public LuaValue Value;
-        public DependentHandle KeyHandle;
-        public DependentHandle ValueHandle;
+        public WeakGCHandle<LuaObject> KeyHandle;
+        public WeakGCHandle<LuaObject> ValueHandle;
     }
 }

@@ -58,23 +58,39 @@ public class WeakTableTests
     }
 
     [Fact]
-    public void A_value_referring_to_its_weak_key_does_not_keep_it_alive()
+    public void A_value_referring_to_its_weak_key_keeps_the_entry_as_in_5_1()
     {
         var t = Weak("k");
         var weak = MapKeyToValueThatRefersToIt(t);
+        Collect();
+        Assert.True(weak.IsAlive);
+        DropOnlyValue(t);
         Collect();
         Assert.False(weak.IsAlive);
         Assert.Empty(t);
     }
 
     [Fact]
-    public void A_cycle_through_a_dotnet_object_is_collected()
+    public void A_value_reaching_its_weak_key_through_a_dotnet_object_keeps_the_entry()
     {
         var t = Weak("k");
         var weak = MapKeyThroughDotnet(t);
         Collect();
+        Assert.True(weak.IsAlive);
+        DropOnlyValue(t);
+        Collect();
         Assert.False(weak.IsAlive);
-        Assert.Empty(t);
+    }
+
+    [Fact]
+    public void Dropping_the_table_frees_entries_that_keep_themselves_alive()
+    {
+        var weak = InTableOfItsOwn();
+        Collect();
+        Assert.False(weak.IsAlive);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static WeakReference InTableOfItsOwn() => MapKeyToValueThatRefersToIt(Weak("k"));
     }
 
     [Fact]
@@ -215,6 +231,16 @@ public class WeakTableTests
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void StoreTemporary(LuaTable t, LuaValue key) => t[key] = new LuaTable();
+
+    // Overwrites the value of the table's one entry with a number. Apart, so the caller's frame never holds the entry.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void DropOnlyValue(LuaTable t)
+    {
+        Assert.Single(t);
+        var key = LuaValue.Nil;
+        Assert.True(t.Next(ref key, out _));
+        t[key] = 1;
+    }
 
     // Keeps the value alive until the table no longer holds it weakly.
     [MethodImpl(MethodImplOptions.NoInlining)]

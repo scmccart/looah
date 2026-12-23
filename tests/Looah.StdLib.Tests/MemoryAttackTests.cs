@@ -49,6 +49,9 @@ public static class MemoryAttacks
         ["tostring ids"] = "hold = {} for i = 1, 1e9 do local t = {} tostring(t) hold[i] = t end",
         ["weak values"] = "hold = {} local w = setmetatable({}, { __mode = 'v' }) for i = 1, 1e9 do local t = {} hold[i] = t w[i] = t end",
         ["weak keys"] = "hold = {} local w = setmetatable({}, { __mode = 'k' }) hold[0] = w for i = 1, 1e9 do local k = {} hold[i] = k w[k] = { k } end",
+        ["weak keys their values lead to"] = "hold = setmetatable({}, { __mode = 'k' }) for i = 1, 1e9 do local k = {} hold[k] = { k } end",
+        ["weak tables their values lead to"] = "hold = {} local m = { __mode = 'k' } for i = 1, 1e9 do local k, w = {}, setmetatable({}, m) w[k] = { k } hold[i] = w end",
+        ["upvalue ids"] = "hold = {} for i = 1, 1e9 do local u = i local function f() return u end debug.upvalueid(f, 1) hold[i] = f end",
         ["strings in a weak table"] = "hold = setmetatable({}, { __mode = 'v' }) for i = 1, 1e9 do hold[i] = ('x'):rep(100) .. i end",
         ["loadstring once"] = "local s = ('x=1 '):rep(1e6) hold = assert(loadstring(s))",
         ["loadstring"] = "local s = ('x=1 '):rep(1e4) hold = {} for i = 1, 1e9 do hold[i] = assert(loadstring(s)) end",
@@ -176,6 +179,22 @@ public sealed class MemoryAttackTests
         }
     }
 
+    // Ids that lead to their own variables stay for as long as the engine (D-081), so here a host must drop the engine.
+    [Fact]
+    public void Upvalue_ids_that_keep_themselves_are_refused()
+    {
+        var lua = MemoryAttacks.Lua();
+        Assert.EndsWith(MemoryAttacks.Refused, MemoryAttacks.Error(lua, "for i = 1, 1e9 do local f f = function() return f end debug.setmetatable(debug.upvalueid(f, 1), { f, ('x'):rep(1000) }) end"), StringComparison.Ordinal);
+        Assert.InRange(lua.Engine.MeasureMemory(), 0, MemoryAttacks.Budget * 9 / 8);
+    }
+
+    [Fact]
+    public void Upvalue_ids_of_dropped_variables_make_room()
+    {
+        var lua = MemoryAttacks.Lua(budget: 8 << 20);
+        Assert.Equal("true\n", lua.Run("for i = 1, 3e5 do local f = function() return i end debug.setmetatable(debug.upvalueid(f, 1), { i }) end print(true)"));
+    }
+
     [Fact]
     public void An_error_handler_that_attacks_too_ends_cleanly()
     {
@@ -193,6 +212,9 @@ public sealed class MemoryAttackTests
     [InlineData("closures", "local s = 0 for i = 1, 1e6 do local f = function() return i end s = s + f() end return s")]
     [InlineData("a queue", "local q = {} for i = 1, 5e5 do q[i] = { i } q[i - 1000] = nil end return 1")]
     [InlineData("wraps", "local n = 0 for i = 1, 1e5 do local f = coroutine.wrap(function(a) n = n + coroutine.yield(a) end) f(1) f(1) end return n")]
+    [InlineData("weak keys", "local memo = setmetatable({}, { __mode = 'k' }) for i = 1, 5000 do memo[{}] = ('x'):rep(1e5) end return 1")]
+    [InlineData("tostring", "local n = 0 for i = 1, 3e5 do n = n + #tostring({}) end return n")]
+    [InlineData("proxies", "for i = 1, 3e5 do newproxy(true) end return 1")]
     [InlineData("chunks", "for i = 1, 2000 do assert(loadstring('return ' .. i .. (' + 1'):rep(100)))() end return 1")]
     [InlineData("prints", "for i = 1, 100 do print(('x'):rep(1e5)) end return 1")]
     public void A_script_may_allocate_far_more_than_the_budget(string what, string source)

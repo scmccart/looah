@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Looah;
 
@@ -21,17 +22,14 @@ internal sealed class MemoryTrace
     private const int SegmentSize = 4096;
     private const int KeptSegments = 4;
 
-    // Rounds over the ephemerons before what is left counts as strong: a chain of them crafted to give one more value
-    // per round would otherwise make the trace quadratic.
-    private const int MaxEphemeronRounds = 8;
-
     private readonly List<object?[]> _segments = [new object?[SegmentSize]];
-    private readonly List<WeakStore> _ephemerons = [];
+    private readonly List<WeakStore> _weakKeyed = [];
+    private readonly List<LuaValue> _weaklyHeld = [];
     private object?[] _segment;
     private int _segmentIndex;
     private int _top;
     private int _epoch;
-    private long _total;
+    private long _total, _weakBytes;
 
     public MemoryTrace() => _segment = _segments[0];
 
@@ -41,6 +39,12 @@ internal sealed class MemoryTrace
     /// </summary>
     public long Steps { get; private set; }
 
+    /// <summary>
+    /// What is reached other than through the value of a weak key, without the tables' slots: the least that could be left
+    /// if every weak key had been collected.
+    /// </summary>
+    public long WithoutWeakKeys { get; private set; }
+
     public void Begin()
     {
         _epoch++;
@@ -49,7 +53,7 @@ internal sealed class MemoryTrace
             _epoch = 1;   // 0 is "never"; after 2^32 traces an old mark could match, which would undercount once
         }
 
-        _total = 0;
+        _total = _weakBytes = 0;
         Steps = 0;
     }
 
@@ -57,29 +61,24 @@ internal sealed class MemoryTrace
     public long Finish()
     {
         Drain();
-        var progress = _ephemerons.Count > 0;
-        for (var round = 0; progress && round < MaxEphemeronRounds; round++)
-        {
-            progress = false;
-            foreach (var entries in _ephemerons)
-            {
-                progress |= entries.MarkEphemerons(this, all: false);
-            }
+        WithoutWeakKeys = _total - _weakBytes;
 
+        // Each once: what it reaches may add more to the list.
+        for (var i = 0; i < _weakKeyed.Count; i++)
+        {
+            _weakKeyed[i].MarkWeakKeysValues(this);
             Drain();
         }
 
-        if (progress)
+        MarkAll(CollectionsMarshal.AsSpan(_weaklyHeld));
+        Drain();
+        _weakKeyed.Clear();
+        _weaklyHeld.Clear();
+        if (_weaklyHeld.Capacity > SegmentSize)
         {
-            // Each once: what it reaches may add more to the list.
-            for (var i = 0; i < _ephemerons.Count; i++)
-            {
-                _ephemerons[i].MarkEphemerons(this, all: true);
-                Drain();
-            }
+            _weaklyHeld.Capacity = SegmentSize;
         }
 
-        _ephemerons.Clear();
         if (_segments.Count > KeptSegments)
         {
             _segments.RemoveRange(KeptSegments, _segments.Count - KeptSegments);
@@ -93,19 +92,29 @@ internal sealed class MemoryTrace
     /// <summary>Counts <paramref name="values"/> looked at.</summary>
     public void AddScan(int values) => Steps += values / 2;
 
-    public void AddEphemerons(WeakStore entries) => _ephemerons.Add(entries);
-
-    /// <summary>Whether this trace has reached <paramref name="o"/>; true for an object it has no way to mark.</summary>
-    public bool IsMarked(object o) => o switch
+    /// <summary>Counts what is held until .NET collects something else: the value once everything else is.</summary>
+    public void AddWeaklyHeld(LuaValue value, long bytes)
     {
-        LuaString s => s.MemoryMark == _epoch,
+        _total += bytes;
+        _weakBytes += bytes;
+        if (value.AsObject() is not null)
+        {
+            _weaklyHeld.Add(value);
+        }
+    }
+
+    /// <summary>Has the values of the store's weak keys counted once everything else is.</summary>
+    public void AddWeakKeyed(WeakStore entries) => _weakKeyed.Add(entries);
+
+    /// <summary>Whether this trace has reached <paramref name="o"/>, which isn't a string.</summary>
+    public bool IsMarked(LuaObject o) => o switch
+    {
         LuaTable t => t.MemoryMark == _epoch,
         LuaClosure c => c.MemoryMark == _epoch,
         HostFunction h => h.MemoryMark == _epoch,
         LuaThread t => t.MemoryMark == _epoch,
         LuaUserdata u => u.MemoryMark == _epoch,
-        Upvalue u => u.MemoryMark == _epoch,
-        _ => true,
+        _ => throw new System.Diagnostics.UnreachableException(),
     };
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

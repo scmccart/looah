@@ -24,7 +24,6 @@ closure.lua:26-29 808aaba7d9e607a22bf2f0ce0cf068e58f1880975cece7e72db564c351c1d6
 gc.lua:107 9e90124243f7bc6e9802b6635f63552c555ed51cf45652d37d20dfe389959068 gc Expects the memory count to fall after a small collection; looah's is the whole process's managed heap, which other engines grow meanwhile (D-065).
 gc.lua:111-112 03dd4aa14fab5bb428e46075fd960da1cf4228b382deef531957801bd2ec6157 gc Counts the steps of an incremental collection; collectgarbage("step") always collects fully (D-065).
 gc.lua:118-129 797a24c833ba37349909bc2d93f2c2ea151739bdc40f0cb87b27671628ff7ef2 gc Waits for the memory count to fall below 1 MB, which the process's managed heap may never do (D-065).
-gc.lua:161 e93d20886376abd94805a9413ba4b1a9c6fdc315c68d0f53ffa83b7f72f3c7bf gc Expects a weak-keyed entry whose value is its own key to stay for ever; looah's weak keys are ephemerons, so it is collected (D-024).
 gc.lua:228 ec35ed667eb166511df643d21802055b42c4e479b34976ed060aa539f9a62c2c gc Counts the runs of userdata's __gc (D-031).
 gc.lua:248 f1d6c3b555541052a533e9fc28a24fd93cb2f44e7ca7be51c64bcdbe85e9b750 gc Checks a variable that a userdata's __gc sets (D-031).
 gc.lua:255 f8321b3992e447abf39f8269d8ab1658091777ac952573193b9d0b968de13ee9 gc Expects collectgarbage to raise the error of a userdata's __gc (D-031).

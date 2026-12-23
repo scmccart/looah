@@ -112,6 +112,7 @@ These change how far the numbers in the results files can be trusted.
 - **M1 (`add-tables`):** one cache of 17 entries, one per metamethod the interpreter knows (`__mode` included, so `setmetatable` reads it once per metatable), allocated the first time a table is used as a metatable. In `TableBenchmarks.method` (D-021), a two-level `__index` lookup through the cache takes 747 µs per 100,000, against 1,003 µs for the spike's shaped layout and 2,926 µs for MoonSharp.
 
 ### D-024 Weak tables on `DependentHandle`; the VM must clear dead stack slots
+- **Superseded in part by D-081:** weak keys are no longer ephemerons, and the store uses weak handles. The rest stands.
 - **Decided:** `__mode` switches a table to a separate store built on `DependentHandle`: an ephemeron for weak keys, a weak handle for weak values. Strings and scalars are never weak. Hot paths never see weak tables. Because .NET collects the whole Lua heap, cycles through .NET objects need no special handling. The M1 VM must clear thread-stack slots above the live frames (on return or at a safepoint before collection), or objects referenced only from those slots stay alive.
 - **Alternatives:** `ConditionalWeakTable` (no `next` traversal order, no weak values); `WeakReference` slots (no ephemeron semantics, so a value that refers to its key leaks it).
 - **Evidence:** `WeakTableTests` (k, v, kv, ephemeron, a Lua↔.NET cycle collected; stale slots shown to keep a key alive) and the `WeakTables` costs (lookups 1.4–2.2×, inserts about 5× a strong table) in `RESULTS-tables.md`.
@@ -182,6 +183,9 @@ These change how far the numbers in the results files can be trusted.
 - **Revisit if:** element conversion in views and spans needs the primitive fast path (`total` over 16 doubles costs 55 ns pooled against 15 ns for a hand loop).
 
 ### D-031 Identity-cached userdata; `__gc` through a host-pumped queue
+- **Superseded in part by D-081:** the identity cache can't be a `ConditionalWeakTable`, whose dependent handles would lengthen every collection and let scripts build chains.
+  - **For M3 to try (argued, not built):** a map per engine and wrapper type, from the object's identity hash to a weak handle on its userdata, which holds the object strongly and is compared by reference. An object Lua has let go of then gets a new userdata next time. Only state put on the old userdata itself, or its use as a weak key, shows the difference; an object that needs one userdata for life can hold it in a field.
+  - The ban on these types covers `src/`, not generated code in a host's project, so the generator's tests must check it.
 - **Decided:** each .NET object crosses as one userdata per wrapper, kept in a `ConditionalWeakTable` that is weak on the object. Each wrapper type has its own cache, and in M1 each Lua state does too. A shared cache would give an object crossing under a second wrapper the first wrapper's metatable, exposing members the second one hides. Types opt out with `[LuaObject(Identity = false)]`. A type with a `Gc` metamethod crosses as a userdata whose finalizer only enqueues it, and the host runs `__gc` handlers on its own thread by pumping `LuaFinalizers.Run()` (from the scheduler tick in M1). Cycles between Lua tables and .NET objects need nothing special.
 - **Alternatives:** a new userdata per crossing (breaks `rawequal` and loses per-userdata metatables, and allocates every time); running `__gc` on the finalizer thread (races with the VM).
 - **Evidence:** `IdentityTests` and `LifetimeTests`. A cache hit costs 11.1 ns and 0 B, against 7.7 ns and 32 B for a fresh userdata. The NativeAOT smoke run has every sample, no warnings, and matching checksums (`24A500CD25988E2A`).
@@ -846,7 +850,6 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - `checktable.lua`'s users aren't skipped. Without `testC` it defines a stub, and they pass.
   - PUC-Rio's own `lua5.1` fails `main.lua` and `big.lua` on 64-bit Linux, so "PUC-Rio passes it" has to be checked per line.
 - **Skips that needed a judgement:**
-  - `gc.lua:161` expects `a[t] = t` in a weak-keyed table to stay for ever. looah's ephemerons collect it, as 5.2 does (D-024).
   - `db.lua:237` and `243` write a temporary, which D-075 refuses for containment. They are `limit`.
   - `closure.lua:26-29` polls a weak entry in a tight loop until a collection clears it. The loop's own .NET locals can hold what it read last (D-060), so it may never end. A real script that waits this way would hang too.
 - **Result:** all 19 files that aren't skipped whole pass on the interpreter tier. Triage found seven bugs, none in the interpreter loop (D-078, D-079).
@@ -880,3 +883,19 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **`gcinfo` and `newproxy` (add-official-test-suite D4): added,** because `gc.lua` and `events.lua` use them outside skipped lines. `gcinfo()` is the process's heap in whole KB (D-065). `newproxy(p)` shares only a metatable that `newproxy(true)` made, which each engine records weakly, so nothing grows (engine R4). A proxy's `__gc` never runs (D-031).
 - **New public API:** `LuaSourceReader`, `LuaEngine.Load(LuaSourceReader, …)` and `LuaCallContext.CaughtValue`.
 - **Evidence:** `base/{load-pieces,newproxy}`, `debug/load-reader`, `io/setvbuf` and `luajit/base/load-pieces` in the corpus; `PieceTests`, `LoadReaderTests` (endless, failing and re-entrant readers, on 256 KB threads too), `ReachabilityTests`. Compiling a string allocates what it did before.
+
+### D-081 Weak keys hold their values strongly, as Lua 5.1 does; no dependent handles
+- **Decided:** an entry with a weak key holds its value until the key dies, as in PUC-Rio 5.1 and LuaJIT, so a value that leads to its own key keeps the entry. This replaces D-024's ephemerons.
+  - Weak tables use weak handles only. `DependentHandle` and `ConditionalWeakTable` are banned in `src/`, and `tostring`'s ids, `newproxy` and `debug.upvalueid` no longer use them.
+  - A `WeakSweeper` per engine drops the values of dead keys: all of them in `Collect`, and otherwise at most 32 slots per weak-table write, in a pass that starts after a full collection.
+- **Why:** a script could hang the host. A chain of 10,000 entries (`hold[k] = n; k = n`) stopped the process for 15 s inside a collection, where no hook or budget reaches (engine R4). .NET resolves dependent handles by rescanning every one in the process until nothing changes, and its 16-slot mark queue makes a chain cost about 16 scans per link. Insertion order, splitting the chain over tables, the generation and server mode don't change that. 5.1 has no ephemerons, so its programs can't rely on them.
+- **Alternatives:**
+  - at most 64 ephemerons per engine: 0.4 ms worst pause, but which entries are ephemerons depends on insertion order;
+  - an error at a limit: breaks big object maps that 5.1 runs;
+  - ordering the handles: no effect with .NET's default collector;
+  - values stored on their keys: 8 B per object, and leaks 5.1 doesn't have;
+  - no sweeper: a table filled once would keep dead keys' values for ever.
+- **Evidence:** `tables/weak-chains`, recorded from PUC-Rio; `gc.lua:161` of the official suite, no longer skipped; `WeakSweepTests` and `UpvalueIdsTests`, which count work rather than time; `spikes/weak-chains`. A 4,000-link chain took about 1,600 ms per full collection before and 0.2 ms after; 200,000 links take 10 ms. A weak-key cache whose keys die runs about 11% slower; the other weak-table scripts measured are within 4%. The NativeAOT harness's output equals the JIT's.
+- **Consequences:** an engine that writes no weak table and never calls `Collect` keeps dead keys' values.
+- **Not measured:** background collections. The attempts to induce one ran as blocking collections.
+- **Revisit if:** 5.2 semantics are added, which include ephemerons, and .NET resolves dependent handles in linear time; or a script gets long uninterruptible work from switching a big table's `__mode` back and forth, which copies every entry each time.

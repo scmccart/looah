@@ -316,7 +316,7 @@ Two more limits bound what one library call can do, since a host can't interrupt
 `MaxMemory` bounds what an engine's scripts can keep, 256 MB by default: tables, strings, functions, coroutines, loaded
 code and the libraries' buffers. An allocation that would pass it raises "not enough memory", which a script can catch.
 Only what scripts can still reach counts, so a script may allocate and drop any amount. The refusal comes at the same
-allocation in every run, whatever .NET's collector does.
+allocation in every run, whatever .NET's collector does, unless the script uses weak tables.
 
 ```csharp
 var engine = new LuaEngine(new LuaEngineOptions { MaxMemory = 8 << 20 }); // 8 MB
@@ -338,6 +338,10 @@ What to know when choosing a value:
   larger than its budget for a while. A host that needs a hard bound sets the collector's heap limit as well
   (`System.GC.HeapHardLimit` in `runtimeconfig.json`, or `DOTNET_GCHeapHardLimit`), well above the budgets' sum:
   passing that one is an `OutOfMemoryException`, which no script can catch.
+- **Weak tables depend on the collector.** An entry with a weak key keeps its value until .NET has collected the key, and
+  counts until then. Before refusing for such values, the engine runs one full, blocking collection, at most once per
+  eighth of `MaxMemory` allocated. `AllowCollect = false` turns that off, as it does for `collectgarbage`; a script that
+  fills a weak-keyed table with large values may then be refused memory that a collection would have freed.
 - **Only a running script is refused.** What the host allocates between calls counts, but never fails. `engine.Load`
   is the exception: it rejects source that doesn't fit, with "not enough memory" as the message.
 - **After a refusal the engine stays usable.** If scripts still hold the memory, drop it as above, or drop the engine.
