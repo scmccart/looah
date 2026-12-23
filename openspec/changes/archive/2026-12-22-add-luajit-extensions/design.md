@@ -50,7 +50,7 @@ The parser accepts `goto name` where a statement can start and the next token is
 - **`assert(v, message, ...)`** raises `message` as it is, of any type, and returns all its arguments on success.
 - **`string.rep(s, n, sep)`** caps `n * #s + (n - 1) * #sep` before building (add-string-library D3). **`format`:** `%a` and `%A` as LuaJIT formats them (recorded, since C libraries differ); `%q` escapes as LuaJIT does, so that the result reads back to the same string; `%s` converts a non-string with `tostring`'s rules, calling `__tostring` through `LuaCallContext.Call`. **`%g`** in patterns is the printable characters other than space.
 - **`math.log(x, base)`**: matching LuaJIT's results (recorded). As built (D-076), that is LuaJIT's `log2(x) * (1 / log2(base))` for every base.
-- **`table.move`** with indexing that respects metamethods or not, as LuaJIT's does (recorded). As built (D-076), it is raw and truncates keys. A range far larger than the tables touches only the keys that exist, so a script can't stall the host in one call that no hook can interrupt. LuaJIT loops there.
+- **`table.move`** with indexing that respects metamethods or not, as LuaJIT's does (recorded). As built (D-076), it is raw and truncates keys. A range far larger than the tables touches only the keys that exist, so a script can't stall the host in one call that no hook can interrupt. LuaJIT loops there. One key read for 2^20 or more targets raises "table overflow".
 - **`coroutine.isyieldable()`** is true when the running thread is a coroutine with no .NET call waiting below the current frame: exactly when a yield wouldn't raise the boundary error (D-069).
 - **`io`:** `*L` keeps the line's newline; formats may drop the `*`; `lines` takes formats. **`os.exit(true)`** is 0 and `false` 1; `close` is passed on in `LuaExitException.Close` for the host. The library never disposes an engine from inside it.
 - **`package.searchpath`** builds candidates as the Lua loader does, through the path policy and the module source, returning the first the source has or nil and the "no file" list.
@@ -77,6 +77,11 @@ No reflection or dynamic code. `bit` functions allocate nothing, by test. `JMP`'
 2. **Binary literals.** The extensions page says LuaJIT's number parser handles "decimal, hex and binary". Does that mean `0b101` in source or `tonumber` by default? Record it; if yes, add it as a front-end extension here; if it's FFI-only, leave it out.
 3. **`table.new` and `table.clear` as fields.** After `require "table.new"`, does LuaJIT set `table.new`? The recording decides.
 4. **The LuaJIT 3.0 backports.** Are they on by default in current LuaJIT 2.1, and do mod authors use them yet? If they are default, a follow-up change (likely M3, as it is a large front-end addition: new operators, `continue`, `const`) adds them; otherwise they stay out.
+
+**Also as built (D-076):**
+- In a function with a label, a `break` decides whether to close from what its finished blocks capture, because a backward `goto` can reach it after a later closure.
+- Labels and gotos are indexed by name, so resolving them is near-linear in the source.
+- `LuaEngine.CreateNameString` turns an IR name back into its bytes for errors, tracebacks and `debug`.
 
 **Answered as built (D-076):**
 1. Vanilla LuaJIT at `v2.1` commit b82d612, version string `LuaJIT 2.1.1795877850`, built with default options. CI never records, so neither the CI image nor Windows needs a LuaJIT build.
