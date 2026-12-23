@@ -59,6 +59,26 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void The_dialect()
+    {
+        var Console = new Output();
+        var log = new MemoryStream();
+        var engine = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(log) });
+        engine.Open(LuaLibraries.Safe);
+        var chunk = (LuaLoadResult.Loaded)engine.Load("""
+            for i = 1, 3 do
+              if i == 2 then goto continue end
+              print(i, bit.band(0x0f, 0b110 + i), "\x41")
+              ::continue::
+            end
+            """, "=sample");
+        engine.Call(chunk.Function);
+        Console.Write(Encoding.UTF8.GetString(log.ToArray())); // 1	7	A, then 3	9	A
+
+        Assert.Equal(["1\t7\tA\n3\t9\tA\n"], Console.Lines);
+    }
+
+    [Fact]
     public void Typed_calls()
     {
         var Console = new Output();

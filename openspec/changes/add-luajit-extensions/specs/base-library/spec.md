@@ -14,7 +14,7 @@ The system SHALL make `pcall` return true and all results, or false and the erro
 - **THEN** it returns true and 5
 
 ### Requirement: Loaded code is always source
-The system SHALL compile the text given to `load` and `loadstring`, return nil and a message when it is rejected, and refuse precompiled code. As in LuaJIT 2.1, `load`, `loadstring` and `loadfile` SHALL accept a mode (`"t"`, `"b"` or `"bt"`) and an environment for the loaded function, and `loadstring` SHALL be the same function as `load`.
+The system SHALL compile the text given to `load` and `loadstring`, return nil and a message when it is rejected, and refuse precompiled code. As in LuaJIT 2.1, `load`, `loadstring` and `loadfile` SHALL accept a mode (`"t"`, `"b"` or `"bt"`) and an environment for the loaded function, and `loadstring` SHALL behave as `load` does. As in LuaJIT, they are two functions, so `loadstring == load` is false.
 
 #### Scenario: Syntax error
 - **WHEN** `loadstring("x =", "=c")` is called

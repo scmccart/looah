@@ -79,6 +79,10 @@ The system SHALL provide `table.move(a1, f, e, t [, a2])` with LuaJIT 2.1's resu
 - **WHEN** a script calls `table.move(t, 1, 3, 2)` on `t = {1, 2, 3}`
 - **THEN** `t` is `{1, 1, 2, 3}`
 
+#### Scenario: A range far larger than the tables
+- **WHEN** a script calls `table.move(t, 1, 1/0, 1, u)` or `table.move(t, -2^31, 2^31, 5)`
+- **THEN** the call returns after work proportional to the entries in `t` and `u`, with the same result as an element-by-element copy (LuaJIT loops instead)
+
 ### Requirement: assert raises any error object
 The system SHALL make `assert(false, v)` raise `v` unchanged, whatever its type.
 

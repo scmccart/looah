@@ -40,6 +40,56 @@ everything shares the globals, not when the host loads code with an environment 
 `collectgarbage()` runs a full, blocking .NET collection, which a script can ask for in a loop.
 `LuaEngineOptions.AllowCollect = false` makes it do nothing.
 
+## The dialect: Lua 5.1 with LuaJIT 2.1's extensions
+
+Scripts are Lua 5.1, plus the extensions LuaJIT 2.1 enables by default. Without the FFI or `jit.*`, a script that runs
+on LuaJIT gives the same output here.
+
+- **Syntax:**
+  - `goto` and `::labels::`, with Lua 5.2's scoping rules. `goto` is still an ordinary name where a statement can't
+    start with it.
+  - `\x41`, `\z` and `\u{20AC}` escapes.
+  - Hexadecimal fractions and binary exponents (`0x1.8p-3`), and binary numerals (`0b101`, also in `tonumber`).
+  - Bytes 128–255 in names (`local café = 1`).
+  - A byte-order mark at the start of a chunk is skipped.
+- **Libraries:**
+  - `bit`, and `table.new`/`table.clear` through `require`.
+  - `load`, `loadstring` and `loadfile` take a mode and an environment.
+  - `xpcall` passes extra arguments, and `assert` raises any error value.
+  - `string.rep` takes a separator. `format` gains `%a`, a `%q` that reads back, and `%s` of any value. Patterns gain
+    `%g`.
+  - `math.log` takes a base, and there are `table.move` and `coroutine.isyieldable`.
+  - io's `*L` and formats without `*`, `os.exit(true)`, and `package.searchpath`.
+  - `debug.upvalueid`, `upvaluejoin`, getinfo's `u` fields, and vararg locals.
+- **What changes for 5.1 code:**
+  - `"\x41"` is `A`.
+  - `%q` escapes control characters as LuaJIT does.
+  - `load` accepts a string.
+  - `assert(false, nil)` raises nil.
+  - A file's `lines` returns one nil at the end of the file.
+- **Left out:**
+  - The FFI and `jit.*`: they need native code.
+  - Loading LuaJIT bytecode: precompiled code is refused.
+  - The syntax LuaJIT 3.0 backports to 2.1 (`continue`, `!=`, `+=` and the rest): a later change adds it.
+  - `upvalueid` on .NET functions, which have no upvalues.
+  - Where LuaJIT differs from 5.1 in ways its extensions page doesn't list (most argument-error wording,
+    `tonumber("inf")`, unknown escapes such as `\q`), looah keeps PUC-Rio 5.1.5's behaviour.
+
+```csharp
+var log = new MemoryStream();
+var engine = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(log) });
+engine.Open(LuaLibraries.Safe);
+var chunk = (LuaLoadResult.Loaded)engine.Load("""
+    for i = 1, 3 do
+      if i == 2 then goto continue end
+      print(i, bit.band(0x0f, 0b110 + i), "\x41")
+      ::continue::
+    end
+    """, "=sample");
+engine.Call(chunk.Function);
+Console.Write(Encoding.UTF8.GetString(log.ToArray())); // 1	7	A, then 3	9	A
+```
+
 ## Run a script
 
 `Load` compiles; it never throws for bad source. Calling the loaded function runs the chunk.

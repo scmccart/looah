@@ -43,14 +43,14 @@ The parser accepts `goto name` where a statement can start and the next token is
 - A byte-order mark (EF BB BF) at the start of a chunk is skipped by every loader, as in LuaJIT.
 
 ### D4. Library additions
-- **`bit`:** each argument is converted as LuaJIT's `tobit` does: the number modulo 2^32 as a signed 32-bit integer, with a non-integer rounded to nearest-even first. Results are signed (`bit.bnot(0)` is -1, `bit.tobit(0xffffffff)` is -1). Shift counts use their low five bits. `tohex(x [, n])` gives `|n|` digits (default 8, at most 8), upper case for negative `n`. `bit` is in `LuaLibraries.Safe`, as a global, and in `package.preload` when the package library is open.
+- **`bit`:** each argument is converted as LuaJIT's `tobit` does: the number modulo 2^32 as a signed 32-bit integer, with a non-integer rounded to nearest-even first. Results are signed (`bit.bnot(0)` is -1, `bit.tobit(0xffffffff)` is -1). Shift counts use their low five bits. `tohex(x [, n])` gives `|n|` digits (default 8), upper case for negative `n`. As built, past 8 it pads with zeros as LuaJIT's default build does (recorded). `bit` is in `LuaLibraries.Safe`, as a global. As built (D-076), the recording shows LuaJIT keeps it in `package.loaded` like the other standard libraries, not in `package.preload`, so looah does the same.
 - **`table.new(narray, nhash)`** creates a presized table (`CreateTable`); **`table.clear(t)`** empties it and keeps its storage, through a new public `LuaTable.Clear()`, which also resets the table's shape and clears the metamethod cache (D-023). Both are reached only through `require`, as in LuaJIT: the table library registers `table.new` and `table.clear` in `package.preload` when the package library is open, whichever is opened first. Whether `require` also sets the field in `table` is recorded from LuaJIT and followed.
 - **`load`, `loadstring`, `loadfile`:** `mode` is `"t"`, `"b"` or `"bt"` (default `"bt"`). Since looah loads no binary chunk, `"b"` refuses every chunk, with LuaJIT's message for the text case; a binary chunk under `"t"` or `"bt"` keeps D-062's message, or LuaJIT's with the mode when one was given (recorded). `env` sets the loaded function's environment. Neither breaks the sandbox: the script supplies the environment table itself.
 - **`xpcall(f, err, ...)`** passes the extra arguments to `f`; the frame-flag protected call (D-064) gains an argument count.
 - **`assert(v, message, ...)`** raises `message` as it is, of any type, and returns all its arguments on success.
 - **`string.rep(s, n, sep)`** caps `n * #s + (n - 1) * #sep` before building (add-string-library D3). **`format`:** `%a` and `%A` as LuaJIT formats them (recorded, since C libraries differ); `%q` escapes as LuaJIT does, so that the result reads back to the same string; `%s` converts a non-string with `tostring`'s rules, calling `__tostring` through `LuaCallContext.Call`. **`%g`** in patterns is the printable characters other than space.
-- **`math.log(x, base)`**: base 2 and base 10 use `Math.Log2` and `Math.Log10`, others `log(x) / log(base)`, matching LuaJIT's results (recorded).
-- **`table.move`** with indexing that respects metamethods or not, as LuaJIT's does (recorded).
+- **`math.log(x, base)`**: matching LuaJIT's results (recorded). As built (D-076), that is LuaJIT's `log2(x) * (1 / log2(base))` for every base.
+- **`table.move`** with indexing that respects metamethods or not, as LuaJIT's does (recorded). As built (D-076), it is raw and truncates keys. A range far larger than the tables touches only the keys that exist, so a script can't stall the host in one call that no hook can interrupt. LuaJIT loops there.
 - **`coroutine.isyieldable()`** is true when the running thread is a coroutine with no .NET call waiting below the current frame: exactly when a yield wouldn't raise the boundary error (D-069).
 - **`io`:** `*L` keeps the line's newline; formats may drop the `*`; `lines` takes formats. **`os.exit(true)`** is 0 and `false` 1; `close` is passed on in `LuaExitException.Close` for the host. The library never disposes an engine from inside it.
 - **`package.searchpath`** builds candidates as the Lua loader does, through the path policy and the module source, returning the first the source has or nil and the "no file" list.
@@ -77,3 +77,9 @@ No reflection or dynamic code. `bit` functions allocate nothing, by test. `JMP`'
 2. **Binary literals.** The extensions page says LuaJIT's number parser handles "decimal, hex and binary". Does that mean `0b101` in source or `tonumber` by default? Record it; if yes, add it as a front-end extension here; if it's FFI-only, leave it out.
 3. **`table.new` and `table.clear` as fields.** After `require "table.new"`, does LuaJIT set `table.new`? The recording decides.
 4. **The LuaJIT 3.0 backports.** Are they on by default in current LuaJIT 2.1, and do mod authors use them yet? If they are default, a follow-up change (likely M3, as it is a large front-end addition: new operators, `continue`, `const`) adds them; otherwise they stay out.
+
+**Answered as built (D-076):**
+1. Vanilla LuaJIT at `v2.1` commit b82d612, version string `LuaJIT 2.1.1795877850`, built with default options. CI never records, so neither the CI image nor Windows needs a LuaJIT build.
+2. Yes: binary numerals are LuaJIT 2.1 proper (commit eb050f9e), in source and in `tonumber`, so the front end adds them.
+3. Yes: `require "table.new"` sets `table.new`, and `table.clear` likewise.
+4. Yes, they are on by default since commit a2ce8114 (2026-07-20). A follow-up change adds them.

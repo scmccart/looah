@@ -32,6 +32,11 @@ These change how far the numbers in the results files can be trusted.
 - **Evidence:** switching to PUC-Rio found a formatting bug MoonSharp shared (`%.14g` writes 1e14 as `1e+14`; mini-vm wrote integers in full up to 1e15) and reversed the table-border comparison (B and C match PUC-Rio on 20 of 20 borders, A on 17). PUC-Rio agrees with every hand-checked expectation in `lua51.lua`. `errors.lua` shows that PUC-Rio's messages name the variable (`attempt to index local 't'`), which M1 must do too.
 - **LuaJIT agrees (maintainer's run, 2026-12-21):** LuaJIT 2.1 (`b82d612`) gives PUC-Rio's output on all 24 scripts that have both fixtures: the conformance corpus including `errors.lua`, every bench and frame checksum, and the table fixtures. The only differences are two `#t` borders in `borders.lua`, where 5.1 allows any border and both answers are valid (`OracleTests.LuaJIT_agrees_with_PUC_Rio`). So far one target serves both; the corpus has no scripts for LuaJIT's extensions yet, and those will be the first place the two differ.
 - **Revisit if:** M1 vendors the official Lua 5.1 test suite, which supersedes this corpus.
+- **M2 (add-luajit-extensions, D-076):**
+  - **Pinned build:** vanilla LuaJIT, commit `b82d612fe6d4…` on the `v2.1` branch, built with default options, version string `LuaJIT 2.1.1795877850`.
+  - **Recording:** `tools/record-luajit.sh` refuses any other build and writes `.luajit` files for `tests/conformance/luajit/`.
+  - **Not OpenResty's fork:** distributions ship it as `luajit`. It enables 5.2 compatibility and adds functions, so it can't be the reference.
+  - **CI** never records, so it needs no LuaJIT build.
 
 ## Values and strings
 
@@ -278,6 +283,9 @@ Decisions made while building `add-lua-front-end`, where the spec was silent or 
 - **Alternatives:** the spike's own instruction set plus what it lacked (design D3 as proposed): every difference from PUC-Rio's bytecode would then need its own oracle.
 - **Evidence:** `ListingTests`: the IR of 13 scripts equals `luac5.1 -l -l` exactly (instructions, constants, lines, locals, upvalues), on both builds.
 - **Revisit if:** a superinstruction or register-allocation change measures faster; the IR is internal, so it can diverge, with listings re-recorded as expectations of looah's own design rather than PUC-Rio's.
+- **Departure (add-luajit-extensions, D-076):** `JMP`'s A field has 5.2's meaning, so A > 0 closes upvalues from register A − 1 before the jump.
+  - Only a `goto` that leaves captured locals sets it. The JMP after a test never does, and `IrVerifier` checks that.
+  - Code without `goto` compiles exactly as before, and the 13 listings still match `luac5.1`.
 
 ### D-045 Keep LUA_COMPAT_VARARG's `arg` table
 - **Decided:** a vararg function that never mentions `...` gets a local `arg` holding its extra arguments, as PUC-Rio 5.1.5 is built by default (`VarargKind.VarargWithArgTable`). The register is reserved by the front end; the runtime fills it.
@@ -303,6 +311,10 @@ Decisions made while building `add-lua-front-end`, where the spec was silent or 
 - **Alternatives:** the spike's 64-bit accumulation (wraps); `double.Parse` on every target (not correctly rounded on .NET Framework, where generators may run).
 - **Evidence:** `NumberTests`: 1,000,000 random bit patterns, halfway cases and exact expansions over 700 digits equal .NET 10's correctly rounded parser, and both builds agree bit for bit. The random test found a rounding bug just above the subnormal range that the hand-written cases missed.
 - **Revisit if:** a platform's `strtod` behaviour (MSVC rejects hex) is found to matter for compatibility; looah keeps one behaviour everywhere.
+- **Changed by add-luajit-extensions (D-076):** the lexer now splits numerals as LuaJIT's does, so `0x1.8p-3`, `0x.8` and `0x1P-2` are literals. Every one of these forms was a syntax error in PUC-Rio.
+  - **Binary numerals:** `0b…` is in `LuaNumber.TryParse` (LuaJIT 2.1 proper, commit eb050f9e), so source, `tonumber` and coercion all accept it.
+  - **Huge exponents:** they still give `inf` where LuaJIT says "malformed number", because `1e99999999999` is valid 5.1.
+  - **The `#` line:** still skipped by file loading only. A byte-order mark is skipped by every loader.
 
 ## Values and strings (M1)
 
@@ -397,6 +409,9 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Alternatives:** an exception (loading reports bad input as a result, types-and-errors R4); 5.2's longer "(mode is 't')" text (there is no mode argument to name yet).
 - **Evidence:** `EngineTests.Precompiled_code_is_refused`.
 - **Revisit if:** `load` gains a mode argument in the base library.
+- **Revisited (add-luajit-extensions, D-076):** `load`, `loadstring` and `loadfile` now take a mode.
+  - With no mode, the message stays as decided here, so existing hosts' messages don't change.
+  - With a mode, the messages are LuaJIT's, as recorded: "attempt to load chunk with wrong mode" and "cannot load incompatible bytecode".
 
 ### D-063 The interpreter's speed gate: two scripts over 10%, with their causes
 - **Decided:** add-interpreter's gate was no spike script more than 10% slower than the spike's resumable interpreter, or the cause explained and logged. Five scripts pass clearly. `strings` doesn't, and `tailcalls` is at the edge (1.00× in the final run, 1.10–1.12× in the two before it). Both stay as they are:
@@ -731,3 +746,75 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - a profiler host calls `getinfo` per event: Lua-string `Source` and `ShortSource` on `LuaFunction` and `LuaCallLevel`, made once per proto, would make `'S'` allocate nothing;
   - the loop is benchmarked again for its own sake: a combined `EnterLua<THooks>` for the push-and-call-hook pairs, the hook fields as one struct, separate flags for each reason `Interrupted` is set (collection, yield, hook change), and the `Interrupted` read in the host-iterator step. Each touches the unhooked loop, so each needs a `ScriptBenchmarks` run;
   - M4 brings build-time compiled modules: `TryCompiledModule` is their seam, a stub until then.
+
+### D-076 LuaJIT 2.1's extensions: the pinned reference, what follows LuaJIT, and what stays PUC-Rio
+- **Problem:** add-luajit-extensions adds LuaJIT 2.1's default extensions: syntax, `goto`, `bit`, and the library additions. Its open questions needed a pinned build to answer, and the recordings contradicted the design in a few places.
+- **The reference (open question 1):** vanilla LuaJIT, commit b82d612 on `v2.1`, built with default options (D-019).
+  - Recording it showed that 40 of the 64 PUC-Rio scripts print something different under LuaJIT.
+  - Three of them use listed extensions, and their lines moved into recorded `luajit/` scripts. The others were changed to avoid the behaviour: `%q` written by a 5.1 helper, getinfo showing only 5.1's fields.
+  - The other 37 differ only on things LuaJIT's extensions page doesn't list, mostly argument-error wording and removed 5.1 functions. Those stay PUC-Rio's.
+- **Open question 2, binary literals: in.** `0b101` comes from LuaJIT 2.1 proper (commit eb050f9e, 2015), through the scanner that the lexer and `tonumber` share. So source, `tonumber` and coercion all accept it (D-048).
+- **Open question 3, `table.new` as a field: yes.** The recording shows `require "table.new"` sets `table.new`, and `table.clear` likewise.
+- **Open question 4, the LuaJIT 3.0 backports: on by default, and a follow-up change.** Since commit a2ce8114 (2026-07-20), LuaJIT 2.1 parses:
+  - bit operators;
+  - `!`, `&&`, `||` and `!=`;
+  - `?:`, `?.` and `??`;
+  - compound assignment;
+  - `continue` and `const`;
+  - short function expressions;
+  - underscores in numbers;
+  - semicolons anywhere;
+  - line directives.
+
+  They only make former syntax errors valid, and no 5.1 corpus script changes meaning. They are a large front-end addition, so a later change adds them, as the design proposed. Until then `x = ~1` stays a syntax error, and no conformance script uses them.
+- **Where the recordings overruled the design:**
+  - **`bit` is in `package.loaded`, not `package.preload`,** like the other standard libraries.
+  - **`math.log(x, base)`:** `log2(x) * (1 / log2(base))` for every base, not `Log10` for base 10.
+  - **`table.move` is raw** (no `__index` or `__newindex`), truncates keys, and copies backwards when the ranges overlap.
+  - **`loadstring` and `load` are two functions** that behave alike (`loadstring == load` is false), so the base-library requirement says "behaves as".
+  - **`%a` and `%A`** are recorded across 19 formats and 23 values, since C libraries differ.
+  - **NaN:** a NaN under `format`'s `+` flag prints `nan`, following LuaJIT's listed "canonicalize NaN and ±Inf". Everything else already printed `nan` (D-049).
+- **Front end:**
+  - **`goto`:** follows LuaJIT 2.1's 5.2 rules, with messages recorded:
+    - the duplicate check covers only the current block;
+    - a trailing label takes its block's level, except before `until`;
+    - jumps into a local's scope are reported when the label is parsed.
+  - **A `goto` that leaves captured locals** compiles to `JMP` with A set (D-044).
+  - **Names:** bytes 128–255 are name characters. The IR keeps a name as its UTF-8 decoding, with each byte outside valid UTF-8 mapped one-to-one into U+DC80–U+DCFF, so the bytes survive.
+  - **Escapes and tokens:**
+    - `\x`, `\z` and `\u{}` follow LuaJIT, malformed forms included.
+    - `\q` (the character itself) and `\256` (escape too large) stay 5.1's: LuaJIT's rejections aren't listed, and changing them would reject valid 5.1 code.
+    - `::` is always one token.
+- **Libraries, where 5.1 was silent or looah differs:**
+  - **`table.move` over a range far larger than its tables** touches only the keys that exist. The result is the same as copying element by element. LuaJIT loops instead, inside one call that no count hook can interrupt, so `table.move(t, 1, 1/0, 1)` would stall the host past its budget (engine R4, D-075).
+  - **`table.new` presizes** to at most 2^20 array and 2^16 hash slots (engine R4). Lua can't observe this.
+  - **`coroutine.isyieldable`** is looah's own yield test, so it is false inside a `__tostring` called by `tostring()`, where LuaJIT's is true.
+  - **`load`:**
+    - With an explicit binary mode, it reads every piece of a reader's chunk before refusing it; LuaJIT stops at the header.
+    - A non-table `env` is ignored, as in LuaJIT.
+  - **`package.searchpath`** reads a candidate through `ILuaModuleSource.TryRead`, capped at `MaxStringLength`, to learn that it exists.
+  - **`debug`:**
+    - `upvalueid` and `upvaluejoin` on a .NET function fail, because .NET functions have no upvalues (D-075).
+    - namewhat `"metamethod"` appears in `getinfo` only; error messages and tracebacks keep PUC-Rio's names.
+  - **`os.exit(code, close)`** passes `close` to the host in `LuaExitException.Close`. The library never disposes the engine itself.
+  - **Wording kept from PUC-Rio:** argument errors for `format`'s missing value, a closed file's `lines` and `xpcall`'s checks. LuaJIT's caller-position prefix on argument errors also stays out. None of these is a listed extension.
+- **The `JMP` cost:** BENCH-PENDING.
+- **Breaking for 5.1 code (`!`):** each of these follows a listed extension.
+  - `"\x41"` is `A`.
+  - `%q` escapes control characters as LuaJIT does.
+  - `load("src")` loads a string.
+  - `assert(false, nil)` raises nil.
+  - A file's `lines` returns one nil at the end, and `read("x")` is an invalid format.
+- **New public API:**
+  - **Runtime:**
+    - `LuaTable.Clear()` and `LuaCallContext.IsYieldable`.
+    - `LuaExitException(int, bool)` and `.Close`.
+    - `LuaFunction.ParameterCount`, `IsVararg`, `GetParameterName`, `GetUpvalueIdentity` and `JoinUpvalue`.
+    - `LuaCallLevel.ParameterCount` and `IsVararg`, and negative (vararg) indexes for `GetLocal` and `SetLocal`.
+  - **StdLib:** `LuaLibraries.Bit`, which is in `Safe`.
+- **Revisit if:**
+  - **The 3.0 backports:** a host's mods start using them (the follow-up change).
+  - **Syntax-error bytes:** a host shows syntax errors containing bytes outside UTF-8. `LuaLoadResult.Rejected` passes on a .NET string, so those bytes become U+FFFD; carrying bytes there is a Runtime API change.
+  - **`searchpath` cost:** it reads large modules. Add an optional `Exists` to `ILuaModuleSource`.
+  - **LuaJIT's argument-error wording:** a test suite or host compares it.
+  - **Re-pinning:** LuaJIT moves on. Re-pinning to a newer commit is its own change, with the whole corpus re-recorded and reviewed.
