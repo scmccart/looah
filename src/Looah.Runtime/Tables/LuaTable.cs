@@ -21,7 +21,8 @@ namespace Looah;
 /// </list>
 /// <para>The array and node parts follow Lua 5.1's rules (design D3): the array part is resized at rehash to the
 /// largest n with more than half of 1..n in use, a removed key stays as a dead node until then so <c>next</c> still
-/// finds it, and the length is a binary search in the array part, then an unbounded search. Written from the
+/// finds it, and the length is a binary search in the array part, then an unbounded search. One rule differs: once keys
+/// were removed, a rehash leaves some nodes free (<see cref="Rehash"/>, D-082). Written from the
 /// description of those rules and the M0 spike, not from PUC-Rio's source.</para>
 /// <para>Not thread-safe: a table belongs to one engine (engine R8).</para>
 /// </remarks>
@@ -146,6 +147,13 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
 
     /// <summary>The node array: another one after each rehash (tests).</summary>
     internal Array NodeStorage => _nodes;
+
+    /// <summary>The slots of the array part (tests).</summary>
+    internal int ArraySize => _array.Length;
+
+    // Array slots for each node a rehash leaves free once keys were removed. At most 2.5 bytes per 16-byte slot, as the
+    // nodes' number is then rounded up to a power of two.
+    private const int SlotsPerFreeNode = 32;
 
     /// <summary>The metamethod cache's validity bits, one per <see cref="MetaMethod"/> (tests).</summary>
     internal uint CachedMetamethods => _meta?.Valid ?? 0;
@@ -1114,13 +1122,15 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         var arraySize = ComputeArraySize(nums, totalIntegerKeys, out var inArray);
         var nodeCount = total - inArray;
 
-        // Where keys were removed, not Lua 5.1's rule, which may leave one node free: a script that adds and removes a key
-        // in turn could then make nearly every write a rehash. With a quarter free, the next is that many inserts away. A
-        // table that only grows never gets here with a removed key, and keeps Lua's sizes.
-        var capacity = NodeCapacity(nodeCount);
-        if (removed && nodeCount * 4L > capacity * 3L)
+        // Where keys were removed, not Lua 5.1's rule, which may leave one node free, or none: a script that adds and removes
+        // a key in turn could then make nearly every write a rehash. Each insert takes at most one free node, so leaving a
+        // quarter of the nodes free, and one for every 32 array slots, which a rehash visits too, bounds the work per insert
+        // (D-082). An array that shrinks had items removed, though no node shows it. A table that only grows gets here with
+        // neither, and keeps Lua's sizes; one whose keys all fit in its array gets no nodes.
+        if (nodeCount > 0 && (removed || arraySize < _array.Length))
         {
-            nodeCount = capacity + 1;   // the next power of two
+            var capacity = NodeCapacity(nodeCount + (arraySize / SlotsPerFreeNode));
+            nodeCount = nodeCount * 4L > capacity * 3L ? capacity + 1 : capacity;   // + 1: the next power of two
         }
 
         Resize(arraySize, nodeCount);
