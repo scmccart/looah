@@ -69,9 +69,31 @@ public static class LuaModuleSources
         }
     }
 
+    /// <summary>
+    /// Reads from <paramref name="source"/> for a script on <paramref name="engine"/>, charging its memory budget: a file
+    /// as it is read; what another source gives once it is there, as only its host knows whether it was allocated.
+    /// </summary>
+    internal static bool TryRead(ILuaModuleSource source, LuaEngine engine, string path, int maxLength, out ReadOnlyMemory<byte> module)
+    {
+        if (source is FileSystemSource files)
+        {
+            return files.TryRead(engine, path, maxLength, out module);
+        }
+
+        if (!source.TryRead(path, maxLength, out module))
+        {
+            return false;
+        }
+
+        engine.ChargeMemory(module.Length);
+        return true;
+    }
+
     private sealed class FileSystemSource(ILuaFileSystem files) : ILuaModuleSource
     {
-        public bool TryRead(string path, int maxLength, out ReadOnlyMemory<byte> source)
+        public bool TryRead(string path, int maxLength, out ReadOnlyMemory<byte> source) => TryRead(null, path, maxLength, out source);
+
+        public bool TryRead(LuaEngine? engine, string path, int maxLength, out ReadOnlyMemory<byte> source)
         {
             source = default;
             if (!LuaPath.TryNormalize(path, out var normalized)
@@ -83,7 +105,7 @@ public static class LuaModuleSources
 
             using (stream)
             {
-                source = ChunkFiles.ReadCapped(stream, maxLength);
+                source = ChunkFiles.ReadCapped(stream, maxLength, engine);
                 return true;
             }
         }

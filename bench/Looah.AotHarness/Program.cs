@@ -127,6 +127,19 @@ thread.Start();
 thread.Join();
 Console.WriteLine(containment);
 
+// The memory budget (engine R4, D-080): its sizes are right for this runtime's layouts, and a refusal comes at the same
+// allocation under both.
+foreach (var (name, charged, allocated) in Looah.Runtime.Tests.MemoryLayout.Check())
+{
+    failed += charged == allocated ? 0 : 1;
+    Console.WriteLine($"size {name,-20} {charged} {(charged == allocated ? "ok" : $"FAILED: {allocated} allocated")}");
+}
+
+{
+    var engine = TestLua.Engine(new LuaEngineOptions { MaxMemory = 4 << 20 });
+    Console.WriteLine("memory " + engine.Eval("local n, t = 0, {} local ok, e = pcall(function() while true do n = n + 1 t[n] = { n } end end) t = nil return n, e"));
+}
+
 return failed == 0 ? 0 : 1;
 
 internal enum HarnessSmall : byte

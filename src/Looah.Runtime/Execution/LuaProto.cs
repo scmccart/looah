@@ -14,9 +14,9 @@ namespace Looah;
 /// </remarks>
 internal sealed class LuaProto
 {
-    private LuaProto(Proto source, LuaValue[] constants, LuaProto[] protos, byte[] chunkId, object owner)
+    private LuaProto(Proto source, LuaValue[] constants, LuaProto[] protos, byte[] chunkId, LuaChunk chunk)
     {
-        Owner = owner;
+        Chunk = chunk;
         Source = source;
         Code = source.Code.ToArray();
         Lines = source.Lines.ToArray();
@@ -27,6 +27,43 @@ internal sealed class LuaProto
         Varargs = source.Varargs;
         MaxStack = Math.Max(source.MaxStackSize, 2);
         ChunkId = chunkId;
+    }
+
+    /// <summary>The managed size of this function, without its children, its string constants and its chunk's name.</summary>
+    public long MeasureOwnSize()
+    {
+        // This object, the front end's, and both copies of the code and the lines, with their arrays' headers.
+        var size = 440 + (16L * Code.Length) + (56L * Constants.Length) + (16L * Protos.Length) + (32L * Upvalues.Length) + (24L * Source.Locals.Length);
+
+        // A chunk's names are interned, so one used by several functions is counted for each.
+        foreach (ref readonly var local in Source.Locals)
+        {
+            size += 24 + (2L * local.Name.Length);
+        }
+
+        foreach (ref readonly var upvalue in Upvalues.AsSpan())
+        {
+            size += 24 + (2L * upvalue.Name.Length);
+        }
+
+        return size;
+    }
+
+    /// <summary>The managed size of this function and those inside it, with their string constants.</summary>
+    public long MeasureSize()
+    {
+        var total = MeasureOwnSize();
+        foreach (var constant in Constants)
+        {
+            total += constant.TryGetString(out var s) ? 2 * MemoryBudget.StringBytes(s.Length) : 0;
+        }
+
+        foreach (var child in Protos)
+        {
+            total += child.MeasureSize();   // no deeper than the parser's nesting limit
+        }
+
+        return total;
     }
 
     /// <summary>The front end's function.</summary>
@@ -68,15 +105,14 @@ internal sealed class LuaProto
     /// <summary>Converts a compiled chunk, sharing its string constants through the engine's cache.</summary>
     /// <param name="main">The main function.</param>
     /// <param name="strings">The engine's strings.</param>
-    /// <param name="owner">What keeps the chunk's constants shared: one object per loaded chunk.</param>
-    public static LuaProto Load(Proto main, StringCache strings, object owner)
+    public static LuaProto Load(Proto main, StringCache strings)
     {
         // PUC-Rio's LUA_IDSIZE is 60, including the terminating zero.
         var chunkId = LuaDiagnostic.ChunkId(main.Source, 60);
-        return Convert(main, strings, owner, chunkId);
+        return Convert(main, strings, new LuaChunk(main.Source), chunkId);
     }
 
-    private static LuaProto Convert(Proto p, StringCache strings, object owner, byte[] chunkId)
+    private static LuaProto Convert(Proto p, StringCache strings, LuaChunk chunk, byte[] chunkId)
     {
         var source = p.Constants;
         var constants = new LuaValue[source.Length];
@@ -87,7 +123,7 @@ internal sealed class LuaProto
                 LuaConstant.Nil => default,
                 LuaConstant.Boolean b => b.Value,
                 LuaConstant.Number n => n.Value,
-                LuaConstant.String s => strings.Pin(s.Bytes, owner),
+                LuaConstant.String s => strings.Pin(s.Bytes, chunk),
                 _ => throw new System.Diagnostics.UnreachableException(),
             };
         }
@@ -95,20 +131,33 @@ internal sealed class LuaProto
         var children = new LuaProto[p.Protos.Length];
         for (var i = 0; i < children.Length; i++)
         {
-            children[i] = Convert(p.Protos[i], strings, owner, chunkId);
+            children[i] = Convert(p.Protos[i], strings, chunk, chunkId);
         }
 
-        return new LuaProto(p, constants, children, chunkId, owner);
+        return new LuaProto(p, constants, children, chunkId, chunk);
     }
 
-    /// <summary>
-    /// The chunk's pin owner (<see cref="StringCache.Pin"/>). Every function of the chunk refers to it, so the chunk's
-    /// constants stay shared while any of its closures is alive.
-    /// </summary>
-    public object Owner { get; }
+    /// <summary>The loaded chunk, which every function in it refers to.</summary>
+    public LuaChunk Chunk { get; }
+
+    /// <summary>The last trace that visited this function (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
 
     /// <summary>The line of the instruction before <paramref name="pc"/> (the one running when pc was saved), or -1.</summary>
     public int LineAt(int pc) => pc > 0 && pc <= Lines.Length ? Lines[pc - 1] : -1;
+}
+
+/// <summary>
+/// One loaded chunk: the pin owner of its constants (<see cref="StringCache.Pin"/>), which stay shared while any of its
+/// closures is alive, and what a measurement counts once for all of its functions.
+/// </summary>
+internal sealed class LuaChunk(string name)
+{
+    /// <summary>The last trace that visited this chunk (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
+
+    /// <summary>The managed size of this object and the chunk's name, which may be its whole source text.</summary>
+    public long Size => 128 + (2L * name.Length);
 }
 
 /// <summary>A Lua function: a prototype, its captured variables and its environment (§2.6, §2.9).</summary>
@@ -129,6 +178,9 @@ internal sealed class LuaClosure : LuaFunction
 
     /// <summary>The captured variables, by upvalue index.</summary>
     public Upvalue[] Upvalues { get; }
+
+    /// <summary>The last trace that visited this function (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
 }
 
 /// <summary>
@@ -138,11 +190,16 @@ internal sealed class LuaClosure : LuaFunction
 /// </summary>
 internal sealed class Upvalue
 {
+    // The value once closed; while open, the thread whose stack holds it. Invariant: Index >= 0 exactly while it holds
+    // the thread, which only the constructor and Close change, so the cast below is sound (engine R12).
     private LuaValue _closed;
+
+    /// <summary>The last trace that visited this variable (<see cref="MemoryTrace"/>); it fits in padding.</summary>
+    internal int MemoryMark;
 
     public Upvalue(LuaThread thread, int index)
     {
-        Thread = thread;
+        _closed = new LuaValue(thread);
         Index = index;
     }
 
@@ -153,18 +210,15 @@ internal sealed class Upvalue
     }
 
     /// <summary>The thread whose stack holds the variable while open; null once closed.</summary>
-    public LuaThread? Thread { get; private set; }
+    public LuaThread? Thread => Index >= 0 ? System.Runtime.CompilerServices.Unsafe.As<LuaThread>(_closed.AsObject()) : null;
 
     /// <summary>The stack slot while open; -1 once closed.</summary>
     public int Index { get; private set; }
 
-    /// <summary>The next open upvalue of the thread, at a lower slot.</summary>
-    public Upvalue? Next { get; set; }
-
     /// <summary>The variable's value.</summary>
     public LuaValue Value
     {
-        get => Thread is { } t ? t.Stack[Index] : _closed;
+        get => Index >= 0 ? Thread!.Stack[Index] : _closed;
         set
         {
             if (Thread is { } t)
@@ -185,7 +239,6 @@ internal sealed class Upvalue
     public void Close()
     {
         _closed = Thread!.Stack[Index];
-        Thread = null;
         Index = -1;
     }
 }

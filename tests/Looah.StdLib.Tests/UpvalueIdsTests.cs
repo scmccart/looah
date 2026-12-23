@@ -9,7 +9,7 @@ public sealed class UpvalueIdsTests
     [Fact]
     public void A_variable_keeps_its_id_across_growth_and_collections()
     {
-        var ids = new UpvalueIds();
+        var ids = new UpvalueIds(new LuaEngine());
         var variables = Enumerable.Range(0, 1000).Select(_ => new object()).ToArray();
         var first = variables.Select(ids.Get).ToArray();
         GC.Collect();
@@ -20,7 +20,7 @@ public sealed class UpvalueIdsTests
     [Fact]
     public void Dead_variables_make_room_for_new_ones()
     {
-        var ids = new UpvalueIds();
+        var ids = new UpvalueIds(new LuaEngine());
         for (var round = 0; round < 20; round++)
         {
             AddTemporaries(ids, 1000);

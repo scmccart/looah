@@ -71,6 +71,11 @@ internal static class LuaErrors
             LuaThrow.StringLengthOverflow();
         }
 
+        if (length > 256)
+        {
+            thread.Engine.Memory.Charge(MemoryBudget.StringBytes((int)length));
+        }
+
         var bytes = length <= 256 ? stackalloc byte[256] : new byte[length];
         chunk.CopyTo(bytes);
         bytes[chunk.Length] = (byte)':';

@@ -21,6 +21,9 @@ internal sealed class WeakStore
 {
     private const int MinCapacity = 4;
 
+    /// <summary>A slot's size, and that of a weak handle: a slot in a native table, with what .NET keeps beside it.</summary>
+    public const int EntrySize = 56, HandleSize = 16;
+
     private readonly WeakSweeper _sweeper;
     private Entry[] _entries = new Entry[MinCapacity];
     private int _used;
@@ -31,6 +34,70 @@ internal sealed class WeakStore
         _sweeper = sweeper;
         WeakKeys = weakKeys;
         WeakValues = weakValues;
+    }
+
+    /// <summary>
+    /// The store's size, after marking what it holds strongly, but for the values of weak keys: the trace counts those
+    /// last (<see cref="MarkWeakKeysValues"/>). Objects held weakly aren't marked.
+    /// </summary>
+    public long MeasureMemory(MemoryTrace trace)
+    {
+        // The slots go with dead entries too, at the next rehash.
+        trace.AddWeaklyHeld(default, (long)(_entries.Length - MinCapacity) * EntrySize);
+        trace.AddScan(3 * _entries.Length);
+        long size = MemoryBudget.WeakStoreSize + (_registered ? WeakSweeper.StoreSize : 0);
+        var deferred = false;
+        foreach (ref var e in _entries.AsSpan())
+        {
+            size += (e.WeakKey ? HandleSize : 0) + (e.WeakValue ? HandleSize : 0);
+            trace.Mark(e.Key);
+            if (!e.WeakKey)
+            {
+                trace.Mark(e.Value);
+            }
+            else if (e.Value.AsObject() is not null)
+            {
+                deferred = true;
+            }
+        }
+
+        if (deferred)
+        {
+            trace.AddWeakKeyed(this);
+        }
+
+        return size;
+    }
+
+    /// <summary>
+    /// Marks the values of weak keys. All of them, whether the trace has reached the key or not: .NET holds the value until
+    /// it has collected the key, which is never if the value leads to it.
+    /// </summary>
+    public void MarkWeakKeysValues(MemoryTrace trace)
+    {
+        foreach (ref var e in _entries.AsSpan())
+        {
+            if (e.WeakKey)
+            {
+                trace.Mark(e.Value);
+            }
+        }
+    }
+
+    /// <summary>The weak keys that <paramref name="trace"/> has reached.</summary>
+    public int CountKeys(MemoryTrace trace)
+    {
+        var count = 0;
+        foreach (ref var e in _entries.AsSpan())
+        {
+            if (e.WeakKey && Target(e.KeyHandle) is { } key && trace.IsMarked(key))
+            {
+                count++;
+            }
+        }
+
+        GC.KeepAlive(this);
+        return count;
     }
 
     ~WeakStore() => FreeAll(_entries);
@@ -325,32 +392,32 @@ internal sealed class WeakStore
     private void StoreValue(ref Entry e, LuaValue value)
     {
         e.Removed = false;
-        if (!IsObject(value))
-        {
-            e.Value = value;   // strings and scalars are never weak
-        }
-        else if (WeakValues)
+        if (WeakValues && IsObject(value))
         {
             e.ValueHandle = Allocate(value.AsObject()!);
             e.WeakValue = true;
+            return;
         }
-        else
-        {
-            if (e.WeakKey && !_registered)
-            {
-                _registered = true;
-                _sweeper.Register(this);
-            }
 
-            e.Value = value;
+        // Strings and scalars are never weak. A string can be as large as any object, so it is swept too.
+        if (e.WeakKey && !_registered && value.AsObject() is not null)
+        {
+            _registered = true;
+            _sweeper.Register(this);
         }
+
+        e.Value = value;
     }
 
-    private void Rehash()
+    private long Bytes(int size) =>
+        MemoryBudget.ArrayHeader + ((long)size * (EntrySize + (WeakKeys ? HandleSize : 0) + (WeakValues ? HandleSize : 0)));
+
+    // The slots for the live entries and one more: at most half full, so the next rehash is at least a quarter of the size
+    // away. Any fuller, and a script that adds and removes one key could make every other write a rehash.
+    private int SizeForLive()
     {
-        var old = _entries;
         var live = 0;
-        foreach (ref var e in old.AsSpan())
+        foreach (ref var e in _entries.AsSpan())
         {
             if (e.Used && !e.Removed && IsAlive(ref e))
             {
@@ -358,14 +425,28 @@ internal sealed class WeakStore
             }
         }
 
-        // At most half full, so the next rehash is at least a quarter of the size away. Any fuller, and a script that
-        // adds and removes one key could make every other write a rehash.
         var size = MinCapacity;
         while (size < (live + 1) * 2)
         {
             size *= 2;
         }
 
+        return size;
+    }
+
+    private void Rehash()
+    {
+        // Charged before anything changes, as it may be refused. The budget may also sweep this very store, which only drops
+        // entries: they keep their places in old, and size is still enough. If it had .NET collect and that wasn't enough,
+        // fewer entries may be left than were counted.
+        var size = SizeForLive();
+        if (_sweeper.Memory is { } memory && !memory.TryCharge(Bytes(size), least: Bytes(MinCapacity)))
+        {
+            size = SizeForLive();
+            memory.Charge(Bytes(size));
+        }
+
+        var old = _entries;
         var entries = new Entry[size];
         _sweeper.Work += old.Length + size;
         var mask = size - 1;

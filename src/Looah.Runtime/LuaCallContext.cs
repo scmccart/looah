@@ -531,6 +531,9 @@ internal sealed class HostFunction : LuaFunction
 
     /// <summary>Whether the interpreter treats a call to it specially, as a protected call.</summary>
     public HostFunctionKind Kind { get; }
+
+    /// <summary>The last trace that visited this function (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
 }
 
 /// <summary>.NET functions the interpreter runs as frames rather than as calls (design D3).</summary>

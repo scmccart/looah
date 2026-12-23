@@ -32,8 +32,8 @@ internal sealed class ShapeTree
         Root = new Shape(this, null, []);
     }
 
-    /// <summary>The engine's sweeper of weak tables; here because every table an engine makes is given its shape tree.</summary>
-    public WeakSweeper WeakSweeper { get; } = new();
+    /// <summary>The engine's budget, which tables made with this tree charge; null in tests of the tree alone.</summary>
+    public MemoryBudget? Memory { get; init; }
 
     /// <summary>The shape with no keys, where every table with shapes starts.</summary>
     public Shape Root { get; }
@@ -75,6 +75,8 @@ internal sealed class ShapeTree
             }
         }
 
+        // Not charged: whether a dropped shape is made again depends on .NET's collector, and a refusal must not. The
+        // tree is capped, and a trace counts the shapes that tables use.
         var next = new Shape(this, from, [.. from.Keys, key]);
         from.AddTransition(key, next);
         _count++;
@@ -91,6 +93,9 @@ internal sealed class Shape
     private Dictionary<LuaString, WeakReference<Shape>>? _transitions;
     private LuaString? _lastKey;
     private WeakReference<Shape>? _lastNext;
+
+    /// <summary>The last trace that visited this shape (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
 
     internal Shape(ShapeTree tree, Shape? parent, LuaString[] keys)
     {

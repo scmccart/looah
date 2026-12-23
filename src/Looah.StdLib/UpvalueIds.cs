@@ -9,11 +9,14 @@ namespace Looah;
 /// <remarks>
 /// Not a <c>ConditionalWeakTable</c>. A script can give an id a metatable that leads to the next
 /// variable, and .NET's collector takes quadratic time over such a chain (D-081). Here an id is held strongly until its
-/// variable is seen to be gone, at the next rehash; a script that makes an id lead to its own variable keeps both, as a
+/// variable is seen to be gone, at the next rehash or measurement of memory; a script that makes an id lead to its own variable keeps both, as a
 /// weak table does in Lua 5.1. Open addressing with linear probing; nothing is removed between rehashes.
 /// </remarks>
-internal sealed class UpvalueIds
+internal sealed class UpvalueIds(LuaEngine engine) : ILuaMemoryHolder
 {
+    // An entry with its weak handle, and an id: a userdata, and the slots an id can come to.
+    private const int EntrySize = 24 + 16, IdSize = 40 + (3 * EntrySize);
+
     private Entry[] _entries = new Entry[8];
     private int _used;
 
@@ -35,6 +38,8 @@ internal sealed class UpvalueIds
         var i = Slot(_entries, hash, variable);
         if (_entries[i].Id is null)
         {
+            engine.ChargeMemory(IdSize);   // before anything changes; it may rehash (MeasureMemory)
+            i = Slot(_entries, hash, variable);
             if ((_used + 1) * 4 > _entries.Length * 3)
             {
                 Rehash();
@@ -48,6 +53,28 @@ internal sealed class UpvalueIds
         var id = _entries[i].Id!;
         GC.KeepAlive(this);   // the finalizer frees the handles read above
         return id;
+    }
+
+    /// <summary>Reports the ids of variables that still live, and lets the others go.</summary>
+    public void MeasureMemory(LuaMemoryMeter meter)
+    {
+        // Otherwise a dropped variable's id, and all its metatable leads to, would count until enough new ids are made.
+        foreach (ref var e in _entries.AsSpan())
+        {
+            if (e.Id is not null && !e.Variable.TryGetTarget(out _))
+            {
+                Rehash();
+                break;
+            }
+        }
+
+        meter.AddBytes(24);
+        foreach (ref var e in _entries.AsSpan())
+        {
+            meter.AddWeaklyHeld(e.Id is null ? LuaValue.Nil : e.Id, EntrySize);
+        }
+
+        GC.KeepAlive(this);
     }
 
     // The slot of the variable's entry, or the free one where it goes. No table is ever full.

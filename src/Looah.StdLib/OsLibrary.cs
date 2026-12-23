@@ -28,7 +28,11 @@ internal abstract class OsPiece : LuaLibrary
         result.Succeeded ? c.Return(true) : IoResults.PushFailure(ref c, text, path.AsSpan(), result);
 
     /// <summary>A Lua string as the C string a port would get from it: up to its first zero byte, as UTF-8.</summary>
-    protected static string CString(LuaString s) => System.Text.Encoding.UTF8.GetString(CText.UpToZero(s.AsSpan()));
+    protected static string CString(LuaEngine engine, LuaString s)
+    {
+        Charged.ChargeText(engine, s.Length);
+        return System.Text.Encoding.UTF8.GetString(CText.UpToZero(s.AsSpan()));
+    }
 }
 
 /// <summary>
@@ -98,7 +102,7 @@ internal sealed class OsEnvironmentLibrary : OsPiece
         var environment = _environment;
         os[engine.CreateString("getenv")] = engine.CreateFunction("getenv", (ref LuaCallContext c) =>
         {
-            var value = environment.Get(CString(c.CheckString(0)));
+            var value = environment.Get(CString(c.Engine, c.CheckString(0)));
             return c.Return(value is null ? LuaValue.Nil : c.Engine.CreateString(value));
         });
     }
@@ -129,7 +133,7 @@ internal sealed class OsProcessLibrary : OsPiece
                 return c.Return(process.Execute(null));
             }
 
-            return c.Return(WaitStatus(process.Execute(CString(c.CheckString(0)))));
+            return c.Return(WaitStatus(process.Execute(CString(c.Engine, c.CheckString(0)))));
         });
         os[engine.CreateString("exit")] = engine.CreateFunction("exit", (ref LuaCallContext c) =>
         {

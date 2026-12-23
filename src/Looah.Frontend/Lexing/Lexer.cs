@@ -87,13 +87,37 @@ internal class Lexer
         else
         {
             Current = Scan();
+            Count(Current);
         }
     }
+
+    /// <summary>What bounds the memory compiling takes, or null for no bound.</summary>
+    public CompileMeter? Meter { get; set; }
+
+    /// <summary>Counts <paramref name="bytes"/> about to be allocated, or raises "not enough memory".</summary>
+    protected void Hold(long bytes)
+    {
+        if (Meter is { } meter && !meter.TryHold(bytes))
+        {
+            ErrorWithoutToken(LuaDiagnosticKind.NotEnoughMemory);
+        }
+    }
+
+    // A string's bytes are in the token, the tree and the constant, which share one array. A name is a .NET string here
+    // and becomes a constant's bytes.
+    private void Count(in Token token) =>
+        Hold(CompileMeter.TokenWeight + token.Kind switch
+        {
+            TokenKind.String => token.Value!.Length,
+            TokenKind.Name => 3L * token.Name!.Length,
+            _ => 0,
+        });
 
     /// <summary>Reads the token after the current one without moving to it.</summary>
     public Token Lookahead()
     {
         _lookahead = Scan();
+        Count(_lookahead);
         _hasLookahead = true;
         return _lookahead;
     }
@@ -742,7 +766,15 @@ internal class Lexer
         }
     }
 
-    private void Save(int c) => _buffer.Add((byte)c);
+    private void Save(int c)
+    {
+        if (_buffer.Count == _buffer.Capacity)
+        {
+            Hold(2L * _buffer.Capacity);   // the list doubles; a token still being read may be the whole source
+        }
+
+        _buffer.Add((byte)c);
+    }
 
     private byte[] BufferSlice(int start, int count)
     {

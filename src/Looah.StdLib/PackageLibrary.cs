@@ -191,7 +191,7 @@ internal sealed class PackageLibrary : LuaLibrary
     private static int LuaLoader(ref LuaCallContext c, PackageState state)
     {
         var name = c.CheckString(0);
-        if (state.Overrides.Count > 0 && state.Overrides.TryGetValue(name.ToString(), out var text))
+        if (state.Overrides.Count > 0 && state.Overrides.TryGetValue(Charged.ToText(c.Engine, name), out var text))
         {
             return Compiled(ref c, state, name, file: null, c.Engine.Load(Capped(ref c, text), "=" + name, c.ThreadEnvironment));
         }
@@ -298,7 +298,7 @@ internal sealed class PackageLibrary : LuaLibrary
                 // Above the lines, which a miss then extends with the candidate.
                 using var candidate = state.Text.Begin();
                 Expand(template, file, candidate);
-                if (LuaPath.TryNormalize(candidate.Written, out var normalized) && source.TryRead(normalized, limit, out module))
+                if (LuaPath.TryNormalize(candidate.Written, out var normalized) && LuaModuleSources.TryRead(source, c.Engine, normalized, limit, out module))
                 {
                     label = Encoding.UTF8.GetString(candidate.Written); // valid UTF-8: the policy refuses anything else
                     tried = null;
@@ -342,6 +342,7 @@ internal sealed class PackageLibrary : LuaLibrary
         }
 
         file.Append(name);
+        state.Text.Engine.ChargeMemory(file.Length);
         return file.Written.ToArray();   // a copy: FindFile builds the candidates in the same buffer
     }
 
@@ -531,7 +532,7 @@ internal sealed class PackageLibrary : LuaLibrary
         return text.ToLuaString();
     }
 
-    private sealed class PackageState
+    private sealed class PackageState : ILuaMemoryHolder
     {
         public PackageState(LuaEngine engine, LuaTable package, ILuaModuleSource? source, Dictionary<string, ReadOnlyMemory<byte>> overrides)
         {
@@ -547,6 +548,14 @@ internal sealed class PackageLibrary : LuaLibrary
             PathKey = engine.CreateString("path");
             CPathKey = engine.CreateString("cpath");
             NameKey = engine.CreateString("_NAME");
+            engine.AddMemoryHolder(this);
+        }
+
+        // Only what a script can put things in; it may have dropped its own references to both tables.
+        public void MeasureMemory(LuaMemoryMeter meter)
+        {
+            meter.Add(Package);
+            meter.Add(Loaded);
         }
 
         /// <summary>The <c>package</c> table, whose fields the loaders read each time, as 5.1's read their environment.</summary>

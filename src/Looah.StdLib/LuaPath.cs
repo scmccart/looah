@@ -14,6 +14,12 @@ public static class LuaPath
     /// <summary>The message a script sees, after its path, for a path the policy refuses, with <see cref="LuaIoResult.AccessDenied"/>.</summary>
     public const string NotAllowed = "path not allowed";
 
+    /// <summary>
+    /// The longest path accepted, in UTF-8 bytes: more than any system's own limit (4,096 on Linux, 32,767 characters on
+    /// Windows). A script could otherwise make the split into segments cost many times its string.
+    /// </summary>
+    public const int MaxLength = 32_767;
+
     private static readonly SearchValues<char> Forbidden = SearchValues.Create("<>\"|?*:");
 
     /// <summary>The result for a refused path: <see cref="NotAllowed"/> and 13.</summary>
@@ -24,8 +30,8 @@ public static class LuaPath
     /// segments, or refuses it.
     /// </summary>
     /// <remarks>
-    /// Refused: an empty path or one that names the root itself; invalid UTF-8; a NUL or control byte; a leading
-    /// <c>/</c> or <c>\</c> (absolute, UNC, <c>\\?\</c> and <c>\\.\</c>); any <c>:</c> (drives and alternate data
+    /// Refused: an empty path or one that names the root itself; one longer than <see cref="MaxLength"/>; invalid
+    /// UTF-8; a NUL or control byte; a leading <c>/</c> or <c>\</c> (absolute, UNC, <c>\\?\</c> and <c>\\.\</c>); any <c>:</c> (drives and alternate data
     /// streams); <c>&lt; &gt; " | ? *</c>; a Windows device name as a segment, in any case, with or without an extension;
     /// a segment ending in a dot or a space; and <c>..</c> that would leave the root. Both <c>/</c> and <c>\</c>
     /// separate segments.
@@ -57,7 +63,7 @@ public static class LuaPath
     public static bool TryNormalize(ReadOnlySpan<byte> path, [NotNullWhen(true)] out string? normalized)
     {
         normalized = null;
-        if (path.IsEmpty || !Utf8.IsValid(path) || path[0] is (byte)'/' or (byte)'\\' || path.ContainsAnyInRange((byte)0, (byte)31))
+        if (path.IsEmpty || path.Length > MaxLength || !Utf8.IsValid(path) || path[0] is (byte)'/' or (byte)'\\' || path.ContainsAnyInRange((byte)0, (byte)31))
         {
             return false;
         }

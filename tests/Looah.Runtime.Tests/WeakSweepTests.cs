@@ -10,7 +10,7 @@ namespace Looah.Runtime.Tests;
 [Collection(nameof(ProcessMemory))]
 public sealed class WeakSweepTests
 {
-    private static WeakSweeper Sweeper(LuaEngine engine) => engine.Shapes.WeakSweeper;
+    private static WeakSweeper Sweeper(LuaEngine engine) => engine.Memory.WeakSweeper;
 
     private static LuaTable Weak(LuaEngine engine)
     {

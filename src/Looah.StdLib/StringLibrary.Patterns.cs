@@ -77,25 +77,39 @@ internal sealed partial class StringLibrary
     {
         var subject = c.CheckString(0);
         var pattern = c.CheckString(1);
-        var position = 0;
-        return c.Return(c.Engine.CreateFunction("gmatch", (ref LuaCallContext ic) =>
+        return c.Return(c.Engine.CreateFunction("gmatch", new GMatchIterator(subject, pattern, state).Next));
+    }
+
+    // A class, not a lambda's closure, so that a measurement of the engine's memory finds the strings it keeps.
+    private sealed class GMatchIterator(LuaString subject, LuaString pattern, StringState state) : ILuaMemoryHolder
+    {
+        private int _position;
+
+        public void MeasureMemory(LuaMemoryMeter meter)
+        {
+            meter.Add(subject);
+            meter.Add(pattern);
+            meter.AddBytes(16);   // this object, beyond what a host function's state is taken to be
+        }
+
+        public int Next(ref LuaCallContext ic)
         {
             var src = subject.AsSpan();
             var m = new PatternMatcher(ic, state, src, PatternMatcher.Body(pattern.AsSpan()));
-            for (var s = position; s <= src.Length; s++)
+            for (var s = _position; s <= src.Length; s++)
             {
                 s = m.Skip(s);
                 var e = m.Match(s);
                 if (e >= 0)
                 {
                     // An empty match moves on by one, so the next call can't find it again.
-                    position = e == s ? e + 1 : e;
+                    _position = e == s ? e + 1 : e;
                     return m.ReturnCaptures(ref ic, s, e, whole: true);
                 }
             }
 
             return 0;
-        }));
+        }
     }
 
     private static int GSub(ref LuaCallContext c, StringState state)

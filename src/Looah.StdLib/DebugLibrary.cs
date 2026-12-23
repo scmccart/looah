@@ -22,6 +22,7 @@ internal sealed class DebugLibrary : LuaLibrary
         void Set(string name, LuaHostFunction body) => debug[engine.CreateString(name)] = engine.CreateFunction(name, body);
 
         var registry = engine.CreateTable();
+        engine.AddMemoryHolder(new HeldTable(registry));
         var keys = new InfoKeys(engine);
         var text = new StringState(engine); // one per engine, for tracebacks with a message
         Set("getregistry", (ref LuaCallContext c) => c.Return(registry));
@@ -30,7 +31,8 @@ internal sealed class DebugLibrary : LuaLibrary
         Set("setlocal", SetLocal);
         Set("getupvalue", GetUpvalue);
         Set("setupvalue", SetUpvalue);
-        var upvalueIds = new UpvalueIds(); // per engine, weak: a variable's id lives as long as it
+        var upvalueIds = new UpvalueIds(engine); // per engine, weak: a variable's id lives as long as it
+        engine.AddMemoryHolder(upvalueIds);
         Set("upvalueid", (ref LuaCallContext c) => UpvalueId(ref c, upvalueIds));
         Set("upvaluejoin", UpvalueJoin);
         Set("getmetatable", GetMetatable);

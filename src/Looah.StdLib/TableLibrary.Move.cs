@@ -109,7 +109,7 @@ internal sealed partial class TableLibrary
                     var step = near + n;
                     if (step >= sourceFrom && step <= sourceTo && m.SourceKey(step) == k && m.WritesLast(step))
                     {
-                        writes.Add((m.TargetKey(step), value));
+                        Charged.Add(c.Engine, writes, (m.TargetKey(step), value));
                     }
                 }
             }

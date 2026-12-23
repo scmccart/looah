@@ -48,7 +48,9 @@ internal sealed class PieceLexer : Lexer
         if (length > source.Length)
         {
             // Doubling, so gathering many small pieces costs linear time. A length no array can have throws here.
-            Array.Resize(ref source, checked((int)Math.Max(length, Math.Min(Math.Max(2L * source.Length, 256), MaxArrayLength))));
+            var size = checked((int)Math.Max(length, Math.Min(Math.Max(2L * source.Length, 256), MaxArrayLength)));
+            Hold(size);   // and so what is gathered counts too, however few tokens it holds
+            Array.Resize(ref source, size);
         }
 
         piece.CopyTo(source.AsSpan(end));

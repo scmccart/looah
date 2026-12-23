@@ -5,12 +5,20 @@ namespace Looah;
 /// may call <c>gsub</c>), so the buffer works as a stack: each call writes above its caller's part through a
 /// <see cref="StringBuilderScope"/>, and gives it back when done.
 /// </summary>
-internal sealed partial class StringState(LuaEngine engine)
+internal sealed partial class StringState : ILuaMemoryHolder
 {
+    public StringState(LuaEngine engine)
+    {
+        Engine = engine;
+        engine.AddMemoryHolder(this);
+    }
+
+    public void MeasureMemory(LuaMemoryMeter meter) => meter.AddBytes(Scratch.Length + ((long)Choices.Length * ChoiceSize));
+
     private const int InitialSize = 4096;
     private const int ShrinkAbove = 1 << 20;
 
-    public LuaEngine Engine { get; } = engine;
+    public LuaEngine Engine { get; }
 
     /// <summary>The scratch bytes. Index it afresh after anything that appends: growing replaces the array.</summary>
     public byte[] Scratch { get; private set; } = new byte[InitialSize];
@@ -49,6 +57,7 @@ internal sealed partial class StringState(LuaEngine engine)
         var end = Math.Min(Math.Min((long)Used + count, (long)start + Engine.Options.MaxStringLength), Array.MaxLength);
         if (end > Scratch.Length)
         {
+            Engine.ChargeMemory(end);
             var grown = new byte[end];
             Scratch.AsSpan(0, Used).CopyTo(grown);
             Scratch = grown;
@@ -67,6 +76,7 @@ internal sealed partial class StringState(LuaEngine engine)
         if (end > Scratch.Length)
         {
             var size = Math.Max(end, Math.Min((long)Scratch.Length * 2, Array.MaxLength));
+            Engine.ChargeMemory(size);
             var grown = new byte[size];
             Scratch.AsSpan(0, Used).CopyTo(grown);
             Scratch = grown;

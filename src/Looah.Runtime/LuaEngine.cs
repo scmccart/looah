@@ -38,15 +38,72 @@ public sealed partial class LuaEngine : IDisposable
     {
         Options = options ?? new LuaEngineOptions();
         Options.Validate();
-        Strings = new StringCache(maxLength: Options.MaxStringLength);
-        Shapes = new ShapeTree();
-        _ids = new WeakStore(weakKeys: true, weakValues: false, Shapes.WeakSweeper);
+        Memory = new MemoryBudget(this, Options.MaxMemory);
+        Strings = new StringCache(maxLength: Options.MaxStringLength) { Memory = Memory };
+        Shapes = new ShapeTree { Memory = Memory };
         NameN = Strings.Pin("n"u8, owner: null);
         Globals = new LuaTable(Shapes);
         MainThread = new LuaThread(this);
         Current = MainThread;
         Random = new LuaRandom(Options.RandomSeed);
     }
+
+    // The roots of a measurement; library state is added through AddMemoryHolder.
+    internal void MeasureRoots(MemoryTrace trace)
+    {
+        trace.Mark(Globals);
+        foreach (var metatable in _typeMetatables)
+        {
+            trace.Mark(metatable);
+        }
+
+        trace.Mark(MainThread);
+        trace.Mark(Current);   // and, through Resumer, every thread waiting on it
+        trace.Mark(NameN);
+        foreach (var spare in _spareThreads)
+        {
+            trace.Mark(spare);
+        }
+    }
+
+    // An id tostring gave: about two slots of the store and a weak handle. Charged by the id, not as the store grows, and
+    // counted for objects still reached, since when .NET drops the others isn't the script's doing.
+    private const int ObjectIdSize = (2 * WeakStore.EntrySize) + WeakStore.HandleSize;
+
+    /// <summary>The size of the ids of what <paramref name="trace"/> has reached. Call it once everything is marked.</summary>
+    internal long MeasureIds(MemoryTrace trace) => (long)_ids.CountKeys(trace) * ObjectIdSize;
+
+    /// <summary>
+    /// Whether a script is running, or a .NET function one called: then an allocation can be refused (R4). Calls made
+    /// from a host's own code, with no call into Lua around them, aren't a script's.
+    /// </summary>
+    internal bool IsRunning => Current.Depth >= 0 || !Current.IsMain;
+
+    /// <summary>
+    /// Counts <paramref name="bytes"/> a library or host function is about to allocate for a script against
+    /// <see cref="LuaEngineOptions.MaxMemory"/>. What it then keeps must be reachable through an
+    /// <see cref="ILuaMemoryHolder"/>, or the next measurement forgets it.
+    /// </summary>
+    /// <exception cref="LuaException">"not enough memory", only while a script runs.</exception>
+    public void ChargeMemory(long bytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(bytes);
+        Memory.Charge(bytes);
+    }
+
+    /// <summary>Adds an object that holds Lua values or script-made buffers for as long as the engine lives.</summary>
+    public void AddMemoryHolder(ILuaMemoryHolder holder)
+    {
+        ArgumentNullException.ThrowIfNull(holder);
+        Memory.AddHolder(holder);
+    }
+
+    /// <summary>
+    /// Measures the memory the engine's scripts hold, in bytes, by visiting everything they can reach. A host can call
+    /// it at a quiet moment, such as a loading screen: the next measurement the engine makes by itself is then a whole
+    /// budget's worth of allocations away.
+    /// </summary>
+    public long MeasureMemory() => Memory.Measure();
 
     /// <summary>
     /// Gives <paramref name="resource"/> to the engine, which disposes it in <see cref="Dispose"/> (add-host-libraries
@@ -110,6 +167,7 @@ public sealed partial class LuaEngine : IDisposable
     public LuaThread CreateThread(LuaFunction function)
     {
         ArgumentNullException.ThrowIfNull(function);
+        Memory.Charge(LuaThread.NewCoroutineBytes);
         return new LuaThread(this, function, Current);
     }
 
@@ -122,6 +180,7 @@ public sealed partial class LuaEngine : IDisposable
     public LuaFunction CreateCoroutineFunction(LuaFunction function)
     {
         ArgumentNullException.ThrowIfNull(function);
+        Memory.Charge(MemoryBudget.HostFunctionSize);
         var wrapped = new WrappedCoroutine(RentThread(function));
         return new HostFunction("wrap", wrapped.Call);
     }
@@ -138,6 +197,7 @@ public sealed partial class LuaEngine : IDisposable
             return thread;
         }
 
+        Memory.Charge(LuaThread.NewCoroutineBytes);
         return new LuaThread(this, function, Current);
     }
 
@@ -202,9 +262,26 @@ public sealed partial class LuaEngine : IDisposable
         EnterChecked();
         try
         {
-            return !source.IsEmpty && source.Span[0] == 0x1B
-                ? RefuseBinary(chunkName)
-                : Link(LuaCompiler.Compile(source, chunkName), chunkName, environment);
+            if (!source.IsEmpty && source.Span[0] == 0x1B)
+            {
+                return RefuseBinary(chunkName);
+            }
+
+            // When the worst this source can cost doesn't fit what is left, find out what really is. The caller holds
+            // the source, and no root shows it.
+            Memory.InFlight += source.Length;
+            var meter = new CompileMeter();
+            try
+            {
+                Memory.MeasureIfShort(source.Length * CompileMeter.TokenWeight);
+                meter.Limit = Memory.Remaining;
+            }
+            finally
+            {
+                Memory.InFlight -= source.Length;
+            }
+
+            return Link(LuaCompiler.Compile(source, chunkName, meter), chunkName, environment, uncharged: meter.Held);
         }
         finally
         {
@@ -232,11 +309,39 @@ public sealed partial class LuaEngine : IDisposable
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(chunkName);
         EnterChecked();
+        var meter = new CompileMeter();
+        long charged = 0;
         try
         {
-            var text = new SourceText(reader);
-            var result = LuaCompiler.CompilePieces(text.Next, chunkName);
-            return text.IsBinary ? RefuseBinary(chunkName) : Link(result, chunkName, environment);
+            CompileResult result;
+            var text = new SourceText(() =>
+            {
+                // The reader may run Lua, which charges and may measure, so the tree built so far is charged and shown
+                // as in flight before each piece. The front end stops a single piece at what was left when it was given.
+                var more = meter.Held - charged;
+                if (!Memory.TryCharge(more))
+                {
+                    meter.Limit = 0;   // refuses the next token, if only the end of the source
+                    return default;
+                }
+
+                charged += more;
+                Memory.InFlight += more;
+                var piece = reader();
+                Memory.MeasureIfShort(piece.Length * (CompileMeter.TokenWeight + 1));
+                meter.Limit = meter.Held + Memory.Remaining;
+                return piece;
+            });
+            try
+            {
+                result = LuaCompiler.CompilePieces(text.Next, chunkName, meter);
+            }
+            finally
+            {
+                Memory.InFlight -= charged;
+            }
+
+            return text.IsBinary ? RefuseBinary(chunkName) : Link(result, chunkName, environment, meter.Held - charged);
         }
         finally
         {
@@ -250,12 +355,22 @@ public sealed partial class LuaEngine : IDisposable
         return new LuaLoadResult.Rejected(id + ": attempt to load a binary chunk", chunkName, 0);
     }
 
-    private LuaLoadResult Link(CompileResult result, string chunkName, LuaTable? environment)
+    // uncharged is what compiling took that the budget hasn't seen.
+    private LuaLoadResult Link(CompileResult result, string chunkName, LuaTable? environment, long uncharged)
     {
+        // The tree is garbage now, but it was allocated: charging it keeps a loop of loads measured as often as any
+        // other allocation.
+        Memory.ChargeAlways(uncharged);
         switch (result)
         {
             case CompileResult.Compiled compiled:
-                var proto = LuaProto.Load(compiled.Main, Strings, new object());
+                // Charged after the fact: it is smaller than the tree, which the meter had room for.
+                var proto = LuaProto.Load(compiled.Main, Strings);
+                if (!Memory.TryCharge(proto.MeasureSize() + proto.Chunk.Size + MemoryBudget.ClosureSize))
+                {
+                    return new LuaLoadResult.Rejected("not enough memory", chunkName, 0);
+                }
+
                 return new LuaLoadResult.Loaded(new LuaClosure(proto, environment ?? Globals, []));
             case CompileResult.Rejected rejected:
                 return new LuaLoadResult.Rejected(rejected.Error.Message, chunkName, rejected.Error.Line);
@@ -271,6 +386,7 @@ public sealed partial class LuaEngine : IDisposable
     {
         ArgumentNullException.ThrowIfNull(name);
         ArgumentNullException.ThrowIfNull(body);
+        Memory.Charge(MemoryBudget.HostFunctionSize);
         return new HostFunction(name, body);
     }
 
@@ -433,7 +549,7 @@ public sealed partial class LuaEngine : IDisposable
         if (depth < 0)
         {
             thread.Fault = null;
-            if (thread.Stack.Length > ShrinkAbove && thread.OpenUpvalues is null)
+            if (thread.Stack.Length > ShrinkAbove && !thread.HasOpenUpvalues)
             {
                 thread.ShrinkStack(top);
             }
@@ -538,8 +654,9 @@ public sealed partial class LuaEngine : IDisposable
         return Strings.Get(value.ToString());
     }
 
-    // Ids for objects that tostring shows, assigned on first use. Weak, so an id keeps nothing alive.
-    private readonly WeakStore _ids;
+    // Ids for objects that tostring shows, assigned on first use. Weak, so an id keeps nothing alive. The sweeper of its
+    // own has nothing to sweep, as ids aren't objects, and no budget, as ObjectId charges.
+    private readonly WeakStore _ids = new(weakKeys: true, weakValues: false, new WeakSweeper());
     private long _nextId;
 
     private long ObjectId(LuaObject o)
@@ -548,6 +665,7 @@ public sealed partial class LuaEngine : IDisposable
         var id = _ids.Get(key);
         if (id.IsNil)
         {
+            Memory.Charge(ObjectIdSize);
             id = ++_nextId;
             _ids.Set(key, id);
         }
@@ -637,6 +755,9 @@ public sealed partial class LuaEngine : IDisposable
     /// <summary>The event names a hook is called with, made on first use.</summary>
     internal LuaString[]? HookEventNames;
 
+    /// <summary>What the engine's scripts may still make it hold (engine R4).</summary>
+    internal readonly MemoryBudget Memory;
+
     internal void CollectNow()
     {
         CollectRequested = false;
@@ -656,7 +777,7 @@ public sealed partial class LuaEngine : IDisposable
         GC.Collect();
 
         // After the collections, so what a dead key's value kept alive goes at the next Collect, as in Lua 5.1.
-        Shapes.WeakSweeper.SweepAll();
+        Memory.WeakSweeper.SweepAll();
         Strings.Sweep();
     }
 

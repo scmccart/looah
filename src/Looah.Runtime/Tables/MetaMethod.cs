@@ -65,7 +65,7 @@ internal sealed class MetaCache
 
     public uint Valid;
 
-    /// <summary>The table's weak store, here so that a table has a field to spare for its engine's sweeper.</summary>
+    /// <summary>The table's weak store, kept here because few tables have one and every table has a budget.</summary>
     public WeakStore? Weak;
 
     private static LuaString Name(string name) => LuaString.FromString(name);

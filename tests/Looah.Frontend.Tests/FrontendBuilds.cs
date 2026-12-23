@@ -118,10 +118,10 @@ public static class FrontendBuilds
         var parseText = Method(assembly, "Looah.Frontend.LuaNumber", "TryParseText").CreateDelegate<NumberParser>();
         var formatNumber = Method(assembly, "Looah.Frontend.LuaNumber", "Format").CreateDelegate<NumberFormatter>();
         string Describe(byte[] source, string chunkName) =>
-            DescribeResult(compile.Invoke(null, [new ReadOnlyMemory<byte>(source), chunkName])!);
+            DescribeResult(compile.Invoke(null, [new ReadOnlyMemory<byte>(source), chunkName, null])!);
 
         string DescribePieces(PieceReader reader, string chunkName) =>
-            DescribeResult(compilePieces.Invoke(null, [Delegate.CreateDelegate(readerType, reader.Target, reader.Method), chunkName])!);
+            DescribeResult(compilePieces.Invoke(null, [Delegate.CreateDelegate(readerType, reader.Target, reader.Method), chunkName, null])!);
 
         string DescribeResult(object result)
         {
@@ -136,7 +136,7 @@ public static class FrontendBuilds
 
         byte[]? RenderError(byte[] source, string chunkName)
         {
-            var result = compile.Invoke(null, [new ReadOnlyMemory<byte>(source), chunkName])!;
+            var result = compile.Invoke(null, [new ReadOnlyMemory<byte>(source), chunkName, null])!;
             if (result.GetType().Name != "Rejected")
             {
                 return null;

@@ -68,10 +68,12 @@ internal sealed class FileLoadingLibrary : LuaLibrary
             chunkName = StdinName;
             return _input is null
                 ? "cannot open stdin: " + LuaIoResult.Describe(LuaIoResult.NotFound)
-                : ReadStream(_input, "stdin", limit, out source);
+                : ReadStream(_input, "stdin", limit, c.Engine, out source);
         }
 
         var name = c.CheckString(0);
+        Charged.ChargeText(c.Engine, name.Length);
+        Charged.ChargeText(c.Engine, name.Length);   // and again in the message, or to open it
         chunkName = "@" + name;
 
         // A directory opens in glibc and fails on the first read, so its message says "read", as PUC-Rio's does on Linux.
@@ -86,16 +88,16 @@ internal sealed class FileLoadingLibrary : LuaLibrary
 
         using (stream)
         {
-            return ReadStream(stream, name.ToString(), limit, out source);
+            return ReadStream(stream, name.ToString(), limit, c.Engine, out source);
         }
     }
 
     // The whole stream, capped at MaxStringLength as load's source is (D-066).
-    private static string? ReadStream(Stream stream, string name, int limit, out ReadOnlyMemory<byte> source)
+    private static string? ReadStream(Stream stream, string name, int limit, LuaEngine engine, out ReadOnlyMemory<byte> source)
     {
         try
         {
-            source = ChunkFiles.ReadCapped(stream, limit);
+            source = ChunkFiles.ReadCapped(stream, limit, engine);
         }
         catch (IOException e)
         {

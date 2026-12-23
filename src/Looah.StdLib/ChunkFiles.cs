@@ -17,20 +17,35 @@ internal static class ChunkFiles
 
     /// <summary>
     /// Reads <paramref name="stream"/> to its end, but no more than <paramref name="limit"/> + 1 bytes: enough for the
-    /// caller to refuse a source over the limit, never the whole of a huge file. A failure to read throws.
+    /// caller to refuse a source over the limit, never the whole of a huge file. A failure to read throws, and so does
+    /// "not enough memory" from <paramref name="engine"/>, which is charged for the buffer.
     /// </summary>
-    public static ReadOnlyMemory<byte> ReadCapped(Stream stream, int limit)
+    public static ReadOnlyMemory<byte> ReadCapped(Stream stream, int limit, LuaEngine? engine)
     {
         var stop = (int)Math.Min((long)Math.Max(limit, 0) + 1, Array.MaxLength);
-        var buffer = new MemoryStream();
-        var chunk = new byte[Math.Min(16 * 1024, stop)];
-        int read;
-        while (buffer.Length < stop && (read = stream.Read(chunk, 0, (int)Math.Min(chunk.Length, stop - buffer.Length))) > 0)
+        var size = Math.Min(16 * 1024, stop);
+        engine?.ChargeMemory(size);
+        var buffer = new byte[size];
+        var length = 0;
+        while (length < stop)
         {
-            buffer.Write(chunk, 0, read);
+            if (length == buffer.Length)
+            {
+                size = (int)Math.Min(2L * buffer.Length, stop);
+                engine?.ChargeMemory((long)buffer.Length + size);   // both are alive while one is copied
+                Array.Resize(ref buffer, size);
+            }
+
+            var read = stream.Read(buffer, length, buffer.Length - length);
+            if (read <= 0)
+            {
+                break;
+            }
+
+            length += read;
         }
 
-        return buffer.GetBuffer().AsMemory(0, (int)buffer.Length);
+        return buffer.AsMemory(0, length);
     }
 
     /// <summary>

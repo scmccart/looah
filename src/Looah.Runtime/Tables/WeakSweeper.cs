@@ -16,6 +16,12 @@ namespace Looah;
 /// </remarks>
 internal sealed class WeakSweeper
 {
+    /// <summary>What a registered table adds to the list, with its handle: charged when the table becomes weak.</summary>
+    public const int StoreSize = 16 + WeakStore.HandleSize;
+
+    /// <summary>The engine's budget, which the tables' growth is charged to; null for a table made without an engine.</summary>
+    public MemoryBudget? Memory { get; init; }
+
     /// <summary>The most slots one write visits.</summary>
     public const int SlotsPerWrite = 32;
 

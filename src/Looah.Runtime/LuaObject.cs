@@ -161,6 +161,9 @@ public sealed class LuaUserdata : LuaObject
         Value = value;
     }
 
+    /// <summary>The last trace that visited this userdata (<see cref="MemoryTrace"/>).</summary>
+    internal int MemoryMark;
+
     /// <summary>The wrapped object.</summary>
     public object Value { get; }
 

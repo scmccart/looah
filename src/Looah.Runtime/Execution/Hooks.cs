@@ -58,8 +58,10 @@ internal static class LuaHooks
         var names = thread.Engine.HookEventNames ??= MakeNames(thread.Engine);
         var lineValue = line >= 0 ? new LuaValue(line) : default;
         // While InHook is set the call may use the hook reserve (LuaEngine.HookNestingReserve and the rest), so a script
-        // at the frame, nesting or stack limit can't refuse it (D-075).
+        // at the frame, nesting, stack or memory limit can't refuse it (D-075).
         thread.InHook = true;
+        thread.HookDepth = thread.Depth;
+        thread.HookBase = Interpreter.ScratchSlot(thread);
         try
         {
             Interpreter.CallNow(thread, thread.HookFunction, new LuaValue(names[(int)kind]), lineValue, default, nargs: 2, results: 0);
@@ -73,13 +75,14 @@ internal static class LuaHooks
         thread.LeaveHookReserve();
     }
 
+    // Pinned, as the engine keeps them, and so not charged: the first event may come at the memory limit.
     private static LuaString[] MakeNames(LuaEngine engine) =>
     [
-        engine.Strings.Get("call"),
-        engine.Strings.Get("return"),
-        engine.Strings.Get("line"),
-        engine.Strings.Get("count"),
-        engine.Strings.Get("tail return"),
+        engine.Strings.Pin("call"u8, owner: null),
+        engine.Strings.Pin("return"u8, owner: null),
+        engine.Strings.Pin("line"u8, owner: null),
+        engine.Strings.Pin("count"u8, owner: null),
+        engine.Strings.Pin("tail return"u8, owner: null),
     ];
 
     /// <summary>
@@ -228,6 +231,10 @@ internal static class LuaHooks
         if (count)
         {
             Fire(thread, HookEvent.Count);
+
+            // After the hook, which may have set itself again. The next event comes early if a measurement of the
+            // engine's memory cost more than was left until this one (LuaThread.CountSteps).
+            thread.PayHookDebt();
         }
 
         if ((mask & LuaHookMask.Line) != 0)

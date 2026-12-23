@@ -52,6 +52,7 @@ internal sealed class BaseLibrary : LuaLibrary
         var weakKeys = engine.CreateTable();
         weakKeys[engine.CreateString("__mode")] = engine.CreateString("k");
         proxyMetatables.Metatable = weakKeys;
+        engine.AddMemoryHolder(new HeldTable(proxyMetatables));
         Set("newproxy", (ref LuaCallContext c) => NewProxy(ref c, proxyMetatables));
 
         // The iterators pairs and ipairs hand out: the same function every time, as PUC-Rio's upvalues. pairs's is
@@ -403,6 +404,11 @@ internal sealed class BaseLibrary : LuaLibrary
 
         var length = (int)total;
         byte[]? rented = null;
+        if (length > 512)
+        {
+            c.Engine.ChargeMemory(length);
+        }
+
         var buffer = length <= 512 ? stackalloc byte[512] : (rented = ArrayPool<byte>.Shared.Rent(length));
         try
         {
@@ -438,13 +444,15 @@ internal sealed class BaseLibrary : LuaLibrary
     // waits for them: a yield inside the reader fails, as in 5.1. LuaJIT checks the name, then the mode, then the chunk.
     private static int Load(ref LuaCallContext c)
     {
-        var name = c[1].IsNil ? null : c.CheckString(1).ToString();
+        var name = c[1].IsNil ? null : Charged.ToText(c.Engine, c.CheckString(1));
         var mode = ChunkFiles.OptionalMode(ref c, 2);
         if (c[0].IsString || c[0].IsNumber)
         {
             var source = c.CheckString(0);
+            name ??= Charged.ToText(c.Engine, source);
+            c.Engine.ChargeMemory(source.Length);
             return ChunkFiles.LoadAndReturn(
-                ref c, source.ToArray(), name ?? source.ToString(), mode, ChunkFiles.OptionalEnvironment(ref c, 3));
+                ref c, source.ToArray(), name, mode, ChunkFiles.OptionalEnvironment(ref c, 3));
         }
 
         var reader = new ChunkReader(c.Engine, c.CheckFunction(0));
@@ -488,6 +496,7 @@ internal sealed class BaseLibrary : LuaLibrary
     private static int NewProxy(ref LuaCallContext c, LuaTable made)
     {
         var argument = c[0];
+        c.Engine.ChargeMemory(40);
         var proxy = new LuaUserdata(ProxyContent);
         if (argument.IsTruthy)
         {

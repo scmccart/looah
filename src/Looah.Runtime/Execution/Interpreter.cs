@@ -303,7 +303,7 @@ internal static class Interpreter
     {
         if (error.InHandler)
         {
-            return new LuaValue(thread.Engine.Strings.Get("error in error handling"));
+            return ErrorInErrorHandling(thread);
         }
 
         if (handler.IsNil)
@@ -403,7 +403,7 @@ internal static class Interpreter
                     thread.Top = top;
                     if (e.InHandler || attempt >= thread.Engine.Options.MaxNesting)
                     {
-                        return new LuaValue(thread.Engine.Strings.Get("error in error handling"));
+                        return ErrorInErrorHandling(thread);
                     }
 
                     error = e.Value;
@@ -418,6 +418,10 @@ internal static class Interpreter
             }
         }
     }
+
+    // Pinned and so not charged: at the memory limit it must not become an error of its own on the way out.
+    private static LuaValue ErrorInErrorHandling(LuaThread thread) =>
+        new(thread.Engine.Strings.Pin("error in error handling"u8, owner: null));
 
     // Stores a protected call's status and values at status: true or false, then the values, adjusted to wanted
     // (which counts the status). Returns one past the last slot written.
@@ -739,10 +743,17 @@ internal static class Interpreter
 
         if (hostError is not null)
         {
-            throw new LuaException(new LuaValue(new LuaUserdata(hostError)), hostError);
+            throw HostError(thread, hostError);
         }
 
         return CheckPending(thread, count);
+    }
+
+    // The exception as a Lua error. It exists already, so it is counted but never refused.
+    private static LuaException HostError(LuaThread thread, Exception error)
+    {
+        thread.Engine.Memory.ChargeAlways(MemoryBudget.UserdataSize + MemoryBudget.HostErrorSize);
+        return new LuaException(new LuaValue(new LuaUserdata(error)), error);
     }
 
     // An exception filter: a function that asked for a call and then failed doesn't get it. Always true, and a filter
@@ -769,7 +780,7 @@ internal static class Interpreter
 
         if (hostError is not null)
         {
-            throw new LuaException(new LuaValue(new LuaUserdata(hostError)), hostError);
+            throw HostError(thread, hostError);
         }
 
         return CheckPending(thread, result);
@@ -1347,6 +1358,7 @@ internal static class Interpreter
     {
         var proto = parent.Proto.Protos[index];
         var descriptors = proto.Upvalues;
+        thread.Engine.Memory.Charge(MemoryBudget.ClosureSize + (descriptors.Length == 0 ? 0 : MemoryBudget.ArrayHeader + (8 * descriptors.Length)));
         var upvalues = descriptors.Length == 0 ? [] : new Upvalue[descriptors.Length];
         for (var j = 0; j < descriptors.Length; j++)
         {

@@ -436,6 +436,7 @@ internal static class LuaOps
         }
 
         // Too long to share, so the buffer becomes the string, with no second copy.
+        strings.Memory?.Charge(MemoryBudget.StringBytes((int)length));
         var bytes = new byte[length];
         Fill(parts, bytes);
         return new LuaString(bytes);

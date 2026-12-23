@@ -35,34 +35,45 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     private Node[] _nodes = [];
     private int _lastFree;
 
+    /// <summary>The number of the last trace that visited this table (<see cref="MemoryTrace"/>); beside _lastFree, so it is free.</summary>
+    internal int MemoryMark;
+
     private LuaTable? _metatable;
 
     // Present once this table has been asked for a metamethod, which only happens to metatables, or is weak.
     private MetaCache? _meta;
 
-    // The engine's, in case this table becomes weak; null for a table made without an engine.
-    private readonly WeakSweeper? _weakSweeper;
+    // What this table's growth is charged to, and where a weak table finds its engine's sweeper; null for a table made
+    // without an engine.
+    private readonly MemoryBudget? _memory;
 
     private WeakStore? _weak => _meta?.Weak;
 
-    /// <summary>Creates an empty table.</summary>
-    public LuaTable()
+    // Without an engine, for tests and benchmarks: a script that got such a table could grow it without bound, so a host
+    // makes its tables with LuaEngine.CreateTable.
+    internal LuaTable()
     {
     }
 
-    /// <summary>Creates a table with room for <paramref name="arrayCount"/> items at 1, 2, … and <paramref name="recordCount"/> other keys.</summary>
-    /// <exception cref="ArgumentOutOfRangeException">A count is negative.</exception>
-    public LuaTable(int arrayCount, int recordCount)
+    internal LuaTable(int arrayCount, int recordCount)
         : this(null, arrayCount, recordCount)
     {
     }
 
-    /// <summary>Creates a table that uses <paramref name="shapes"/> for string keys, if given.</summary>
+    /// <summary>Creates a table of the engine <paramref name="shapes"/> belongs to.</summary>
     internal LuaTable(ShapeTree? shapes, int arrayCount = 0, int recordCount = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(arrayCount);
         ArgumentOutOfRangeException.ThrowIfNegative(recordCount);
-        _weakSweeper = shapes?.WeakSweeper;
+        if (shapes is not null)
+        {
+            _memory = shapes.Memory;
+
+            // Nodes are charged where they are allocated.
+            _memory?.Charge(MemoryBudget.TableSize + MemoryBudget.ValueArrayBytes(arrayCount)
+                + (recordCount <= ShapeTree.MaxKeys ? MemoryBudget.ValueArrayBytes(recordCount) : 0));
+        }
+
         if (arrayCount > 0)
         {
             _array = new LuaValue[arrayCount];
@@ -75,6 +86,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         }
         else if (recordCount > 0)
         {
+            ChargeNodes(recordCount);
             AllocateNodes(recordCount);
         }
     }
@@ -95,7 +107,6 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         get => _metatable;
         set
         {
-            _metatable = value;
             bool weakKeys = false, weakValues = false;
             // Through the metatable's cache, so setmetatable(obj, Class) per object reads __mode once.
             if (value?.GetMetamethod(MetaMethod.Mode) is { IsString: true } mode)
@@ -109,6 +120,9 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             {
                 ChangeMode(weakKeys, weakValues);
             }
+
+            // Last: until here the budget may refuse the change, which then leaves the table as it was.
+            _metatable = value;
         }
     }
 
@@ -299,11 +313,12 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         {
             if (arrayCount > _array.Length)
             {
-                Array.Resize(ref _array, arrayCount);
+                GrowArray(arrayCount);
             }
 
             if (recordCount > _slots.Length && recordCount <= ShapeTree.MaxKeys)
             {
+                _memory?.Charge(MemoryBudget.ValueArrayBytes(recordCount));
                 Array.Resize(ref _slots, recordCount);
             }
 
@@ -370,7 +385,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     /// </summary>
     internal LuaValue GetMetamethod(MetaMethod method)
     {
-        var meta = _meta ??= new MetaCache();
+        var meta = _meta ?? MakeMetaCache();
         var bit = 1u << (int)method;
         if ((meta.Valid & bit) != 0)
         {
@@ -378,9 +393,63 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         }
 
         var value = RawGet(MetaCache.Names[(int)method]);
-        (meta.Values ??= new LuaValue[MetaCache.Count])[(int)method] = value;
+        (meta.Values ?? MakeMetaValues(meta))[(int)method] = value;
         meta.Valid |= bit;
         return value;
+    }
+
+    private MetaCache MakeMetaCache()
+    {
+        _memory?.Charge(MemoryBudget.MetaCacheSize);
+        return _meta = new MetaCache();
+    }
+
+    private LuaValue[] MakeMetaValues(MetaCache meta)
+    {
+        _memory?.Charge(MemoryBudget.ValueArrayBytes(MetaCache.Count));
+        return meta.Values = new LuaValue[MetaCache.Count];
+    }
+
+    private void GrowArray(int size)
+    {
+        _memory?.Charge(MemoryBudget.ValueArrayBytes(size));
+        Array.Resize(ref _array, size);
+    }
+
+    private static unsafe long NodeBytes(int length) => length == 0 ? 0 : MemoryBudget.ArrayHeader + ((long)length * Unsafe.SizeOf<Node>());
+
+    /// <summary>This table's size, after marking what it refers to.</summary>
+    internal long MeasureMemory(MemoryTrace trace)
+    {
+        var size = MemoryBudget.TableSize + MemoryBudget.ValueArrayBytes(_array.Length) + MemoryBudget.ValueArrayBytes(_slots.Length) + NodeBytes(_nodes.Length);
+        trace.MarkAll(_array);
+        trace.MarkAll(_slots);
+        trace.Mark(_shape);
+        trace.AddScan(2 * _nodes.Length);
+        foreach (ref var node in _nodes.AsSpan())
+        {
+            // A dead node keeps its key until the next rehash.
+            trace.Mark(node.Key);
+            trace.Mark(node.Value);
+        }
+
+        trace.Mark(_metatable);
+        if (_meta is { } meta)
+        {
+            size += MemoryBudget.MetaCacheSize;
+            if (meta.Values is { } values)
+            {
+                size += MemoryBudget.ValueArrayBytes(values.Length);
+                trace.MarkAll(values);
+            }
+
+            if (meta.Weak is { } weak)
+            {
+                size += weak.MeasureMemory(trace);
+            }
+        }
+
+        return size;
     }
 
     /// <summary>The table hash: deterministic for numbers, strings and booleans (D3), identity for other objects.</summary>
@@ -572,7 +641,9 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         var count = shape.Count;
         if (_slots.Length == count)
         {
-            Array.Resize(ref _slots, Math.Min(ShapeTree.MaxKeys, Math.Max(2, count * 2)));
+            var size = Math.Min(ShapeTree.MaxKeys, Math.Max(2, count * 2));
+            _memory?.Charge(MemoryBudget.ValueArrayBytes(size));
+            Array.Resize(ref _slots, size);
         }
 
         _slots[count] = value;
@@ -591,7 +662,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             return false;
         }
 
-        Array.Resize(ref _array, Math.Max(size, _array.Length));
+        GrowArray(Math.Max(size, _array.Length));
         return true;
     }
 
@@ -600,6 +671,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     {
         var shape = _shape!;
         var slots = _slots;
+        ChargeNodes(shape.Count + 1);   // before anything changes, as it may be refused
         _shape = null;
         _slots = [];
         AllocateNodes(shape.Count + 1);
@@ -617,6 +689,22 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     // the copy may allocate.
     private void ChangeMode(bool weakKeys, bool weakValues)
     {
+        if (_memory is null)
+        {
+            Change((this, weakKeys, weakValues));
+            return;
+        }
+
+        // Charged as a whole before anything changes: the copy, and the new storage at its largest, which is weak
+        // entries with room to spare and their handles, after a store's first few and its place in the sweeper.
+        long count = _array.Length + _slots.Length + _nodes.Length + (_weak?.Capacity ?? 0);
+        _memory.Charge(MemoryBudget.MetaCacheSize + MemoryBudget.WeakStoreSize + WeakSweeper.StoreSize + (count * 200));
+        _memory.Uncharged((this, weakKeys, weakValues), Change);
+        static void Change((LuaTable Table, bool WeakKeys, bool WeakValues) to) => to.Table.CopyToMode(to.WeakKeys, to.WeakValues);
+    }
+
+    private void CopyToMode(bool weakKeys, bool weakValues)
+    {
         var entries = new List<KeyValuePair<LuaValue, LuaValue>>(this);
         var old = _weak;
         _array = [];
@@ -624,14 +712,11 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         _slots = [];
         _nodes = [];
         _lastFree = 0;
-        if (weakKeys || weakValues)
+        // A table made without an engine sweeps itself as it is written.
+        var weak = weakKeys || weakValues ? new WeakStore(weakKeys, weakValues, _memory?.WeakSweeper ?? new WeakSweeper()) : null;
+        if (weak is not null || _meta is not null)
         {
-            // A table made without an engine sweeps itself as it is written.
-            (_meta ??= new MetaCache()).Weak = new WeakStore(weakKeys, weakValues, _weakSweeper ?? new WeakSweeper());
-        }
-        else if (_meta is { } meta)
-        {
-            meta.Weak = null;
+            (_meta ??= new MetaCache()).Weak = weak;
         }
 
         foreach (var (key, value) in entries)
@@ -642,12 +727,17 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         old?.Release();
     }
 
+    // Charged by the caller (ChargeNodes), before it changes the table.
     private void AllocateNodes(int count)
     {
-        var size = count <= 0 ? 0 : (int)BitOperations.RoundUpToPowerOf2((uint)count);
+        var size = NodeCapacity(count);
         _nodes = size == 0 ? [] : new Node[size];
         ResetNodes();
     }
+
+    private static int NodeCapacity(int count) => count <= 0 ? 0 : (int)BitOperations.RoundUpToPowerOf2((uint)count);
+
+    private void ChargeNodes(int count) => _memory?.Charge(NodeBytes(NodeCapacity(count)));
 
     // Every node empty and in no chain.
     private void ResetNodes()
@@ -869,6 +959,8 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     {
         var oldArray = _array;
         var oldNodes = _nodes;
+        var arrayBytes = arraySize == oldArray.Length ? 0 : MemoryBudget.ValueArrayBytes(arraySize);
+        _memory?.Charge(arrayBytes + NodeBytes(NodeCapacity(nodeCount)));
         if (arraySize != oldArray.Length)
         {
             var array = new LuaValue[arraySize];

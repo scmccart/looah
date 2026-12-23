@@ -89,6 +89,9 @@ internal enum LuaDiagnosticKind
 
     /// <summary>A <c>goto</c> jumps forward into the scope of a local (<see cref="LuaDiagnostic.Label"/>).</summary>
     JumpIntoScope,
+
+    /// <summary>Compiling the source would pass the caller's memory limit (<see cref="CompileMeter"/>).</summary>
+    NotEnoughMemory,
 }
 
 /// <summary>
@@ -205,7 +208,7 @@ internal abstract record LuaDiagnostic
     }
 
     /// <summary>Whether the message starts with the chunk name and line. PUC-Rio raises some limits without them.</summary>
-    private bool HasPosition => Kind is not (LuaDiagnosticKind.ConstantTableOverflow or LuaDiagnosticKind.TooManyLocalVariables);
+    private bool HasPosition => Kind is not (LuaDiagnosticKind.NotEnoughMemory or LuaDiagnosticKind.ConstantTableOverflow or LuaDiagnosticKind.TooManyLocalVariables);
 
     private protected abstract string Text();
 
@@ -312,6 +315,7 @@ internal abstract record LuaDiagnostic
             LuaDiagnosticKind.ConstantTableOverflow => "constant table overflow",
             LuaDiagnosticKind.TooManyLocalVariables => "too many local variables",
             LuaDiagnosticKind.InvalidEscapeSequence => "invalid escape sequence",
+            LuaDiagnosticKind.NotEnoughMemory => "not enough memory",
             LuaDiagnosticKind.Expected or LuaDiagnosticKind.ExpectedToClose or LuaDiagnosticKind.LimitExceeded
                 or LuaDiagnosticKind.UndefinedLabel or LuaDiagnosticKind.DuplicateLabel or LuaDiagnosticKind.JumpIntoScope
                 => throw new System.Diagnostics.UnreachableException(),
