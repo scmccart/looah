@@ -48,6 +48,22 @@ internal sealed class NameTable
         return (name, TokenKind.Name);
     }
 
+    /// <summary>The most entries a lookup of a name can visit now (tests).</summary>
+    internal int LongestProbe()
+    {
+        var mask = _entries.Length - 1;
+        var longest = 0;
+        for (var i = 0; i < _entries.Length; i++)
+        {
+            if (_entries[i].Name is not null)
+            {
+                longest = Math.Max(longest, ((i - _entries[i].Hash) & mask) + 1);
+            }
+        }
+
+        return longest;
+    }
+
     private void Add(Entry entry)
     {
         if ((_count + 1) * 2 > _entries.Length)

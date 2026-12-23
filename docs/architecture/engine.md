@@ -25,7 +25,7 @@ public enum CompiledResult { Returned, Yielded, TailCall }
 | Area | Decided shape | Why |
 | --- | --- | --- |
 | Values | 16 bytes: an object reference plus NaN-boxed scalar bits; `default` is nil. Public as `LuaValue`, which these docs call `Value` | D-009 |
-| Strings | byte strings with a fixed-seed hash; up to 40 bytes shared through the engine's bounded string cache | D-010 |
+| Strings | byte strings with a fixed-seed hash; up to 40 bytes shared through the engine's bounded string cache. A script can make any number collide, so a table with more than 32 keys in one chain keeps insertion order and finds its keys by a hash keyed with a per-process secret, which must never decide an order | D-010, D-082 |
 | Interpreter | register bytecode in 32-bit words, one `switch` loop, resumable from saved frames | D-017, D-025 |
 | Tables | array part plus chained node array; string-keyed records use bounded shapes | D-021, D-038 |
 | Metatables | cached metamethod lookups, cleared on any raw write | D-023 |

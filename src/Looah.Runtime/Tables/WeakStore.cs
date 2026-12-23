@@ -14,20 +14,31 @@ namespace Looah;
 /// <para>Not on <c>DependentHandle</c>, which would free such values at once and collect entries that keep themselves
 /// alive: .NET's collector takes quadratic time over a chain of them, inside one collection, where nothing can stop it
 /// (D-081).</para>
-/// <para>Open addressing with linear probing. A removed or collected entry keeps its place, so <c>next</c> can continue
-/// from it. Handles are freed when their entry is dropped, and by the finalizer when the table is dropped.</para>
+/// <para>Entries in insertion order, chained from buckets. A removed or collected entry keeps its place, so <c>next</c>
+/// can continue from it. Handles are freed when their entry is dropped, and by the finalizer when the table is
+/// dropped.</para>
+/// <para>Not linear probing: keys whose hashes are only near each other, which a script can pick out by an ordinary
+/// table's order, would make one long run. Once a chain is too long the store uses <see cref="KeyedHash"/> (D-082).
+/// Insertion order doesn't depend on the hash, so it stays the same in every process.</para>
 /// </remarks>
 internal sealed class WeakStore
 {
     private const int MinCapacity = 4;
 
-    /// <summary>A slot's size, and that of a weak handle: a slot in a native table, with what .NET keeps beside it.</summary>
-    public const int EntrySize = 56, HandleSize = 16;
+    /// <summary>
+    /// The size of a slot with its bucket, and that of a weak handle: a slot in a native table, with what .NET keeps
+    /// beside it.
+    /// </summary>
+    public const int EntrySize = 64 + 4, HandleSize = 16;
 
     private readonly WeakSweeper _sweeper;
+
+    // The first _used entries are taken, in insertion order. A bucket holds one more than its first entry's index, or 0.
     private Entry[] _entries = new Entry[MinCapacity];
+    private int[] _buckets = new int[MinCapacity];
     private int _used;
     private bool _registered;
+    private bool _keyed;
 
     public WeakStore(bool weakKeys, bool weakValues, WeakSweeper sweeper)
     {
@@ -111,6 +122,21 @@ internal sealed class WeakStore
     /// <summary>The slots there are, used or not.</summary>
     public int Capacity => _entries.Length;
 
+    /// <summary>Whether the keys collided too often under the fixed hash, so that entries are found by <see cref="KeyedHash"/>.</summary>
+    public bool IsKeyed => _keyed;
+
+    /// <summary>The most entries a lookup can visit now.</summary>
+    public int LongestWalk()
+    {
+        var longest = 0;
+        foreach (var bucket in _buckets)
+        {
+            longest = Math.Max(longest, ChainLength(bucket - 1));
+        }
+
+        return longest;
+    }
+
     /// <summary>Frees every handle now, when the table stops using this store. The store must not be used again.</summary>
     public void Release()
     {
@@ -131,7 +157,7 @@ internal sealed class WeakStore
             return default;
         }
 
-        var i = Find(key, LuaTable.Hash(key));
+        var i = Find(key, HashOf(key));
         if (i < 0)
         {
             return default;
@@ -166,7 +192,7 @@ internal sealed class WeakStore
             if (e.Used && !e.Removed && !IsAlive(ref e))
             {
                 FreeEntry(ref e);
-                e = new Entry { Used = true, Removed = true, Hash = e.Hash };
+                e = new Entry { Used = true, Removed = true, Hash = e.Hash, Next = e.Next };
             }
         }
 
@@ -183,6 +209,7 @@ internal sealed class WeakStore
             e = default;
         }
 
+        Array.Clear(_buckets);
         _used = 0;
         GC.KeepAlive(this);
     }
@@ -216,7 +243,7 @@ internal sealed class WeakStore
     private void SetCore(LuaValue key, LuaValue value)
     {
         // The table has already rejected nil and NaN keys.
-        var hash = LuaTable.Hash(key);
+        var hash = HashOf(key);
         var i = Find(key, hash);
         if (i >= 0)
         {
@@ -242,17 +269,18 @@ internal sealed class WeakStore
         if ((_used + 1) * 4 > _entries.Length * 3)
         {
             Rehash();
+            hash = HashOf(key);   // it may have changed the hash
         }
 
-        var mask = _entries.Length - 1;
-        var j = hash & mask;
-        while (_entries[j].Used)
+        if (!_keyed && ChainLength(_buckets[hash & (_buckets.Length - 1)] - 1) >= KeyedHash.MaxChain)
         {
-            j = (j + 1) & mask;
+            BecomeKeyed();
+            hash = HashOf(key);
         }
 
-        ref var entry = ref _entries[j];
+        ref var entry = ref _entries[_used];
         entry = new Entry { Used = true, Hash = hash };
+        Link(_used);
         if (WeakKeys && IsObject(key))
         {
             entry.KeyHandle = Allocate(key.AsObject()!);
@@ -273,7 +301,7 @@ internal sealed class WeakStore
         if (!key.IsNil)
         {
             // The caller holds the key, so its entry can't have been collected; its value may have been.
-            var at = Find(key, LuaTable.Hash(key));
+            var at = Find(key, HashOf(key));
             if (at < 0)
             {
                 LuaThrow.InvalidKeyToNext();
@@ -282,10 +310,10 @@ internal sealed class WeakStore
             i = at + 1;
         }
 
-        for (; i < _entries.Length; i++)
+        for (; i < _used; i++)
         {
             ref var e = ref _entries[i];
-            if (!e.Used || e.Removed || !IsAlive(ref e))
+            if (e.Removed || !IsAlive(ref e))
             {
                 continue;
             }
@@ -373,19 +401,61 @@ internal sealed class WeakStore
     private int Find(LuaValue key, int hash)
     {
         var target = IsObject(key) ? key.AsObject() : null;
-        var mask = _entries.Length - 1;
-        for (var i = hash & mask; ; i = (i + 1) & mask)
+        for (var i = _buckets[hash & (_buckets.Length - 1)] - 1; i >= 0;)
         {
             ref var e = ref _entries[i];
-            if (!e.Used)
-            {
-                return -1;
-            }
-
             if (e.Hash == hash && (e.WeakKey ? target is not null && ReferenceEquals(Target(e.KeyHandle), target) : LuaValue.RawEquals(e.Key, key)))
             {
                 return i;
             }
+
+            i = e.Next;
+        }
+
+        return -1;
+    }
+
+    private int HashOf(LuaValue key) => _keyed ? KeyedHash.Of(key) : LuaTable.Hash(key);
+
+    // Puts an entry whose hash is set at the front of its bucket's chain.
+    private void Link(int entry)
+    {
+        ref var e = ref _entries[entry];
+        ref var bucket = ref _buckets[e.Hash & (_buckets.Length - 1)];
+        e.Next = bucket - 1;
+        bucket = entry + 1;
+    }
+
+    private int ChainLength(int entry)
+    {
+        var length = 0;
+        for (; entry >= 0; entry = _entries[entry].Next)
+        {
+            length++;
+        }
+
+        return length;
+    }
+
+    // Finds the entries by the keyed hash from now on. They keep their places, so nothing is allocated and a traversal
+    // under way goes on.
+    private void BecomeKeyed()
+    {
+        _keyed = true;
+        _sweeper.Work += _used;
+        Array.Clear(_buckets);
+        for (var i = 0; i < _used; i++)
+        {
+            ref var e = ref _entries[i];
+            var key = KeyOf(ref e);   // held while it is hashed; a removed entry still has it
+            if (key.IsNil)
+            {
+                e.Next = -1;   // collected: no lookup can want it, and the next rehash drops it
+                continue;
+            }
+
+            e.Hash = KeyedHash.Of(key);
+            Link(i);
         }
     }
 
@@ -410,7 +480,7 @@ internal sealed class WeakStore
     }
 
     private long Bytes(int size) =>
-        MemoryBudget.ArrayHeader + ((long)size * (EntrySize + (WeakKeys ? HandleSize : 0) + (WeakValues ? HandleSize : 0)));
+        (2 * MemoryBudget.ArrayHeader) + ((long)size * (EntrySize + (WeakKeys ? HandleSize : 0) + (WeakValues ? HandleSize : 0)));
 
     // The slots for the live entries and one more: at most half full, so the next rehash is at least a quarter of the size
     // away. Any fuller, and a script that adds and removes one key could make every other write a rehash.
@@ -447,9 +517,9 @@ internal sealed class WeakStore
         }
 
         var old = _entries;
-        var entries = new Entry[size];
+        _entries = new Entry[size];
+        _buckets = new int[size];
         _sweeper.Work += old.Length + size;
-        var mask = size - 1;
         _used = 0;
         foreach (ref var e in old.AsSpan())
         {
@@ -464,17 +534,17 @@ internal sealed class WeakStore
                 continue;
             }
 
-            var j = e.Hash & mask;
-            while (entries[j].Used)
-            {
-                j = (j + 1) & mask;
-            }
-
-            entries[j] = e;
+            _entries[_used] = e;
+            Link(_used);
             _used++;
         }
 
-        _entries = entries;
+        // Only a smaller size joins chains.
+        if (!_keyed && size < old.Length && LongestWalk() > KeyedHash.MaxChain)
+        {
+            BecomeKeyed();
+        }
+
         GC.KeepAlive(this);
     }
 
@@ -485,6 +555,9 @@ internal sealed class WeakStore
         public bool WeakKey;
         public bool WeakValue;
         public int Hash;
+
+        // The next entry of the bucket, or -1.
+        public int Next;
         public LuaValue Key;
         public LuaValue Value;
         public WeakGCHandle<LuaObject> KeyHandle;

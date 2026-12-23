@@ -1,6 +1,17 @@
 using Looah;
 using Looah.Conformance.Tests;
+using Looah.Runtime.Tests;
 using Looah.Runtime.Tests.Interpreter;
+
+if (Environment.GetEnvironmentVariable(HashProbe.Variable) is not null)
+{
+    foreach (var line in HashProbe.Lines())
+    {
+        Console.WriteLine(line);
+    }
+
+    return 0;
+}
 
 // The interpreter under NativeAOT (engine R6): the PUC-Rio fixtures, the conformance corpus, the official suite, the bench
 // scripts' results, and the containment limits on a small stack. Prints nothing that differs between JIT and AOT, so CI
@@ -178,6 +189,19 @@ foreach (var (name, charged, allocated) in Looah.Runtime.Tests.MemoryLayout.Chec
 {
     var engine = TestLua.Engine(new LuaEngineOptions { MaxMemory = 4 << 20 });
     Console.WriteLine("memory " + engine.Eval("local n, t = 0, {} local ok, e = pcall(function() while true do n = n + 1 t[n] = { n } end end) t = nil return n, e"));
+}
+
+// Colliding keys (engine R4, D-082): the hash they fall back on is a secret of each process, and no order shows it. The
+// digest is of the entries in order, so that the JIT's output and NativeAOT's are compared too.
+{
+    var first = HashProbe.FromAnotherProcess("Looah.AotHarness.dll");
+    var second = HashProbe.FromAnotherProcess("Looah.AotHarness.dll");
+    var keyed = first[0] != second[0];
+    var ordered = first.AsSpan(1).SequenceEqual(second.AsSpan(1));
+    failed += (keyed ? 0 : 1) + (ordered ? 0 : 1);
+    Console.WriteLine($"keyed hash {(keyed ? "differs between processes" : "FAILED: is the same in two processes")}");
+    var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join('\n', first[1..])));
+    Console.WriteLine($"order {(ordered ? "is the same" : "FAILED: differs")}, {first.Length - 1} lines, {Convert.ToHexStringLower(digest)}");
 }
 
 return failed == 0 ? 0 : 1;

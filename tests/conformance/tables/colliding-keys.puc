@@ -1,0 +1,66 @@
+strong strings	filled	true	1024	524800
+strong strings	thinned	true	682	349525
+strong strings	refilled	1	2	3	1027	174256
+strong strings	emptied	1027	nil
+strong fractions	filled	true	1000	500500
+strong fractions	thinned	true	666	333333
+strong fractions	refilled	1	2	3	1003	166172
+strong fractions	emptied	1003	nil
+strong whole numbers	filled	true	1000	500500
+strong whole numbers	thinned	true	666	333333
+strong whole numbers	refilled	1	2	3	1003	166172
+strong whole numbers	emptied	1003	nil
+strong names	filled	true	1000	500500
+strong names	thinned	true	666	333333
+strong names	refilled	1	2	3	1003	166172
+strong names	emptied	1003	nil
+k strings	filled	true	1024	524800
+k strings	thinned	true	682	349525
+k strings	refilled	1	2	3	1027	174256
+k strings	emptied	1027	nil
+k fractions	filled	true	1000	500500
+k fractions	thinned	true	666	333333
+k fractions	refilled	1	2	3	1003	166172
+k fractions	emptied	1003	nil
+k whole numbers	filled	true	1000	500500
+k whole numbers	thinned	true	666	333333
+k whole numbers	refilled	1	2	3	1003	166172
+k whole numbers	emptied	1003	nil
+k names	filled	true	1000	500500
+k names	thinned	true	666	333333
+k names	refilled	1	2	3	1003	166172
+k names	emptied	1003	nil
+v strings	filled	true	1024	524800
+v strings	thinned	true	682	349525
+v strings	refilled	1	2	3	1027	174256
+v strings	emptied	1027	nil
+v fractions	filled	true	1000	500500
+v fractions	thinned	true	666	333333
+v fractions	refilled	1	2	3	1003	166172
+v fractions	emptied	1003	nil
+v whole numbers	filled	true	1000	500500
+v whole numbers	thinned	true	666	333333
+v whole numbers	refilled	1	2	3	1003	166172
+v whole numbers	emptied	1003	nil
+v names	filled	true	1000	500500
+v names	thinned	true	666	333333
+v names	refilled	1	2	3	1003	166172
+v names	emptied	1003	nil
+kv strings	filled	true	1024	524800
+kv strings	thinned	true	682	349525
+kv strings	refilled	1	2	3	1027	174256
+kv strings	emptied	1027	nil
+kv fractions	filled	true	1000	500500
+kv fractions	thinned	true	666	333333
+kv fractions	refilled	1	2	3	1003	166172
+kv fractions	emptied	1003	nil
+kv whole numbers	filled	true	1000	500500
+kv whole numbers	thinned	true	666	333333
+kv whole numbers	refilled	1	2	3	1003	166172
+kv whole numbers	emptied	1003	nil
+kv names	filled	true	1000	500500
+kv names	thinned	true	666	333333
+kv names	refilled	1	2	3	1003	166172
+kv names	emptied	1003	nil
+records	525824
+constants	524800	7

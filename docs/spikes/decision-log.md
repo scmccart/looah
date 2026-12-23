@@ -366,6 +366,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Revisit if:** a host needs prompt release, for example an entity table that is cleared and then never written again.
 
 ### D-055 Hash flooding is an open question for a spike, not solved in `add-tables`
+- **Answered by D-082:** chains are bounded, and an attacked table keeps insertion order, so order stays the same in every run. What follows is the question as it stood.
 - **Decided:** string hashes use a fixed seed (values-and-strings D3) so that traversal order is the same in every run, which replays and lockstep games rely on. A script that knows the hash can therefore build many keys with one main position, and each lookup in that table then walks a long chain: quadratic work that one Lua instruction hides. `add-tables` ships without a defence, as PUC-Rio 5.1 does. Bounding it is left to a spike before M2 completes containment (engine R3, R4): candidates are a per-table fallback once a chain passes a length no honest hash reaches (rehash that table's strings with a random seed, giving up deterministic order only for an attacked table), or a seed the host sets through `LuaEngineOptions`.
 - **Alternatives:** a random seed per process (loses deterministic order everywhere); capping chain length with an error (an honest program could hit it by bad luck, however rarely).
 - **Evidence:** none yet; the security review of `add-values-and-strings` raised it.
@@ -927,3 +928,29 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Consequences:** an engine that writes no weak table and never calls `Collect` keeps dead keys' values.
 - **Not measured:** background collections. The attempts to induce one ran as blocking collections.
 - **Revisit if:** 5.2 semantics are added, which include ephemerons, and .NET resolves dependent handles in linear time; or a script gets long uninterruptible work from switching a big table's `__mode` back and forth, which copies every entry each time.
+
+### D-082 Colliding keys: a bounded chain, then insertion order and a keyed hash
+- **Decided:** a chain in a table's nodes holds at most 32 keys. An insert that would pass that makes the table *keyed*: its entries are kept in insertion order and found through buckets of a hash keyed by .NET's per-process secret. Every other table keeps the fixed hash. This answers D-055.
+  - Order never depends on the secret, so it is the same in every process, for attacked tables too.
+  - A dead node leaves its chain before it is reused. Otherwise chains that are each short enough can be joined without limit.
+  - Weak tables always keep insertion order, chained from buckets, with the same bound and second hash.
+  - Shapes and pinned constants are only shared as an optimisation: past 32 in a chain, or 32 probes, a table uses nodes and a constant isn't shared.
+  - The front end's names and constants, and `debug.upvalueid`'s map, always use the keyed hash, since nothing shows their order. In the generators the front end keeps FNV-1a.
+  - The string hash ends with one more multiply. Without it, honest numbered names make chains of up to 32; with it, 10.
+  - When a rehash finds removed keys, or shrinks the array part, it leaves at least a quarter of the nodes free, and one free node per 32 array slots. Each insert takes at most one free node, so this bounds the slots a rehash visits per insert. Tables that only grow keep Lua 5.1's sizes, and an array with no other keys gets no nodes.
+- **Why:** 100,000 crafted string keys took 91 s to insert and look up, inside instructions no hook interrupts, and a chunk of 80,000 crafted constants slowed every other script's string creation 24 times. A table with one free node rehashed at nearly every insert after a removal; with 2^20 array items and 2 other keys, 3,000 replacements caused 1,073 rehashes of all 2^20 slots.
+- **Alternatives:**
+  - a seed, per table or from the host, with the present hash: defeated for every seed, even a secret one;
+  - SipHash-1-3 with a host's seed: defeated once the seed is known;
+  - an error at the cap: honest tables pass it (`x * 2^32 + y` as a key: a chain of 111 at 65,536 keys);
+  - nodes for 1/16 of the array's length, used or not: when other keys fill most of them, few are free and the bound is lost;
+  - a balanced tree: about ten times the comparisons.
+- **Evidence:** `spikes/hash-flooding/RESULTS.md`, whose times are single runs on a busy machine; `HashFloodingTests` and `RehashTests`, which count comparisons and slots; the NativeAOT harness, where two processes hash differently and traverse alike.
+- **Consequences:**
+  - The traversal order of tables with string keys changes once. Weak tables traverse in insertion order.
+  - A weak table's slot takes 68 bytes instead of 56. A keyed table takes 4 more bytes per node. A table with other keys beside an array takes up to 2.5 more bytes per array slot once keys were removed.
+  - A string's trace mark has 8 bits, the other 24 being its keyed hash, so that strings are no larger.
+- **Known gaps:**
+  - A script can still make one lookup compare 32 keys, and read 32 long strings if they share a hash. That is a bound, not a cost of zero.
+  - Past an engine's shape limits (64 transitions from one shape, 4,096 shapes), whether a dead shape has made room decides if a table keeps its shape, and so its order. That depends on when .NET collects. It is older than this decision, and found by reading, not demonstrated.
+- **Revisit if:** .NET stops keying `string.GetHashCode` per process (tests check, under NativeAOT too); a script needs more than 16 million nodes in one keyed table; or a lockstep game reaches the shape limits.

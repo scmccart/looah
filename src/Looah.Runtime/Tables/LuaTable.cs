@@ -15,11 +15,14 @@ namespace Looah;
 /// <item><b>shaped</b>: up to 16 string keys, described by a <see cref="Shape"/> the engine shares between tables,
 /// with only the values here (D-038). A table starts this way when its engine has shapes;</item>
 /// <item><b>nodes</b>: Lua 5.1's chained node array (D-021), for any other key. Leaving "shaped" is one-way;</item>
+/// <item><b>keyed nodes</b>: the same array in insertion order, found through a hash no script can predict, once more
+/// than <see cref="KeyedHash.MaxChain"/> keys would share a chain (D-082);</item>
 /// <item><b>weak</b>: a <see cref="WeakStore"/>, once a metatable with <c>__mode</c> is set (D-024).</item>
 /// </list>
 /// <para>The array and node parts follow Lua 5.1's rules (design D3): the array part is resized at rehash to the
 /// largest n with more than half of 1..n in use, a removed key stays as a dead node until then so <c>next</c> still
-/// finds it, and the length is a binary search in the array part, then an unbounded search. Written from the
+/// finds it, and the length is a binary search in the array part, then an unbounded search. One rule differs: once keys
+/// were removed, a rehash leaves some nodes free (<see cref="Rehash"/>, D-082). Written from the
 /// description of those rules and the M0 spike, not from PUC-Rio's source.</para>
 /// <para>Not thread-safe: a table belongs to one engine (engine R8).</para>
 /// </remarks>
@@ -31,7 +34,8 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     private Shape? _shape;
     private LuaValue[] _slots = [];
 
-    // Node storage: a power-of-two array, and the free-slot pointer that only moves down.
+    // Node storage: a power-of-two array, and the free-slot pointer that only moves down. In a keyed table (IsKeyed),
+    // the first n nodes are taken, in insertion order, and _lastFree is -1 - n.
     private Node[] _nodes = [];
     private int _lastFree;
 
@@ -40,7 +44,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
 
     private LuaTable? _metatable;
 
-    // Present once this table has been asked for a metamethod, which only happens to metatables, or is weak.
+    // Present once this table has been asked for a metamethod, which only happens to metatables, or is weak or keyed.
     private MetaCache? _meta;
 
     // What this table's growth is charged to, and where a weak table finds its engine's sweeper; null for a table made
@@ -131,6 +135,25 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
 
     /// <summary>Whether string keys are stored against a shared shape (tests and benchmarks).</summary>
     internal bool IsShaped => _shape is not null;
+
+    /// <summary>
+    /// Whether the table's keys collided too often under the fixed hash, so that its nodes are in insertion order and are
+    /// found through <see cref="KeyedHash"/> (D-082). It stays so until a change of <c>__mode</c>.
+    /// </summary>
+    internal bool IsKeyed => _lastFree < 0;
+
+    /// <summary>The weak storage, if any (tests).</summary>
+    internal WeakStore? Weak => _weak;
+
+    /// <summary>The node array: another one after each rehash (tests).</summary>
+    internal Array NodeStorage => _nodes;
+
+    /// <summary>The slots of the array part (tests).</summary>
+    internal int ArraySize => _array.Length;
+
+    // Array slots for each node a rehash leaves free once keys were removed. At most 2.5 bytes per 16-byte slot, as the
+    // nodes' number is then rounded up to a power of two.
+    private const int SlotsPerFreeNode = 32;
 
     /// <summary>The metamethod cache's validity bits, one per <see cref="MetaMethod"/> (tests).</summary>
     internal uint CachedMetamethods => _meta?.Valid ?? 0;
@@ -418,6 +441,9 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
 
     private static unsafe long NodeBytes(int length) => length == 0 ? 0 : MemoryBudget.ArrayHeader + ((long)length * Unsafe.SizeOf<Node>());
 
+    // A keyed table's buckets.
+    private static long BucketBytes(int length) => length == 0 ? 0 : MemoryBudget.ArrayHeader + (((4L * length) + 7) & ~7L);
+
     /// <summary>This table's size, after marking what it refers to.</summary>
     internal long MeasureMemory(MemoryTrace trace)
     {
@@ -436,7 +462,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         trace.Mark(_metatable);
         if (_meta is { } meta)
         {
-            size += MemoryBudget.MetaCacheSize;
+            size += MemoryBudget.MetaCacheSize + BucketBytes(meta.Buckets?.Length ?? 0);
             if (meta.Values is { } values)
             {
                 size += MemoryBudget.ValueArrayBytes(values.Length);
@@ -698,7 +724,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         // Charged as a whole before anything changes: the copy, and the new storage at its largest, which is weak
         // entries with room to spare and their handles, after a store's first few and its place in the sweeper.
         long count = _array.Length + _slots.Length + _nodes.Length + (_weak?.Capacity ?? 0);
-        _memory.Charge(MemoryBudget.MetaCacheSize + MemoryBudget.WeakStoreSize + WeakSweeper.StoreSize + (count * 200));
+        _memory.Charge(MemoryBudget.MetaCacheSize + MemoryBudget.WeakStoreSize + WeakSweeper.StoreSize + (count * 248));
         _memory.Uncharged((this, weakKeys, weakValues), Change);
         static void Change((LuaTable Table, bool WeakKeys, bool WeakValues) to) => to.Table.CopyToMode(to.WeakKeys, to.WeakValues);
     }
@@ -712,6 +738,11 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         _slots = [];
         _nodes = [];
         _lastFree = 0;
+        if (_meta is { } meta)
+        {
+            meta.Buckets = null;
+        }
+
         // A table made without an engine sweeps itself as it is written.
         var weak = weakKeys || weakValues ? new WeakStore(weakKeys, weakValues, _memory?.WeakSweeper ?? new WeakSweeper()) : null;
         if (weak is not null || _meta is not null)
@@ -739,11 +770,119 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
 
     private void ChargeNodes(int count) => _memory?.Charge(NodeBytes(NodeCapacity(count)));
 
-    // Every node empty and in no chain.
+    // Every node empty and in no chain. A keyed table stays keyed: which keys it had says what to expect.
     private void ResetNodes()
     {
         Array.Fill(_nodes, new Node { Next = -1 });
-        _lastFree = _nodes.Length;
+        if (IsKeyed)
+        {
+            _lastFree = -1;
+            ref var buckets = ref _meta!.Buckets;
+            if (buckets!.Length == _nodes.Length)
+            {
+                Array.Clear(buckets);
+            }
+            else
+            {
+                buckets = _nodes.Length == 0 ? [] : new int[_nodes.Length];
+            }
+        }
+        else
+        {
+            _lastFree = _nodes.Length;
+        }
+    }
+
+    // Moves the entries to the front in their present order and indexes them by the keyed hash. That order depends on what
+    // the script did, never on the secret, so it is the same in every process (D-055).
+    private void BecomeKeyed()
+    {
+        // Never refused: a resize may be half done. What bounds it is the node array, charged when it was made and ten
+        // times as large.
+        _memory?.ChargeAlways(BucketBytes(_nodes.Length) + (_meta is null ? MemoryBudget.MetaCacheSize : 0));
+        (_meta ??= new MetaCache()).Buckets = new int[_nodes.Length];
+        _lastFree = -1;
+        for (var i = 0; i < _nodes.Length; i++)
+        {
+            var node = _nodes[i];
+            _nodes[i] = new Node { Next = -1 };
+            if (!node.Value.IsNil)
+            {
+                InsertKeyed(node.Key, node.Value);   // at i or before it
+            }
+        }
+    }
+
+    // A removed key keeps its node until the next rehash, as in a chain.
+    private void InsertKeyed(LuaValue key, LuaValue value)
+    {
+        var at = -1 - _lastFree;
+        if (at == _nodes.Length)
+        {
+            Rehash(key);
+            Reinsert(key, value);
+            return;
+        }
+
+        var hash = KeyedHash.Of(key);
+        ref var bucket = ref _meta!.Buckets![hash & (_nodes.Length - 1)];
+        _nodes[at] = new Node { Key = key, Value = value, Next = bucket - 1, KeyedHash = hash };
+        bucket = at + 1;
+        _lastFree--;
+    }
+
+    private int FindKeyed(LuaValue key)
+    {
+        if (key.IsNil)
+        {
+            return -1;
+        }
+
+        // The hashes are compared first, so that long strings that differ only at their ends aren't read.
+        var nodes = _nodes;
+        var hash = KeyedHash.Of(key);
+        var i = _meta!.Buckets![hash & (nodes.Length - 1)] - 1;
+        while (i >= 0 && !(nodes[i].KeyedHash == hash && LuaValue.RawEquals(nodes[i].Key, key)))
+        {
+            i = nodes[i].Next;
+        }
+
+        return i;
+    }
+
+    // The nodes from a main position on. Every chain is bounded when it grows, so this walk is too.
+    private int ChainLength(int main)
+    {
+        var length = 0;
+        for (var i = main; i >= 0; i = _nodes[i].Next)
+        {
+            length++;
+        }
+
+        return length;
+    }
+
+    // The node before this one in its chain, whose first node is its key's main position.
+    private int Predecessor(int node, int first)
+    {
+        while (_nodes[first].Next != node)
+        {
+            first = _nodes[first].Next;
+        }
+
+        return first;
+    }
+
+    /// <summary>The most nodes a lookup can visit now, in ordinary or keyed nodes (tests).</summary>
+    internal int LongestWalk()
+    {
+        var longest = 0;
+        for (var i = 0; i < _nodes.Length; i++)
+        {
+            longest = Math.Max(longest, ChainLength(IsKeyed ? _meta!.Buckets![i] - 1 : i));
+        }
+
+        return longest;
     }
 
     private int CountNodes()
@@ -767,6 +906,11 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         if (nodes.Length == 0)
         {
             return -1;
+        }
+
+        if (_lastFree < 0)
+        {
+            return FindKeyed(key);
         }
 
         var mask = nodes.Length - 1;
@@ -843,10 +987,30 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             return;
         }
 
+        if (_lastFree < 0)
+        {
+            InsertKeyed(key, value);
+            return;
+        }
+
         var mask = nodes.Length - 1;
         var main = Hash(key) & mask;
-        // A dead node (key kept, value nil) in the main position is reused, as Lua 5.1 does.
-        if (!nodes[main].Value.IsNil)
+        // A dead node (key kept, value nil) in the main position is reused, as Lua 5.1 does. If it belongs to another
+        // position's chain, it leaves that chain first: staying would join the two chains, and a script could string
+        // together any number of chains that are each short enough (D-082).
+        if (nodes[main].Value.IsNil)
+        {
+            if (!nodes[main].Key.IsNil)
+            {
+                var first = Hash(nodes[main].Key) & mask;
+                if (first != main)
+                {
+                    nodes[Predecessor(main, first)].Next = nodes[main].Next;
+                    nodes[main].Next = -1;
+                }
+            }
+        }
+        else
         {
             var free = FreePosition();
             if (free < 0)
@@ -860,18 +1024,20 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             if (other != main)
             {
                 // The colliding node is out of its main position: move it to the free slot.
-                while (nodes[other].Next != main)
-                {
-                    other = nodes[other].Next;
-                }
-
-                nodes[other].Next = free;
+                nodes[Predecessor(main, other)].Next = free;
                 nodes[free] = nodes[main];
                 nodes[main].Next = -1;
             }
             else
             {
-                // The colliding node is in its main position: the new key takes the free slot.
+                // The colliding node is in its main position: the new key takes the free slot, if the chain may grow.
+                if (ChainLength(main) >= KeyedHash.MaxChain)
+                {
+                    BecomeKeyed();
+                    InsertKeyed(key, value);
+                    return;
+                }
+
                 nodes[free].Next = nodes[main].Next;
                 nodes[main].Next = free;
                 main = free;
@@ -929,10 +1095,12 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         Span<int> nums = stackalloc int[32];   // zeroed: this assembly doesn't skip locals init
         var totalIntegerKeys = CountArrayPart(nums);
         var total = totalIntegerKeys;
+        var removed = false;
         foreach (ref var node in _nodes.AsSpan())
         {
             if (node.Value.IsNil)
             {
+                removed |= !node.Key.IsNil;
                 continue;
             }
 
@@ -952,7 +1120,20 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         }
 
         var arraySize = ComputeArraySize(nums, totalIntegerKeys, out var inArray);
-        Resize(arraySize, total - inArray);
+        var nodeCount = total - inArray;
+
+        // Where keys were removed, not Lua 5.1's rule, which may leave one node free, or none: a script that adds and removes
+        // a key in turn could then make nearly every write a rehash. Each insert takes at most one free node, so leaving a
+        // quarter of the nodes free, and one for every 32 array slots, which a rehash visits too, bounds the work per insert
+        // (D-082). An array that shrinks had items removed, though no node shows it. A table that only grows gets here with
+        // neither, and keeps Lua's sizes; one whose keys all fit in its array gets no nodes.
+        if (nodeCount > 0 && (removed || arraySize < _array.Length))
+        {
+            var capacity = NodeCapacity(nodeCount + (arraySize / SlotsPerFreeNode));
+            nodeCount = nodeCount * 4L > capacity * 3L ? capacity + 1 : capacity;   // + 1: the next power of two
+        }
+
+        Resize(arraySize, nodeCount);
     }
 
     private void Resize(int arraySize, int nodeCount)
@@ -960,7 +1141,9 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         var oldArray = _array;
         var oldNodes = _nodes;
         var arrayBytes = arraySize == oldArray.Length ? 0 : MemoryBudget.ValueArrayBytes(arraySize);
-        _memory?.Charge(arrayBytes + NodeBytes(NodeCapacity(nodeCount)));
+        var capacity = NodeCapacity(nodeCount);
+        var bucketBytes = IsKeyed && capacity != oldNodes.Length ? BucketBytes(capacity) : 0;   // else ResetNodes keeps them
+        _memory?.Charge(arrayBytes + NodeBytes(capacity) + bucketBytes);
         if (arraySize != oldArray.Length)
         {
             var array = new LuaValue[arraySize];
@@ -1074,8 +1257,11 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         public LuaValue Key;
         public LuaValue Value;
 
-        // The next node in the collision chain, or -1.
+        // The next node in the collision chain, or in a keyed table's bucket, or -1.
         public int Next;
+
+        // In a keyed table, the key's KeyedHash. It takes what would be padding.
+        public int KeyedHash;
     }
 
     /// <summary>Enumerates a table's entries in traversal order. Changing values during enumeration is allowed.</summary>

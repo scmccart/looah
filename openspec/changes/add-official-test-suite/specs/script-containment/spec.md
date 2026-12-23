@@ -38,7 +38,7 @@ The system SHALL charge the storage that scripts make an engine allocate against
 - **THEN** the managed heap returns to within a fixed bound of its size before the engine was created
 
 ### Requirement: Colliding keys cannot make work quadratic
-The system SHALL bound the keys compared to insert, look up or step past any one key, whatever keys a script crafts, in ordinary and weak tables, in the engine's own string and shape structures, and while compiling. Table traversal order SHALL stay the same in every process for the same operations, for attacked tables too.
+The system SHALL bound the keys compared to insert, look up or step past any one key, whatever keys a script crafts, in ordinary and weak tables, in the engine's own string and shape structures, and while compiling. Table traversal order SHALL stay the same in every process for the same operations, for attacked tables too, unless the engine has reached its limits on shared table layouts (D-082).
 
 #### Scenario: Crafted keys
 - **WHEN** a script inserts 100,000 string or number keys built to share one hash under the fixed hash, looks each up and traverses the table
@@ -50,7 +50,7 @@ The system SHALL bound the keys compared to insert, look up or step past any one
 
 #### Scenario: Crafted names and constants
 - **WHEN** a script passes `load` a chunk with tens of thousands of names or constants built to collide
-- **THEN** compiling compares a bounded number of them for each, and later strings of other scripts take no more comparisons than before
+- **THEN** compiling compares no more of them for each, on average, than for ordinary names, and later strings of other scripts take no more comparisons than before
 
 #### Scenario: Deterministic order
 - **WHEN** two processes run a script that builds a table and traverses it, with ordinary keys or with crafted ones
@@ -62,3 +62,15 @@ The system SHALL resize a table's hash part so that adding and removing keys in 
 #### Scenario: One key replaced in a full table
 - **WHEN** a script holds 65,535 keys and repeatedly removes one and adds a new one
 - **THEN** the slots visited by rehashes stay in proportion to the number of inserts
+
+#### Scenario: A few keys replaced beside a large array
+- **WHEN** a table holds an array of 2^20 items and two other keys, which a script replaces over and over
+- **THEN** the slots visited by rehashes stay under a fixed number per write
+
+#### Scenario: An array around half full
+- **WHEN** a script removes and adds items so that a table's array part shrinks and grows in turn
+- **THEN** the slots visited by rehashes stay under a fixed number per write
+
+#### Scenario: Tables that only grow
+- **WHEN** a script starts with an empty table and only adds keys to it
+- **THEN** its parts have the sizes Lua 5.1 gives them

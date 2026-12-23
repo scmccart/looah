@@ -31,10 +31,29 @@ internal sealed class UpvalueIds(LuaEngine engine) : ILuaMemoryHolder
     /// <summary>The entries there is room for (tests).</summary>
     internal int Capacity => _entries.Length;
 
+    /// <summary>The most entries a lookup of an id can visit now (tests).</summary>
+    internal int LongestProbe()
+    {
+        var mask = _entries.Length - 1;
+        var longest = 0;
+        for (var i = 0; i < _entries.Length; i++)
+        {
+            if (_entries[i].Id is not null)
+            {
+                longest = Math.Max(longest, ((i - _entries[i].Hash) & mask) + 1);
+            }
+        }
+
+        return longest;
+    }
+
     /// <summary>The id of <paramref name="variable"/>, made if it has none.</summary>
     public LuaUserdata Get(object variable)
     {
-        var hash = RuntimeHelpers.GetHashCode(variable);
+        // Keyed by .NET's per-process secret: identity hashes come from a simple generator, and ones that are only near
+        // each other would make one long run here (D-082).
+        var identity = RuntimeHelpers.GetHashCode(variable);
+        var hash = string.GetHashCode(MemoryMarshal.Cast<int, char>(new ReadOnlySpan<int>(in identity)));
         var i = Slot(_entries, hash, variable);
         if (_entries[i].Id is null)
         {

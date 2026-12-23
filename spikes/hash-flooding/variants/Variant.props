@@ -1,0 +1,20 @@
+<Project>
+  <!-- One assembly per variant, from the product's sources, so both can be loaded side by side (extern alias). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CS1591;CS1573;CS0436</NoWarn>
+    <Product>$(MSBuildThisFileDirectory)../../../src/</Product>
+    <Prototype>$(MSBuildThisFileDirectory)../prototype/</Prototype>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)Harness.cs" Link="Harness.cs" />
+    <InternalsVisibleTo Include="HashFlooding" />
+    <InternalsVisibleTo Include="HashFlooding.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="$(Product)Looah.Frontend/**/*.cs;$(Product)Looah.Runtime/**/*.cs;$(Product)Looah.StdLib/**/*.cs"
+             Exclude="$(Product)*/bin/**;$(Product)*/obj/**" LinkBase="Product" />
+  </ItemGroup>
+</Project>

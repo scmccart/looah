@@ -31,6 +31,9 @@
     <Compile Include="..\..\tests\Looah.Runtime.Tests\Interpreter\TestLua.cs" Link="TestLua.cs" />
     <!-- The memory budget's sizes, which NativeAOT's layouts must match too (D-080). -->
     <Compile Include="..\..\tests\Looah.Runtime.Tests\MemoryLayout.cs" Link="MemoryLayout.cs" />
+    <!-- The keyed hash, which must differ between processes under NativeAOT too, and traversal order, which must not (D-082). -->
+    <Compile Include="..\..\tests\Looah.Runtime.Tests\HashProbe.cs" Link="HashProbe.cs" />
+    <Compile Include="..\..\tests\Shared\CollidingKeys.cs" Link="CollidingKeys.cs" />
     <None Include="..\..\tests\Looah.Runtime.Tests\Fixtures\Interpreter\*" LinkBase="Fixtures" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\Looah.Benchmarks\Scripts\*.lua" LinkBase="Scripts" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

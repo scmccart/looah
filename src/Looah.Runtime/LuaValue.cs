@@ -319,6 +319,10 @@ public readonly struct LuaValue : IEquatable<LuaValue>
     public override bool Equals(object? obj) => obj is LuaValue other && Equals(other);
 
     /// <summary>A hash that agrees with both equalities: 0 and -0 hash alike, strings by content.</summary>
+    /// <remarks>
+    /// A script can build any number of strings or numbers with one hash. looah's tables bound what that costs (D-082); a
+    /// host's own dictionary with keys from a script does not, unless its comparer hashes them another way.
+    /// </remarks>
     public override int GetHashCode()
     {
         if (IsNumber)
