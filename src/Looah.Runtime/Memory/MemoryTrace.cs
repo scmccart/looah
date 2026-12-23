@@ -15,7 +15,10 @@ namespace Looah;
 /// <para>The numbers are per engine, but a few strings are shared by engines: <see cref="LuaString.Empty"/>, the
 /// metamethods' names, and any the host gives to several. Another engine's trace may leave the same number in such a
 /// string, which then isn't counted this time, or change it, so that it is counted twice. Both are off by no more than
-/// the shared strings' own size, and the mark is an int, so nothing can tear.</para>
+/// the shared strings' own size, and the mark is part of an int, so nothing can tear.</para>
+/// <para>A string's mark has only 8 bits, the rest being its keyed hash. An old one can match only on a string that no
+/// trace reached for a multiple of 255 traces and that then came back: one of the few short strings in the
+/// <see cref="StringCache"/>, or one a host kept. It is then missed once.</para>
 /// </remarks>
 internal sealed class MemoryTrace
 {
@@ -29,6 +32,7 @@ internal sealed class MemoryTrace
     private int _segmentIndex;
     private int _top;
     private int _epoch;
+    private byte _stringEpoch;   // _epoch as strings keep it, 1 to 255
     private long _total, _weakBytes;
 
     public MemoryTrace() => _segment = _segments[0];
@@ -53,6 +57,7 @@ internal sealed class MemoryTrace
             _epoch = 1;   // 0 is "never"; after 2^32 traces an old mark could match, which would undercount once
         }
 
+        _stringEpoch = (byte)(((uint)_epoch % 255) + 1);
         _total = _weakBytes = 0;
         Steps = 0;
     }
@@ -162,9 +167,9 @@ internal sealed class MemoryTrace
 
     public void Mark(LuaString s)
     {
-        if (s.MemoryMark != _epoch)
+        if (s.MemoryMark != _stringEpoch)
         {
-            s.MemoryMark = _epoch;
+            s.MemoryMark = _stringEpoch;
             Steps += StepsPerObject;
             _total += MemoryBudget.StringBytes(s.Length);
         }

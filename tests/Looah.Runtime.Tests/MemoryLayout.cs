@@ -23,7 +23,7 @@ internal static class MemoryLayout
         yield return ("userdata", MemoryBudget.UserdataSize, Measure(() => new LuaUserdata(content)));
         yield return ("metamethod cache", MemoryBudget.MetaCacheSize, Measure(static () => new MetaCache()));
         yield return ("weak store", MemoryBudget.WeakStoreSize, Measure(() => new WeakStore(weakKeys: true, weakValues: false, engine.Memory.WeakSweeper)));
-        yield return ("weak store grown to 8 slots", MemoryBudget.WeakStoreSize + MemoryBudget.ArrayHeader + (8 * WeakStore.EntrySize), Measure(() =>
+        yield return ("weak store grown to 8 slots", MemoryBudget.WeakStoreSize + (2 * MemoryBudget.ArrayHeader) + (8 * WeakStore.EntrySize), Measure(() =>
         {
             var store = new WeakStore(weakKeys: true, weakValues: false, engine.Memory.WeakSweeper);
             for (var i = 0; i < 4; i++)

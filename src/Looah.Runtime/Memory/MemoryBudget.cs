@@ -26,15 +26,15 @@ internal sealed class MemoryBudget
     public const int ValueSize = 16;
     public const int StringSize = 32;
     public const int ThreadSize = 176;
-    public const int MetaCacheSize = 40;
+    public const int MetaCacheSize = 48;
     public const int UserdataSize = 40;
 
     /// <summary>A weak table's store as it is made, with its first 4 slots.</summary>
-    public const int WeakStoreSize = 288;
+    public const int WeakStoreSize = 368;
     public const int ShapeSize = ShapeObjectSize + ShapeTransitionSize;
     public const int ShapeObjectSize = 72;
 
-    // A dictionary entry and a weak reference in the shape's parent.
+    // An entry and a weak reference in the parent's TransitionMap.
     private const int ShapeTransitionSize = 100;
 
     /// <summary>

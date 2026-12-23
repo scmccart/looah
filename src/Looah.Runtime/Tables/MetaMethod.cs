@@ -68,5 +68,11 @@ internal sealed class MetaCache
     /// <summary>The table's weak store, kept here because few tables have one and every table has a budget.</summary>
     public WeakStore? Weak;
 
+    /// <summary>
+    /// Once the table's keys have collided too often (D-082): for each bucket of the keyed hash, one more than the index
+    /// of its first node, or 0. As long as the node array. Here for the same reason.
+    /// </summary>
+    public int[]? Buckets;
+
     private static LuaString Name(string name) => LuaString.FromString(name);
 }

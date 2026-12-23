@@ -466,7 +466,8 @@ public class TableTests
         Assert.Equal(ExpectedOrder, order);
     }
 
-    private const string ExpectedOrder = "gamma true epsilon -7 alpha 100 1 delta beta 2.5";
+    // Recorded again for the string hash's last multiply (D-082).
+    private const string ExpectedOrder = "true -7 epsilon beta delta 100 alpha 1 gamma 2.5";
 
     [Fact]
     public void A_presized_array_fills_without_allocating()
