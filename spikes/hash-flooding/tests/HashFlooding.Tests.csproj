@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.mtp-v2" />
+    <Using Include="Xunit" />
+    <ProjectReference Include="../src/HashFlooding.csproj" />
+    <ProjectReference Include="../variants/Base/Looah.Base.csproj" Aliases="baseline" />
+    <ProjectReference Include="../variants/Keyed/Looah.Keyed.csproj" Aliases="keyed" />
+  </ItemGroup>
+</Project>

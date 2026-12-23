@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The prototype, and one more multiply at the end of the string hash. -->
+  <Import Project="../Variant.props" />
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);FINISH</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="$(Product)Looah.Runtime/Tables/LuaTable.cs;$(Product)Looah.Runtime/Tables/MetaMethod.cs;$(Product)Looah.Runtime/Tables/WeakStore.cs;$(Product)Looah.Runtime/Tables/Shape.cs;$(Product)Looah.Runtime/StringCache.cs;$(Product)Looah.Runtime/LuaString.cs;$(Product)Looah.Frontend/ByteText.cs;$(Product)Looah.Frontend/Compiling/FuncState.cs;$(Product)Looah.StdLib/UpvalueIds.cs" />
+    <Compile Include="$(Prototype)**/*.cs" LinkBase="Prototype" />
+  </ItemGroup>
+</Project>

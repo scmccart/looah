@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="BenchmarkDotNet" />
+    <ProjectReference Include="../variants/Base/Looah.Base.csproj" Aliases="baseline" />
+    <ProjectReference Include="../variants/Keyed/Looah.Keyed.csproj" Aliases="keyed" />
+    <ProjectReference Include="../variants/Finished/Looah.Finished.csproj" Aliases="finished" />
+    <InternalsVisibleTo Include="HashFlooding.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../../bench/Looah.Benchmarks/Scripts/*.lua" LinkBase="Scripts" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../scripts/*.lua" LinkBase="attacks" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
