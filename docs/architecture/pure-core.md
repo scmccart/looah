@@ -18,7 +18,7 @@ Each arrow is a function of its input. The shells are thin: `load` in the runtim
 
 ## Rules
 
-- **R1. `Looah.Frontend` and `Looah.Generators` MUST NOT do IO, read the clock, environment, culture or randomness, or keep mutable static state.** A script's text and chunk name are arguments; a generator reads files only through `AdditionalText`. Number parsing and formatting always use the invariant culture.
+- **R1. `Looah.Frontend` and `Looah.Generators` MUST NOT do IO, read the clock, environment, culture or randomness, or keep mutable static state.** A script's text and chunk name are arguments. `load`'s text comes in pieces from a delegate the caller passes (`LuaCompiler.CompilePieces`): the result depends only on the pieces, what the delegate throws passes through, and only the runtime uses it. A generator reads files only through `AdditionalText`. Number parsing and formatting always use the invariant culture.
 - **R2. `Looah.Frontend` MUST NOT depend on the runtime.** It knows no `Value`, table or engine. Constants in the IR are the front end's own types, which the runtime converts when it loads a prototype.
 - **R3. The syntax tree and the finished IR MUST be immutable.** Builders may mutate what they created until they return it. Mutable run-time data attached to a function (tier counters, compiled entry, caches) belongs to a runtime object, not to the IR.
 - **R4. The front end MUST build for `netstandard2.0` and `net10.0` from one source**, because the generators compile it in (D-037). `System.Memory` is its only package, and only on `netstandard2.0`. `#if NET` is for a faster API with identical results, never for different behaviour.
@@ -29,7 +29,7 @@ Each arrow is a function of its input. The shells are thin: `load` in the runtim
 
 ## Anti-patterns
 
-- **A `Lexer` that takes a `Stream` or a path.** Instead: the caller reads the bytes; the front end takes text.
+- **A `Lexer` that takes a `Stream` or a path.** Instead: the caller reads the bytes; the front end takes text, or a delegate that gives it the next piece.
 - **Caching parsed files in a static dictionary in a generator.** Instead: let the incremental pipeline cache by value.
 - **`#if NET` around a semantic difference,** such as number parsing that rounds differently. Instead: one behaviour, tested on both targets.
 

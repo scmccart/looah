@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Looah.Frontend.Diagnostics;
 
@@ -14,14 +15,15 @@ namespace Looah.Frontend.Lexing;
 /// lookahead token, once scanned); <see cref="LastLine"/> is where the previously consumed token ended. PUC-Rio's
 /// messages and line information use exactly these two.
 /// </remarks>
-internal sealed class Lexer
+internal class Lexer
 {
     private const int Eoz = -1;
 
-    // The source as an array segment, indexed directly: ReadOnlyMemory<T>.Span costs several checks per byte.
-    private readonly byte[] _source;
+    // The source as an array segment, indexed directly: ReadOnlyMemory<T>.Span costs several checks per byte. A
+    // PieceLexer replaces the array and moves the end as it reads more; offsets keep their meaning.
+    private byte[] _source;
     private readonly int _start;
-    private readonly int _end;
+    private int _end;
     private readonly string _chunkName;
     private readonly NameTable _names = new();
     private readonly List<byte> _buffer = new(64);   // what PUC-Rio's scanner saves for the token being read
@@ -715,7 +717,29 @@ internal sealed class Lexer
     private void Advance()
     {
         _pos++;
-        _current = _pos < _end ? _source[_pos] : Eoz;
+        _current = _pos < _end ? _source[_pos] : AtEnd();
+    }
+
+    // The byte after what has been read, or Eoz. Out of line: a source given whole gets here once, at its end.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int AtEnd() => ReadMore(ref _source, ref _end) ? _source[_pos] : Eoz;
+
+    /// <summary>
+    /// Appends more source at <paramref name="end"/>, replacing the array if it is full. False if there is no more,
+    /// which for this class, given its source whole, is always.
+    /// </summary>
+    protected virtual bool ReadMore(ref byte[] source, ref int end) => false;
+
+    /// <summary>How many bytes of source there are so far.</summary>
+    protected int SourceLength => _end - _start;
+
+    /// <summary>Reads on if the lexer stands at the end of the source it was constructed with.</summary>
+    protected void Refill()
+    {
+        if (_current == Eoz)
+        {
+            _current = AtEnd();
+        }
     }
 
     private void Save(int c) => _buffer.Add((byte)c);

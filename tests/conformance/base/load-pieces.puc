@@ -1,0 +1,75 @@
+nothing	true	function	nil	2
+empty	true	function	nil	2
+empty start	true	function	nil	3
+1
+one	true	function	nil	2
+1
+two	true	function	nil	3
+1
+ends early	true	function	nil	2
+1
+bytes	true	function	nil	10
+12
+symbol	true	nil	c:1: unexpected symbol near '*'	2
+operator	true	nil	c:1: unexpected symbol near '='	6
+name	true	nil	c:1: '=' expected near 'yy'	4
+keyword	true	nil	c:1: '<eof>' expected near 'end'	2
+number	true	nil	c:1: malformed number near '4x'	3
+string	true	nil	c:1: unfinished string near ''ab'	2
+escape	true	nil	c:1: escape sequence too large near '''	3
+delimiter	true	nil	c:1: invalid long string delimiter near '[='	2
+no loop	true	nil	c:1: no loop to break near 'x'	2
+block	true	nil	c:1: unexpected symbol near ')'	2
+in one piece	true	nil	c:1: '=' expected near 'x'	1
+unfinished string	true	nil	c:1: unfinished string near '<eof>'	3
+unfinished long string	true	nil	c:1: unfinished long string near '<eof>'	3
+unfinished comment	true	nil	c:1: unfinished long comment near '<eof>'	4
+unfinished block	true	nil	c:1: 'end' expected near '<eof>'	4
+name	true	function	nil	4
+true
+numbers	true	function	nil	9
+12.345	16
+strings	true	function	nil	11
+a
+bAc	x]]y
+dots	true	function	nil	3
+ab	c
+operators	true	function	nil	7
+true	false	true	false	true
+comments	true	function	nil	7
+4
+lines	true	nil	c:4: '=' expected near 'y'	7
+numbers as pieces	true	function	nil	6
+12.5
+a table	true	nil	reader function must return a string	2
+a boolean	true	nil	reader function must return a string	2
+a function	true	nil	reader function must return a string	1
+after an error	true	nil	c:1: '=' expected near 'x'	1
+
+
+1
+true	nil	read 1
+true	nil	read 2
+true	nil	read 2
+true	nil	c:1: '=' expected near 'x'
+3	true	nil	nil
+true
+true	nil	load-pieces.lua:74: attempt to index local 'x' (a nil value)
+true	nil	nil
+true	nil	load-pieces.lua:76: reader function must return a string
+true	nil	handled: failed
+true	nil	handled: load-pieces.lua:82: reader function must return a string
+true	nil	handled: nil
+true	nil	(load):1: '=' expected near 'xx'
+true	true	nil	failed
+true	function
+false	handled: handled: failed
+true	nil	handled: handled: inner
+true	nil	failed
+true	nil	string
+dead
+from a coroutine
+inner	outer
+true	nil	C stack overflow
+true	true
+still works

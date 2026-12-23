@@ -6,8 +6,3 @@
 # - The reason starts with the bug's name in the triage.
 # - The test fails when the file passes, or stops anywhere else. Then remove the entry, or name the next bug.
 # - Nothing here is a skip: lines that can never pass belong in official-skips.txt.
-
-calls.lua:250 load-pieces: load reads every piece before it reports a syntax error in the first ones.
-files.lua:245 setvbuf: file:setvbuf accepts a mode and ignores it.
-events.lua:302 newproxy: the base library has no newproxy.
-gc.lua:88 gcinfo: the base library has no gcinfo. Line 205 then waits on newproxy.

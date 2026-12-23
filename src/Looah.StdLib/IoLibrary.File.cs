@@ -164,14 +164,23 @@ internal sealed partial class IoLibrary
         }
     }
 
-    // file:setvbuf(mode [, size]): accepted; buffering is the stream's (D4).
+    // file:setvbuf(mode [, size]): the size is accepted and ignored, as glibc does when it isn't given the buffer too.
     private static int SetBuffering(ref LuaCallContext c, IoState state)
     {
-        CheckOpenFile(ref c, state, 0);
-        CText.CheckOption(ref c, 1, null, "no", "full", "line");
+        var file = CheckOpenFile(ref c, state, 0);
+        var mode = CText.CheckOption(ref c, 1, null, "no", "full", "line");
         if (!c[2].IsNil)
         {
             c.CheckInteger(2);
+        }
+
+        try
+        {
+            file.SetBuffering(mode switch { 0 => IoBuffering.None, 1 => IoBuffering.Full, _ => IoBuffering.Line });
+        }
+        catch (Exception e) when (IoState.IsStreamFailure(e))
+        {
+            return Fail(ref c, IoState.StreamFailure(e));
         }
 
         return c.Return(true);

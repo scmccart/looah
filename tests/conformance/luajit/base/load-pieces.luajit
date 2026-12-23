@@ -1,0 +1,19 @@
+-- LuaJIT 2.1.1795877850
+b	nil	attempt to load chunk with wrong mode	1
+t	nil	attempt to load chunk with wrong mode	1
+b	nil	c: cannot load incompatible bytecode	6
+bt	nil	c: cannot load incompatible bytecode	6
+t	nil	c:1: unexpected symbol near '='	6
+t	function	nil	2
+1
+t	function	nil	3
+2
+t	function	nil	2
+
+t	nil	c:1: '=' expected near '3'	5
+t	nil	c:1: '=' expected near '4'	3
+t	nil	c:1: invalid escape sequence near '''	3
+t	function	nil	10
+ABc	5	0.5
+t	function	nil	7
+5

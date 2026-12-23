@@ -201,26 +201,65 @@ public sealed partial class LuaEngine : IDisposable
         EnterChecked();
         try
         {
-            if (!source.IsEmpty && source.Span[0] == 0x1B)
-            {
-                var id = Encoding.UTF8.GetString(Frontend.Diagnostics.LuaDiagnostic.ChunkId(chunkName, 60));
-                return new LuaLoadResult.Rejected(id + ": attempt to load a binary chunk", chunkName, 0);
-            }
-
-            switch (LuaCompiler.Compile(source, chunkName))
-            {
-                case CompileResult.Compiled compiled:
-                    var proto = LuaProto.Load(compiled.Main, Strings, new object());
-                    return new LuaLoadResult.Loaded(new LuaClosure(proto, environment ?? Globals, []));
-                case CompileResult.Rejected rejected:
-                    return new LuaLoadResult.Rejected(rejected.Error.Message, chunkName, rejected.Error.Line);
-                default:
-                    throw new System.Diagnostics.UnreachableException();
-            }
+            return !source.IsEmpty && source.Span[0] == 0x1B
+                ? RefuseBinary(chunkName)
+                : Link(LuaCompiler.Compile(source, chunkName), chunkName, environment);
         }
         finally
         {
             ExitChecked();
+        }
+    }
+
+    /// <summary>
+    /// Compiles a chunk whose source <paramref name="reader"/> gives in pieces, without running it, as Lua's <c>load</c>
+    /// does: the source is compiled as it is read, and after the first syntax error no more is asked for.
+    /// </summary>
+    /// <param name="reader">
+    /// Gives the pieces. It may call Lua on this engine. What it throws passes through this method. Nothing limits how
+    /// much it gives, so a reader of untrusted input must stop by itself.
+    /// </param>
+    /// <param name="chunkName">The name messages use: <c>@file.lua</c> for a file, <c>=name</c> as written, or source text.</param>
+    /// <param name="environment">The table the chunk's globals live in; the engine's <see cref="Globals"/> if null.</param>
+    /// <returns>The function, or why the chunk was rejected. Bad source never throws.</returns>
+    /// <remarks>
+    /// A source whose first piece starts with byte 1B is precompiled code, and refused. A UTF-8 byte-order mark is skipped
+    /// if the first piece holds all of it.
+    /// </remarks>
+    public LuaLoadResult Load(LuaSourceReader reader, string chunkName, LuaTable? environment = null)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(chunkName);
+        EnterChecked();
+        try
+        {
+            var text = new SourceText(reader);
+            var result = LuaCompiler.CompilePieces(text.Next, chunkName);
+            return text.IsBinary ? RefuseBinary(chunkName) : Link(result, chunkName, environment);
+        }
+        finally
+        {
+            ExitChecked();
+        }
+    }
+
+    private static LuaLoadResult.Rejected RefuseBinary(string chunkName)
+    {
+        var id = Encoding.UTF8.GetString(Frontend.Diagnostics.LuaDiagnostic.ChunkId(chunkName, 60));
+        return new LuaLoadResult.Rejected(id + ": attempt to load a binary chunk", chunkName, 0);
+    }
+
+    private LuaLoadResult Link(CompileResult result, string chunkName, LuaTable? environment)
+    {
+        switch (result)
+        {
+            case CompileResult.Compiled compiled:
+                var proto = LuaProto.Load(compiled.Main, Strings, new object());
+                return new LuaLoadResult.Loaded(new LuaClosure(proto, environment ?? Globals, []));
+            case CompileResult.Rejected rejected:
+                return new LuaLoadResult.Rejected(rejected.Error.Message, chunkName, rejected.Error.Line);
+            default:
+                throw new System.Diagnostics.UnreachableException();
         }
     }
 
