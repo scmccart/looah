@@ -64,7 +64,7 @@ internal static class ChunkFiles
     public static int LoadAndReturn(
         ref LuaCallContext c, ReadOnlyMemory<byte> source, string chunkName, LuaString? mode, LuaTable? environment)
     {
-        var message = RefusedByMode(mode, source.Span, chunkName);
+        var message = RefusedByMode(c.Engine, mode, source.Span, chunkName);
         return message is null && TryFunction(c.Engine.Load(source, chunkName, environment ?? c.ThreadEnvironment), out var function, out message)
             ? c.Return(function)
             : c.Return(LuaValue.Nil, c.Engine.CreateString(message));
@@ -140,7 +140,7 @@ internal static class ChunkFiles
     // binary chunk is left to the engine, which refuses it with D-062's message. A mode given without the chunk's letter
     // gives LuaJIT's "wrong mode"; one that allows binary gives LuaJIT's message for bytecode it can't load, since looah
     // loads none.
-    private static string? RefusedByMode(LuaString? mode, ReadOnlySpan<byte> start, string chunkName)
+    private static string? RefusedByMode(LuaEngine engine, LuaString? mode, ReadOnlySpan<byte> start, string chunkName)
     {
         if (!ModeAllows(mode, start))
         {
@@ -153,6 +153,8 @@ internal static class ChunkFiles
         }
 
         // LuaJIT names the chunk without its '=' or '@', and a chunk named after its own bytes "(binary)".
+        Charged.ChargeText(engine, chunkName.Length);
+        Charged.ChargeText(engine, chunkName.Length);   // the name, and the message
         var name = chunkName.Length > 0 && chunkName[0] is '=' or '@' ? chunkName[1..]
             : chunkName.Length > 0 && chunkName[0] == '\x1B' ? "(binary)"
             : chunkName;

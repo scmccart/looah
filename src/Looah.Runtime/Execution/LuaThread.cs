@@ -379,30 +379,34 @@ public sealed class LuaThread : LuaObject
             end = Math.Max(end, Frames[d].Top);
         }
 
-        // Above the frame on top nothing is live, though it may lie within its caller's registers: a .NET function's
-        // arguments end at its Top, and what it pushed follows.
-        ClearSlots(Depth < 0 ? 0 : Frames[Depth].Top, Math.Max(end, Top));
-        Top = end;
+        // Never below a new coroutine's sizes: the thread may be reused, and an error before the first frame leaves none.
         if (Stack.Length > DeadStack && end < Stack.Length)
         {
-            Array.Resize(ref Stack, end);
+            Array.Resize(ref Stack, Math.Max(end, CoroutineStack));
         }
 
-        // Frames that returned before the error still name their functions.
         if (Frames.Length > DeadFrames)
         {
-            Array.Resize(ref Frames, Depth + 1);
+            Array.Resize(ref Frames, Math.Max(Depth + 1, CoroutineFrames));
         }
-        else
-        {
-            Array.Clear(Frames, Depth + 1, Frames.Length - Depth - 1);
-        }
+
+        // Above the frame on top nothing is live, though it may lie within its caller's registers: a .NET function's
+        // arguments end at its Top, and what it pushed follows. To the end of the array, as a call that failed before it
+        // pushed its frame has left arguments above Top.
+        ClearSlots(Depth < 0 ? 0 : Frames[Depth].Top, Stack.Length);
+        Top = end;
+
+        // Frames that returned before the error still name their functions.
+        Array.Clear(Frames, Depth + 1, Frames.Length - Depth - 1);
     }
 
-    /// <summary>Clears a dead thread for reuse. Returns false if it grew too large to be worth keeping.</summary>
+    /// <summary>
+    /// Clears a dead thread for reuse. Returns false if it grew too large to be worth keeping, or its arrays are smaller
+    /// than a new coroutine's, which <see cref="Restart"/> and the first resume rely on.
+    /// </summary>
     internal bool Recycle()
     {
-        if (Stack.Length > DeadStack || Frames.Length > DeadFrames || HasOpenUpvalues)
+        if (Stack.Length is < CoroutineStack or > DeadStack || Frames.Length is < CoroutineFrames or > DeadFrames || HasOpenUpvalues)
         {
             return false;
         }

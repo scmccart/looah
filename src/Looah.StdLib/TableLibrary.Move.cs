@@ -89,7 +89,8 @@ internal sealed partial class TableLibrary
 
     /// <summary>
     /// The element-by-element copy's result, for work in proportion to the entries of both tables: the entries to copy
-    /// are listed, the target's entries in range are cleared, then the listed ones are written. Rare, so it may allocate.
+    /// are listed, the target is given the keys it lacks (<see cref="MakeRoom"/>, the only step that may be refused), its
+    /// entries in range are cleared, then the listed ones are written. Rare, so it may allocate.
     /// </summary>
     private static void MoveEntries(ref LuaCallContext c, Steps m)
     {
@@ -141,10 +142,16 @@ internal sealed partial class TableLibrary
         AddRepeated(ref c, smallest, targetFrom, Math.Min(targetTo, sourceFrom - 1));
         AddRepeated(ref c, m.SameTable && last >= 0 ? written : smallest, Math.Max(targetFrom, sourceTo + 1), targetTo);
 
+        if (last >= 0 && !written.IsNil)
+        {
+            Charged.Add(c.Engine, writes, (int.MinValue, written));
+        }
+
+        MakeRoom(c.Engine, m.Target, writes);
         key = default;
         while (m.Target.Next(ref key, out _))
         {
-            if (TryGetKey(key, out var k) && k != int.MinValue && m.Writes(k))
+            if (TryGetKey(key, out var k) && (k == int.MinValue ? last >= 0 : m.Writes(k)))
             {
                 m.Target[k] = LuaValue.Nil;
             }
@@ -153,11 +160,6 @@ internal sealed partial class TableLibrary
         foreach (var (k, value) in writes)
         {
             m.Target[k] = value;
-        }
-
-        if (last >= 0)
-        {
-            m.Target[int.MinValue] = written;
         }
 
         void AddRepeated(ref LuaCallContext c, LuaValue value, double from, double to)
@@ -178,7 +180,7 @@ internal sealed partial class TableLibrary
             {
                 if (m.WritesLast(step))
                 {
-                    writes.Add((m.TargetKey(step), value));
+                    Charged.Add(c.Engine, writes, (m.TargetKey(step), value));
                 }
             }
         }

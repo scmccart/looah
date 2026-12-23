@@ -268,7 +268,7 @@ Console.WriteLine(results[0]); // hello, Ada
 ## Handle errors
 
 A Lua error reaches the host as a `LuaException`. Its `Value` is the error object (any Lua value, not only a string),
-and `LuaTraceback` says where it happened, in PUC-Rio's format.
+and `LuaTraceback` says where it happened, in PUC-Rio's format. A function name over 256 bytes is cut there.
 
 ```csharp
 var engine = new LuaEngine();

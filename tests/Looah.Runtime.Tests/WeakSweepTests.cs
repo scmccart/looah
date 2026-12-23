@@ -176,6 +176,71 @@ public sealed class WeakSweepTests
         Assert.All(kept, k => Assert.Contains(k, seen));
     }
 
+    // In a kv table only the value of the entry was collected: the traversal stands on a key that is alive.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_traversal_continues_from_a_live_key_whose_value_was_swept(bool objectKeys)
+    {
+        var engine = TestLua.Engine();
+        var t = engine.CreateTable();
+        t.Metatable = Mode("kv");
+        var kept = new LuaTable();
+        t[kept] = S("a string, so that the table is swept");
+        var keys = Enumerable.Range(0, 3).Select(i => objectKeys ? (LuaValue)new LuaTable() : S("key" + i)).ToArray();
+        AddTemporaryValues(t, keys);
+        var last = new LuaTable();
+        t[S("last")] = last;
+
+        var at = keys[1];
+        engine.Collect();
+        Assert.Equal(LuaValue.Nil, t[at]);
+        Assert.True(t.Next(ref at, out var value));
+        Assert.Equal(S("last"), at);
+        Assert.Equal((LuaValue)last, value);
+
+        // The key can be used again, and a key that dies later leaves nothing.
+        t[keys[0]] = last;
+        Assert.Equal((LuaValue)last, t[keys[0]]);
+        Assert.Equal(3, t.Count());
+        GC.KeepAlive(kept);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void AddTemporaryValues(LuaTable t, LuaValue[] keys)
+    {
+        foreach (var key in keys)
+        {
+            t[key] = new LuaTable();
+        }
+    }
+
+    // A dead weak table (a) holds another (b) strongly. .NET runs both finalizers, which free the handles b reads, after
+    // the collection that found them dead; b must be out of reach by then.
+    [Fact]
+    public void A_dead_weak_table_is_never_found_again()
+    {
+        var engine = TestLua.Engine();
+        var found = Weak(engine);
+        found.Metatable = Mode("v");
+        var key = new LuaTable();
+        AddDeadTables(engine, found, key);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        Assert.Equal(LuaValue.Nil, found[1]);
+        GC.KeepAlive(key);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void AddDeadTables(LuaEngine engine, LuaTable found, LuaTable key)
+    {
+        var a = Weak(engine);
+        var b = Weak(engine);
+        b[key] = new LuaTable();
+        a[S("b")] = b;
+        found[1] = b;
+    }
+
     [Fact]
     public void Dropped_tables_leave_the_sweeper()
     {

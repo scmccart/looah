@@ -157,6 +157,23 @@ public sealed class ThreadReuseTests
         Assert.True(saved > 600, $"a reused thread saves {saved} B");
     }
 
+    // The stack grows for the arguments, and the function's own frame is then refused: no frame is ever pushed.
+    [Fact]
+    public void A_wrap_that_fails_before_its_first_frame_leaves_a_thread_that_works()
+    {
+        var lua = new Lua(new LuaEngineOptions { MaxStackSlots = 1024 });
+        Assert.Equal("false\t...\tstack overflow\n1\t2\t3\n", lua.Run("""
+            local names = {}
+            for i = 1, 60 do names[i] = 'a' .. i end
+            local body = loadstring('return function(...) local ' .. table.concat(names, ',') .. ' end')()
+            local failing = coroutine.wrap(body)
+            local ok, e = pcall(failing, string.byte(('x'):rep(980), 1, -1))
+            print(ok, '...', (e:gsub('^.*: ', '')))
+            local function deep(n, ...) if n == 0 then return ... end return (deep(n - 1, ...)), 2, 3 end
+            print(coroutine.wrap(function(...) return deep(5, ...) end)(1))
+            """));
+    }
+
     [Fact]
     public void A_wrap_that_failed_to_resume_keeps_its_coroutine()
     {

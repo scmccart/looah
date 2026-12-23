@@ -49,18 +49,25 @@ internal class Lexer
 
         _end = _start + source.Length;
         _pos = _start;
+        _chunkName = chunkName;
+        Begin();
+        LineNumber = 1;
+        LastLine = 1;
+    }
 
-        // A UTF-8 byte-order mark starting the chunk is skipped, as LuaJIT's lexer does for every loader (D3).
-        if (source.Length >= 3 && _source[_start] == 0xEF && _source[_start + 1] == 0xBB && _source[_start + 2] == 0xBF)
+    /// <summary>
+    /// Stands at the first byte of the chunk, after a UTF-8 byte-order mark if there is one: LuaJIT's lexer skips it for
+    /// every loader (D3).
+    /// </summary>
+    protected void Begin()
+    {
+        if (_end - _pos >= 3 && _source[_pos] == 0xEF && _source[_pos + 1] == 0xBB && _source[_pos + 2] == 0xBF)
         {
             _pos += 3;
         }
 
         _lineStart = _pos;
-        _chunkName = chunkName;
         _current = _pos < _end ? _source[_pos] : Eoz;
-        LineNumber = 1;
-        LastLine = 1;
     }
 
     /// <summary>The chunk name, for diagnostics.</summary>
@@ -251,8 +258,11 @@ internal class Lexer
 
     /// <summary>Raises a <c>goto</c> or label error, which names no token, at <paramref name="line"/>.</summary>
     [DoesNotReturn]
-    public void LabelError(LuaDiagnosticKind kind, string name, string? local, int line) =>
+    public void LabelError(LuaDiagnosticKind kind, string name, string? local, int line)
+    {
+        HoldMessage(3L * (name.Length + (local?.Length ?? 0)));
         throw new CompileError(new LuaDiagnostic.Label(kind, name, local, _chunkName, line, Current.Column));
+    }
 
     /// <summary>Raises a limit error, at the line the scanner has reached.</summary>
     [DoesNotReturn]
@@ -267,7 +277,35 @@ internal class Lexer
 
     // PUC-Rio encodes a single-byte token as the byte itself, so a NUL byte is token 0, which its error function takes
     // to mean "no token": the message then names none.
-    private byte[]? CurrentNear() => Current is { Kind: TokenKind.Other, Byte: 0 } ? null : NearText(Current);
+    private byte[]? CurrentNear()
+    {
+        if (Current is { Kind: TokenKind.Other, Byte: 0 })
+        {
+            return null;
+        }
+
+        HoldMessage(Current.Kind switch
+        {
+            TokenKind.String => Current.Value!.Length + (2L * (Current.Length + 2)),
+            TokenKind.Name => 3L * Current.Name!.Length,
+            TokenKind.Number => Current.Length,
+            _ => 0,
+        });
+        return NearText(Current);
+    }
+
+    // How many bytes building a message takes for each byte it quotes: the bytes, a list that doubles, and the text
+    // as bytes and as a string. A quoted text may be as long as the source.
+    private const int MessageWeight = 12;
+
+    // Counts a message that quotes up to length bytes of the source. A short one is bounded, and not counted.
+    private void HoldMessage(long length)
+    {
+        if (length > 256)
+        {
+            Hold(MessageWeight * length);
+        }
+    }
 
     private Token Scan()
     {
@@ -754,10 +792,7 @@ internal class Lexer
     /// </summary>
     protected virtual bool ReadMore(ref byte[] source, ref int end) => false;
 
-    /// <summary>How many bytes of source there are so far.</summary>
-    protected int SourceLength => _end - _start;
-
-    /// <summary>Reads on if the lexer stands at the end of the source it was constructed with.</summary>
+    /// <summary>Reads on if the lexer stands at the end of the source it has.</summary>
     protected void Refill()
     {
         if (_current == Eoz)
@@ -789,8 +824,12 @@ internal class Lexer
         Advance();
     }
 
-    private CompileError LexError(LuaDiagnosticKind kind, byte[] near) =>
-        new(new LuaDiagnostic.Fixed(kind, _chunkName, LineNumber, _tokenColumn, near));
+    // near is a copy of the token as far as it was read, whose buffer has been counted at twice its size.
+    private CompileError LexError(LuaDiagnosticKind kind, byte[] near)
+    {
+        HoldMessage(near.Length);
+        return new(new LuaDiagnostic.Fixed(kind, _chunkName, LineNumber, _tokenColumn, near));
+    }
 
     private static bool IsNewline(int c) => c is '\n' or '\r';
 

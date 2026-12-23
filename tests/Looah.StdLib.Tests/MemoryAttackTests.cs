@@ -60,6 +60,18 @@ public static class MemoryAttacks
         ["an endless reader of spaces"] = "local s = (' '):rep(1e4) hold = assert(load(function() return s end))",
         ["an endless reader of one string"] = "local first, s = true, ('x'):rep(1e4) hold = assert(load(function() if first then first = false return 'x=[[' end return s end))",
         ["an endless reader of one name"] = "local s = ('x'):rep(1e4) hold = assert(load(function() return s end))",
+        ["nested loads"] = """
+            local s = (' '):rep(1e6)
+            local function nest(d)
+              local n = 0
+              return assert(load(function()
+                n = n + 1
+                if n == 1 then return s end
+                if d > 0 then nest(d - 1) end
+              end))
+            end
+            hold = nest(100)
+            """,
         ["io reads"] = "hold = {} for i = 1, 1e9 do local f = io.open('big') hold[i] = f:read('*a') f:close() end",
         ["open files"] = "hold = {} for i = 1, 1e9 do hold[i] = io.open('big') hold[i]:read(1) end",
         ["io.lines formats"] = "local t = {} for i = 1, 200 do t[i] = 1 end hold = {} local f = io.open('big') for i = 1, 1e9 do hold[i] = f:lines(unpack(t)) end",

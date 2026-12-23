@@ -99,6 +99,9 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         }
     }
 
+    // An empty table without a shape, for ChangeMode, which charges it.
+    private LuaTable(MemoryBudget? memory) => _memory = memory;
+
     /// <inheritdoc/>
     public override LuaType Type => LuaType.Table;
 
@@ -723,46 +726,61 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     // Moves the entries into storage for the new mode: a weak store, or the array part and nodes when neither keys nor
     // values are weak. A table that was weak doesn't get its shape back. Rare (setmetatable with a different mode), so
     // the copy may allocate.
+    //
+    // The new storage grows in a table of its own, charged as any table's is, and is taken over once it is whole. So the
+    // budget may refuse it at any point, and this table is then as it was.
     private void ChangeMode(bool weakKeys, bool weakValues)
     {
-        if (_memory is null)
+        var toWeak = weakKeys || weakValues;
+        _memory?.Charge(MemoryBudget.TableSize
+            + (toWeak ? MemoryBudget.MetaCacheSize + MemoryBudget.WeakStoreSize + WeakSweeper.StoreSize : 0));
+        var fresh = new LuaTable(_memory);
+        if (toWeak)
         {
-            Change((this, weakKeys, weakValues));
-            return;
+            // A table made without an engine sweeps itself as it is written.
+            fresh._meta = new MetaCache { Weak = new WeakStore(weakKeys, weakValues, _memory?.WeakSweeper ?? new WeakSweeper()) };
         }
 
-        // Charged as a whole before anything changes: the copy, and the new storage at its largest, which is weak
-        // entries with room to spare and their handles, after a store's first few and its place in the sweeper.
-        long count = _array.Length + _slots.Length + _nodes.Length + (_weak?.Capacity ?? 0);
-        _memory.Charge(MemoryBudget.MetaCacheSize + MemoryBudget.WeakStoreSize + WeakSweeper.StoreSize + (count * 248));
-        _memory.Uncharged((this, weakKeys, weakValues), Change);
-        static void Change((LuaTable Table, bool WeakKeys, bool WeakValues) to) => to.Table.CopyToMode(to.WeakKeys, to.WeakValues);
-    }
+        try
+        {
+            if (_memory is not null)
+            {
+                _memory.Building = fresh;
+            }
 
-    private void CopyToMode(bool weakKeys, bool weakValues)
-    {
-        var entries = new List<KeyValuePair<LuaValue, LuaValue>>(this);
+            foreach (var (key, value) in this)
+            {
+                fresh.RawSet(key, value);
+            }
+        }
+        catch
+        {
+            fresh._weak?.Release();
+            throw;
+        }
+        finally
+        {
+            if (_memory is not null)
+            {
+                _memory.Building = null;
+            }
+        }
+
         var old = _weak;
-        _array = [];
+        _array = fresh._array;
         _shape = null;
         _slots = [];
-        _nodes = [];
-        _lastFree = 0;
+        _nodes = fresh._nodes;
+        _lastFree = fresh._lastFree;
         if (_meta is { } meta)
         {
-            meta.Buckets = null;
+            meta.Weak = fresh._weak;
+            meta.Buckets = fresh._meta?.Buckets;
+            meta.Valid = 0;   // as after any raw write
         }
-
-        // A table made without an engine sweeps itself as it is written.
-        var weak = weakKeys || weakValues ? new WeakStore(weakKeys, weakValues, _memory?.WeakSweeper ?? new WeakSweeper()) : null;
-        if (weak is not null || _meta is not null)
+        else
         {
-            (_meta ??= new MetaCache()).Weak = weak;
-        }
-
-        foreach (var (key, value) in entries)
-        {
-            RawSet(key, value);
+            _meta = fresh._meta;
         }
 
         old?.Release();
