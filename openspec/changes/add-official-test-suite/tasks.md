@@ -8,7 +8,7 @@
 
 ## 2. Making the suite pass
 
-- [ ] 2.1 Run every file and triage each failure as a bug or a categorised skip (D3, D8); verify the triage list, with each bug's file and line, is in the PR description
+- [x] 2.1 Run every file and triage each failure as a bug or a categorised skip (D3, D8); verify the triage list, with each bug's file and line, is in the PR description
 - [x] 2.2 Fix the language and base-library failures (`constructs.lua`, `calls.lua`, `closure.lua`, `locals.lua`, `vararg.lua`, `nextvar.lua`, `events.lua`, `errors.lua`, `literals.lua`, `big.lua`, `verybig.lua`), each with a recorded conformance script; verify those files pass on every tier
 - [x] 2.3 Fix the library failures (`strings.lua`, `pm.lua`, `sort.lua`, `math.lua`, `files.lua`, `attrib.lua`, `db.lua`), each with a recorded conformance script; verify those files pass on every tier
 - [x] 2.4 Decide `gcinfo` and `newproxy` from `gc.lua`'s use (D4), implement them if needed, and get `gc.lua` passing with `gc` skips for `__gc`; verify `gc.lua` passes, `ReachabilityTests` is updated, and the decision is in the decision log
@@ -27,6 +27,6 @@
 ## 5. Closing M2
 
 - [x] 5.1 Run the suite and the whole conformance corpus through the NativeAOT harness, and add the suite to CI's `aot` job (D9); verify the harness output equals the JIT's and the job passes with no AOT or trim warnings
-- [ ] 5.2 Run the M2 benchmark set with a full job on the JIT and through the harness under NativeAOT, against MoonSharp, NLua and Lua-CSharp; verify `docs/benchmarks/m2.md` has time and allocations per script, names every script where looah is slower with its cause, and the suite's counts per tier and category
+- [x] 5.2 Run the M2 benchmark set with a full job on the JIT and through the harness under NativeAOT, against MoonSharp, NLua and Lua-CSharp; verify `docs/benchmarks/m2.md` has time and allocations per script, names every script where looah is slower with its cause, and the suite's counts per tier and category
 - [x] 5.3 Update enforcement.md (the official-suite, memory-attack and path-escape rows to "Checked"), `docs/embedding.md` (the full standard library and how to open each part), and CLAUDE.md's direction (M2 done); verify the samples run as tests and `openspec validate --all --strict` passes
-- [ ] 5.4 Verify the whole solution's tests pass on Linux and Windows in CI, the suite on every tier, and no file under `tests/lua5.1-tests/` differs from the manifest
+- [x] 5.4 Verify the whole solution's tests pass on Linux and Windows in CI, the suite on every tier, and no file under `tests/lua5.1-tests/` differs from the manifest
