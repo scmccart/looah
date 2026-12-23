@@ -51,7 +51,9 @@ internal static class CText
             }
         }
 
-        c.ArgumentError(index, $"invalid option '{c.CheckString(index)}'");
+        var option = Charged.ToText(c.Engine, c.CheckString(index));
+        Charged.ChargeText(c.Engine, option.Length);
+        c.ArgumentError(index, $"invalid option '{option}'");
         return -1;
     }
 }
