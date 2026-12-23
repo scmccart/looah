@@ -559,6 +559,15 @@ public sealed class MemoryBudgetTests
     }
 
     [Fact]
+    public void A_long_constant_is_measured_with_the_front_ends_copy()
+    {
+        var engine = Engine();
+        var before = engine.MeasureMemory();
+        engine.Eval("f = function() return '" + new string('x', 100_000) + "' end");
+        Assert.InRange(engine.MeasureMemory() - before, 200_000, 210_000);
+    }
+
+    [Fact]
     public void A_measurement_allocates_nothing_once_warm()
     {
         var engine = Engine(64 * Megabyte);

@@ -29,11 +29,17 @@ internal sealed class LuaProto
         ChunkId = chunkId;
     }
 
-    /// <summary>The managed size of this function, without its children, its string constants and its chunk's name.</summary>
+    /// <summary>The managed size of this function, without its children, its constants' strings and its chunk's name.</summary>
     public long MeasureOwnSize()
     {
         // This object, the front end's, and both copies of the code and the lines, with their arrays' headers.
         var size = 440 + (16L * Code.Length) + (56L * Constants.Length) + (16L * Protos.Length) + (32L * Upvalues.Length) + (24L * Source.Locals.Length);
+
+        // The front end keeps its own copy of a string constant, however long.
+        foreach (ref readonly var constant in Constants.AsSpan())
+        {
+            size += constant.TryGetString(out var s) ? MemoryBudget.StringBytes(s.Length) : 0;
+        }
 
         // A chunk's names are interned, so one used by several functions is counted for each.
         foreach (ref readonly var local in Source.Locals)
@@ -55,7 +61,7 @@ internal sealed class LuaProto
         var total = MeasureOwnSize();
         foreach (var constant in Constants)
         {
-            total += constant.TryGetString(out var s) ? 2 * MemoryBudget.StringBytes(s.Length) : 0;
+            total += constant.TryGetString(out var s) ? MemoryBudget.StringBytes(s.Length) : 0;
         }
 
         foreach (var child in Protos)
