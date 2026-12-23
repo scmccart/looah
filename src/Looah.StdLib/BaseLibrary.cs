@@ -441,6 +441,7 @@ internal sealed class BaseLibrary : LuaLibrary
         if (c[0].IsString || c[0].IsNumber)
         {
             var source = c.CheckString(0);
+            c.Engine.ChargeMemory(source.Length * (name is null ? 3L : 1L));   // the copy, and the name as UTF-16
             return ChunkFiles.LoadAndReturn(
                 ref c, source.ToArray(), name ?? source.ToString(), mode, ChunkFiles.OptionalEnvironment(ref c, 3));
         }
@@ -486,6 +487,7 @@ internal sealed class BaseLibrary : LuaLibrary
     private static int NewProxy(ref LuaCallContext c, ConditionalWeakTable<LuaTable, object> made)
     {
         var argument = c[0];
+        c.Engine.ChargeMemory(40);
         var proxy = new LuaUserdata(ProxyContent);
         if (argument.IsTruthy)
         {
