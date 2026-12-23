@@ -1032,7 +1032,7 @@ internal sealed class FuncState
     }
 
     /// <summary>Constant identity as Lua 5.1 sees it: numbers compare with <c>==</c>, so 0 and -0 share a constant.</summary>
-    private readonly struct ConstantKey : IEquatable<ConstantKey>
+    internal readonly struct ConstantKey : IEquatable<ConstantKey>
     {
         private readonly byte _kind;
         private readonly double _number;
@@ -1066,7 +1066,7 @@ internal sealed class FuncState
                 return ByteText.Hash(_bytes);
             }
 
-            return _kind ^ (_number == 0 ? 0 : _number.GetHashCode());
+            return _kind ^ ByteText.Hash(_number);
         }
     }
 }
