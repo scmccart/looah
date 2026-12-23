@@ -273,7 +273,7 @@ An untrusted script can use a directive to report any file and line: `# 1 "host/
 
 None blocks the work. Each has a default the tasks follow.
 
-1. **Directive names in chunks the host loads (owner's decision).** D13 honours them. If the owner prefers the host's name to win unless opted out, only D13 and one scenario change.
+1. **Directive names in chunks the host loads: settled.** The owner confirmed on 2026-12-23 that looah matches LuaJIT, so D13 stands: directives are honoured by default, and `ChunkName` keeps the host's name.
 2. **Numeric strings and the bit operators.** LuaJIT's documentation and binary disagree (D10). Is it a bug? Ask upstream. looah follows the pinned binary until it moves.
 3. **Cases not probed,** to settle by recording when their task is done:
    - a method call in a short function's body in the middle of `?:` (`a ? || -> o:m() : c`), and `|| -> n += 1`;
