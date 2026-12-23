@@ -445,6 +445,8 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Alternatives:** allow only environments equal to the caller's (breaks `setfenv(f, a)` followed by `setfenv(f, b)`, and `getfenv(f)` of a function the script set itself); keep them in `Safe` and document the risk (unsafe by default, against host-ports R1).
 - **Evidence:** `ReachabilityTests`; `LibraryTests.Environment_functions_are_opened_apart_from_the_safe_set`, `Setfenv_level_zero_is_refused`, `Load_caps_its_source_at_the_string_limit`, `Print_caps_a_line_at_the_string_limit`; `load.lua` in the corpus, run with `Environments` opened.
 - **Revisit if:** M2 adds a module system, whose environments may want a safe `getfenv`; or coroutines give threads their own environments.
+  - **Answered for threads (D-078):** the official suite tests `setfenv(0, t)`, so threads now have environments. Both functions stay opt-in, and the engine's globals stay fixed.
+  - **`load`'s buffer and cap** moved with D-079: the pieces are compiled as they are read, under the same cap.
   - **Answered for the module system (D-074):** `module` sets only the environment of the Lua function that calls it, through the public `TrySetEnvironment`, and never reads one it didn't make, so no safe `getfenv` is needed. Because `module` can still change a host-loaded function's environment if a script hands it over, `LuaLibraries.Package` stays out of `Safe`, as `Environments` does.
 
 ## Front end fixes
@@ -700,8 +702,8 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Negative levels** act as lost tail calls, as `lua_getstack` treats them. `traceback(msg, -k)` prints k "(tail call): ?" lines, capped at 100 (engine R4); PUC has no cap.
   - **Traceback truncation counts absolute levels,** as `db_errorfb` does. An error's `LuaTraceback` is the view an `xpcall` handler gets (offset 1), so it is unchanged. A coroutine's traceback no longer ends in `[C]: ?`, because in PUC nothing is below a coroutine's function.
   - **`pcall` and `xpcall` levels have no function** (`getinfo(n, 'f').func` is nil; PUC gives the function). `xpcall`'s handler overwrites the slot that would say it, and keeping it would cost a `CallInfo` field on the hot path.
-  - **.NET frames have no locals and .NET functions no upvalues:** PUC shows a C frame's slots as `(*temporary)`, and its `ipairs`, `pairs` and `gmatch` have C upvalues.
-  - **Environments:** only Lua functions have environments that can be changed. `debug.getfenv` of a thread or a userdata is nil, and `debug.setfenv` on a .NET function fails. PUC gives the globals and succeeds.
+  - **.NET frames have no locals (since D-078, they show their arguments) and .NET functions no upvalues:** PUC shows a C frame's slots as `(*temporary)`, and its `ipairs`, `pairs` and `gmatch` have C upvalues.
+  - **Environments:** only Lua functions (and, since D-078, threads) have environments that can be changed. `debug.getfenv` of a userdata is nil, and `debug.setfenv` on a .NET function fails. PUC gives the globals and succeeds.
   - **`getinfo` refuses a `>` option given with a level:** in PUC that form reads an arbitrary stack value; the probe crashed `lua5.1`.
   - **`debug.setlocal` can't write an unnamed temporary** and returns nil. PUC allows it, but a script could then overwrite a register the interpreter is about to use as a table (`SETLIST`), and the fault escaped `pcall`. A temporary can still be read.
   - **`debug.traceback` with a message** is refused with "string length overflow" the moment it would pass `MaxStringLength`, as the string library's results are (`StringState`).
@@ -796,7 +798,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **`table.new` presizes** to at most 2^20 array and 2^16 hash slots (engine R4). Lua can't observe this.
   - **`coroutine.isyieldable`** is looah's own yield test, so it is false inside a `__tostring` called by `tostring()`, where LuaJIT's is true.
   - **`load`:**
-    - With an explicit binary mode, it reads every piece of a reader's chunk before refusing it; LuaJIT stops at the header.
+    - A reader's binary chunk is refused once its 12-byte header is read, as in LuaJIT (D-079).
     - A non-table `env` is ignored, as in LuaJIT.
   - **`package.searchpath`** reads a candidate through `ILuaModuleSource.TryRead`, capped at `MaxStringLength`, to learn that it exists.
   - **`debug`:**
@@ -832,3 +834,49 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **`searchpath` cost:** it reads large modules. Add an optional `Exists` to `ILuaModuleSource`.
   - **LuaJIT's argument-error wording:** a test suite or host compares it.
   - **Re-pinning:** LuaJIT moves on. Re-pinning to a newer commit is its own change, with the whole corpus re-recorded and reviewed.
+
+## Official test suite and closing M2
+
+### D-077 The official 5.1 suite: how it runs, and what is skipped
+- **Decided:** each file `all.lua` runs is a test of its own per tier. `official-skips.txt` lists the lines that can never pass, with a hash, a category and a reason. Files that a bug stops go in a separate list, `official-known-failures.txt`, whose tests fail once the file passes or stops at another line, so a bug never looks like a skip. That list is empty when a milestone closes.
+- **Where the suite differs from what the design expected:**
+  - No file of the 5.1 archive reads `_U`; that advice is for later suites. The runner sets it anyway. 5.1's own switch is `_soft`, which shortens tests, and it isn't set.
+  - The runner also checks the results `all.lua` expects from `attrib`, `locals`, `events`, `verybig`, `calls` and `big`.
+  - It leaves out two parts of `all.lua`: sending every file through `string.dump` (D-062), and a userdata whose `__gc` remakes itself (D-031).
+  - `checktable.lua`'s users aren't skipped. Without `testC` it defines a stub, and they pass.
+  - PUC-Rio's own `lua5.1` fails `main.lua` and `big.lua` on 64-bit Linux, so "PUC-Rio passes it" has to be checked per line.
+- **Skips that needed a judgement:**
+  - `gc.lua:161` expects `a[t] = t` in a weak-keyed table to stay for ever. looah's ephemerons collect it, as 5.2 does (D-024).
+  - `db.lua:237` and `243` write a temporary, which D-075 refuses for containment. They are `limit`.
+  - `closure.lua:26-29` polls a weak entry in a tight loop until a collection clears it. The loop's own .NET locals can hold what it read last (D-060), so it may never end. A real script that waits this way would hang too.
+- **Result:** all 19 files that aren't skipped whole pass on the interpreter tier. Triage found seven bugs, none in the interpreter loop (D-078, D-079).
+- **Evidence:** `OfficialSuiteTests`, `SkipListTests`, `SuiteManifestTests`.
+- **Revisit if:** M3 gives userdata `__gc` (its `gc` skips), or a new tier fails a file the interpreter passes.
+
+### D-078 Threads have environments, .NET frames show their arguments, and failed coroutines keep their stack
+- **Problem:** `locals.lua`, `closure.lua` and `db.lua` test three things D-066 and D-075 had left out.
+- **A thread's environment** is the default for what a script loads on that thread (`load`, `loadstring`, `loadfile`, `dofile`, `require`), and what level 0 of `getfenv` and `setfenv` names. A new coroutine copies its creator's.
+  - `LuaEngine.Globals`, functions already loaded and the host's own `LuaEngine.Load` never change, so a script can't redirect the host.
+  - The main thread keeps its environment between host calls. If a host runs several scripts on one engine, one script's `setfenv(0, t)` affects what the next one loads, as in PUC-Rio (documented in `embedding.md`).
+  - **Divergence:** in PUC-Rio, C functions use the thread's environment too: `print` looks up `tostring` there, and `module` and `package.seeall` treat it as the globals. looah's keep using `Globals`.
+- **A .NET frame shows its own arguments,** read-only, as `(*temporary)`. PUC-Rio shows the whole C stack and lets a script write to it. looah's library functions may keep objects there that no script should reach.
+- **A coroutine that a Lua error ended keeps its frames,** so `debug.traceback(co)` works.
+  - What it holds is bounded by what a suspended coroutine of the same depth would. Slots above the live frames are cleared, and arrays that grew are trimmed.
+  - Its captured variables stay shared with the closures using them, as in PUC-Rio, so a closure that escapes it keeps the stack alive.
+  - A `wrap` thread no script can see drops everything when it dies.
+- **Known gap:** when the error came from a callback that .NET code called (`gsub`, `sort`, `tostring`), the traceback starts at that .NET function. PUC-Rio also shows the callback. The frames are dropped while the error passes through .NET, before the resume sees it. The message still has its position.
+- **New public API:** `LuaThread.Environment` and `LuaCallContext.ThreadEnvironment` (which leaves a `wrap` thread reusable).
+- **Evidence:** `debug/{thread_env,host_frames,dead}` and `package/thread_env` in the corpus; `CoroutineMemoryTests`, `ThreadReuseTests`, `DebugLibraryTests`. The zero-allocation tests for resume and yield are unchanged.
+- **Revisit if:** a host needs the callback's frames in a dead coroutine's traceback. `Interpreter.RunOuterHandler` could copy them when nothing on the coroutine catches the error.
+
+### D-079 `load` compiles as it reads; `setvbuf` flushes; `gcinfo` and `newproxy` join `Base`
+- **`load` with a reader function** compiles while it reads and asks for nothing after the first syntax error, as `calls.lua` tests. The lexer has a subclass that asks a delegate for more at the end of what it holds.
+  - The reader is a nested call, so a yield in it fails and `load` returns nil and the message, as in PUC-Rio. looah allowed it before.
+  - Errors the reader raises go through the handler of the `xpcall` around `load`, as in PUC-Rio.
+  - An empty first piece is asked for twice, as in PUC-Rio. A byte-order mark is skipped only if the first piece holds all of it, as in LuaJIT.
+  - The source is still capped at `MaxStringLength`, but its syntax tree now grows while it is read. With a 16 MB cap, an endless reader giving `x=1 ` peaked at about 1 GB. `loadstring` of a string that long already cost as much. The memory budget has to cover compiling.
+  - **Alternative:** compile what has been read each time it doubles. It needs no front-end change, but it reads past the error and passes the suite only because the error is at the second piece.
+- **`file:setvbuf`:** `"no"` flushes the port's stream after each write and `"line"` after each line. A failed flush is the write's failure. The size is ignored. `ILuaFileSystem.Open` now says that `Flush` must make writes visible to the file's other streams.
+- **`gcinfo` and `newproxy` (add-official-test-suite D4): added,** because `gc.lua` and `events.lua` use them outside skipped lines. `gcinfo()` is the process's heap in whole KB (D-065). `newproxy(p)` shares only a metatable that `newproxy(true)` made, which each engine records weakly, so nothing grows (engine R4). A proxy's `__gc` never runs (D-031).
+- **New public API:** `LuaSourceReader`, `LuaEngine.Load(LuaSourceReader, …)` and `LuaCallContext.CaughtValue`.
+- **Evidence:** `base/{load-pieces,newproxy}`, `debug/load-reader`, `io/setvbuf` and `luajit/base/load-pieces` in the corpus; `PieceTests`, `LoadReaderTests` (endless, failing and re-entrant readers, on 256 KB threads too), `ReachabilityTests`. Compiling a string allocates what it did before.

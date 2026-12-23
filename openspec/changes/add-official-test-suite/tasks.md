@@ -2,16 +2,16 @@
 
 ## 1. Vendoring and runner
 
-- [ ] 1.1 Download `lua5.1-tests.tar.gz` from https://www.lua.org/tests/, check its SHA-256 against `49e4ca6561f82ea605908c5041ab5fad66ed9930fa0686675bd51b02767f18ad`, and vendor its files under `tests/lua5.1-tests/` with `LICENSE` (Lua's MIT text), `README.md` and a hash manifest (design D1); verify `SuiteManifestTests` passes and fails after a one-byte edit in a scratch copy
-- [ ] 1.2 Write `OfficialSuite` (no xUnit, so the NativeAOT harness can compile it) and `OfficialSuiteTests`: one test per file and tier, `_U` and `all.lua`'s setup reproduced, the libraries and hermetic ports of D2; verify a file that raises fails its test with the error, and a passing file leaves nothing outside its temporary directory
-- [ ] 1.3 Implement the skip list with hashes, categories and in-memory blanking (D3); verify `SkipListTests`: a moved entry fails, a category outside the set fails, blanking that breaks compilation fails with a clear message, and the whole-file `internal` skips for `api.lua`, `code.lua` and `checktable.lua`'s users and the `standalone` skip for `main.lua` show their reasons
+- [x] 1.1 Download `lua5.1-tests.tar.gz` from https://www.lua.org/tests/, check its SHA-256 against `49e4ca6561f82ea605908c5041ab5fad66ed9930fa0686675bd51b02767f18ad`, and vendor its files under `tests/lua5.1-tests/` with `LICENSE` (Lua's MIT text), `README.md` and a hash manifest (design D1); verify `SuiteManifestTests` passes and fails after a one-byte edit in a scratch copy
+- [x] 1.2 Write `OfficialSuite` (no xUnit, so the NativeAOT harness can compile it) and `OfficialSuiteTests`: one test per file and tier, `_U` and `all.lua`'s setup reproduced, the libraries and hermetic ports of D2; verify a file that raises fails its test with the error, and a passing file leaves nothing outside its temporary directory
+- [x] 1.3 Implement the skip list with hashes, categories and in-memory blanking (D3); verify `SkipListTests`: a moved entry fails, a category outside the set fails, blanking that breaks compilation fails with a clear message, and the whole-file `internal` skips for `api.lua` and `code.lua` and the `standalone` skip for `main.lua` show their reasons (`checktable.lua`'s users run and pass without `testC`, so they aren't skipped)
 
 ## 2. Making the suite pass
 
 - [ ] 2.1 Run every file and triage each failure as a bug or a categorised skip (D3, D8); verify the triage list, with each bug's file and line, is in the PR description
-- [ ] 2.2 Fix the language and base-library failures (`constructs.lua`, `calls.lua`, `closure.lua`, `locals.lua`, `vararg.lua`, `nextvar.lua`, `events.lua`, `errors.lua`, `literals.lua`, `big.lua`, `verybig.lua`), each with a recorded conformance script; verify those files pass on every tier
-- [ ] 2.3 Fix the library failures (`strings.lua`, `pm.lua`, `sort.lua`, `math.lua`, `files.lua`, `attrib.lua`, `db.lua`), each with a recorded conformance script; verify those files pass on every tier
-- [ ] 2.4 Decide `gcinfo` and `newproxy` from `gc.lua`'s use (D4), implement them if needed, and get `gc.lua` passing with `gc` skips for `__gc`; verify `gc.lua` passes, `ReachabilityTests` is updated, and the decision is in the decision log
+- [x] 2.2 Fix the language and base-library failures (`constructs.lua`, `calls.lua`, `closure.lua`, `locals.lua`, `vararg.lua`, `nextvar.lua`, `events.lua`, `errors.lua`, `literals.lua`, `big.lua`, `verybig.lua`), each with a recorded conformance script; verify those files pass on every tier
+- [x] 2.3 Fix the library failures (`strings.lua`, `pm.lua`, `sort.lua`, `math.lua`, `files.lua`, `attrib.lua`, `db.lua`), each with a recorded conformance script; verify those files pass on every tier
+- [x] 2.4 Decide `gcinfo` and `newproxy` from `gc.lua`'s use (D4), implement them if needed, and get `gc.lua` passing with `gc` skips for `__gc`; verify `gc.lua` passes, `ReachabilityTests` is updated, and the decision is in the decision log
 
 ## 3. Memory budget
 
