@@ -45,8 +45,8 @@ public sealed class MemoryBudgetTests
     [InlineData("a constructor's items", "function f() local t = { 1, 2, 3, 4 } end", MemoryBudget.TableSize + 24 + (4 * 16))]
     [InlineData("a constructor's fields", "function f() local t = { x = 1, y = 2 } end", MemoryBudget.TableSize + 24 + (2 * 16))]
     [InlineData("a closure", "function f() local g = function() end end", MemoryBudget.ClosureSize)]
-    [InlineData("a captured variable", "local a = 1 function f() local g = function() return a end end", MemoryBudget.ClosureSize + 24 + 8)]
-    [InlineData("a new captured variable", "function f() local a = 1 local g = function() return a end end", MemoryBudget.ClosureSize + 24 + 8 + MemoryBudget.UpvalueSize)]
+    [InlineData("a captured variable", "local a = 1 function f() local g = function() return a end end", MemoryBudget.ClosureSize + 24 + (2 * 8))]
+    [InlineData("a new captured variable", "function f() local a = 1 local g = function() return a end end", MemoryBudget.ClosureSize + 24 + (2 * 8) + MemoryBudget.UpvalueSize)]
     [InlineData("a short string", "local n = 0 function f() n = n + 1 local s = 'key' .. n end", 32 + 24 + 8)]
     [InlineData("a long string", "local s = ('0123456789') s = s .. s .. s .. s .. s function f() local t = s .. s end", 32 + 24 + 104)]
     [InlineData("arithmetic", "local n = 0 function f() n = n * 2 + 1 end", 0)]
@@ -556,6 +556,51 @@ public sealed class MemoryBudgetTests
         Assert.Equal("false\tnot enough memory", engine.Eval("return pcall(buffer, 5000000)"));
         Assert.Equal("true", engine.Eval("return buffer(1000000)"));
         Assert.Throws<ArgumentOutOfRangeException>(() => engine.ChargeMemory(-1));
+    }
+
+    // A closure's mark is in its array of upvalues, and the marks are used in turn: more measurements than there are marks.
+    [Theory]
+    [InlineData("function() end")]
+    [InlineData("function() return a end")]
+    [InlineData("function() return a, b end")]
+    public void A_function_counts_once_in_every_measurement(string function)
+    {
+        var engine = Engine();
+        engine.Eval("local a, b = 1, 2 t = { false, false, false } f = " + function);
+        var f = engine.Globals[engine.CreateString("f")];
+        Assert.True(engine.Globals[engine.CreateString("t")].TryGetTable(out var t));
+        var once = engine.MeasureMemory();
+        for (var i = 1; i <= 3; i++)
+        {
+            t[i] = f;
+        }
+
+        for (var i = 0; i < 300; i++)
+        {
+            Assert.Equal(once, engine.MeasureMemory());
+        }
+    }
+
+    [Fact]
+    public void A_measurement_leaves_a_functions_upvalues_as_they_were()
+    {
+        var engine = Engine();
+        engine.Eval("local a, b = 1, 2 f = function() return a, b end g = function() end");
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.True(engine.Globals[engine.CreateString("f")].TryGetFunction(out var f));
+            Assert.True(engine.Globals[engine.CreateString("g")].TryGetFunction(out var g));
+            Assert.Equal(2, f.UpvalueCount);
+            Assert.Equal("b", f.GetUpvalue(2, out _));
+            Assert.Null(f.GetUpvalue(3, out _));
+            Assert.Null(f.SetUpvalue(3, 1));
+            Assert.Null(f.GetUpvalueIdentity(3));
+            Assert.Throws<ArgumentOutOfRangeException>(() => f.JoinUpvalue(3, f, 1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => f.JoinUpvalue(1, f, 3));
+            Assert.Equal(0, g.UpvalueCount);
+            Assert.Null(g.GetUpvalue(1, out _));
+            engine.MeasureMemory();
+        }
     }
 
     [Fact]

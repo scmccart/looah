@@ -20,12 +20,12 @@ internal sealed class MemoryBudget
 {
     // Sizes on 64-bit CoreCLR and NativeAOT. MemoryLayoutTests and the AOT harness compare them with what is allocated.
     public const int TableSize = 80;
-    public const int ClosureSize = 48;
-    public const int UpvalueSize = 40;
+    public const int ClosureSize = 40;
+    public const int UpvalueSize = 48;
     public const int ArrayHeader = 24;
     public const int ValueSize = 16;
     public const int StringSize = 32;
-    public const int ThreadSize = 176;
+    public const int ThreadSize = 168;
     public const int MetaCacheSize = 40;
     public const int UserdataSize = 40;
 
