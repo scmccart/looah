@@ -50,14 +50,7 @@ internal sealed class PackageLibrary : LuaLibrary
         loaders[4] = engine.CreateFunction("loader", (ref LuaCallContext c) => NativeLoader(ref c, state, allInOne: true));
 
         package[state.LoadersKey] = loaders;
-        var preload = engine.CreateTable();
-        package[state.PreloadKey] = preload;
-
-        // table.new and table.clear, if the table library opened first; else it adds them itself (TableLibrary.Install).
-        if (engine.Globals.RawGet(engine.CreateString("table")).TryGetTable(out var table))
-        {
-            TableLibrary.AddPreload(engine, preload, table);
-        }
+        package[state.PreloadKey] = engine.CreateTable();
         package[engine.CreateString("loaded")] = state.Loaded;
         package[state.PathKey] = engine.CreateString("?.lua;?/init.lua"); // no LUA_PATH: that would be the environment (host-ports R2)
         package[state.CPathKey] = LuaString.Empty;
@@ -79,6 +72,7 @@ internal sealed class PackageLibrary : LuaLibrary
         engine.Globals[engine.CreateString("package")] = package;
         Set(engine.Globals, "require", (ref LuaCallContext c) => Require(ref c, state));
         Set(engine.Globals, "module", (ref LuaCallContext c) => Module(ref c, state));
+        TableLibrary.TryAddPreload(engine);
     }
 
     // require(name): package.loaded first; else each of package.loaders in turn, with the name, until one returns a
@@ -281,7 +275,7 @@ internal sealed class PackageLibrary : LuaLibrary
         out ReadOnlyMemory<byte> module,
         [NotNullWhen(true)] out string? label,
         [NotNullWhen(false)] out LuaString? tried) =>
-        FindFile(ref c, state, PathTemplates(ref c, state, key), Slashed(name), source, out module, out label, out tried);
+        FindFile(ref c, state, PathTemplates(ref c, state, key), FileName(state, name, "."u8, "/"u8), source, out module, out label, out tried);
 
     // findfile over the templates of path, with file the name as it goes into each (also package.searchpath's).
     private static bool FindFile(
@@ -336,12 +330,19 @@ internal sealed class PackageLibrary : LuaLibrary
         return c.Engine.ToText(path);
     }
 
-    // The module name with each '.' turned into the directory separator, '/'.
-    private static byte[] Slashed(ReadOnlySpan<byte> name)
+    // The module name with each sep replaced by rep: '.' and the directory separator, '/', for require. One longer than
+    // the string limit is refused, as any candidate built from it would be (engine R4).
+    private static byte[] FileName(PackageState state, ReadOnlySpan<byte> name, ReadOnlySpan<byte> sep, ReadOnlySpan<byte> rep)
     {
-        var file = name.ToArray();
-        file.AsSpan().Replace((byte)'.', (byte)'/');
-        return file;
+        using var file = state.Text.Begin();
+        for (int at; !sep.IsEmpty && (at = name.IndexOf(sep)) >= 0; name = name[(at + sep.Length)..])
+        {
+            file.Append(name[..at]);
+            file.Append(rep);
+        }
+
+        file.Append(name);
+        return file.Written.ToArray();   // a copy: FindFile builds the candidates in the same buffer
     }
 
     // package.searchpath(name, path [, sep [, rep]]), as in LuaJIT 2.1 (add-luajit-extensions D4): each occurrence of
@@ -354,27 +355,7 @@ internal sealed class PackageLibrary : LuaLibrary
         var sep = c[2].IsNil ? "."u8 : c.CheckString(2).AsSpan();
         var path = c.CheckString(1);
         var name = c.CheckString(0).AsSpan();
-
-        // A file name longer than the string limit is refused as any candidate built from it would be (engine R4).
-        using var file = state.Text.Begin();
-        if (sep.IsEmpty)
-        {
-            file.Append(name);
-        }
-        else
-        {
-            for (var at = name.IndexOf(sep); at >= 0; at = name.IndexOf(sep))
-            {
-                file.Append(name[..at]);
-                file.Append(rep);
-                name = name[(at + sep.Length)..];
-            }
-
-            file.Append(name);
-        }
-
-        var built = file.Written.ToArray();
-        return FindFile(ref c, state, path, built, state.Source, out _, out var label, out var tried)
+        return FindFile(ref c, state, path, FileName(state, name, sep, rep), state.Source, out _, out var label, out var tried)
             ? c.Return(c.Engine.CreateString(label))
             : c.Return(LuaValue.Nil, tried);
     }

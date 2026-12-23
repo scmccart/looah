@@ -5,7 +5,7 @@ namespace Looah;
 /// <summary>
 /// Lua 5.1's <c>table</c> table (§5.5), on the runtime's public API (host-ports R9), with 5.1.5's compiled-in extras
 /// <c>foreach</c>, <c>foreachi</c>, <c>getn</c> and <c>setn</c>. Access is raw, as in PUC-Rio (add-table-and-math-libraries
-/// D1). <c>sort</c> is in <c>TableLibrary.Sort.cs</c>.
+/// D1). <c>sort</c> is in <c>TableLibrary.Sort.cs</c>, and <c>move</c> in <c>TableLibrary.Move.cs</c>.
 /// </summary>
 internal sealed partial class TableLibrary : LuaLibrary
 {
@@ -38,13 +38,7 @@ internal sealed partial class TableLibrary : LuaLibrary
 
         engine.Globals[engine.CreateString("table")] = t;
 
-        // table.new and table.clear are reached through require (add-luajit-extensions D4). With package already open
-        // they go in its preload now; otherwise the package library adds them when it opens (PackageLibrary.Install).
-        if (engine.Globals.RawGet(engine.CreateString("package")).TryGetTable(out var package)
-            && package.RawGet(engine.CreateString("preload")).TryGetTable(out var preload))
-        {
-            AddPreload(engine, preload, t);
-        }
+        TryAddPreload(engine);
     }
 
     // The largest sizes table.new presizes to. LuaJIT refuses only an array part over 2^27 + 1 slots or a hash part over
@@ -54,11 +48,20 @@ internal sealed partial class TableLibrary : LuaLibrary
     internal const int MaxPresizedHash = 1 << 16;
 
     /// <summary>
-    /// Registers <c>table.new</c> and <c>table.clear</c> in <paramref name="preload"/>. As in LuaJIT, the loader also
-    /// sets the field in <paramref name="table"/>, the table library's table, and returns the function.
+    /// Registers <c>table.new</c> and <c>table.clear</c>, which are reached through <c>require</c>
+    /// (add-luajit-extensions D4), in <c>package.preload</c>. This library and the package library both call it when they
+    /// open, so that the second to open does it, whichever that is. As in LuaJIT, the loader also sets the field in the
+    /// table library's table, and returns the function.
     /// </summary>
-    internal static void AddPreload(LuaEngine engine, LuaTable preload, LuaTable table)
+    internal static void TryAddPreload(LuaEngine engine)
     {
+        if (!engine.Globals.RawGet(engine.CreateString("table")).TryGetTable(out var table)
+            || !engine.Globals.RawGet(engine.CreateString("package")).TryGetTable(out var package)
+            || !package.RawGet(engine.CreateString("preload")).TryGetTable(out var preload))
+        {
+            return;
+        }
+
         void Add(string name, LuaHostFunction body)
         {
             var key = engine.CreateString(name);
@@ -81,8 +84,8 @@ internal sealed partial class TableLibrary : LuaLibrary
     // table.new(narray, nhash): both required, as lj_lib_checkint reads them.
     private static int New(ref LuaCallContext c)
     {
-        var narray = CInt(c.CheckNumber(0));
-        var nhash = CInt(c.CheckNumber(1));
+        var narray = CText.ToInt32(c.CheckNumber(0));
+        var nhash = CText.ToInt32(c.CheckNumber(1));
 
         // lua_createtable's limits, on the sizes as unsigned: an array part of narray + 1 slots (none for 0, and -1
         // wraps to none) and a hash part of the next power of two.
@@ -94,48 +97,6 @@ internal sealed partial class TableLibrary : LuaLibrary
 
         var array = arraySlots == 0 ? 0 : (int)Math.Min(arraySlots - 1, MaxPresizedArray);
         return c.Return(c.Engine.CreateTable(array, (int)Math.Min((uint)nhash, MaxPresizedHash)));
-    }
-
-    // C's (int32_t) cast of a double as x86-64 performs it: truncation, and the smallest value for NaN, infinities and
-    // anything out of range.
-    private static int CInt(double d) => d is > -2147483649.0 and < 2147483648.0 ? (int)d : int.MinValue;
-
-    // table.move(a1, f, e, t [, a2]) as LuaJIT 2.1 runs it (recorded in luajit/move.lua): raw reads and writes, with the
-    // positions kept as numbers and each key truncated to a 32-bit integer when it is used, so non-integer positions
-    // behave as LuaJIT's do. The copy runs backwards when the ranges overlap with t inside f..e in the same table.
-    // Strings convert to numbers. Returns a2. LuaJIT's is a Lua function of five parameters, so a missing argument is
-    // reported as nil, not as "no value".
-    private static int Move(ref LuaCallContext c)
-    {
-        RequirePresent(ref c, 0, "table");
-        var a1 = c.CheckTable(0);
-        RequirePresent(ref c, 1, "number");
-        var f = c.CheckNumber(1);
-        RequirePresent(ref c, 2, "number");
-        var e = c.CheckNumber(2);
-        RequirePresent(ref c, 3, "number");
-        var t = c.CheckNumber(3);
-        var a2 = c[4].IsNil ? a1 : c.CheckTable(4);
-        if (e >= f)
-        {
-            var d = t - f;
-            if (t > e || t <= f || a2 != a1)
-            {
-                for (var i = f; i <= e; i++)
-                {
-                    a2[CInt(i + d)] = a1.RawGet(CInt(i));
-                }
-            }
-            else
-            {
-                for (var i = e; i >= f; i--)
-                {
-                    a2[CInt(i + d)] = a1.RawGet(CInt(i));
-                }
-            }
-        }
-
-        return c.Return(a2);
     }
 
     // Raises "T expected, got nil" for an argument that wasn't passed (Move).
