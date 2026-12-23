@@ -56,7 +56,7 @@ public sealed class MemoryBudgetTests
         Assert.NotEmpty(what);
         var engine = Engine();
         engine.Eval(source);
-        var f = engine.Globals[engine.CreateString("f")];
+        var f = engine.Global("f");
         engine.Call(f);
         engine.Call(f);
         Assert.Equal(expected, Charged(engine, () => engine.Call(f)));
@@ -73,7 +73,7 @@ public sealed class MemoryBudgetTests
         engine.Eval("t = {} function f() " + grow + " end");
         var before = engine.MeasureMemory();
         var remaining = engine.Memory.Remaining;
-        engine.Call(engine.Globals[engine.CreateString("f")]);
+        engine.Call(engine.Global("f"));
         var charged = remaining - engine.Memory.Remaining;
         var grown = engine.MeasureMemory() - before;
 
@@ -87,7 +87,7 @@ public sealed class MemoryBudgetTests
     {
         var engine = Engine();
         engine.Eval("function deep(n) if n > 0 then return 1 + deep(n - 1) end return 0 end");
-        var deep = engine.Globals[engine.CreateString("deep")];
+        var deep = engine.Global("deep");
         Assert.True(Charged(engine, () => engine.Call(deep, 1000)) > 1000 * 16);
         Assert.Equal(LuaThread.NewCoroutineBytes, Charged(engine, () => engine.CreateThread((LuaFunction)deep.AsFunction())));
     }
@@ -97,8 +97,8 @@ public sealed class MemoryBudgetTests
     {
         var engine = Engine();
         engine.Eval("mode = { __mode = 'k' } plain = {} t = {} setmetatable({}, mode) function weaken() setmetatable(t, mode) end");
-        var mode = engine.Globals[engine.CreateString("mode")].AsTable();
-        var t = engine.Globals[engine.CreateString("t")].AsTable();
+        var mode = engine.Global("mode").AsTable();
+        var t = engine.Global("t").AsTable();
         Assert.True(Charged(engine, () => engine.CreateTable().Metatable = mode) >= MemoryBudget.TableSize + MemoryBudget.MetaCacheSize + MemoryBudget.WeakStoreSize + WeakSweeper.StoreSize);
 
         engine.Globals[engine.CreateString("fill")] = Fill(engine);
@@ -121,7 +121,7 @@ public sealed class MemoryBudgetTests
             function check(n) local c = 0 for k, v in pairs(t) do c = c + 1 if k ~= c or v ~= c then return k end end return c == n and #t == n end
             """);
         Assert.Equal("true", engine.Eval("setmetatable(t, mode) return check(75000)"));
-        var t = engine.Globals[engine.CreateString("t")].AsTable();
+        var t = engine.Global("t").AsTable();
         Assert.True(t.IsWeak);
         Assert.Equal("true", engine.Eval("setmetatable(t, nil) return check(75000)"));
         Assert.False(t.IsWeak);
@@ -152,7 +152,7 @@ public sealed class MemoryBudgetTests
             function change() setmetatable(t, to) end
             function check() local n = 0 for k, v in pairs(t) do n = n + 1 if k ~= 'k' .. v then return k end end return n end
             """);
-        var t = engine.Globals[engine.CreateString("t")].AsTable();
+        var t = engine.Global("t").AsTable();
         var (metatable, weak) = (t.Metatable, t.Weak);
         var before = engine.Eval("return check()");
         var held = new Held();
@@ -242,13 +242,13 @@ public sealed class MemoryBudgetTests
     {
         const int Length = 100_000;
         var engine = Engine(64 * Megabyte);
-        engine.Globals[engine.CreateString("error_")] = engine.CreateFunction("error_", static (ref LuaCallContext c) =>
+        engine.Define("error_",static (ref LuaCallContext c) =>
         {
             c.ArgumentError(0, "no");
             return 0;
         });
         engine.Eval("function run() " + source.Replace("NAME", LongName(Length), StringComparison.Ordinal) + " end");
-        var run = engine.Globals[engine.CreateString("run")];
+        var run = engine.Global("run");
         string? message = null;
         var pcall = engine.Compile("return pcall(run)");
         var results = new LuaValue[2];
@@ -272,7 +272,7 @@ public sealed class MemoryBudgetTests
         var engine = Engine(64 * Megabyte);
         long charged = 0;
         string? name = null;
-        engine.Globals[engine.CreateString("ask")] = engine.CreateFunction("ask", (ref LuaCallContext c) =>
+        engine.Define("ask",(ref LuaCallContext c) =>
         {
             var level = c.GetLevel(1);
             charged = Charged(c.Engine, () => name = level.Name);
@@ -320,7 +320,7 @@ public sealed class MemoryBudgetTests
         {
             var engine = Engine();
             var calls = 0;
-            engine.Globals[engine.CreateString("tostring_")] = engine.CreateFunction("tostring_", (ref LuaCallContext c) =>
+            engine.Define("tostring_",(ref LuaCallContext c) =>
             {
                 if (collectEvery > 0 && ++calls % collectEvery == 0)
                 {
@@ -446,7 +446,7 @@ public sealed class MemoryBudgetTests
         engine.Globals[engine.CreateString("fill")] = Fill(engine);
         var idle = engine.CreateThread(engine.Compile("return 1"));
         var refused = 0;
-        engine.Globals[engine.CreateString("resume")] = engine.CreateFunction("resume", (ref LuaCallContext c) =>
+        engine.Define("resume",(ref LuaCallContext c) =>
         {
             try
             {
@@ -519,10 +519,10 @@ public sealed class MemoryBudgetTests
     public void An_exception_a_script_caught_counts()
     {
         var engine = Engine(64 * Megabyte);
-        engine.Globals[engine.CreateString("fail")] = engine.CreateFunction("fail", static (ref LuaCallContext c) => throw new InvalidOperationException());
+        engine.Define("fail",static (ref LuaCallContext c) => throw new InvalidOperationException());
         engine.Eval("hold = {}");
         var empty = engine.MeasureMemory();
-        engine.Eval("for i = 1, 100 do hold[i] = select_(pcall(fail)) end".Replace("select_(pcall(fail))", "(function(ok, e) return e end)(pcall(fail))", StringComparison.Ordinal));
+        engine.Eval("for i = 1, 100 do hold[i] = (function(ok, e) return e end)(pcall(fail)) end");
         Assert.True(engine.MeasureMemory() - empty > 100 * MemoryBudget.HostErrorSize);
     }
 
@@ -633,7 +633,7 @@ public sealed class MemoryBudgetTests
         limit = 50;
         var e = Assert.Throws<LuaException>(() => engine.Eval("while true do pcall(function() hold[#hold + 1] = { {} } end) n = n + 1 end"));
         Assert.Equal("too many instructions", e.Message);
-        Assert.InRange(engine.Globals[engine.CreateString("n")].AsNumber(), 0, 5000);
+        Assert.InRange(engine.Global("n").AsNumber(), 0, 5000);
     }
 
     // A hook set again by itself, as an instruction budget may, still gets what the script owes.
@@ -650,7 +650,7 @@ public sealed class MemoryBudgetTests
             return 0;
         });
         engine.Eval("hold = {} for i = 1, 10000 do hold[i] = {} end");
-        engine.Globals[engine.CreateString("measure")] = engine.CreateFunction("measure", static (ref LuaCallContext c) =>
+        engine.Define("measure",static (ref LuaCallContext c) =>
         {
             c.Engine.MeasureMemory();
             return 0;
@@ -672,7 +672,7 @@ public sealed class MemoryBudgetTests
     {
         var (engine, events) = Hooked(100);
         engine.Eval("hold = {} for i = 1, 10000 do hold[i] = {} end");
-        engine.Globals[engine.CreateString("run")] = engine.CreateFunction("run", (ref LuaCallContext c) =>
+        engine.Define("run",(ref LuaCallContext c) =>
         {
             var body = c.Engine.CreateFunction("body", static (ref LuaCallContext inner) =>
             {
@@ -723,7 +723,7 @@ public sealed class MemoryBudgetTests
     public void Host_functions_are_told_when_they_ask_for_too_much()
     {
         var engine = Engine();
-        engine.Globals[engine.CreateString("buffer")] = engine.CreateFunction("buffer", static (ref LuaCallContext c) =>
+        engine.Define("buffer",static (ref LuaCallContext c) =>
         {
             c.Engine.ChargeMemory(c.CheckInt(0));
             return c.Return(true);
@@ -743,8 +743,8 @@ public sealed class MemoryBudgetTests
     {
         var engine = Engine();
         engine.Eval("local a, b = 1, 2 t = { false, false, false } f = " + function);
-        var f = engine.Globals[engine.CreateString("f")];
-        Assert.True(engine.Globals[engine.CreateString("t")].TryGetTable(out var t));
+        var f = engine.Global("f");
+        Assert.True(engine.Global("t").TryGetTable(out var t));
         var once = engine.MeasureMemory();
         for (var i = 1; i <= 3; i++)
         {
@@ -764,8 +764,8 @@ public sealed class MemoryBudgetTests
         engine.Eval("local a, b = 1, 2 f = function() return a, b end g = function() end");
         for (var i = 0; i < 2; i++)
         {
-            Assert.True(engine.Globals[engine.CreateString("f")].TryGetFunction(out var f));
-            Assert.True(engine.Globals[engine.CreateString("g")].TryGetFunction(out var g));
+            Assert.True(engine.Global("f").TryGetFunction(out var f));
+            Assert.True(engine.Global("g").TryGetFunction(out var g));
             Assert.Equal(2, f.UpvalueCount);
             Assert.Equal("b", f.GetUpvalue(2, out _));
             Assert.Null(f.GetUpvalue(3, out _));

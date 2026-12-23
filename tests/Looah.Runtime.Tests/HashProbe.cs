@@ -5,14 +5,29 @@ namespace Looah.Runtime.Tests;
 
 /// <summary>
 /// What one process sees of the keyed hash and of traversal order (D-082), for comparing two processes. The runtime tests
-/// and the NativeAOT harness start themselves again with <see cref="Variable"/> set, and answer with
-/// <see cref="Lines"/>.
+/// and the NativeAOT harness start themselves again with <see cref="Variable"/> set, and <see cref="Answer"/>.
 /// </summary>
 /// <remarks>The harness compiles this file too, so it must not use xunit.</remarks>
 internal static class HashProbe
 {
     /// <summary>The environment variable that asks a process for the probe instead of its own work.</summary>
-    public const string Variable = "LOOAH_HASH_PROBE";
+    private const string Variable = "LOOAH_HASH_PROBE";
+
+    /// <summary>Prints <see cref="Lines"/> if this process was started for them. Returns whether it was.</summary>
+    public static bool Answer()
+    {
+        if (Environment.GetEnvironmentVariable(Variable) is null)
+        {
+            return false;
+        }
+
+        foreach (var line in Lines())
+        {
+            Console.WriteLine(line);
+        }
+
+        return true;
+    }
 
     /// <summary>The keyed hash of one string, then the entries of an ordinary table and of attacked ones, in order.</summary>
     public static IEnumerable<string> Lines()

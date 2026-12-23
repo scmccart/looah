@@ -1,4 +1,5 @@
 using System.Text;
+using Looah.Tests;
 
 namespace Looah.StdLib.Tests;
 
@@ -74,33 +75,26 @@ public sealed class LoadReaderTests
     [InlineData(1024 * 1024, 150, true)]
     public void Loads_inside_readers_stop_at_the_nesting_limit(int stackSize, int parentheses, bool mustNest)
     {
-        var output = "";
-        var thread = new Thread(
-            () =>
-            {
-                var lua = new Lua();
-                output = lua.Run($$"""
-                    local depth, deepest = 0, 0
-                    local function reader()
-                      depth = depth + 1
-                      deepest = math.max(deepest, depth)
-                      local n = 0
-                      local f, message = load(function()
-                        n = n + 1
-                        if n == 1 then return "return " .. ("("):rep({{parentheses}}) end
-                        return reader()
-                      end)
-                      depth = depth - 1
-                      error(message, 0)
-                    end
-                    local f, message = load(reader)
-                    print(f, message, deepest > 1, deepest < 1000)
-                    print(load("return 'alive'")())
-                    """);
-            },
+        var output = TestThread.Run(
+            () => new Lua().Run($$"""
+                local depth, deepest = 0, 0
+                local function reader()
+                  depth = depth + 1
+                  deepest = math.max(deepest, depth)
+                  local n = 0
+                  local f, message = load(function()
+                    n = n + 1
+                    if n == 1 then return "return " .. ("("):rep({{parentheses}}) end
+                    return reader()
+                  end)
+                  depth = depth - 1
+                  error(message, 0)
+                end
+                local f, message = load(reader)
+                print(f, message, deepest > 1, deepest < 1000)
+                print(load("return 'alive'")())
+                """),
             stackSize);
-        thread.Start();
-        thread.Join();
         var nested = mustNest ? "true" : "(true|false)";
         Assert.Matches($"^nil\t[^\n]*(C stack overflow|too many syntax levels)[^\n]*\t{nested}\ttrue\nalive\n$", output);
     }
