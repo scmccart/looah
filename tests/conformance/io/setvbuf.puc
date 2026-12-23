@@ -1,0 +1,18 @@
+true
+no: what was waiting	a
+no	ab1c
+true
+line	ab1cd|
+line, in parts	ab1cd|ef|
+line, two	ab1cd|ef|g|h|
+true	true	true	true
+closed	ab1cd|ef|g|h|
+append	ab1cd|ef|g|h|i|
+ab
+update	abXcd|ef|g|h|i|
+3
+cd
+true	true	true
+nil	Bad file descriptor	9
+true	true
+false	setvbuf.lua:49: bad argument #2 to 'setvbuf' (number expected, got string)
