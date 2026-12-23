@@ -20,12 +20,6 @@ public sealed class TableAllocationTests
     public void Allocates_nothing_when_warm(string name, string source)
     {
         _ = name;
-        var lua = new Lua();
-        var loop = lua.Engine.Call(lua.Compile(source));
-        lua.Engine.Call(loop);
-        lua.Engine.Call(loop);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        lua.Engine.Call(loop);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        new Lua().AssertWarmLoopAllocatesNothing(source);
     }
 }

@@ -216,7 +216,7 @@ public readonly struct LuaCallLevel
             // LuaJIT 2.1 (add-luajit-extensions D4): -n is the vararg function's nth extra argument, which waits below the
             // frame's base, as VARARG reads it.
             var available = ci.Base - ci.Func - 1 - closure.Proto.NumParams;
-            if (closure.Proto.Varargs == Frontend.Ir.VarargKind.None || -(long)index > available)
+            if (!closure.IsVararg ||-(long)index > available)
             {
                 return -1;
             }

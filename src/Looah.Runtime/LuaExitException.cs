@@ -11,14 +11,8 @@ namespace Looah;
 /// </remarks>
 public sealed class LuaExitException : Exception
 {
-    /// <summary>An exit with <paramref name="code"/>.</summary>
-    public LuaExitException(int code)
-        : this(code, close: false)
-    {
-    }
-
     /// <summary>An exit with <paramref name="code"/>, asking the host to close the engine if <paramref name="close"/>.</summary>
-    public LuaExitException(int code, bool close)
+    public LuaExitException(int code, bool close = false)
         : base($"The script exited with code {code}.")
     {
         Code = code;

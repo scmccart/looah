@@ -35,8 +35,7 @@ public sealed class AllocationTests
     public void Allocates_nothing_when_warm(string name, string source)
     {
         _ = name;
-        var lua = new Lua();
-        Run(lua, source);
+        new Lua().AssertWarmLoopAllocatesNothing(source);
     }
 
     // Results of 40 bytes or less come from the string cache (add-string-library D5), so a warm format allocates nothing.
@@ -51,16 +50,6 @@ public sealed class AllocationTests
         _ = name;
         var lua = new Lua();
         lua.Engine.Open(LuaLibraries.String);
-        Run(lua, source);
-    }
-
-    private static void Run(Lua lua, string source)
-    {
-        var loop = lua.Engine.Call(lua.Compile(source));
-        lua.Engine.Call(loop);
-        lua.Engine.Call(loop);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        lua.Engine.Call(loop);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        lua.AssertWarmLoopAllocatesNothing(source);
     }
 }

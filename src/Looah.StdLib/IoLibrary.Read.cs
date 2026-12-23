@@ -31,7 +31,7 @@ internal sealed partial class IoLibrary
                 if (format.TryGetNumber(out var size))
                 {
                     // lua_tointeger, then size_t: negative counts, NaN and huge values all read to the end.
-                    var count = unchecked((ulong)(size is >= -9223372036854775808.0 and < 9223372036854775808.0 ? (long)size : long.MinValue));
+                    var count = unchecked((ulong)CText.ToLong(size));
                     if (!file.Readable)
                     {
                         return BadFile(ref c);

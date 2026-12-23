@@ -33,14 +33,11 @@ internal sealed class FileLoadingLibrary : LuaLibrary
                 c.CheckString(0);
             }
 
-            var mode = c[1].IsNil ? null : c.CheckString(1).ToString();
-            var environment = c[2].IsTable ? c[2].AsTable() : null;
-            LuaLoadResult? result = null;
-            var failure = Read(ref c, out var source, out var chunkName)
-                ?? ChunkFiles.Load(c.Engine, source, chunkName, fromFile: !c[0].IsNil, mode, environment, out result);
-            return failure is not null
+            var mode = ChunkFiles.OptionalMode(ref c, 1);
+            return Read(ref c, out var source, out var chunkName) is { } failure
                 ? c.Return(LuaValue.Nil, c.Engine.CreateString(failure))
-                : ChunkFiles.Return(ref c, result!);
+                : ChunkFiles.LoadAndReturn(
+                    ref c, ChunkFiles.SkipHeader(source, fromFile: !c[0].IsNil), chunkName, mode, ChunkFiles.OptionalEnvironment(ref c, 2));
         });
         engine.Globals[engine.CreateString("dofile")] = engine.CreateFunction("dofile", (ref LuaCallContext c) =>
         {

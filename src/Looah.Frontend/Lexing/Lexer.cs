@@ -588,27 +588,10 @@ internal sealed class Lexer
             throw LexError(LuaDiagnosticKind.InvalidEscapeSequence, [.. _buffer]);   // a surrogate
         }
 
-        if (cp < 0x80)
+        Span<byte> encoded = stackalloc byte[4];
+        foreach (var b in encoded.Slice(0, ByteText.EncodeUtf8(cp, encoded)))
         {
-            Save(cp);
-        }
-        else if (cp < 0x800)
-        {
-            Save(0xC0 | (cp >> 6));
-            Save(0x80 | (cp & 0x3F));
-        }
-        else if (cp < 0x10000)
-        {
-            Save(0xE0 | (cp >> 12));
-            Save(0x80 | ((cp >> 6) & 0x3F));
-            Save(0x80 | (cp & 0x3F));
-        }
-        else
-        {
-            Save(0xF0 | (cp >> 18));
-            Save(0x80 | ((cp >> 12) & 0x3F));
-            Save(0x80 | ((cp >> 6) & 0x3F));
-            Save(0x80 | (cp & 0x3F));
+            Save(b);
         }
 
         Advance();   // the }
@@ -616,17 +599,8 @@ internal sealed class Lexer
 
     private int HexDigit(int c)
     {
-        if (IsDigit(c))
-        {
-            return c - '0';
-        }
-
-        if ((uint)((c | 0x20) - 'a') <= 'f' - 'a')
-        {
-            return (c | 0x20) - 'a' + 10;
-        }
-
-        throw LexError(LuaDiagnosticKind.InvalidEscapeSequence, [.. _buffer]);
+        var value = c == Eoz ? -1 : LuaNumber.HexValue((byte)c);
+        return value >= 0 ? value : throw LexError(LuaDiagnosticKind.InvalidEscapeSequence, [.. _buffer]);
     }
 
     private byte[]? ReadLongString(bool isString, int sep)

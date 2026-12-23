@@ -13,24 +13,28 @@ public sealed class ExpectedOutputTests
     [Fact]
     public void A_script_with_only_a_puc_is_checked_against_it()
     {
-        var (output, interpreter) = Conformance.Expected(Fixture("puc-only.lua"));
-        Assert.Equal("lua5.1", interpreter);
-        Assert.Equal(File.ReadAllBytes(Fixture("puc-only.puc")), output);
-        Assert.Null(Conformance.Check(Tier.All[0], Fixture("puc-only.lua")));
+        var recording = Recording.Read(Fixture("puc-only.lua"));
+        Assert.Null(recording.Problem);
+        Assert.Equal("lua5.1", recording.Interpreter.Name);
+        Assert.Equal(File.ReadAllBytes(Fixture("puc-only.puc")), recording.Output);
+        Assert.Null(Check(Fixture("puc-only.lua")));
     }
 
     [Fact]
     public void A_luajit_recording_is_preferred_and_its_header_dropped()
     {
-        var (output, interpreter) = Conformance.Expected(Fixture("both.lua"));
-        Assert.Equal("luajit", interpreter);
+        var recording = Recording.Read(Fixture("both.lua"));
+        Assert.Null(recording.Problem);
+        Assert.Equal("luajit", recording.Interpreter.Name);
         var recorded = File.ReadAllBytes(Fixture("both.luajit"));
-        Assert.StartsWith("-- " + Conformance.LuaJitVersion + "\n", Encoding.ASCII.GetString(recorded));
-        Assert.Equal(recorded[(Conformance.LuaJitVersion.Length + 4)..], output);
-        Assert.StartsWith("luajit: both.lua:4: uncaught", Encoding.ASCII.GetString(output).Split('\n')[1]);
-        Assert.Null(Conformance.Check(Tier.All[0], Fixture("both.lua")));
+        Assert.StartsWith("-- " + Recording.LuaJitVersion + "\n", Encoding.ASCII.GetString(recorded));
+        Assert.Equal(recorded[(Recording.LuaJitVersion.Length + 4)..], recording.Output);
+        Assert.StartsWith("luajit: both.lua:4: uncaught", Encoding.ASCII.GetString(recording.Output).Split('\n')[1]);
+        Assert.Null(Check(Fixture("both.lua")));
         // The same run reported as lua5.1 matches the .puc, so the two recordings differ only where they should.
-        Assert.Null(Conformance.Difference(File.ReadAllBytes(Fixture("both.puc")), Conformance.Run(Tier.All[0], Fixture("both.lua"), "lua5.1")));
+        Assert.Null(Conformance.Difference(
+            File.ReadAllBytes(Fixture("both.puc")),
+            Conformance.Run(Tier.All[0], ConformanceScript.Open(Fixture("both.lua")), ReferenceInterpreter.PucRio)));
     }
 
     [Fact]
@@ -38,7 +42,7 @@ public sealed class ExpectedOutputTests
     {
         WithCopy(recorded => recorded.Replace("recorded from both", "recorded from neither"), script =>
         {
-            var difference = Conformance.Check(Tier.All[0], script);
+            var difference = Check(script);
             Assert.NotNull(difference);
             Assert.Contains("line 1:", difference);
         });
@@ -47,13 +51,15 @@ public sealed class ExpectedOutputTests
     [Fact]
     public void A_luajit_recording_from_another_build_fails()
     {
-        WithCopy(recorded => recorded.Replace(Conformance.LuaJitVersion, "LuaJIT 2.1.1761786044"), script =>
+        WithCopy(recorded => recorded.Replace(Recording.LuaJitVersion, "LuaJIT 2.1.1761786044"), script =>
         {
-            Assert.Throws<InvalidDataException>(() => Conformance.Expected(script));
-            Assert.Contains("re-record it with tools/record-luajit.sh", Conformance.Check(Tier.All[0], script));
+            Assert.Contains("LuaJIT 2.1.1761786044", Recording.Read(script).Problem);
+            Assert.Contains("re-record it with tools/record-luajit.sh", Check(script));
         });
-        WithCopy(recorded => recorded[(recorded.IndexOf('\n') + 1)..], script => Assert.NotNull(Conformance.Check(Tier.All[0], script)));
+        WithCopy(recorded => recorded[(recorded.IndexOf('\n') + 1)..], script => Assert.NotNull(Check(script)));
     }
+
+    private static string? Check(string script) => Conformance.Check(Tier.All[0], ConformanceScript.Open(script));
 
     // Runs body on a copy of both.lua in a new directory, beside its .luajit changed by edit, and no .puc.
     private static void WithCopy(Func<string, string> edit, Action<string> body)

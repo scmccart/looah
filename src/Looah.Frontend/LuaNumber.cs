@@ -901,7 +901,8 @@ internal static class LuaNumber
         return true;
     }
 
-    private static int HexValue(byte b) => b switch
+    /// <summary>A hexadecimal digit's value, or -1 for any other byte.</summary>
+    internal static int HexValue(byte b) => b switch
     {
         >= (byte)'0' and <= (byte)'9' => b - '0',
         >= (byte)'a' and <= (byte)'f' => b - 'a' + 10,

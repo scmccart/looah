@@ -72,13 +72,21 @@ internal static class ByteText
     /// <summary>The string for a name's bytes: their UTF-8 decoding, with each byte outside valid UTF-8 kept as U+DCxx.</summary>
     public static string DecodeName(ReadOnlySpan<byte> bytes)
     {
-        var chars = new char[bytes.Length];   // never more chars than bytes
+        // Never more chars than bytes.
+        var chars = bytes.Length <= 256 ? stackalloc char[256] : new char[bytes.Length];
         var n = 0;
         var i = 0;
         while (i < bytes.Length)
         {
             var b = bytes[i];
-            var length = b < 0x80 ? 1 : Utf8SequenceLength(bytes.Slice(i));
+            if (b < 0x80)
+            {
+                chars[n++] = (char)b;
+                i++;
+                continue;
+            }
+
+            var length = Utf8SequenceLength(bytes.Slice(i));
             if (length == 0)
             {
                 chars[n++] = (char)(0xDC00 | b);
@@ -88,7 +96,6 @@ internal static class ByteText
 
             int cp = length switch
             {
-                1 => b,
                 2 => ((b & 0x1F) << 6) | (bytes[i + 1] & 0x3F),
                 3 => ((b & 0x0F) << 12) | ((bytes[i + 1] & 0x3F) << 6) | (bytes[i + 2] & 0x3F),
                 _ => ((b & 0x07) << 18) | ((bytes[i + 1] & 0x3F) << 12) | ((bytes[i + 2] & 0x3F) << 6) | (bytes[i + 3] & 0x3F),
@@ -107,7 +114,7 @@ internal static class ByteText
             i += length;
         }
 
-        return new string(chars, 0, n);
+        return chars.Slice(0, n).ToString();
     }
 
     /// <summary>The bytes of a name made by <see cref="DecodeName"/>, or of an ASCII name such as <c>(for index)</c>.</summary>
@@ -116,63 +123,70 @@ internal static class ByteText
         var ascii = true;
         foreach (var ch in name)
         {
-            if (ch >= 0x80)
-            {
-                ascii = false;
-                break;
-            }
+            ascii &= ch < 0x80;
         }
 
         if (ascii)
         {
-            var simple = new byte[name.Length];
-            for (var i = 0; i < name.Length; i++)
-            {
-                simple[i] = (byte)name[i];
-            }
-
-            return simple;
+            return Utf8(name);
         }
 
-        var result = new List<byte>(name.Length * 3);
-        for (var i = 0; i < name.Length; i++)
+        Span<byte> encoded = stackalloc byte[4];
+        var length = 0;
+        for (var i = 0; i < name.Length;)
         {
-            int cp = name[i];
-            if (cp is >= 0xD800 and < 0xDC00 && i + 1 < name.Length && name[i + 1] is >= '\uDC00' and <= '\uDFFF')
-            {
-                cp = 0x10000 + ((cp - 0xD800) << 10) + (name[++i] - 0xDC00);
-            }
-            else if (cp is >= 0xDC80 and <= 0xDCFF)
-            {
-                result.Add((byte)(cp & 0xFF));   // a byte that wasn't valid UTF-8
-                continue;
-            }
-
-            if (cp < 0x80)
-            {
-                result.Add((byte)cp);
-            }
-            else if (cp < 0x800)
-            {
-                result.Add((byte)(0xC0 | (cp >> 6)));
-                result.Add((byte)(0x80 | (cp & 0x3F)));
-            }
-            else if (cp < 0x10000)
-            {
-                result.Add((byte)(0xE0 | (cp >> 12)));
-                result.Add((byte)(0x80 | ((cp >> 6) & 0x3F)));
-                result.Add((byte)(0x80 | (cp & 0x3F)));
-            }
-            else
-            {
-                result.Add((byte)(0xF0 | (cp >> 18)));
-                result.Add((byte)(0x80 | ((cp >> 12) & 0x3F)));
-                result.Add((byte)(0x80 | ((cp >> 6) & 0x3F)));
-                result.Add((byte)(0x80 | (cp & 0x3F)));
-            }
+            length += EncodeNext(name, ref i, encoded);
         }
 
-        return [.. result];
+        var result = new byte[length];
+        var at = 0;
+        for (var i = 0; i < name.Length;)
+        {
+            var n = EncodeNext(name, ref i, encoded);
+            encoded.Slice(0, n).CopyTo(result.AsSpan(at));
+            at += n;
+        }
+
+        return result;
+    }
+
+    // Writes the bytes of the character of a name at i, moves i past it, and returns how many there are.
+    private static int EncodeNext(string name, ref int i, Span<byte> destination)
+    {
+        int cp = name[i++];
+        if (cp is >= 0xDC80 and <= 0xDCFF)
+        {
+            destination[0] = (byte)(cp & 0xFF);   // a byte that wasn't valid UTF-8
+            return 1;
+        }
+
+        if (cp is >= 0xD800 and < 0xDC00 && i < name.Length && name[i] is >= '\uDC00' and <= '\uDFFF')
+        {
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (name[i++] - 0xDC00);
+        }
+
+        return EncodeUtf8(cp, destination);
+    }
+
+    /// <summary>Writes a code point's UTF-8 bytes, at most four, and returns how many there are.</summary>
+    public static int EncodeUtf8(int cp, Span<byte> destination)
+    {
+        if (cp < 0x80)
+        {
+            destination[0] = (byte)cp;
+            return 1;
+        }
+
+        // Continuation bytes hold six bits each, from the last back; the first byte holds the rest under its length mark.
+        var length = cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+        for (var i = length - 1; i > 0; i--)
+        {
+            destination[i] = (byte)(0x80 | (cp & 0x3F));
+            cp >>= 6;
+        }
+
+        destination[0] = (byte)((0xF00 >> length) & 0xFF | cp);
+        return length;
     }
 
     // The length of the well-formed UTF-8 sequence at the start of bytes (Unicode table 3-7), or 0 if there is none:

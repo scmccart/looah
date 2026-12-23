@@ -30,10 +30,12 @@ public class SyntaxErrorCorpusTests
     public void Message_matches_PUC_Rio(string script, string build)
     {
         var path = Path.Combine(Fixtures.Path("SyntaxErrors"), script);
-        var expected = Expected(path);
+        // A .luajit is recorded by tools/record-luajit.sh --syntax-errors.
+        var expected = Recording.Read(path);
+        Assert.Null(expected.Problem);
         var actual = FrontendBuilds.Get(build).RenderError(File.ReadAllBytes(path), "=input");
         Assert.NotNull(actual);
-        Assert.Equal(Latin1(expected), Latin1(actual));
+        Assert.Equal(Latin1(expected.Output), Latin1(actual));
     }
 
     [Fact]
@@ -46,25 +48,6 @@ public class SyntaxErrorCorpusTests
                 Path.GetFileName(file) + " needs exactly one of .puc and .luajit");
         }
     }
-
-    // An entry whose behaviour is a LuaJIT extension (add-luajit-extensions D2, D3) is recorded from the pinned LuaJIT
-    // by tools/record-luajit.sh --syntax-errors, into a .luajit whose first line names the build.
-    private static byte[] Expected(string script)
-    {
-        var luajit = Path.ChangeExtension(script, ".luajit");
-        if (!File.Exists(luajit))
-        {
-            return File.ReadAllBytes(Path.ChangeExtension(script, ".puc"));
-        }
-
-        var bytes = File.ReadAllBytes(luajit);
-        var header = Encoding.ASCII.GetBytes("-- " + LuaJitVersion + "\n");
-        Assert.True(bytes.AsSpan().StartsWith(header), Path.GetFileName(luajit) + " wasn't recorded from " + LuaJitVersion);
-        return bytes[header.Length..];
-    }
-
-    // The pinned LuaJIT build, as in Looah.Conformance.Tests' Conformance.LuaJitVersion.
-    private const string LuaJitVersion = "LuaJIT 2.1.1795877850";
 
     private static string Latin1(byte[] bytes) => Encoding.Latin1.GetString(bytes);
 }

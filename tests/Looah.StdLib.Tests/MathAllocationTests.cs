@@ -43,12 +43,6 @@ public sealed class MathAllocationTests
     public void Allocates_nothing_when_warm(string name, string call)
     {
         _ = name;
-        var lua = new Lua();
-        var loop = lua.Engine.Call(lua.Compile($"return function() for x = 1, 10000 do {call} end end"));
-        lua.Engine.Call(loop);
-        lua.Engine.Call(loop);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        lua.Engine.Call(loop);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        new Lua().AssertWarmLoopAllocatesNothing($"return function() for x = 1, 10000 do {call} end end");
     }
 }

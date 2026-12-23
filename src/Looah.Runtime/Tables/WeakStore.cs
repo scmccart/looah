@@ -74,8 +74,12 @@ internal sealed class WeakStore
     /// <summary>Removes every entry and frees its handles, keeping the entry array's size (<c>table.clear</c>).</summary>
     public void Clear()
     {
-        FreeAll(_entries);
-        Array.Clear(_entries);
+        foreach (ref var e in _entries.AsSpan())
+        {
+            FreeEntry(ref e);
+            e = default;
+        }
+
         _used = 0;
         GC.KeepAlive(this);
     }

@@ -21,12 +21,13 @@ public sealed class ConformanceTests
     [MemberData(nameof(Cases))]
     public void Output_matches_PUC_Rio(string tier, string script)
     {
-        if (Conformance.SkipReason(script) is { } reason)
+        var opened = ConformanceScript.Open(script);
+        if (opened.SkipReason is { } reason)
         {
             Assert.Skip(reason);
         }
 
-        if (Conformance.Check(Tier.All.Single(t => t.Name == tier), script) is { } difference)
+        if (Conformance.Check(Tier.All.Single(t => t.Name == tier), opened) is { } difference)
         {
             Assert.Fail(difference);
         }
@@ -54,7 +55,7 @@ public sealed class ConformanceTests
         File.WriteAllText(path, "-- A test.\n-- pending: add-luajit-extensions 3.3\nprint(1)\n");
         try
         {
-            Assert.Equal("pending: add-luajit-extensions 3.3", Conformance.SkipReason(path));
+            Assert.Equal("pending: add-luajit-extensions 3.3", ConformanceScript.Open(path).SkipReason);
         }
         finally
         {
@@ -65,7 +66,7 @@ public sealed class ConformanceTests
     [Fact]
     public void A_changed_fixture_fails()
     {
-        var actual = Conformance.Run(Tier.All[0], "base/metatables.lua");
+        var actual = Conformance.Run(Tier.All[0], ConformanceScript.Open("base/metatables.lua"), ReferenceInterpreter.PucRio);
         var changed = (byte[])actual.Clone();
         changed[0] ^= 1;
         Assert.Null(Conformance.Difference(actual, actual));
@@ -77,10 +78,12 @@ public sealed class ConformanceTests
     [Fact]
     public void A_script_needing_a_missing_library_is_skipped_with_its_reason()
     {
-        Assert.Equal("needs the nosuch library, not written yet", Conformance.SkipReasonOf(["debug", "nosuch"]));
-        Assert.Null(Conformance.SkipReason("tailcalls/traceback.lua"));
-        Assert.Null(Conformance.SkipReason("tables/traversal.lua"));
-        Assert.Null(Conformance.SkipReason("base/values.lua"));
+        Assert.Equal(
+            "needs the nosuch library, not written yet",
+            new ConformanceScript("x.lua", ["debug", "nosuch"], TimeZoneInfo.Utc, Pending: null).SkipReason);
+        Assert.Null(ConformanceScript.Open("tailcalls/traceback.lua").SkipReason);
+        Assert.Null(ConformanceScript.Open("tables/traversal.lua").SkipReason);
+        Assert.Null(ConformanceScript.Open("base/values.lua").SkipReason);
     }
 }
 

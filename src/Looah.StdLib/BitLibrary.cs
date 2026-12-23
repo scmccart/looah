@@ -84,7 +84,7 @@ internal sealed class BitLibrary : LuaLibrary
     // given explicitly is an error, as in LuaJIT.
     private static int ToHex(ref LuaCallContext c)
     {
-        ulong x = (uint)Check(ref c, 0);
+        var x = (uint)Check(ref c, 0);
         var n = c.ArgumentCount < 2 ? 8 : Check(ref c, 1);
         var upper = false;
         if (n < 0)
@@ -98,25 +98,13 @@ internal sealed class BitLibrary : LuaLibrary
             n = MaxHexDigits;
         }
 
-        if (n < 16)
-        {
-            x &= (1UL << (4 * n)) - 1;
-        }
-
-        var digits = upper ? "0123456789ABCDEF"u8 : "0123456789abcdef"u8;
-        Span<byte> text = stackalloc byte[MaxHexDigits];
-        var at = text.Length;
-        while (x != 0)
+        var digits = CText.HexDigits(upper);
+        Span<byte> text = stackalloc byte[n];
+        for (var at = n; at > 0; x >>= 4)
         {
             text[--at] = digits[(int)(x & 15)];
-            x >>= 4;
         }
 
-        while (text.Length - at < n)
-        {
-            text[--at] = (byte)'0';
-        }
-
-        return c.Return(c.Engine.CreateString(text[at..]));
+        return c.Return(c.Engine.CreateString(text));
     }
 }

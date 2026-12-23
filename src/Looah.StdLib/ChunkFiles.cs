@@ -43,19 +43,30 @@ internal static class ChunkFiles
         engine.Load(SkipHeader(source, fromFile), chunkName);
 
     /// <summary>
-    /// <see cref="Load(LuaEngine, ReadOnlyMemory{byte}, string, bool)"/> with LuaJIT 2.1's <c>loadfile</c> mode and
-    /// environment (add-luajit-extensions D4): null, or the message for a chunk the mode refuses.
+    /// What <c>load</c>, <c>loadstring</c> and <c>loadfile</c> do with the chunk they read, as LuaJIT 2.1's
+    /// (add-luajit-extensions D4): the mode check, then the function, or nil and the message.
     /// </summary>
-    public static string? Load(
-        LuaEngine engine, ReadOnlyMemory<byte> source, string chunkName, bool fromFile, string? mode, LuaTable? environment, out LuaLoadResult? result)
+    public static int LoadAndReturn(
+        ref LuaCallContext c, ReadOnlyMemory<byte> source, string chunkName, LuaString? mode, LuaTable? environment)
     {
-        source = SkipHeader(source, fromFile);
-        var refused = RefusedByMode(mode, source.Span, chunkName);
-        result = refused is null ? engine.Load(source, chunkName, environment) : null;
-        return refused;
+        var message = RefusedByMode(mode, source.Span, chunkName);
+        return message is null && TryFunction(c.Engine.Load(source, chunkName, environment), out var function, out message)
+            ? c.Return(function)
+            : c.Return(LuaValue.Nil, c.Engine.CreateString(message));
     }
 
-    private static ReadOnlyMemory<byte> SkipHeader(ReadOnlyMemory<byte> source, bool fromFile)
+    /// <summary>A load function's mode argument (luaL_optstring), or null for none given.</summary>
+    public static LuaString? OptionalMode(ref LuaCallContext c, int index) => c[index].IsNil ? null : c.CheckString(index);
+
+    /// <summary>
+    /// The environment a load function gives the chunk: the table at <paramref name="index"/>, or null (the globals) for
+    /// anything else, which LuaJIT ignores.
+    /// </summary>
+    public static LuaTable? OptionalEnvironment(ref LuaCallContext c, int index) =>
+        c[index].TryGetTable(out var environment) ? environment : null;
+
+    /// <summary>The <paramref name="source"/> without its first line, if that is a <c>#</c> line, as <see cref="Load"/> says.</summary>
+    public static ReadOnlyMemory<byte> SkipHeader(ReadOnlyMemory<byte> source, bool fromFile)
     {
         // A byte-order mark may come before the '#' line, as LuaJIT reads files (add-luajit-extensions D3); the
         // compiler skips one that starts a chunk.
@@ -77,26 +88,26 @@ internal static class ChunkFiles
     }
 
     /// <summary>
-    /// LuaJIT 2.1's mode check (add-luajit-extensions D4) of a chunk starting with <paramref name="start"/>: null if
-    /// the chunk may load, else the message. A chunk starting with byte 1B is binary, anything else text. With no mode
-    /// (the default, <c>"bt"</c>) a binary chunk is left to the engine, which refuses it with D-062's message. A mode
-    /// given without the chunk's letter gives LuaJIT's "wrong mode"; one that allows binary gives LuaJIT's message for
-    /// bytecode it can't load, since looah loads none.
+    /// Whether <paramref name="mode"/> has the letter for a chunk starting with <paramref name="start"/>: <c>b</c> for a
+    /// binary one, which starts with byte 1B, and <c>t</c> for any other. No mode is the default, <c>"bt"</c>.
     /// </summary>
-    public static string? RefusedByMode(string? mode, ReadOnlySpan<byte> start, string chunkName)
-    {
-        if (mode is null)
-        {
-            return null;
-        }
+    public static bool ModeAllows(LuaString? mode, ReadOnlySpan<byte> start) =>
+        mode is null || mode.AsSpan().Contains(IsBinary(start) ? (byte)'b' : (byte)'t');
 
-        var binary = !start.IsEmpty && start[0] == 0x1B;
-        if (!mode.Contains(binary ? 'b' : 't', StringComparison.Ordinal))
+    private static bool IsBinary(ReadOnlySpan<byte> start) => !start.IsEmpty && start[0] == 0x1B;
+
+    // LuaJIT 2.1's mode check (add-luajit-extensions D4): null if the chunk may load, else the message. With no mode a
+    // binary chunk is left to the engine, which refuses it with D-062's message. A mode given without the chunk's letter
+    // gives LuaJIT's "wrong mode"; one that allows binary gives LuaJIT's message for bytecode it can't load, since looah
+    // loads none.
+    private static string? RefusedByMode(LuaString? mode, ReadOnlySpan<byte> start, string chunkName)
+    {
+        if (!ModeAllows(mode, start))
         {
             return WrongMode;
         }
 
-        if (!binary)
+        if (mode is null || !IsBinary(start))
         {
             return null;
         }
@@ -125,10 +136,4 @@ internal static class ChunkFiles
                 throw new System.Diagnostics.UnreachableException();
         }
     }
-
-    /// <summary>What <c>load</c>, <c>loadstring</c> and <c>loadfile</c> return: the function, or nil and the message.</summary>
-    public static int Return(ref LuaCallContext c, LuaLoadResult result) =>
-        TryFunction(result, out var function, out var message)
-            ? c.Return(function)
-            : c.Return(LuaValue.Nil, c.Engine.CreateString(message));
 }

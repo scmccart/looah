@@ -22,7 +22,8 @@ internal sealed partial class StringLibrary : LuaLibrary
         Set("byte", Byte);
         Set("char", (ref LuaCallContext c) => Char(ref c, state));
         Set("find", (ref LuaCallContext c) => Find(ref c, state));
-        Set("format", (ref LuaCallContext c) => Format(ref c, state));
+        var tostringKey = engine.CreateString("__tostring");
+        Set("format", (ref LuaCallContext c) => Format(ref c, state, tostringKey));
         Set("gmatch", (ref LuaCallContext c) => GMatch(ref c, state));
         s[engine.CreateString("gfind")] = s[engine.CreateString("gmatch")]; // one function, as in PUC-Rio 5.1.5
         Set("gsub", (ref LuaCallContext c) => GSub(ref c, state));
@@ -141,24 +142,15 @@ internal sealed partial class StringLibrary : LuaLibrary
         var bytes = result.Extend((int)total);
         var source = s.AsSpan();
         source.CopyTo(bytes);
-        if (sep.Length > 0)
-        {
-            // bytes[..filled] holds k copies joined. What is left is a whole number of "sep s", so a separator always
-            // fits, and the copies after it are k, or what is left if fewer: a prefix of the copies already there.
-            for (var filled = source.Length; filled < bytes.Length;)
-            {
-                sep.AsSpan().CopyTo(bytes[filled..]);
-                var take = Math.Min(filled, bytes.Length - filled - sep.Length);
-                bytes[..take].CopyTo(bytes[(filled + sep.Length)..]);
-                filled += sep.Length + take;
-            }
 
-            return c.Return(result.ToLuaString());
-        }
-
-        for (var filled = source.Length; filled < bytes.Length; filled *= 2)
+        // bytes[..filled] holds k copies joined. What is left is a whole number of "sep s", so a separator always fits,
+        // and the copies after it are k, or what is left if fewer: a prefix of the copies already there.
+        for (var filled = source.Length; filled < bytes.Length;)
         {
-            bytes[..Math.Min(filled, bytes.Length - filled)].CopyTo(bytes[filled..]);
+            sep.AsSpan().CopyTo(bytes[filled..]);
+            var take = Math.Min(filled, bytes.Length - filled - sep.Length);
+            bytes[..take].CopyTo(bytes[(filled + sep.Length)..]);
+            filled += sep.Length + take;
         }
 
         return c.Return(result.ToLuaString());

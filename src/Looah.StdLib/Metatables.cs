@@ -20,6 +20,10 @@ internal static class Metatables
         return mt.IsNil ? null : mt.AsTable();
     }
 
+    /// <summary>The field <paramref name="key"/> of a value's metatable, read raw (<c>luaL_getmetafield</c>); nil without a metatable.</summary>
+    public static LuaValue Field(LuaEngine engine, LuaValue value, LuaString key) =>
+        engine.GetMetatable(value)?.RawGet(key) ?? default;
+
     /// <summary>
     /// Raises "cannot change a protected metatable" when <paramref name="mt"/> has a <c>__metatable</c> field: a script
     /// may not replace or rewrite a metatable its owner protected. <c>debug.setmetatable</c> is the one way past it.

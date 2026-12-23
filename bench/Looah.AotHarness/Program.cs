@@ -23,12 +23,13 @@ foreach (var name in new[] { "execution", "calls", "metatables", "errors", "trac
     }
 }
 
-foreach (var script in Conformance.Scripts())
+foreach (var name in Conformance.Scripts())
 {
+    var script = ConformanceScript.Open(name);
     foreach (var tier in Tier.All)
     {
-        var label = $"{tier.Name} {script}";
-        if (Conformance.SkipReason(script) is { } reason)
+        var label = $"{tier.Name} {name}";
+        if (script.SkipReason is { } reason)
         {
             Console.WriteLine($"{label,-36} skipped: {reason}");
             continue;

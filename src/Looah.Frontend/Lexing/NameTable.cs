@@ -37,15 +37,13 @@ internal sealed class NameTable
 
         // Most names are ASCII letters, digits and underscores, where a byte is a char. A name with bytes 128-255
         // (LuaJIT's name characters) is decoded as ByteText.DecodeName says, and keeps its bytes for the comparison.
-        var chars = new char[bytes.Length];
         var ascii = true;
-        for (var j = 0; j < bytes.Length; j++)
+        foreach (var b in bytes)
         {
-            chars[j] = (char)bytes[j];
-            ascii &= bytes[j] < 0x80;
+            ascii &= b < 0x80;
         }
 
-        var name = ascii ? new string(chars) : ByteText.DecodeName(bytes);
+        var name = ByteText.DecodeName(bytes);
         Add(new Entry(hash, name, TokenKind.Name, ascii ? null : bytes.ToArray()));
         return (name, TokenKind.Name);
     }

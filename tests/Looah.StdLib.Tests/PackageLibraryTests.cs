@@ -174,13 +174,8 @@ public sealed class PackageLibraryTests
     [Fact]
     public void A_cached_require_allocates_nothing()
     {
-        var lua = WithPackage();
-        var loop = lua.Engine.Call(lua.Compile("package.preload.m = function() return {} end require('m') return function() for i = 1, 100 do require('m') end end"));
-        lua.Engine.Call(loop);
-        lua.Engine.Call(loop);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        lua.Engine.Call(loop);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        WithPackage().AssertWarmLoopAllocatesNothing(
+            "package.preload.m = function() return {} end require('m') return function() for i = 1, 100 do require('m') end end");
     }
 
     [Fact]

@@ -38,7 +38,8 @@ internal sealed class BaseLibrary : LuaLibrary
         });
         Set("select", Select);
         Set("type", static (ref LuaCallContext c) => c.Return(c.Engine.CreateString(c.CheckAny(0).TypeName)));
-        Set("tostring", ToString);
+        var tostringKey = engine.CreateString("__tostring");
+        Set("tostring", (ref LuaCallContext c) => ToString(ref c, tostringKey));
         Set("tonumber", ToNumber);
         Set("unpack", Unpack);
         Set("print", Print);
@@ -154,11 +155,10 @@ internal sealed class BaseLibrary : LuaLibrary
         return (int)(n - i); // the arguments after the index, already the last values on the stack
     }
 
-    private static int ToString(ref LuaCallContext c)
+    private static int ToString(ref LuaCallContext c, LuaString tostringKey)
     {
         var value = c.CheckAny(0);
-        var mt = c.Engine.GetMetatable(value);
-        var tm = mt?.RawGet(c.Engine.CreateString("__tostring")) ?? default;
+        var tm = Metatables.Field(c.Engine, value, tostringKey);
         if (tm.IsNil)
         {
             return c.Return(c.Engine.ToText(value));
@@ -432,15 +432,12 @@ internal sealed class BaseLibrary : LuaLibrary
     private static int Load(ref LuaCallContext c)
     {
         var name = c[1].IsNil ? null : c.CheckString(1).ToString();
-        var mode = OptionalMode(ref c, 2);
+        var mode = ChunkFiles.OptionalMode(ref c, 2);
         if (c[0].IsString || c[0].IsNumber)
         {
             var source = c.CheckString(0);
-            var chunkName = name ?? source.ToString();
-            var refused = ChunkFiles.RefusedByMode(mode, source.AsSpan(), chunkName);
-            return refused is not null
-                ? c.Return(LuaValue.Nil, c.Engine.CreateString(refused))
-                : ChunkFiles.Return(ref c, c.Engine.Load(source.ToArray(), chunkName, Environment(ref c, 3)));
+            return ChunkFiles.LoadAndReturn(
+                ref c, source.ToArray(), name ?? source.ToString(), mode, ChunkFiles.OptionalEnvironment(ref c, 3));
         }
 
         c.CheckFunction(0);
@@ -462,10 +459,9 @@ internal sealed class BaseLibrary : LuaLibrary
             var source = (ArrayBufferWriter<byte>)c.Pushed(1)[0].AsUserdata().Value;
             if (piece.IsNil || (piece.TryGetString(out var s) && s.Length == 0))
             {
-                var chunkName = OptionalString(ref c, 1, "=(load)");
-                return ChunkFiles.RefusedByMode(OptionalMode(ref c, 2), source.WrittenSpan, chunkName) is { } refused
-                    ? c.Return(LuaValue.Nil, c.Engine.CreateString(refused))
-                    : ChunkFiles.Return(ref c, c.Engine.Load(source.WrittenMemory, chunkName, Environment(ref c, 3)));
+                return ChunkFiles.LoadAndReturn(
+                    ref c, source.WrittenMemory, OptionalString(ref c, 1, "=(load)"), ChunkFiles.OptionalMode(ref c, 2),
+                    ChunkFiles.OptionalEnvironment(ref c, 3));
             }
 
             if (!piece.IsString && !piece.IsNumber)
@@ -477,7 +473,7 @@ internal sealed class BaseLibrary : LuaLibrary
             var text = c.Engine.ToText(piece).AsSpan();
             // LuaJIT decides the mode on the chunk's first byte, so a chunk of the wrong kind reads no further pieces. A
             // binary one it reads on, to its header; looah reads it all and refuses it at the end.
-            if (source.WrittenCount == 0 && ChunkFiles.RefusedByMode(OptionalMode(ref c, 2), text, "") == ChunkFiles.WrongMode)
+            if (source.WrittenCount == 0 && !ChunkFiles.ModeAllows(ChunkFiles.OptionalMode(ref c, 2), text))
             {
                 return c.Return(LuaValue.Nil, c.Engine.CreateString(ChunkFiles.WrongMode));
             }
@@ -490,13 +486,6 @@ internal sealed class BaseLibrary : LuaLibrary
             source.Write(text);
             return LoadNext(ref c);
         });
-
-    // load's mode argument (luaL_optstring), or null for none given: the default "bt", with D-062's message.
-    private static string? OptionalMode(ref LuaCallContext c, int index) => c[index].IsNil ? null : c.CheckString(index).ToString();
-
-    // The environment a load gives its function: the table at index, or null (the globals) for anything else, which
-    // LuaJIT ignores.
-    private static LuaTable? Environment(ref LuaCallContext c, int index) => c[index].IsTable ? c[index].AsTable() : null;
 
     private static int CollectGarbage(ref LuaCallContext c)
     {

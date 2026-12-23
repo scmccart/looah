@@ -28,13 +28,7 @@ public sealed class LuaJitLibraryTests
     public void Allocates_nothing_when_warm(string name, string call)
     {
         _ = name;
-        var lua = new Lua();
-        var loop = lua.Engine.Call(lua.Compile($"local t = {{ 1, 2, 3, 4 }} return function() for x = 1, 10000 do {call} end end"));
-        lua.Engine.Call(loop);
-        lua.Engine.Call(loop);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        lua.Engine.Call(loop);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        new Lua().AssertWarmLoopAllocatesNothing($"local t = {{ 1, 2, 3, 4 }} return function() for x = 1, 10000 do {call} end end");
     }
 
     [Fact]
@@ -78,8 +72,7 @@ public sealed class LuaJitLibraryTests
     [Fact]
     public void Clearing_a_refilled_table_allocates_nothing()
     {
-        var lua = WithPackage();
-        var loop = lua.Engine.Call(lua.Compile("""
+        WithPackage().AssertWarmLoopAllocatesNothing("""
             local clear = require "table.clear"
             local t = {}
             return function()
@@ -89,12 +82,7 @@ public sealed class LuaJitLibraryTests
                 clear(t)
               end
             end
-            """));
-        lua.Engine.Call(loop);
-        lua.Engine.Call(loop);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        lua.Engine.Call(loop);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+            """);
     }
 
     // design D4: the table library registers table.new and table.clear in package.preload whichever opens first.
