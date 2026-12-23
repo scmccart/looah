@@ -9,7 +9,10 @@ opens them, each over a port it supplies (see [Give scripts files, a clock or th
 
 ## Open the standard library
 
-`LuaLibraries.Safe` is every library that reaches nothing outside the engine. Today that is:
+All of Lua 5.1's standard library is here, but for what needs native code or precompiled chunks, `debug.debug`, and
+finalizers (`__gc`). It comes in parts, so a host opens only what its scripts should have.
+
+`LuaLibraries.Safe` is every library that reaches nothing outside the engine:
 
 - **`LuaLibraries.Base`:** the basic functions of §5.1, such as `print`, `pcall`, `pairs` and `tostring`, without
   `loadfile` and `dofile`.
@@ -18,6 +21,19 @@ opens them, each over a port it supplies (see [Give scripts files, a clock or th
 - **`LuaLibraries.Table`:** the `table` table, with 5.1's `foreach`, `foreachi`, `getn` and `setn`.
 - **`LuaLibraries.Math`:** the `math` table, whose `random` draws from the engine's own generator (see below).
 - **`LuaLibraries.Bit`:** LuaJIT's `bit` table, operations on signed 32-bit integers.
+
+The rest are opened one by one:
+
+| Library | What scripts get | See |
+| --- | --- | --- |
+| `Environments` | `getfenv`, `setfenv` | below |
+| `Io` | `io` and file handles | [io](#io) |
+| `OsTime`, `OsFiles`, `OsEnvironment`, `OsProcess` | `os`, in four parts | [os](#os) |
+| `Package` | `require`, `module`, `package` | [Load modules](#load-modules) |
+| `FileLoading` | `loadfile`, `dofile` | [Load modules](#load-modules) |
+| `Debug` | `debug` | [Debugging and hooks](#debugging-and-hooks) |
+
+Open `Package` last, because `package.loaded` lists the libraries already open.
 
 `print` writes to the host's `ILuaOutput`, and without one its text is discarded.
 

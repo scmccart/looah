@@ -31,6 +31,7 @@ What the build and tests check today, and what relies on review. When a rule gai
 | engine R10 | `DeadSlotTests`: tables left only in a returned, tail-called, unwound or host-called frame's slots are collected; the control case shows a live register keeps them |
 | types-and-errors R4–R6, for the runtime | `FixtureTests` (messages), `EngineTests` (any value as an error, host exceptions as inner, internal faults and out-of-memory pass `pcall`) |
 | engine R1, R2; testing R1, R2, for the language and the base library | `ConformanceTests`: every script in `tests/conformance` on every tier in `Tier.All`, byte for byte against PUC-Rio 5.1.5's output (`tools/record-conformance.sh`); a script that needs a library not yet written is skipped with that reason. CI's `aot` job runs the same corpus under NativeAOT |
+| engine R1, R2; testing R1–R3, against the official suite | `OfficialSuiteTests`: every file `all.lua` runs, on every tier in `Tier.All`, must reach its end, over a temporary copy with a fixed clock and no process; CI's `aot` job runs the same files under NativeAOT. `SkipListTests`: a skipped line needs a hash of its text, a category from a closed set and a reason. `SuiteManifestTests`: the vendored files are the distributed ones, byte for byte |
 | host-ports R1 | `ReachabilityTests`: everything reachable from the safe set's globals, through tables, metatables, the types' metatables and environments, equals a reviewed list; `LibraryTests`: a new engine has no globals, and file loaders are absent, and `setfenv(0, t)` changes neither the engine's globals nor what the host loads |
 | engine R5 and testing R5, for the base library | `AllocationTests` in `Looah.StdLib.Tests`: zero bytes for warm `pcall`, `xpcall`, `select`, `next`, `pairs`, `ipairs`, `rawget`, `unpack`, `tostring` and `assert` |
 | engine R3, R4; testing R11; types-and-errors R3, for `load`'s reader function | `LoadReaderTests`: endless, failing, yielding, exiting and nested readers, on a 256 KB thread too, end in a result or an error and leave the engine usable; `PieceTests`: however a source is cut, the result is the whole one's, on both front-end builds, and nothing is read after the first error |
@@ -59,9 +60,9 @@ Suppressing one of these in code needs a comment that names the rule and an entr
 
 | Rule | Check | When |
 | --- | --- | --- |
-| engine R1, R2, R13; testing R1, R2 | the official Lua 5.1 suite; each new tier joins `Tier.All` | M2 for the suite; each tier as it lands |
+| engine R1, R2, R13; testing R1, R2 | each new tier joins `Tier.All`, which runs the conformance corpus and the official Lua 5.1 suite on it | M4, each tier as it lands |
 | pure-core R5, R7; testing R6 | generator caching and determinism tests | M3 |
 
 ## Review only
 
-engine R8, R9, R11, R12 and R14; pure-core R3 for the syntax tree, and R6; types-and-errors R1, and R7–R9; host-ports R3, R4, R7, R8 and R10; testing R3, R4, R7–R10 and R12.
+engine R8, R9, R11, R12 and R14; pure-core R3 for the syntax tree, and R6; types-and-errors R1, and R7–R9; host-ports R3, R4, R7, R8 and R10; testing R4, R7–R10 and R12.

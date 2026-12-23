@@ -28,5 +28,5 @@
 
 - [x] 5.1 Run the suite and the whole conformance corpus through the NativeAOT harness, and add the suite to CI's `aot` job (D9); verify the harness output equals the JIT's and the job passes with no AOT or trim warnings
 - [ ] 5.2 Run the M2 benchmark set with a full job on the JIT and through the harness under NativeAOT, against MoonSharp, NLua and Lua-CSharp; verify `docs/benchmarks/m2.md` has time and allocations per script, names every script where looah is slower with its cause, and the suite's counts per tier and category
-- [ ] 5.3 Update enforcement.md (the official-suite, memory-attack and path-escape rows to "Checked"), `docs/embedding.md` (the full standard library and how to open each part), and CLAUDE.md's direction (M2 done); verify the samples run as tests and `openspec validate --all --strict` passes
+- [x] 5.3 Update enforcement.md (the official-suite, memory-attack and path-escape rows to "Checked"), `docs/embedding.md` (the full standard library and how to open each part), and CLAUDE.md's direction (M2 done); verify the samples run as tests and `openspec validate --all --strict` passes
 - [ ] 5.4 Verify the whole solution's tests pass on Linux and Windows in CI, the suite on every tier, and no file under `tests/lua5.1-tests/` differs from the manifest
