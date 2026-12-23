@@ -61,6 +61,61 @@ public class GotoTests
     }
 
     [Fact]
+    public void A_break_after_a_label_closes_a_local_captured_later_in_the_source()
+    {
+        // What it does at run time is luajit/goto/breaks.lua. A label elsewhere, or none, leaves 5.1's code alone.
+        const string loop = "local f while true do local x = 1 {0} if f then break end f = function() return x end {1} end";
+        Assert.Equal(1, Closes(string.Format(null, loop, "", "")));                      // the block's own end
+        Assert.Equal(1, Closes(string.Format(null, loop, "", "") + " ::later::"));
+        Assert.Equal(2, Closes(string.Format(null, loop, "::top::", "goto top")));       // and the break
+
+        static int Closes(string source) =>
+            Compile(source).Code.ToArray().Count(i => Instruction.GetOp(i) == OpCode.Close);
+    }
+
+    /// <summary>
+    /// Resolving labels takes work in proportion to the source: one <c>load</c> can't be interrupted (engine R4, D-076).
+    /// Nothing is timed. A resolver that scans the block's gotos and labels for each label needs tens of billions of
+    /// steps per case, minutes each, and shows as a test run that doesn't end.
+    /// </summary>
+    [Theory]
+    [InlineData("labels")]
+    [InlineData("gotos and labels")]
+    [InlineData("sibling blocks")]
+    [InlineData("backward gotos")]
+    [InlineData("nested blocks")]
+    public void Many_gotos_and_labels_resolve_in_near_linear_work(string name)
+    {
+        const int labels = 300_000;
+        const int gotos = 60_000;   // two instructions each at most, within the longest jump
+        var numbers = Enumerable.Range(0, labels);
+        var source = name switch
+        {
+            "labels" => string.Concat(numbers.Select(i => $"::a{i}:: do end ")),
+            "gotos and labels" => Repeat("goto a ", gotos) + string.Concat(numbers.Select(i => $"::b{i}:: do end ")) + "::a::",
+            "sibling blocks" => Repeat("goto a ", gotos) + Repeat("do ::a:: end ", labels) + "::a::",
+            "backward gotos" => string.Concat(numbers.Select(i => $"::a{i}:: do end ")) + Repeat("goto a7 ", gotos),
+            // Each innermost block leaves the same 190 blocks, whose nesting is walked once, not once per goto.
+            _ => "local x " + Repeat("do ", 190) + Repeat("do goto a end ", gotos) + Repeat("end ", 190) + "::a::",
+        };
+        var expected = name == "labels" ? 0 : gotos;
+        Assert.Equal(expected, Compile(source).Code.ToArray().Count(i => Instruction.GetOp(i) == OpCode.Jmp));
+    }
+
+    [Fact]
+    public void A_goto_closes_from_the_outermost_block_it_leaves_that_has_a_captured_local()
+    {
+        // The blocks stand at levels 1, 2, 3 and 4, and the captures are known only after the gotos. Both gotos leave the
+        // innermost block; the second time, its way out is already known.
+        const string source = "local a do local b do local c do local d do local e goto out goto mid end end {0} ::mid:: end end ::out:: a = 1";
+        int[] Closing(string capture) => [.. Gotos(Compile(string.Format(null, source, capture))).Select(Instruction.GetA)];
+        Assert.Equal([0, 0], Closing(""));
+        Assert.Equal([2, 0], Closing("f = function() return b end"));
+        Assert.Equal([3, 0], Closing("f = function() return c end"));
+        Assert.Equal([2, 0], Closing("f = function() return b, c end"));
+    }
+
+    [Fact]
     public void A_label_is_a_jump_target_that_LOADNIL_does_not_merge_across()
     {
         // At a function's start registers are nil, so "local a local b" needs no LOADNIL; after a label it does.
@@ -87,6 +142,8 @@ public class GotoTests
         Assert.DoesNotContain("error", listings[0], StringComparison.Ordinal);
         Assert.Equal(listings[0], listings[1]);
     }
+
+    private static string Repeat(string text, int count) => string.Concat(Enumerable.Repeat(text, count));
 
     private static byte[] Bytes(string source) => System.Text.Encoding.UTF8.GetBytes(source);
 

@@ -46,14 +46,20 @@ internal sealed class Parser
     private FunctionNode CloseFunction(List<Stmt> body, int lastLineDefined)
     {
         var fs = _fs;
-        FixGotos(0, 0, fs.TopUpval, isFunction: true);   // the function's own scope, after its 'end' or <eof>
+        GotoTarget[] gotos = [];
+        if (fs.Labels is { } labels)
+        {
+            EndLabels(labels, null, fs.TopUpval);   // the function's own scope, after its 'end' or <eof>
+            gotos = GotoTargets(labels);
+        }
+
         var varargs = !fs.IsVararg ? VarargKind.None
             : !fs.HasArg ? VarargKind.Vararg
             : fs.NeedsArg ? VarargKind.VarargWithArgTable
             : VarargKind.VarargWithNilArg;
         var node = new FunctionNode(
             fs.LineDefined, lastLineDefined, fs.NumParams, fs.ActiveParams, varargs,
-            [.. fs.LocalNames], [.. fs.Upvalues], [.. body], _lx.LastLine, [.. fs.Gotos], fs.LabelCount);
+            [.. fs.LocalNames], [.. fs.Upvalues], [.. body], _lx.LastLine, gotos, fs.Labels?.Count ?? 0);
         _fs = fs.Parent!;
         return node;
     }
@@ -119,12 +125,7 @@ internal sealed class Parser
                 _lx.Next();
                 return BreakStatement();
             case TokenKind.DoubleColon:
-            {
-                var ids = new List<int>();
-                LabelStatement(ids);
-                return new LabelStmt([.. ids]);
-            }
-
+                return LabelStatement();
             default:
                 // goto is a name, except at the start of a statement followed by a name (LuaJIT's 5.1 mode, D2).
                 if (_lx.Current is { Kind: TokenKind.Name, Name: "goto" } && _lx.Lookahead().Kind == TokenKind.Name)
@@ -139,51 +140,44 @@ internal sealed class Parser
 
     // ---- goto and labels (add-luajit-extensions D2) ----
     //
-    // Lua 5.2's rules, as LuaJIT 2.1 implements them: pending gotos and visible labels are kept in source order. A
-    // label resolves the pending forward gotos of its block, which include those left over from blocks nested in it;
-    // a block's end resolves the backward gotos to its labels, drops its labels and hands its remaining gotos to the
-    // enclosing block. A goto still pending at the function's end has no label. A goto that leaves a block with captured
-    // locals closes them, and so does a backward one to a label below whose level a closure captured a local.
+    // Lua 5.2's rules, as LuaJIT 2.1 implements them. A label resolves the pending forward gotos of its block, which
+    // include those left over from blocks nested in it; a block's end resolves the backward gotos to its labels, drops
+    // its labels and leaves its remaining gotos to the enclosing block. A goto still pending at the function's end has
+    // no label. A goto that leaves a block with captured locals closes them, and so does a backward one to a label below
+    // whose level a closure captured a local.
+    //
+    // Scripts are untrusted and no hook can fire inside load, so the work must stay near-linear in the source (engine
+    // R4, D-076). Pending gotos and visible labels are therefore found by name, each goto is resolved once, and a
+    // block's end doesn't visit the gotos it leaves pending: Goto.LeaveTo works out later which blocks a goto left.
 
     private GotoStmt GotoStatement()
     {
         var fs = _fs;
         var name = CheckName();
         var line = _lx.LastLine;
-        var id = fs.Gotos.Count;
-        fs.Gotos.Add(default);
-        fs.Golas.Add(new Gola(name, isLabel: false, fs.NActVars, id, line));
-        return new GotoStmt(id, line);
+        var labels = fs.Labels ??= new FunctionLabels();
+        var uses = labels.UsesOf(name);
+        var g = new Goto(name, labels.Gotos.Count, fs.NActVars, fs.Block, line, uses.Pending);
+        uses.Pending = g;
+        labels.Gotos.Add(g);
+        return new GotoStmt(g.Id, line);
     }
 
-    private void LabelStatement(List<int> ids)
+    // One or more labels in a row. Labels and semicolons after a label belong to it, so that a label at the end of a
+    // block is still the last thing in it.
+    private LabelStmt LabelStatement()
     {
         var fs = _fs;
-        _lx.Next();   // '::'
-        var name = CheckName();
-        var vstart = fs.Block?.VStart ?? 0;
-        for (var i = vstart; i < fs.Golas.Count; i++)
-        {
-            if (fs.Golas[i] is { IsLabel: true } label && label.Name == name)
-            {
-                _lx.LabelError(LuaDiagnosticKind.DuplicateLabel, name, null, _lx.LineNumber);
-            }
-        }
-
-        var index = fs.Golas.Count;
-        var id = fs.LabelCount++;
-        ids.Add(id);
-        fs.Golas.Add(new Gola(name, isLabel: true, fs.NActVars, id, 0));
-        CheckNext(TokenKind.DoubleColon);
-
-        // Labels and semicolons after it belong to it, so that a label at the end of a block is still the last thing.
+        var labels = fs.Labels ??= new FunctionLabels();
+        var firstId = labels.Count;
+        var first = labels.Visible.Count;
+        DeclareLabel(labels);
         while (true)
         {
             if (_lx.Current.Kind == TokenKind.DoubleColon)
             {
-                EnterLevel();
-                LabelStatement(ids);
-                LeaveLevel();
+                EnterLevel();   // each further label nests in LuaJIT, so a long row is too many syntax levels
+                DeclareLabel(labels);
             }
             else if (!TestNext(TokenKind.Semicolon))
             {
@@ -191,96 +185,98 @@ internal sealed class Parser
             }
         }
 
+        var count = labels.Count - firstId;
+        _level -= count - 1;
+
         // A label that ends its block is outside the scope of the block's locals, unless 'until' can still see them.
         var kind = _lx.Current.Kind;
-        if (BlockFollow(kind) && kind != TokenKind.Until)
+        var slot = BlockFollow(kind) && kind != TokenKind.Until ? fs.Block?.NActVar ?? 0 : fs.NActVars;
+
+        // The last label first, as in LuaJIT: the order decides which jump into a local's scope is reported.
+        for (var i = labels.Visible.Count - 1; i >= first; i--)
         {
-            fs.Golas[index].Slot = fs.Block?.NActVar ?? 0;
+            labels.Visible[i].Slot = slot;
+            ResolveGotos(labels.Visible[i], fs.Block, captured: false);
         }
 
-        ResolveForward(vstart, index);
+        return new LabelStmt(firstId, count);
     }
 
-    private void ResolveForward(int vstart, int labelIndex)
+    private void DeclareLabel(FunctionLabels labels)
     {
-        var fs = _fs;
-        var label = fs.Golas[labelIndex];
-        for (var i = vstart; i < labelIndex; i++)
+        _lx.Next();   // '::'
+        var name = CheckName();
+        var uses = labels.UsesOf(name);
+        if (uses.Visible is { } visible && visible.Index >= (_fs.Block?.FirstLabel ?? 0))
         {
-            var g = fs.Golas[i];
-            if (!g.IsLabel && g.Name == label.Name)
-            {
-                if (g.Slot < label.Slot)
-                {
-                    _lx.LabelError(LuaDiagnosticKind.JumpIntoScope, g.Name!, fs.ActVar[g.Slot].Name, g.Line);
-                }
+            _lx.LabelError(LuaDiagnosticKind.DuplicateLabel, name, null, _lx.LineNumber);
+        }
 
-                Patch(g, label);
+        var label = new Label(uses, labels.Count++, labels.Visible.Count, uses.Visible);
+        uses.Visible = label;
+        labels.Visible.Add(label);
+        CheckNext(TokenKind.DoubleColon);
+    }
+
+    /// <summary>Points the gotos pending in <paramref name="block"/> (null: the function's top level) that name the label at it.</summary>
+    /// <param name="captured">At the block's end, whether a closure captured one of its locals; false at the label.</param>
+    private void ResolveGotos(Label label, ParseBlock? block, bool captured)
+    {
+        var firstGoto = block?.FirstGoto ?? 0;
+        Goto? intoScope = null;
+        var g = label.Uses.Pending;
+        for (; g is not null && g.Id >= firstGoto; g = g.Earlier)
+        {
+            g.LeaveTo(block);
+            if (g.Slot < label.Slot)
+            {
+                intoScope = g;   // of several, the first in the source is reported
             }
+            else if (captured && g.Slot > label.Slot)
+            {
+                g.Close = label.Slot + 1;   // at or below the level of every block it left
+            }
+
+            g.LabelId = label.Id;
+        }
+
+        label.Uses.Pending = g;
+        if (intoScope is not null)
+        {
+            _lx.LabelError(LuaDiagnosticKind.JumpIntoScope, intoScope.Name, _fs.ActVar[intoScope.Slot].Name, intoScope.Line);
         }
     }
 
-    private void Patch(Gola g, Gola label)
+    /// <summary>Resolves the backward gotos to a block's labels, or the function's own, and takes the labels out of sight.</summary>
+    private void EndLabels(FunctionLabels labels, ParseBlock? block, bool captured)
     {
-        _fs.Gotos[g.Id] = new GotoTarget(label.Id, g.Close);
-        g.Name = null;
+        var visible = labels.Visible;
+        var first = block?.FirstLabel ?? 0;
+        for (var i = first; i < visible.Count; i++)
+        {
+            ResolveGotos(visible[i], block, captured);
+            visible[i].Uses.Visible = visible[i].Shadowed;
+        }
+
+        visible.RemoveRange(first, visible.Count - first);
     }
 
-    /// <summary>Ends the gotos' and labels' view of a block, or of the function when <paramref name="isFunction"/>.</summary>
-    private void FixGotos(int vstart, int nactvar, bool upval, bool isFunction)
+    /// <summary>Every goto's target, once the function's labels are resolved.</summary>
+    private GotoTarget[] GotoTargets(FunctionLabels labels)
     {
-        var golas = _fs.Golas;
-        for (var i = vstart; i < golas.Count; i++)
+        var targets = new GotoTarget[labels.Gotos.Count];
+        for (var i = 0; i < targets.Length; i++)
         {
-            var v = golas[i];
-            if (v.Name is null)
+            var g = labels.Gotos[i];
+            if (g.LabelId < 0)
             {
-                continue;
+                _lx.LabelError(LuaDiagnosticKind.UndefinedLabel, g.Name, null, g.Line);
             }
 
-            if (v.IsLabel)
-            {
-                var name = v.Name;
-                v.Name = null;
-                for (var j = i + 1; j < golas.Count; j++)
-                {
-                    var g = golas[j];
-                    if (!g.IsLabel && g.Name == name)
-                    {
-                        if (upval && g.Slot > v.Slot)
-                        {
-                            g.CloseFrom(v.Slot);
-                        }
-
-                        Patch(g, v);
-                    }
-                }
-            }
-            else if (!isFunction)
-            {
-                v.Slot = nactvar;
-                if (upval)
-                {
-                    v.CloseFrom(nactvar);
-                }
-            }
-            else
-            {
-                _lx.LabelError(LuaDiagnosticKind.UndefinedLabel, v.Name, null, v.Line);
-            }
+            targets[i] = new GotoTarget(g.LabelId, g.Close);
         }
 
-        // Only the gotos handed outwards remain; dropping the rest keeps each block's end linear in what it holds.
-        var kept = vstart;
-        for (var i = vstart; i < golas.Count; i++)
-        {
-            if (golas[i].Name is not null)
-            {
-                golas[kept++] = golas[i];
-            }
-        }
-
-        golas.RemoveRange(kept, golas.Count - kept);
+        return targets;
     }
 
     private IfStmt IfStatement(int line)
@@ -512,7 +508,9 @@ internal sealed class Parser
             throw SyntaxError(LuaDiagnosticKind.NoLoopToBreak);
         }
 
-        return new BreakStmt(_lx.LastLine, upval);
+        // Without a label before it, a break can't be reached after a capture that comes later in the source: 5.1's rule
+        // is enough, and keeps its code. After one, a backward goto may do that, so the compiler asks the finished blocks.
+        return new BreakStmt(_lx.LastLine, upval, FollowsLabel: _fs.Labels is { Count: > 0 });
     }
 
     // ---- Functions ----
@@ -923,7 +921,8 @@ internal sealed class Parser
 
     private ParseBlock EnterBlock(bool isBreakable)
     {
-        var bl = new ParseBlock(_fs.Block, _fs.NActVars, isBreakable, _fs.Golas.Count);
+        var labels = _fs.Labels;
+        var bl = new ParseBlock(_fs.Block, _fs.NActVars, isBreakable, labels?.Gotos.Count ?? 0, labels?.Visible.Count ?? 0);
         _fs.Block = bl;
         return bl;
     }
@@ -933,9 +932,9 @@ internal sealed class Parser
         var bl = _fs.Block!;
         _fs.Block = bl.Previous;
         _fs.NActVars = bl.NActVar;
-        if (_fs.Golas.Count > bl.VStart)
+        if (_fs.Labels is { } labels)
         {
-            FixGotos(bl.VStart, bl.NActVar, bl.Upval, isFunction: false);
+            EndLabels(labels, bl, bl.Upval);
         }
     }
 
@@ -1087,13 +1086,8 @@ internal sealed class Parser
 
         public int ActiveParams { get; set; }
 
-        /// <summary>Pending gotos and visible labels, in source order (LuaJIT's vstack).</summary>
-        public List<Gola> Golas { get; } = [];
-
-        /// <summary>Each goto's target, by id, once resolved.</summary>
-        public List<GotoTarget> Gotos { get; } = [];
-
-        public int LabelCount { get; set; }
+        /// <summary>The function's gotos and labels; null until it has one, as almost every function does.</summary>
+        public FunctionLabels? Labels { get; set; }
 
         /// <summary>Whether a closure captures a local of the function's top level, which no block holds.</summary>
         public bool TopUpval { get; set; }
@@ -1131,8 +1125,11 @@ internal sealed class Parser
     }
 
     /// <summary>A block being parsed.</summary>
-    private sealed class ParseBlock(ParseBlock? previous, int nactvar, bool isBreakable, int vstart)
+    private sealed class ParseBlock(ParseBlock? previous, int nactvar, bool isBreakable, int firstGoto, int firstLabel)
     {
+        private ParseBlock? _outer = previous;
+        private int _leftClose;
+
         public ParseBlock? Previous { get; } = previous;
 
         public int NActVar { get; } = nactvar;
@@ -1141,30 +1138,119 @@ internal sealed class Parser
 
         public bool Upval { get; set; }
 
-        /// <summary>Where the block's entries start in <see cref="ParseFunc.Golas"/>.</summary>
-        public int VStart { get; } = vstart;
+        /// <summary>The id of the first goto in the block, if it has any.</summary>
+        public int FirstGoto { get; } = firstGoto;
+
+        /// <summary>Where the block's labels start in <see cref="FunctionLabels.Visible"/>.</summary>
+        public int FirstLabel { get; } = firstLabel;
+
+        /// <summary>For a goto that left this block and those around it so far (<see cref="LeaveTo"/>): the locals still active.</summary>
+        public int LeftSlot { get; private set; } = nactvar;
+
+        /// <summary>For the same goto, its close level as JMP's A: 0, or one more than the first register to close.</summary>
+        public int LeftClose => _leftClose != 0 ? _leftClose : Upval ? NActVar + 1 : 0;
+
+        /// <summary>
+        /// Extends what a goto leaves to every block inside <paramref name="outer"/>, an open block (or null, the
+        /// function's top level); this one and all between have ended, so their captures are known. Each block passed is
+        /// pointed straight at <paramref name="outer"/>, so that many gotos don't walk the same nesting again. It
+        /// recurses at most as deep as the blocks nest, which the syntax limit bounds.
+        /// </summary>
+        public void LeaveTo(ParseBlock? outer)
+        {
+            if (_outer == outer)
+            {
+                return;
+            }
+
+            var next = _outer!;
+            next.LeaveTo(outer);
+            LeftSlot = next.LeftSlot;
+            _leftClose = next.LeftClose != 0 ? next.LeftClose : LeftClose;
+            _outer = outer;
+        }
     }
 
-    /// <summary>A pending goto or a visible label.</summary>
-    private sealed class Gola(string name, bool isLabel, int slot, int id, int line)
+    /// <summary>A function's gotos and labels.</summary>
+    private sealed class FunctionLabels
     {
-        /// <summary>The label's name; null once the goto is resolved or the label is out of sight.</summary>
-        public string? Name { get; set; } = name;
+        private readonly Dictionary<string, LabelUses> _uses = new(StringComparer.Ordinal);
 
-        public bool IsLabel { get; } = isLabel;
+        /// <summary>Every goto, by id.</summary>
+        public List<Goto> Gotos { get; } = [];
 
-        /// <summary>The active locals where it stands; for a goto handed outwards, where it leaves each block.</summary>
-        public int Slot { get; set; } = slot;
+        /// <summary>The labels of the blocks still open, in source order.</summary>
+        public List<Label> Visible { get; } = [];
 
-        /// <summary>The goto's or label's id.</summary>
+        /// <summary>How many labels there have been: the next one's id.</summary>
+        public int Count { get; set; }
+
+        public LabelUses UsesOf(string name)
+        {
+            if (!_uses.TryGetValue(name, out var uses))
+            {
+                _uses.Add(name, uses = new LabelUses());
+            }
+
+            return uses;
+        }
+    }
+
+    /// <summary>What uses one label name at this point: the innermost visible label, and the latest pending goto.</summary>
+    private sealed class LabelUses
+    {
+        public Label? Visible { get; set; }
+
+        public Goto? Pending { get; set; }
+    }
+
+    /// <summary>A label.</summary>
+    private sealed class Label(LabelUses uses, int id, int index, Label? shadowed)
+    {
+        public LabelUses Uses { get; } = uses;
+
         public int Id { get; } = id;
 
-        /// <summary>A goto's line.</summary>
+        /// <summary>Its index in <see cref="FunctionLabels.Visible"/>.</summary>
+        public int Index { get; } = index;
+
+        /// <summary>The label of the same name in an enclosing block.</summary>
+        public Label? Shadowed { get; } = shadowed;
+
+        /// <summary>The locals active at the label.</summary>
+        public int Slot { get; set; }
+    }
+
+    /// <summary>A goto.</summary>
+    private sealed class Goto(string name, int id, int slot, ParseBlock? block, int line, Goto? earlier)
+    {
+        public string Name { get; } = name;
+
+        public int Id { get; } = id;
+
         public int Line { get; } = line;
 
-        /// <summary>A goto's close level, as JMP's A: 0, or the first register to close plus one.</summary>
-        public int Close { get; private set; }
+        /// <summary>The goto before it that was pending on the same name.</summary>
+        public Goto? Earlier { get; } = earlier;
 
-        public void CloseFrom(int register) => Close = Close == 0 ? register + 1 : Math.Min(Close, register + 1);
+        /// <summary>The locals active where it stands, then where it has left the blocks it leaves.</summary>
+        public int Slot { get; private set; } = slot;
+
+        /// <summary>Its close level, as JMP's A: 0, or one more than the first register to close.</summary>
+        public int Close { get; set; }
+
+        /// <summary>Its label's id; -1 until it is resolved.</summary>
+        public int LabelId { get; set; } = -1;
+
+        /// <summary>Takes the goto out of the blocks inside <paramref name="outer"/>. Done once, when it is resolved.</summary>
+        public void LeaveTo(ParseBlock? outer)
+        {
+            if (block != outer)
+            {
+                block!.LeaveTo(outer);
+                Slot = block.LeftSlot;
+                Close = block.LeftClose;
+            }
+        }
     }
 }

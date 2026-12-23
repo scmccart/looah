@@ -199,7 +199,11 @@ internal sealed record ReturnStmt(ExprList Values, int Line) : Stmt;
 
 /// <summary><c>break</c>.</summary>
 /// <param name="NeedsClose">Whether a block it leaves had captured locals when the break was parsed.</param>
-internal sealed record BreakStmt(int Line, bool NeedsClose) : Stmt;
+/// <param name="FollowsLabel">
+/// Whether its function has a label before it. A backward <c>goto</c> can then reach the break after a capture that is
+/// later in the source, so it also closes if a block it leaves has captured locals at that block's end.
+/// </param>
+internal sealed record BreakStmt(int Line, bool NeedsClose, bool FollowsLabel) : Stmt;
 
 /// <summary><c>goto name</c> (LuaJIT, add-luajit-extensions D2), resolved by the parser.</summary>
 /// <param name="Id">An index into <see cref="FunctionNode.Gotos"/>, which says where it goes and what it closes.</param>
@@ -207,8 +211,9 @@ internal sealed record BreakStmt(int Line, bool NeedsClose) : Stmt;
 internal sealed record GotoStmt(int Id, int Line) : Stmt;
 
 /// <summary>One or more labels in a row, <c>::a:: ::b::</c>, which all mark the same instruction.</summary>
-/// <param name="Ids">The labels, numbered from 0 in each function in the order they appear.</param>
-internal sealed record LabelStmt(int[] Ids) : Stmt;
+/// <param name="FirstId">The first label's id: labels are numbered from 0 in each function in the order they appear.</param>
+/// <param name="Count">How many labels there are, with consecutive ids.</param>
+internal sealed record LabelStmt(int FirstId, int Count) : Stmt;
 
 /// <summary>Where a <c>goto</c> jumps, and whether it closes upvalues on the way.</summary>
 /// <param name="Label">The label's id.</param>

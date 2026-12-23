@@ -14,8 +14,6 @@ internal sealed class CodeGenerator
     private readonly string _chunkName;
     private FuncState _fs = null!;
     private int _depth;
-    private int[] _labels = [];   // the current function's label positions, by id
-    private int[] _gotos = [];    // the pc of each of its gotos' JMP, by id
 
     private CodeGenerator(string chunkName) => _chunkName = chunkName;
 
@@ -28,39 +26,20 @@ internal sealed class CodeGenerator
         _fs = new FuncState(node, _chunkName) { Line = node.LineDefined == 0 ? 1 : node.LineDefined };
         _fs.ActivateLocals(0, node.ActiveParams);
         _fs.ReserveRegs(_fs.NActVars);
-        var labels = _labels;
-        var gotos = _gotos;
-        _labels = node.LabelCount == 0 ? [] : new int[node.LabelCount];
-        _gotos = node.Gotos.Length == 0 ? [] : new int[node.Gotos.Length];
         Statements(node.Body);
         _fs.Line = node.EndLine;
         _fs.RemoveVars(0);
         _fs.Ret(0, 0);
-        for (var i = 0; i < _gotos.Length; i++)
-        {
-            _fs.PatchGoto(_gotos[i], _labels[node.Gotos[i].Label]);
-        }
-
-        _labels = labels;
-        _gotos = gotos;
+        _fs.PatchGotos();
         var proto = _fs.Build();
         _fs = parent;
         return proto;
     }
 
-    private void Label(LabelStmt s)
-    {
-        var pc = _fs.GetLabel();   // a jump target: no LOADNIL merges across it
-        foreach (var id in s.Ids)
-        {
-            _labels[id] = pc;
-        }
-    }
-
     private void Goto(GotoStmt s)
     {
         _fs.Line = s.Line;
-        _gotos[s.Id] = _fs.Goto(_fs.Node.Gotos[s.Id].Close);
+        _fs.Goto(s.Id);
     }
 
     // ---- Statements ----
@@ -105,7 +84,7 @@ internal sealed class CodeGenerator
             case ReturnStmt s: Return(s); break;
             case BreakStmt s: Break(s); break;
             case GotoStmt s: Goto(s); break;
-            case LabelStmt s: Label(s); break;
+            case LabelStmt s: _fs.Label(s.FirstId, s.Count); break;
             default: throw new System.Diagnostics.UnreachableException();
         }
     }
@@ -467,13 +446,15 @@ internal sealed class CodeGenerator
     private void Break(BreakStmt s)
     {
         var bl = _fs.Block;
+        var captured = false;   // here HasUpval is final: it counts captures after the break too
         while (!bl!.IsBreakable)
         {
+            captured |= bl.HasUpval;
             bl = bl.Previous;
         }
 
         _fs.Line = s.Line;
-        if (s.NeedsClose)
+        if (s.NeedsClose || (s.FollowsLabel && captured))
         {
             _fs.CodeAbc(OpCode.Close, bl.NActVar, 0, 0);
         }
