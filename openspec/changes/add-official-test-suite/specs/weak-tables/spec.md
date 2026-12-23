@@ -23,6 +23,10 @@ The system SHALL hold the value of an entry with a weak key strongly until the k
 - **WHEN** nothing but a table with mode `k` refers to a key, its value doesn't lead to it, and the script asks for a collection
 - **THEN** the entry is gone, and the value is reclaimed by the next collection if nothing else refers to it
 
+#### Scenario: A value collected during a traversal
+- **WHEN** a script traverses a table with mode `kv`, and the current key's value is collected while the key is alive
+- **THEN** `next` continues from that key
+
 ### Requirement: Weak tables cost the collector linear time
 The system SHALL NOT let a script make a garbage collection take more than linear time through weak tables, however their entries lead to one another, and SHALL bound the clean-up a single write does after a collection.
 

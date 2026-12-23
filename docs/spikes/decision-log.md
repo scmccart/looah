@@ -866,7 +866,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Divergence:** in PUC-Rio, C functions use the thread's environment too: `print` looks up `tostring` there, and `module` and `package.seeall` treat it as the globals. looah's keep using `Globals`.
 - **A .NET frame shows its own arguments,** read-only, as `(*temporary)`. PUC-Rio shows the whole C stack and lets a script write to it. looah's library functions may keep objects there that no script should reach.
 - **A coroutine that a Lua error ended keeps its frames,** so `debug.traceback(co)` works.
-  - What it holds is bounded by what a suspended coroutine of the same depth would. Slots above the live frames are cleared, and arrays that grew are trimmed.
+  - What it holds is bounded by what a suspended coroutine of the same depth would. Slots above the live frames are cleared, and arrays that grew are trimmed, though never below a new coroutine's sizes, since `wrap` reuses threads.
   - Its captured variables stay shared with the closures using them, as in PUC-Rio, so a closure that escapes it keeps the stack alive.
   - A `wrap` thread no script can see drops everything when it dies.
 - **Known gap:** when the error came from a callback that .NET code called (`gsub`, `sort`, `tostring`), the traceback starts at that .NET function. PUC-Rio also shows the callback. The frames are dropped while the error passes through .NET, before the resume sees it. The message still has its position.
@@ -907,7 +907,9 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - a method with a `try` that `Execute` calls is `NoInlining`, since inlining one keeps the loop's variables out of registers;
   - open upvalues stay a linked list, as an array of them per thread was slower.
 - **A trace's marks** are kept where they cost nothing, so they wrap around: a closure's after 128 traces (the spare last element of its upvalue array), a string's after 255. An object last visited exactly that many traces ago, and unreachable in all those since, can be missed by one measurement.
-- **Compiling** is bounded by a weight per token, since the front end is pure and holds a tree no root shows.
+- **Compiling** is bounded by a weight per token, since the front end is pure and holds a tree no root shows. Every piece a reader gives counts, the first included, and so does a message that quotes a long token.
+- **Refusals inside one operation:** a change of `__mode` builds the new storage beside the old one with ordinary charges, then swaps it in. `table.insert` and a sparse `table.move` add the keys they lack before they clear any. A refusal then leaves the table as it was. **Known gap:** `table.move`'s element-by-element loop, and perhaps `table.remove` in a table with holes (not tested), may stop part-way.
+- **Names a script chooses** are charged where a message repeats them, from 256 bytes. A traceback can't be refused, so it cuts a function's name to 256 bytes and `...`. **Divergence:** PUC-Rio shows it whole.
 - **The default** is a judgement: the largest file of the official suite holds 32 MB at its peak and the frame workloads 0.3 MB.
 - **Consequences:**
   - Every script-driven allocation is charged before it happens, and .NET state holding Lua values reports it through `ILuaMemoryHolder` (engine R4).
@@ -920,7 +922,8 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 ### D-081 Weak keys hold their values strongly, as Lua 5.1 does; no dependent handles
 - **Decided:** an entry with a weak key holds its value until the key dies, as in PUC-Rio 5.1 and LuaJIT, so a value that leads to its own key keeps the entry. This replaces D-024's ephemerons.
   - Weak tables use weak handles only. `DependentHandle` and `ConditionalWeakTable` are banned in `src/`, and `tostring`'s ids, `newproxy` and `debug.upvalueid` no longer use them.
-  - A `WeakSweeper` per engine drops the values of dead keys: all of them in `Collect`, and otherwise at most 32 slots per weak-table write, in a pass that starts after a full collection.
+  - A `WeakSweeper` per engine drops the values of dead keys: all of them in `Collect`, and otherwise at most 32 slots per weak-table write, in a pass that starts after a full collection. An entry whose value died keeps its key while the key is alive, so a traversal can go on from it.
+  - The weak handles are short: they give nothing once .NET finds the object dead. A long one could give back a table whose finalizer had freed its handles. When `__gc` is added, a key being finalized (§2.10.2) must be kept alive by other means.
 - **Why:** a script could hang the host. A chain of 10,000 entries (`hold[k] = n; k = n`) stopped the process for 15 s inside a collection, where no hook or budget reaches (engine R4). .NET resolves dependent handles by rescanning every one in the process until nothing changes, and its 16-slot mark queue makes a chain cost about 16 scans per link. Insertion order, splitting the chain over tables, the generation and server mode don't change that. 5.1 has no ephemerons, so its programs can't rely on them.
 - **Alternatives:**
   - at most 64 ephemerons per engine: 0.4 ms worst pause, but which entries are ephemerons depends on insertion order;

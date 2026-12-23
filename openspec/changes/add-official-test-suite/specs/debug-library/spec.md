@@ -30,6 +30,13 @@ The system SHALL keep the frames of a coroutine that a Lua error ended, so that 
 - **WHEN** a coroutine made by `coroutine.wrap` fails and its thread is reused for another
 - **THEN** the new coroutine sees nothing of the old one's frames, values, hook or environment
 
+### Requirement: A traceback's size is bounded
+The system SHALL cut a function's name in a traceback to at most 256 bytes, never inside a UTF-8 character, followed by `...`, in the host's tracebacks and `debug.traceback` alike.
+
+#### Scenario: Long function name
+- **WHEN** a traceback names a function whose name has 10 million bytes
+- **THEN** each line shows at most 256 of them, then `...`
+
 ### Requirement: Threads have an environment
 The system SHALL give each thread an environment, copied from the thread that creates it, which `setfenv(0, t)` and `debug.setfenv(co, t)` change and `getfenv(0)` and `debug.getfenv(co)` read. It is the default environment of chunks a script loads on that thread, and SHALL NOT change the engine's globals, the functions already loaded or what the host loads.
 

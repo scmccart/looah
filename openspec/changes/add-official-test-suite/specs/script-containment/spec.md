@@ -33,6 +33,14 @@ The system SHALL charge the storage that scripts make an engine allocate against
 - **WHEN** the host clears the global that holds the memory after a refusal
 - **THEN** later scripts run normally
 
+#### Scenario: Refused table operation
+- **WHEN** `table.insert`, or `setmetatable` with a different `__mode`, runs out of memory
+- **THEN** it raises "not enough memory" and the table holds what it held before
+
+#### Scenario: Nested readers
+- **WHEN** a `load` reader calls `load` again, each giving a large first piece
+- **THEN** the nesting stops with "not enough memory" within the budget
+
 #### Scenario: Dropped engine
 - **WHEN** the host drops an engine that hit its budget and runs a collection
 - **THEN** the managed heap returns to within a fixed bound of its size before the engine was created
