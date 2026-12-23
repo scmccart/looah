@@ -39,10 +39,11 @@ public class ScriptBenchmarks
     public static string Read(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Scripts", name + ".lua"));
 
     /// <summary>A looah engine with the script loaded, and its bench function.</summary>
-    public static (LuaEngine Engine, LuaValue Bench) LoadLooah(string source)
+    public static (LuaEngine Engine, LuaValue Bench) LoadLooah(string source, params LuaLibrary[] others)
     {
         var engine = new LuaEngine();
         engine.Open(LuaLibraries.Safe);
+        engine.Open(others);
         var loaded = (LuaLoadResult.Loaded)engine.Load(source, "=bench");
         engine.Call(loaded.Function);
         return (engine, engine.Globals[engine.CreateString("bench")]);

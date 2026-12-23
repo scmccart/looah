@@ -10,12 +10,15 @@ namespace Looah.Benchmarks;
 /// numbers, and method calls against calls through the string table.</item>
 /// <item><c>tbl_*</c> (add-table-and-math-libraries 4.2): <c>sort</c> of numbers, strings and records with a Lua
 /// comparator; <c>insert</c>, <c>remove</c> and <c>concat</c>.</item>
+/// <item><c>lib_*</c> (add-official-test-suite 5.2): the common <c>math</c> functions, and <c>require</c> of loaded
+/// modules.</item>
 /// </list>
 /// </summary>
 [MemoryDiagnoser]
 public class LibraryBenchmarks
 {
-    public static string[] Names { get; } = ["str_gsub", "str_gmatch", "str_format", "str_method", "tbl_sort", "tbl_build"];
+    public static string[] Names { get; } =
+        ["str_gsub", "str_gmatch", "str_format", "str_method", "tbl_sort", "tbl_build", "lib_math", "lib_require"];
 
     private LuaEngine _looah = null!;
     private LuaValue _looahBench;
@@ -33,9 +36,12 @@ public class LibraryBenchmarks
     public void Setup()
     {
         var source = ScriptBenchmarks.Read(Script);
-        (_looah, _looahBench) = ScriptBenchmarks.LoadLooah(source);
+        // lib_require needs package and require, which neither safe set has.
+        (_looah, _looahBench) = ScriptBenchmarks.LoadLooah(
+            source, LuaLibraries.Package(LuaModuleSources.FromFileSystem(new LuaMemoryFileSystem())));
 
-        _moon = new global::MoonSharp.Interpreter.Script(global::MoonSharp.Interpreter.CoreModules.Preset_SoftSandbox);
+        _moon = new global::MoonSharp.Interpreter.Script(
+            global::MoonSharp.Interpreter.CoreModules.Preset_SoftSandbox | global::MoonSharp.Interpreter.CoreModules.LoadMethods);
         _moon.DoString(source);
         _moonBench = _moon.Globals.Get("bench");
 

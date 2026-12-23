@@ -8,6 +8,12 @@ using Looah.Runtime.Tests.Interpreter;
 var aot = System.Runtime.JitInfo.GetCompiledMethodCount() == 0;
 Console.Error.WriteLine($"Runtime: {(aot ? "NativeAOT" : "JIT")}, {Environment.Version}");
 
+if (args is ["bench"])
+{
+    Looah.AotHarness.ScriptTimer.Run();
+    return 0;
+}
+
 var failed = 0;
 var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
 foreach (var name in new[] { "execution", "calls", "metatables", "errors", "tracebacks" })
