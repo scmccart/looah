@@ -2,9 +2,9 @@ using Looah;
 using Looah.Conformance.Tests;
 using Looah.Runtime.Tests.Interpreter;
 
-// The interpreter under NativeAOT (engine R6): the PUC-Rio fixtures, the bench scripts' results, and the containment
-// limits on a small stack. Prints nothing that differs between JIT and AOT, so CI can compare the two outputs; the
-// exit code is 1 if a fixture differs from PUC-Rio's recorded output.
+// The interpreter under NativeAOT (engine R6): the PUC-Rio fixtures, the conformance corpus, the official suite, the bench
+// scripts' results, and the containment limits on a small stack. Prints nothing that differs between JIT and AOT, so CI
+// can compare the two outputs; the exit code is 1 if a recording differs or an official suite file fails.
 var aot = System.Runtime.JitInfo.GetCompiledMethodCount() == 0;
 Console.Error.WriteLine($"Runtime: {(aot ? "NativeAOT" : "JIT")}, {Environment.Version}");
 
@@ -44,6 +44,40 @@ foreach (var name in Conformance.Scripts())
             Console.WriteLine(difference);
         }
     }
+}
+
+// The official Lua 5.1 suite (add-official-test-suite 5.1), with the counts the milestone reports give. What the files
+// print isn't shown: it holds timings and addresses.
+foreach (var tier in Tier.All)
+{
+    var (passed, whole) = (0, 0);
+    foreach (var file in OfficialSuite.Files)
+    {
+        var outcome = "passes";
+        switch (OfficialSuite.Run(tier, file))
+        {
+            case OfficialResult.Passed:
+                passed++;
+                break;
+            case OfficialResult.Skipped { Skip: var skip }:
+                whole++;
+                outcome = $"skipped: {skip.Category}";
+                break;
+            case OfficialResult.Failed failure:
+                failed++;
+                outcome = "FAILS: " + failure.Error;
+                break;
+        }
+
+        Console.WriteLine($"{tier.Name + " official " + file.Name,-36} {outcome}");
+    }
+
+    Console.WriteLine($"{tier.Name} official: {OfficialSuite.Files.Count} files, {passed} pass, {whole} skipped whole");
+}
+
+foreach (var category in OfficialSuite.Skips.Where(skip => !skip.IsWholeFile).GroupBy(skip => skip.Category).OrderBy(group => group.Key, StringComparer.Ordinal))
+{
+    Console.WriteLine($"official lines skipped in files that run, {category.Key}: {category.Sum(skip => skip.Last - skip.First + 1)}");
 }
 
 foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls" })
