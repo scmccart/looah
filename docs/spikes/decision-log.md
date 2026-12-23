@@ -950,6 +950,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - nodes for 1/16 of the array's length, used or not: when other keys fill most of them, few are free and the bound is lost;
   - a balanced tree: about ten times the comparisons.
 - **Evidence:** `spikes/hash-flooding/RESULTS.md`, whose times are single runs on a busy machine; `HashFloodingTests` and `RehashTests`, which count comparisons and slots; the NativeAOT harness, where two processes hash differently and traverse alike.
+- **Cost for honest scripts:** none that could be measured, at 77b6e75 against f74fe55 (three alternating rounds, medium job, on a machine with other work, where one script's rounds differ by 5 to 15%). Number keys were 5% slower, which is within that spread, and may be the walk when an insert collides. String keys were 10% faster, a script that replaces keys was level, and weak tables were 14 to 22% faster but allocate 11 to 16% more. The scripts and library workloads measured were level or faster.
 - **Consequences:**
   - The traversal order of tables with string keys changes once. Weak tables traverse in insertion order.
   - A weak table's slot takes 68 bytes instead of 56. A keyed table takes 4 more bytes per node. A table with other keys beside an array takes up to 2.5 more bytes per array slot once keys were removed.

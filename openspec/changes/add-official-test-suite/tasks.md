@@ -21,8 +21,8 @@
 
 ## 4. Hash flooding
 
-- [ ] 4.1 Build `spikes/hash-flooding/` with approaches (a)–(d) of D7 and its decision benchmark (full job); verify `RESULTS.md` with honest-workload and attack numbers, and D-055 updated with the answer and its evidence
-- [ ] 4.2 Implement the chosen defence in the runtime's table code (engine R2, shared by every tier); verify `HashFloodingTests` (the crafted-keys and deterministic-order scenarios, across two processes) and `TableBenchmarks` before and after
+- [x] 4.1 Build `spikes/hash-flooding/` with approaches (a)–(d) of D7 and its decision benchmark; verify `RESULTS.md` with honest-workload and attack numbers, and D-055 updated with the answer and its evidence (a fifth approach was chosen; its honest cost was measured on the product code with three alternating medium-job rounds, not a full job, because the machine was shared: D-082)
+- [x] 4.2 Implement the chosen defence in the runtime's table code (engine R2, shared by every tier); verify `HashFloodingTests` (the crafted-keys and deterministic-order scenarios, across two processes) and `TableBenchmarks` before and after
 
 ## 5. Closing M2
 
