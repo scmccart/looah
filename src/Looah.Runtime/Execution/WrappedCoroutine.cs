@@ -25,6 +25,13 @@ internal sealed class WrappedCoroutine
         if (thread.State == LuaThreadStatus.Dead)
         {
             _thread = null;
+            if (!thread.Visible)
+            {
+                // Nothing can read the frames an error left, so they go now, reused thread or not: a closure that
+                // outlives the coroutine then keeps its variables, not the whole stack they were on.
+                thread.DropFrames(-1, 0);
+            }
+
             engine.ReturnThread(thread);
         }
 

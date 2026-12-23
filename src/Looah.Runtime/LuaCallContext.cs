@@ -52,6 +52,17 @@ public ref struct LuaCallContext
     /// <summary>The thread running the call, for the runtime's own use, which doesn't make it visible.</summary>
     internal readonly LuaThread RunningThread => _thread;
 
+    /// <summary>
+    /// The environment of the thread running the call, as <see cref="LuaThread.Environment"/>: what a function that
+    /// loads code for a script passes to <see cref="LuaEngine.Load(ReadOnlyMemory{byte}, string, LuaTable?)"/>.
+    /// </summary>
+    /// <remarks>Doesn't make the thread visible, as reading <see cref="Thread"/> would.</remarks>
+    public readonly LuaTable ThreadEnvironment
+    {
+        get => _thread.Environment;
+        set => _thread.Environment = value;
+    }
+
     /// <summary>The number of arguments.</summary>
     public int ArgumentCount { get; }
 

@@ -45,7 +45,7 @@ internal sealed class FileLoadingLibrary : LuaLibrary
             LuaFunction? function = null;
             if (failure is null)
             {
-                ChunkFiles.TryFunction(ChunkFiles.Load(c.Engine, source, chunkName, fromFile: !c[0].IsNil), out function, out failure);
+                ChunkFiles.TryFunction(ChunkFiles.Load(ref c, source, chunkName, fromFile: !c[0].IsNil), out function, out failure);
             }
 
             if (function is null)

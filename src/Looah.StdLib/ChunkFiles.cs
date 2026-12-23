@@ -37,10 +37,10 @@ internal static class ChunkFiles
     /// Compiles a file's <paramref name="source"/>. A first line starting with <c>#</c> (a Unix <c>#!</c> line) is
     /// skipped, but its newline kept, so line numbers stay right. When <paramref name="fromFile"/> (not standard
     /// input), a byte 1B after that line starts the chunk, so it is refused as binary, as <c>load</c> refuses it
-    /// (D-062).
+    /// (D-062). The chunk's environment is that of the thread running <paramref name="c"/>.
     /// </summary>
-    public static LuaLoadResult Load(LuaEngine engine, ReadOnlyMemory<byte> source, string chunkName, bool fromFile) =>
-        engine.Load(SkipHeader(source, fromFile), chunkName);
+    public static LuaLoadResult Load(ref LuaCallContext c, ReadOnlyMemory<byte> source, string chunkName, bool fromFile) =>
+        c.Engine.Load(SkipHeader(source, fromFile), chunkName, c.ThreadEnvironment);
 
     /// <summary>
     /// What <c>load</c>, <c>loadstring</c> and <c>loadfile</c> do with the chunk they read, as LuaJIT 2.1's
@@ -50,7 +50,7 @@ internal static class ChunkFiles
         ref LuaCallContext c, ReadOnlyMemory<byte> source, string chunkName, LuaString? mode, LuaTable? environment)
     {
         var message = RefusedByMode(mode, source.Span, chunkName);
-        return message is null && TryFunction(c.Engine.Load(source, chunkName, environment), out var function, out message)
+        return message is null && TryFunction(c.Engine.Load(source, chunkName, environment ?? c.ThreadEnvironment), out var function, out message)
             ? c.Return(function)
             : c.Return(LuaValue.Nil, c.Engine.CreateString(message));
     }
@@ -59,8 +59,8 @@ internal static class ChunkFiles
     public static LuaString? OptionalMode(ref LuaCallContext c, int index) => c[index].IsNil ? null : c.CheckString(index);
 
     /// <summary>
-    /// The environment a load function gives the chunk: the table at <paramref name="index"/>, or null (the globals) for
-    /// anything else, which LuaJIT ignores.
+    /// The environment a load function gives the chunk: the table at <paramref name="index"/>, or null (the running
+    /// thread's) for anything else, which LuaJIT ignores.
     /// </summary>
     public static LuaTable? OptionalEnvironment(ref LuaCallContext c, int index) =>
         c[index].TryGetTable(out var environment) ? environment : null;

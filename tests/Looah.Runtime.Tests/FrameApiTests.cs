@@ -116,8 +116,75 @@ public sealed class FrameApiTests
         });
         Assert.Equal("100", engine.Eval("local function leaf(a, b) local c = a + b probe() return c end return leaf(1, 2)"));
 
-        // As PUC-Rio: the registers below the called function are temporaries; a .NET frame has no locals here.
+        // As PUC-Rio: the registers below the called function are temporaries; probe was given no arguments.
         Assert.Equal(["null=nil", "a=1", "b=2", "c=3", "null=nil", "c", "null", "null"], seen);
+    }
+
+    [Fact]
+    public void A_NET_frame_shows_its_arguments_and_nothing_it_pushed()
+    {
+        var engine = TestLua.Engine();
+        var seen = new List<string>();
+        engine.Globals[engine.CreateString("probe")] = engine.CreateFunction("probe", (ref LuaCallContext c) =>
+        {
+            c.Push(new LuaUserdata("secret"));
+            var level = c.GetLevel(0);
+            foreach (var i in new[] { int.MinValue, -1, 0, 1, 2, 3, 4, int.MaxValue })
+            {
+                var name = level.GetLocal(i, out var value);
+                seen.Add($"{name ?? "null"}={TestLua.Show(value)}");
+            }
+
+            seen.Add(level.SetLocal(1, 100) ?? "null");
+            seen.Add(TestLua.Show(c[0]));
+            c.Pop(1);
+            return 0;
+        });
+        engine.Run("probe(1, 2)");
+        Assert.Equal(
+            ["null=nil", "null=nil", "null=nil", "(*temporary)=1", "(*temporary)=2", "null=nil", "null=nil", "null=nil", "null", "1"],
+            seen);
+    }
+
+    [Fact]
+    public void A_coroutine_an_error_ended_keeps_its_levels()
+    {
+        var engine = TestLua.Engine();
+        engine.Globals[engine.CreateString("fail")] = engine.CreateFunction("fail", static (ref LuaCallContext c) =>
+        {
+            c.Push(new LuaUserdata("secret"));
+            c.Error("failed");
+            return 0;
+        });
+        var thread = engine.CreateThread(engine.Run("return function(a) local b = a + 1 fail(b) end")[0].AsFunction());
+        Assert.False(thread.Resume([1], []).Succeeded);
+
+        Assert.Equal(LuaThreadStatus.Dead, thread.Status);
+        Assert.Equal("(*temporary)", thread.GetLevel(0).GetLocal(1, out var argument));
+        Assert.Equal(2.0, argument.AsNumber());
+        Assert.Null(thread.GetLevel(0).GetLocal(2, out _));
+        Assert.Equal("b", thread.GetLevel(1).GetLocal(2, out var b));
+        Assert.Equal(2.0, b.AsNumber());
+        Assert.False(thread.GetLevel(2).Exists);
+        var traceback = engine.Traceback(thread);
+        Assert.Contains("in function 'fail'", traceback);
+
+        // Resuming it is refused, and changes nothing.
+        var again = thread.Resume([1, 2, 3], []);
+        Assert.Equal("cannot resume dead coroutine", again.Error.ToString());
+        Assert.Equal(traceback, engine.Traceback(thread));
+    }
+
+    [Fact]
+    public void A_script_s_exit_leaves_a_coroutine_no_levels()
+    {
+        // Not a Lua error: nothing is kept.
+        var engine = TestLua.Engine();
+        engine.Globals[engine.CreateString("exit")] = engine.CreateFunction("exit", static (ref LuaCallContext c) => throw new LuaExitException(0));
+        var thread = engine.CreateThread(engine.Run("return function() exit() end")[0].AsFunction());
+        Assert.Throws<LuaExitException>(() => thread.Resume([], []));
+        Assert.Equal(LuaThreadStatus.Dead, thread.Status);
+        Assert.False(thread.GetLevel(0).Exists);
     }
 
     [Fact]

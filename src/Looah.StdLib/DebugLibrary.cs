@@ -10,8 +10,8 @@ namespace Looah;
 /// </summary>
 /// <remarks>
 /// Where looah has nothing to show, the functions answer as for a value without it: .NET functions have no upvalues and
-/// .NET frames no locals; only functions have environments (threads and userdata have none); the <c>pcall</c> level
-/// below a protected call has no function. <c>getregistry</c> is a table of this library's own, one per engine, so code
+/// .NET frames only their arguments, read-only; userdata have no environments; the <c>pcall</c> level below a protected
+/// call has no function. <c>getregistry</c> is a table of this library's own, one per engine, so code
 /// that keeps things there works and reaches nothing of the engine.
 /// </remarks>
 internal sealed class DebugLibrary : LuaLibrary
@@ -307,23 +307,29 @@ internal sealed class DebugLibrary : LuaLibrary
         return c.Return(true);
     }
 
-    // getfenv(o): a function's environment (the globals for a .NET function); nil for anything else, which has none.
+    // getfenv(o): a function's environment (the globals for a .NET function) or a thread's; nil for anything else,
+    // which has none.
     private static int GetFenv(ref LuaCallContext c)
     {
-        if (!c.CheckAny(0).TryGetFunction(out var function))
+        var value = c.CheckAny(0);
+        if (value.TryGetFunction(out var function))
         {
-            return c.Return(LuaValue.Nil);
+            return c.Return(c.Engine.GetEnvironment(function) ?? c.Engine.Globals);
         }
 
-        return c.Return(c.Engine.GetEnvironment(function) ?? c.Engine.Globals);
+        return c.Return(value.TryGetThread(out var thread) ? thread.Environment : LuaValue.Nil);
     }
 
-    // setfenv(o, table): a Lua function's environment. Anything else, including level 0's thread environment (D-066),
-    // can't be changed.
+    // setfenv(o, table): a Lua function's environment or a thread's. Anything else can't be changed, levels included:
+    // debug.setfenv takes none.
     private static int SetFenv(ref LuaCallContext c)
     {
         var env = c.CheckTable(1);
-        if (!c[0].TryGetFunction(out var function) || !c.Engine.TrySetEnvironment(function, env))
+        if (c[0].TryGetThread(out var thread))
+        {
+            thread.Environment = env;
+        }
+        else if (!c[0].TryGetFunction(out var function) || !c.Engine.TrySetEnvironment(function, env))
         {
             c.Error(EnvironmentLibrary.SetFenvRefused);
         }

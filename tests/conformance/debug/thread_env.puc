@@ -1,0 +1,29 @@
+globals	globals	globals	globals
+0
+a	a	a	globals
+true	true	true
+true	true	true
+true	true
+globals
+true	a	a	a	globals
+a	a	a	globals
+globals	globals	globals	globals
+true	true	true
+true	b	b	b	globals
+dead	true
+b	b	b	globals
+globals	globals	globals	globals
+b	b	b	globals
+globals	globals	globals	globals
+true
+0	true
+0	true
+false	bad argument #2 to '?' (table expected, got no value)
+false	bad argument #2 to '?' (table expected, got number)
+false	'setfenv' cannot change environment of given object
+false	bad argument #1 to '?' (level must be non-negative)
+false
+false
+false	'setfenv' cannot change environment of given object
+false	bad argument #2 to '?' (table expected, got no value)
+true

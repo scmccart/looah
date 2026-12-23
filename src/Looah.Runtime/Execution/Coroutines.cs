@@ -87,11 +87,20 @@ internal static class Coroutines
         {
             if (failed)
             {
-                // An error or a fault ends the coroutine: drop its frames, close its upvalues, and keep nothing alive.
+                // An error or a fault ends the coroutine. After a Lua error its frames stay readable; after a fault
+                // (or a script's exit) drop them, close its upvalues, and keep nothing alive.
                 co.Yielding = false;
-                co.DropFrames(-1, 0);
-                co.Top = 0;
-                co.ResultBase = 0;
+                if (error is not null)
+                {
+                    co.KeepDeadFrames();
+                }
+                else
+                {
+                    co.DropFrames(-1, 0);
+                    co.Top = 0;
+                }
+
+                co.ResultBase = co.Top;
                 co.Fault = null;
             }
 

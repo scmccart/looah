@@ -7,9 +7,6 @@
 # - The test fails when the file passes, or stops anywhere else. Then remove the entry, or name the next bug.
 # - Nothing here is a skip: lines that can never pass belong in official-skips.txt.
 
-locals.lua:81 thread-env: setfenv(0, t) can't change a thread's environment.
-closure.lua:175 thread-env: setfenv(0, t) can't change a coroutine's environment. Line 416 (debug.setfenv of a coroutine) waits on it too.
-db.lua:228 host-args: debug.getlocal doesn't show a .NET function's arguments. Line 472 then waits on dead-traceback.
 calls.lua:250 load-pieces: load reads every piece before it reports a syntax error in the first ones.
 files.lua:245 setvbuf: file:setvbuf accepts a mode and ignores it.
 events.lua:302 newproxy: the base library has no newproxy.

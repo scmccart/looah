@@ -37,6 +37,13 @@ included. A host's own library derives from `LuaLibrary` and is opened the same 
 environment of any Lua function a script can get hold of, and of the functions that called it. Open them when
 everything shares the globals, not when the host loads code with an environment of its own that scripts must not see.
 
+`setfenv(0, t)` sets the environment of the running thread, as in Lua 5.1: the default for what scripts load on it
+later (`load`, `loadstring`, `loadfile`, `dofile`, `require`), which coroutines it then creates start with. It doesn't
+touch the host: `engine.Globals` stays the same table, and `engine.Load` uses it unless given another, also from a
+function called on that thread. The main thread keeps its environment between calls, so one script's `setfenv(0, t)`
+applies to what the next script loads. A host reads or sets it with `LuaThread.Environment`, and a host function that
+loads code for a script can pass `c.ThreadEnvironment` to `Load`.
+
 `collectgarbage()` runs a full, blocking .NET collection, which a script can ask for in a loop.
 `LuaEngineOptions.AllowCollect = false` makes it do nothing.
 
@@ -474,8 +481,10 @@ builds and trusted tools, not to mods.
 The same information is host API. A host's own debugger or error reporter doesn't need the library:
 
 - **`LuaCallContext.GetLevel(n)` and `LuaThread.GetLevel(n)`:** the level's `Source`, `ShortSource`, `CurrentLine`,
-  `Name` and `NameWhat`, and `GetLocal`/`SetLocal`. A suspended coroutine's levels can be read too. Unnamed
-  temporaries can be read but not written.
+  `Name` and `NameWhat`, and `GetLocal`/`SetLocal`. A suspended coroutine's levels can be read too, and
+  those of one a Lua error ended, until it is dropped: it holds its stack as a suspended one does. One made with
+  `coroutine.wrap` gives its stack up when it ends, unless the script got hold of it with `coroutine.running`. Unnamed
+  temporaries can be read but not written; a .NET function's level shows its arguments that way, and nothing it pushed.
 - **`LuaFunction`:** `Source`, `LineDefined`, `GetUpvalue` and `SetUpvalue`.
 - **`LuaEngine.Traceback(thread, message, level)`:** the traceback `debug.traceback` prints.
 - **`LuaEngine.CreateNameString(name)`:** the Lua string for one of these names, or for a traceback. Names in Lua source

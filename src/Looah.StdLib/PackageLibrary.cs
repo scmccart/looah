@@ -193,7 +193,7 @@ internal sealed class PackageLibrary : LuaLibrary
         var name = c.CheckString(0);
         if (state.Overrides.Count > 0 && state.Overrides.TryGetValue(name.ToString(), out var text))
         {
-            return Compiled(ref c, state, name, file: null, c.Engine.Load(Capped(ref c, text), "=" + name));
+            return Compiled(ref c, state, name, file: null, c.Engine.Load(Capped(ref c, text), "=" + name, c.ThreadEnvironment));
         }
 
         if (TryCompiledModule(name, out var compiled))
@@ -207,7 +207,7 @@ internal sealed class PackageLibrary : LuaLibrary
         }
 
         // A module source is a file: luaL_loadfile's '#' line and binary check apply, as in PUC-Rio's loader.
-        return Compiled(ref c, state, name, label, ChunkFiles.Load(c.Engine, Capped(ref c, module), "@" + label, fromFile: true));
+        return Compiled(ref c, state, name, label, ChunkFiles.Load(ref c, Capped(ref c, module), "@" + label, fromFile: true));
     }
 
     // M4's seam (D-036, host-ports R10): modules compiled to C# at build time are found here, by name, between the
