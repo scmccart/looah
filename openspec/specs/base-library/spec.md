@@ -7,7 +7,7 @@ Defines the basic functions of Lua 5.1 (§5.1) that looah provides without file 
 ## Requirements
 
 ### Requirement: The basic functions are available
-The system SHALL provide `_G`, `_VERSION`, `assert`, `collectgarbage`, `error`, `getmetatable`, `ipairs`, `load`, `loadstring`, `next`, `pairs`, `pcall`, `print`, `rawequal`, `rawget`, `rawset`, `select`, `setmetatable`, `tonumber`, `tostring`, `type`, `unpack` and `xpcall` as manual §5.1 describes them, and `getfenv` and `setfenv` in a library of their own.
+The system SHALL provide `_G`, `_VERSION`, `assert`, `collectgarbage`, `error`, `gcinfo`, `getmetatable`, `ipairs`, `load`, `loadstring`, `newproxy`, `next`, `pairs`, `pcall`, `print`, `rawequal`, `rawget`, `rawset`, `select`, `setmetatable`, `tonumber`, `tostring`, `type`, `unpack` and `xpcall` as manual §5.1 describes them (`gcinfo` and `newproxy`, which it doesn't mention, as PUC-Rio 5.1.5 does), and `getfenv` and `setfenv` in a library of their own.
 
 #### Scenario: Version
 - **WHEN** a script reads `_VERSION`
@@ -16,6 +16,10 @@ The system SHALL provide `_G`, `_VERSION`, `assert`, `collectgarbage`, `error`, 
 #### Scenario: Reference corpus
 - **WHEN** the conformance scripts for each function run
 - **THEN** their output equals PUC-Rio 5.1.5's recorded output
+
+#### Scenario: Proxies
+- **WHEN** a script calls `newproxy(true)` and passes the result to `newproxy`
+- **THEN** both proxies are userdata sharing one new, empty metatable
 
 ### Requirement: File loaders are absent
 The system SHALL NOT define `loadfile` or `dofile` while no file access has been granted. When the host opens the file-loading library with a file system, the system SHALL provide both as manual §5.1 describes them, reading through that file system and its path policy, compiling source only.
@@ -108,3 +112,14 @@ The system SHALL make `collectgarbage("collect")` run a full collection after wh
 #### Scenario: Unknown option
 - **WHEN** `collectgarbage("bad")` is called
 - **THEN** the message contains `invalid option 'bad'`
+
+### Requirement: A reader's chunk is compiled as it is read
+The system SHALL compile the pieces a reader function gives `load` as they arrive, call it no more after the first syntax error, and return nil and the error when the reader raises one, yields or gives something that isn't a string.
+
+#### Scenario: Early syntax error
+- **WHEN** `load` is given a reader that returns `*a = 123` one byte at a time
+- **THEN** it returns nil and a message after two calls of the reader
+
+#### Scenario: Yield in the reader
+- **WHEN** a reader called by `load` in a coroutine yields
+- **THEN** `load` returns nil and an error about yielding across a call boundary, and the coroutine goes on

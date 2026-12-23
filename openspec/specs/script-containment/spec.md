@@ -52,3 +52,84 @@ The system SHALL bound the memory, .NET stack and work that one call of a standa
 #### Scenario: Result past the limit
 - **WHEN** a script asks a library function for a string longer than the engine's string limit
 - **THEN** a "string length overflow" error is raised before the memory is allocated
+
+### Requirement: Memory an engine's scripts hold is budgeted
+The system SHALL charge the storage that scripts make an engine allocate against a budget the host sets, and raise a catchable "not enough memory" error instead of allocating past it. What scripts can no longer reach SHALL NOT count, except what a weak table holds for a key .NET has not yet collected. The engine MAY hold up to an eighth more than the budget before it notices. Memory that scripts have dropped and .NET has not collected is outside the budget.
+
+#### Scenario: Huge array
+- **WHEN** a script appends numbers to a table in an endless loop under a small budget
+- **THEN** a "not enough memory" error is raised, `pcall` catches it, and the engine runs further scripts normally
+
+#### Scenario: Many small objects
+- **WHEN** a script creates small tables without end and keeps them in a list under a small budget
+- **THEN** the error is raised before the engine holds more than the budget and an eighth of it
+
+#### Scenario: Strings and coroutines
+- **WHEN** scripts build strings by concatenation, `string.rep` and `gsub`, or create coroutines with grown stacks, without end, each under a small budget
+- **THEN** each ends with that error and the engine stays usable
+
+#### Scenario: High churn
+- **WHEN** a script allocates many times its budget and drops it, including as values of a weak-keyed table whose keys it drops
+- **THEN** it runs to its end
+
+#### Scenario: Weak values that keep their own keys
+- **WHEN** a script fills a weak-keyed table with values that lead to their own keys
+- **THEN** the error is raised
+
+#### Scenario: Retrying at the limit
+- **WHEN** a script catches the error and tries again without end
+- **THEN** the collections the engine forces stay in proportion to the memory charged, and a host's count hook sees the work
+
+#### Scenario: Recovery
+- **WHEN** the host clears the global that holds the memory after a refusal
+- **THEN** later scripts run normally
+
+#### Scenario: Refused table operation
+- **WHEN** `table.insert`, or `setmetatable` with a different `__mode`, runs out of memory
+- **THEN** it raises "not enough memory" and the table holds what it held before
+
+#### Scenario: Nested readers
+- **WHEN** a `load` reader calls `load` again, each giving a large first piece
+- **THEN** the nesting stops with "not enough memory" within the budget
+
+#### Scenario: Dropped engine
+- **WHEN** the host drops an engine that hit its budget and runs a collection
+- **THEN** the managed heap returns to within a fixed bound of its size before the engine was created
+
+### Requirement: Colliding keys cannot make work quadratic
+The system SHALL bound the keys compared to insert, look up or step past any one key, whatever keys a script crafts, in ordinary and weak tables, in the engine's own string and shape structures, and while compiling. Table traversal order SHALL stay the same in every process for the same operations, for attacked tables too, unless the engine has reached its limits on shared table layouts (D-082).
+
+#### Scenario: Crafted keys
+- **WHEN** a script inserts 100,000 string or number keys built to share one hash under the fixed hash, looks each up and traverses the table
+- **THEN** no single step compares more than a small fixed number of keys
+
+#### Scenario: Weak tables
+- **WHEN** a script fills a weak table with keys built to hash near one another
+- **THEN** no single step compares more than a small fixed number of keys
+
+#### Scenario: Crafted names and constants
+- **WHEN** a script passes `load` a chunk with tens of thousands of names or constants built to collide
+- **THEN** compiling compares no more of them for each, on average, than for ordinary names, and later strings of other scripts take no more comparisons than before
+
+#### Scenario: Deterministic order
+- **WHEN** two processes run a script that builds a table and traverses it, with ordinary keys or with crafted ones
+- **THEN** both visit the keys in the same order
+
+### Requirement: Replacing keys cannot make every insert a rehash
+The system SHALL resize a table's hash part so that adding and removing keys in turn costs a bounded amount of work per operation on average, whatever the table's size.
+
+#### Scenario: One key replaced in a full table
+- **WHEN** a script holds 65,535 keys and repeatedly removes one and adds a new one
+- **THEN** the slots visited by rehashes stay in proportion to the number of inserts
+
+#### Scenario: A few keys replaced beside a large array
+- **WHEN** a table holds an array of 2^20 items and two other keys, which a script replaces over and over
+- **THEN** the slots visited by rehashes stay under a fixed number per write
+
+#### Scenario: An array around half full
+- **WHEN** a script removes and adds items so that a table's array part shrinks and grows in turn
+- **THEN** the slots visited by rehashes stay under a fixed number per write
+
+#### Scenario: Tables that only grow
+- **WHEN** a script starts with an empty table and only adds keys to it
+- **THEN** its parts have the sizes Lua 5.1 gives them
