@@ -286,8 +286,9 @@ public ref struct LuaCallContext
     }
 
     /// <summary>
-    /// What a function returns after <see cref="CallThen"/> or <see cref="CallProtectedThen"/>: <c>return
-    /// context.CallThen(f, args, then);</c>. Not a result count.
+    /// What a function returns after asking for something with <see cref="CallThen"/>, <see cref="CallProtectedThen"/>,
+    /// <see cref="Yield"/> or <see cref="Raise(LuaValue)"/>: <c>return context.CallThen(f, args, then);</c>. Not a result
+    /// count.
     /// </summary>
     public const int Continue = int.MinValue;
 
@@ -342,8 +343,40 @@ public ref struct LuaCallContext
         thread.PendingArgs = arguments.Length;
         thread.PendingProtected = protect;
         thread.PendingHandler = hasHandler;
-        thread.PendingYield = false;
+        thread.Pending = PendingKind.Call;
         return Continue;
+    }
+
+    /// <summary>
+    /// Raises <paramref name="error"/>, any value, as it is, once this function returns <see cref="Continue"/>:
+    /// <c>return context.Raise(value);</c>. A script sees the same as when the function throws a
+    /// <see cref="LuaException"/>, but a <c>pcall</c> or <c>xpcall</c> in the same run of Lua code catches it without a
+    /// .NET exception, which is many times cheaper and allocates nothing. Where nothing there catches it, it is thrown.
+    /// </summary>
+    /// <returns><see cref="Continue"/>, which this function must return.</returns>
+    public readonly int Raise(LuaValue error)
+    {
+        var thread = _thread;
+        if (thread.PendingThen is not null)
+        {
+            throw new InvalidOperationException("A call or yield is already pending: return LuaCallContext.Continue.");
+        }
+
+        thread.PendingThen = Interpreter.RaiseRequest;
+        thread.Pending = PendingKind.Error;
+        thread.RaisedError = error;
+        return Continue;
+    }
+
+    /// <summary>
+    /// As <see cref="Raise(LuaValue)"/>, with <paramref name="message"/> prefixed by the position
+    /// <paramref name="level"/> names, as <see cref="Error(LuaString, int)"/> does.
+    /// </summary>
+    /// <returns><see cref="Continue"/>, which this function must return.</returns>
+    public readonly int Raise(LuaString message, int level)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        return Raise(new LuaValue(level > 0 ? LuaErrors.AtLevel(_thread, level, message) : message));
     }
 
     /// <summary>
@@ -375,7 +408,7 @@ public ref struct LuaCallContext
         thread.PendingArgs = values.Length;
         thread.PendingProtected = false;
         thread.PendingHandler = false;
-        thread.PendingYield = true;
+        thread.Pending = PendingKind.Yield;
         return Continue;
     }
 
@@ -540,6 +573,19 @@ internal sealed class HostFunction : LuaFunction
 
     /// <summary>The last trace that visited this function (<see cref="MemoryTrace"/>).</summary>
     internal int MemoryMark;
+}
+
+/// <summary>What a .NET function asked for before returning <see cref="LuaCallContext.Continue"/>.</summary>
+internal enum PendingKind : byte
+{
+    /// <summary>A call: <see cref="LuaCallContext.CallThen"/> or <see cref="LuaCallContext.CallProtectedThen"/>.</summary>
+    Call,
+
+    /// <summary><see cref="LuaCallContext.Yield"/>.</summary>
+    Yield,
+
+    /// <summary><see cref="LuaCallContext.Raise(LuaValue)"/>.</summary>
+    Error,
 }
 
 /// <summary>.NET functions the interpreter runs as frames rather than as calls (design D3).</summary>

@@ -45,9 +45,10 @@ internal sealed class WrappedCoroutine : ILuaMemoryHolder
         var error = result.Error;
         if (error.IsString || error.IsNumber)
         {
-            c.Error(engine.ToText(error), 1);
+            return c.Raise(engine.ToText(error), level: 1);
         }
 
-        throw new LuaException(error, result.Exception?.InnerException);
+        // Only a thrown error can carry the .NET exception behind it.
+        return result.Exception?.InnerException is { } inner ? throw new LuaException(error, inner) : c.Raise(error);
     }
 }

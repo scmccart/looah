@@ -79,12 +79,21 @@ internal static class Interpreter
         var protectedReturn = false;
         while (true)
         {
-            if (pending is not null)
+            if (pending is not null || thread.Raised)
             {
+                // A raised error (Raise) comes without an exception. Taken before a handler can run.
+                var raised = pending is null ? TakeRaised(thread) : default;
+
                 // Outside the catch block: a throw from inside one would nest exception dispatch on the .NET stack,
                 // once per level of .NET-Lua nesting (D-025).
-                if (!Unwind(thread, stopDepth, pending, out var resumeHost))
+                if (!Unwind(thread, stopDepth, pending, raised, out var resumeHost))
                 {
+                    // Raise checked that a frame here catches a raised error, so this one was thrown.
+                    if (pending is null)
+                    {
+                        throw new System.Diagnostics.UnreachableException("A raised error had no protected frame in its loop.");
+                    }
+
                     // Leaving this loop: frames below it may hold the xpcall whose handler must see these frames, which
                     // the .NET code between here and there drops on the way out. The traceback is made by the
                     // outermost entry's exception filter, which runs while every frame is still in place.
@@ -116,6 +125,11 @@ internal static class Interpreter
 
                 if (entry != RunEntry.Frame && !Start(thread, stopDepth, ref entry))
                 {
+                    if (thread.Raised)
+                    {
+                        continue;
+                    }
+
                     return;
                 }
 
@@ -182,6 +196,11 @@ internal static class Interpreter
             return;
         }
 
+        if (thread.Pending == PendingKind.Error)
+        {
+            Raise(thread); // throws, as nothing in this frame catches it: before a loop starts that would rethrow it
+        }
+
         Run(thread, hostDepth - 1, RunEntry.Pending);
     }
 
@@ -192,7 +211,7 @@ internal static class Interpreter
     public static void ContinueThread(LuaThread co) => Run(co, -1, RunEntry.Continue);
 
     // Starts the loop at a .NET function rather than a Lua frame. Returns false if nothing is left for the loop to run:
-    // the frames the entry continued have finished, or the thread yielded.
+    // the frames the entry continued have finished, the thread yielded, or an error is to be unwound.
     private static bool Start(LuaThread thread, int stopDepth, ref RunEntry entry)
     {
         var start = entry;
@@ -206,14 +225,19 @@ internal static class Interpreter
     }
 
     // Execute left early, at a .NET function's return (or finished with something asked for). A yield leaves every
-    // loop up to its resume; a collection runs now that the loop's locals are off the stack (D-065). Returns true if
-    // the loop continues where it left off.
+    // loop up to its resume; a raised error is unwound by this loop; a collection runs now that the loop's locals are
+    // off the stack (D-065). Returns true if the loop continues, where it left off or where the error is caught.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool Interrupted(LuaThread thread, int stopDepth)
     {
         if (thread.Yielding)
         {
             return false;
+        }
+
+        if (thread.Raised)
+        {
+            return true;
         }
 
         var engine = thread.Engine;
@@ -231,22 +255,63 @@ internal static class Interpreter
     /// set. For a collection, clears the calling frame's registers from <paramref name="from"/> to
     /// <paramref name="to"/>: every register from a call's base up is a temporary, so above its results they are dead,
     /// as PUC-Rio's collector, which marks only up to the C function's top, treats them (D-065). A yield leaves the
-    /// stack as it is.
+    /// stack as it is, and so does a raised error, whose handler may read the frames.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Leave(LuaThread thread, int from, int to)
     {
-        if (!thread.Yielding)
+        if (!thread.Leaving)
         {
             thread.ClearSlots(from, to);
         }
     }
 
+    // The continuation of an error request (LuaCallContext.Raise), which never runs: it marks the request as made.
+    internal static readonly LuaContinuation RaiseRequest = static (ref LuaCallContext _, bool _, int _) =>
+        throw new System.Diagnostics.UnreachableException();
+
+    // The host function on top asked to raise an error (LuaCallContext.Raise). If a frame of the running loop catches
+    // it, the loop leaves, as for a yield, and Run unwinds without a .NET exception (D-084). Otherwise the error has .NET
+    // frames to pass, so it is thrown.
+    private static void Raise(LuaThread thread)
+    {
+        thread.PendingThen = null;
+        for (var d = thread.Depth; ; d--)
+        {
+            ref var ci = ref thread.Frames[d];
+            if (ci.Protected)
+            {
+                thread.Raised = true;
+                thread.Engine.Interrupted = true;
+                return;
+            }
+
+            // The bottom frame of every loop: what is below it belongs to another.
+            if (ci.Kind == FrameKind.Boundary)
+            {
+                var error = thread.RaisedError;
+                thread.RaisedError = default;
+                throw new LuaException(error);
+            }
+        }
+    }
+
+    // The error Raise left for the loop to unwind. The loop starts again after it and chooses its form then, so of the
+    // reasons to leave it only a collection is still to come.
+    private static LuaValue TakeRaised(LuaThread thread)
+    {
+        var error = thread.RaisedError;
+        thread.RaisedError = default;
+        thread.Raised = false;
+        thread.Engine.Interrupted = thread.Engine.CollectRequested;
+        return error;
+    }
 
     // Finds the innermost protected frame above stopDepth. If there is one, calls its handler (if any) with the frames
     // still in place, closes the frame's upvalues, stores false and the error where the protected call's results go,
-    // and drops the frames above its caller. Returns false if there is none.
-    private static bool Unwind(LuaThread thread, int stopDepth, LuaException error, out bool resumeHost)
+    // and drops the frames above its caller. Returns false if there is none. The error is the exception, or, for one
+    // raised without (Raise), the value.
+    private static bool Unwind(LuaThread thread, int stopDepth, LuaException? error, LuaValue raised, out bool resumeHost)
     {
         resumeHost = false;
         var d = thread.Depth;
@@ -267,7 +332,10 @@ internal static class Interpreter
         var hasHandler = ci.Aux != 0;
         var forIn = ci.Kind == FrameKind.ForIn;
         var continued = ci.Kind == FrameKind.Continue;
-        var value = HandledValue(thread, error, hasHandler ? thread.Stack[func - 1] : default, func);
+        var handler = hasHandler ? thread.Stack[func - 1] : default;
+        var value = error is not null ? HandledValue(thread, error, handler, func)
+            : handler.IsNil ? raised
+            : CallHandler(thread, handler, raised);
 
         if (continued)
         {
@@ -760,6 +828,7 @@ internal static class Interpreter
     private static bool DropPending(LuaThread thread)
     {
         thread.PendingThen = null;
+        thread.RaisedError = default;
         return true;
     }
 
@@ -794,8 +863,8 @@ internal static class Interpreter
         {
             thread.PendingThen = null;
             throw new InvalidOperationException(count == LuaCallContext.Continue
-                ? "A host function returned LuaCallContext.Continue without asking for a call."
-                : "A host function asked for a call with CallThen but didn't return LuaCallContext.Continue.");
+                ? "A host function returned LuaCallContext.Continue without asking for a call, a yield or an error."
+                : "A host function asked for a call, a yield or an error but didn't return LuaCallContext.Continue.");
         }
 
         return count;
@@ -832,9 +901,17 @@ internal static class Interpreter
     {
         while (true)
         {
-            if (thread.PendingYield)
+            if (thread.Pending != PendingKind.Call)
             {
-                Suspend(thread);
+                if (thread.Pending == PendingKind.Yield)
+                {
+                    Suspend(thread);
+                }
+                else
+                {
+                    Raise(thread);
+                }
+
                 return false;
             }
 
@@ -983,7 +1060,7 @@ internal static class Interpreter
                     return true;
                 }
 
-                if (thread.Yielding)
+                if (thread.Leaving)
                 {
                     // The caller must leave its loop, as at the end of an entry from .NET.
                     kind = FrameKind.Boundary;
@@ -1918,7 +1995,7 @@ internal static class Interpreter
 
                     if (th.Engine.Interrupted)
                     {
-                        // A collection or a yield: Run handles it with this loop off the stack, then re-enters at
+                        // A collection, a yield or a raised error: Run handles it with this loop off the stack, then re-enters at
                         // ci.Pc, or after the resume (D-065, add-coroutines-and-host-calls D1).
                         Leave(th, nresults >= 0 ? func + nresults : th.Top, ci.Top);
                         return;
@@ -2135,9 +2212,10 @@ internal static class Interpreter
                         goto Enter;
                     }
 
-                    if (th.Yielding)
+                    if (th.Leaving)
                     {
-                        // A host iterator yielded: the resume completes this step (CompleteForIn).
+                        // A host iterator yielded: the resume completes this step (CompleteForIn). Or it raised an
+                        // error, which Run unwinds.
                         return;
                     }
 

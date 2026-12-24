@@ -87,15 +87,10 @@ internal sealed class BaseLibrary : LuaLibrary
         // its text with the caller's position, as 5.1's is; any other message, nil included, as it is.
         if (c.ArgumentCount < 2)
         {
-            c.Error(c.Engine.CreateString("assertion failed!"));
+            return c.Raise(c.Engine.CreateString("assertion failed!"), level: 1);
         }
 
-        if (c[1].IsString || c[1].IsNumber)
-        {
-            c.Error(c.CheckString(1));
-        }
-
-        throw new LuaException(c[1]);
+        return c[1].IsString || c[1].IsNumber ? c.Raise(c.CheckString(1), level: 1) : c.Raise(c[1]);
     }
 
     // error(message [, level]): a string or number gets the position its level names; any other value is raised as it is.
@@ -103,12 +98,9 @@ internal sealed class BaseLibrary : LuaLibrary
     {
         var level = c.OptionalInt(1, 1);
         var value = c[0];
-        if ((value.IsString || value.IsNumber) && level > 0)
-        {
-            c.Error(c.Engine.ToText(value), level);
-        }
-
-        throw new LuaException(value);
+        return (value.IsString || value.IsNumber) && level > 0
+            ? c.Raise(c.Engine.ToText(value), level)
+            : c.Raise(value);
     }
 
     private static int GetMetatable(ref LuaCallContext c)

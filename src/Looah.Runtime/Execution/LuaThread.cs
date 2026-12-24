@@ -353,6 +353,16 @@ public sealed class LuaThread : LuaObject
     /// </summary>
     internal bool Yielding;
 
+    /// <summary>
+    /// Set while the running loop leaves to unwind an error a .NET function raised with
+    /// <see cref="LuaCallContext.Raise(LuaValue)"/>, whose value is <see cref="RaisedError"/>. The function's frame is
+    /// still on top, and a protected frame that catches the error is in the same loop.
+    /// </summary>
+    internal bool Raised;
+
+    /// <summary>Whether the loop must leave without touching the stack: for a yield, or to unwind a raised error.</summary>
+    internal bool Leaving => Yielding | Raised;
+
     /// <summary>After a resume: where the values yielded or returned start, up to <see cref="Top"/>.</summary>
     internal int ResultBase;
 
@@ -423,7 +433,9 @@ public sealed class LuaThread : LuaObject
         HandlerDepth = 0;
         Fault = null;
         PendingThen = null;
-        PendingYield = false;
+        Pending = PendingKind.Call;
+        RaisedError = default;
+        Raised = false;
         Yielding = false;
         InHook = false;
         TracePc = 0;
@@ -497,11 +509,14 @@ public sealed class LuaThread : LuaObject
     internal bool PendingProtected, PendingHandler;
 
     /// <summary>
-    /// Whether the pending request is a yield (<see cref="LuaCallContext.Yield"/>) rather than a call: the values
-    /// yielded are the <see cref="PendingArgs"/> values from <see cref="PendingFunc"/>. Meaningful only while
+    /// What the pending request asks for. A yield's values are the <see cref="PendingArgs"/> values from
+    /// <see cref="PendingFunc"/>; an error's is <see cref="RaisedError"/>. Meaningful only while
     /// <see cref="PendingThen"/> is set: every request writes it.
     /// </summary>
-    internal bool PendingYield;
+    internal PendingKind Pending;
+
+    /// <summary>The value of an error asked for or being raised (<see cref="Raised"/>); nil otherwise.</summary>
+    internal LuaValue RaisedError;
 
     // Declared last: .NET lays out fields of one size in this order, and the interpreter reads those above it often.
 
