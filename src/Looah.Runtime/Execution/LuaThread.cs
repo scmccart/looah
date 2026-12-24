@@ -104,14 +104,15 @@ public sealed class LuaThread : LuaObject
         Engine.EnterChecked();
         try
         {
-            var result = Coroutines.Resume(this, arguments);
-            if (result.Count > 0)
+            var kind = Coroutines.Resume(this, arguments, out var error, out var exception);
+            var count = ResultCount;
+            if (count > 0)
             {
-                Stack.AsSpan(ResultBase, Math.Min(result.Count, results.Length)).CopyTo(results);
+                Stack.AsSpan(ResultBase, Math.Min(count, results.Length)).CopyTo(results);
             }
 
             Coroutines.ReleaseResults(this);
-            return result;
+            return new LuaResumeResult(kind, count, error, exception);
         }
         finally
         {
@@ -354,6 +355,9 @@ public sealed class LuaThread : LuaObject
 
     /// <summary>After a resume: where the values yielded or returned start, up to <see cref="Top"/>.</summary>
     internal int ResultBase;
+
+    /// <summary>After a resume: how many values were yielded or returned; 0 if it failed.</summary>
+    internal int ResultCount => Top - ResultBase;
 
     /// <summary>
     /// Whether .NET or Lua code may hold this thread: set when a function running on it reads

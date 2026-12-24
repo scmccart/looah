@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Looah.Frontend;
@@ -187,11 +188,13 @@ internal static class LuaNumber
     /// <c>luac</c>-style listings and the runtime both call it, and it doesn't allocate on <c>net10.0</c>.
     /// </summary>
     /// <param name="value">The number.</param>
-    /// <param name="destination">At least <see cref="MaxFormattedLength"/> bytes.</param>
+    /// <param name="destination">
+    /// Room for the result, which <see cref="MaxFormattedLength"/> bytes always are. Nothing past the result is written.
+    /// </param>
     /// <returns>The number of bytes written.</returns>
     public static int Format(double value, Span<byte> destination)
     {
-        const int Precision = 14;
+        // No stackalloc here: with a span parameter it would make every call stall (D-083).
         if (double.IsNaN(value) || double.IsInfinity(value))
         {
             var text = double.IsNaN(value) ? "nan" : value > 0 ? "inf" : "-inf";
@@ -210,6 +213,17 @@ internal static class LuaNumber
         {
             return pos + WriteInteger((long)magnitude, destination.Slice(pos));
         }
+
+        return pos + FormatDigits(magnitude, destination.Slice(pos));
+    }
+
+    // %.14g of a positive number that isn't a short integer. Its buffers cost it the stall Format avoids, which is little
+    // beside the formatting.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int FormatDigits(double magnitude, Span<byte> destination)
+    {
+        const int Precision = 14;
+        var pos = 0;
 
         // E13 gives the 14 significant digits correctly rounded: "d.dddddddddddddE+ddd".
         Span<byte> e = stackalloc byte[32];

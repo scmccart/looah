@@ -612,15 +612,17 @@ internal sealed class Parser
 
     private Expr SimpleExpression()
     {
-        var token = _lx.Current;
-        switch (token.Kind)
+        // The token's parts are read before Next, which overwrites it. Copying the whole token would stall (D-083).
+        switch (_lx.Current.Kind)
         {
             case TokenKind.Number:
+                var number = _lx.Current.Number;
                 _lx.Next();
-                return new NumberExpr(token.Number, _lx.LastLine);
+                return new NumberExpr(number, _lx.LastLine);
             case TokenKind.String:
+                var value = _lx.Current.Value!;
                 _lx.Next();
-                return new StringExpr(token.Value!, _lx.LastLine);
+                return new StringExpr(value, _lx.LastLine);
             case TokenKind.Nil:
                 _lx.Next();
                 return new NilExpr(_lx.LastLine);

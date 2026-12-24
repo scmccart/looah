@@ -41,15 +41,10 @@ public enum LuaResumeKind : byte
 /// </summary>
 public readonly struct LuaResumeResult
 {
-    internal LuaResumeResult(LuaResumeKind kind, int count)
+    internal LuaResumeResult(LuaResumeKind kind, int count, LuaValue error, LuaException? exception)
     {
         Kind = kind;
         Count = count;
-    }
-
-    internal LuaResumeResult(LuaValue error, LuaException? exception)
-    {
-        Kind = LuaResumeKind.Failed;
         Error = error;
         Exception = exception;
     }

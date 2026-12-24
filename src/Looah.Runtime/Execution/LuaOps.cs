@@ -396,7 +396,7 @@ internal static class LuaOps
                 n++;
             }
 
-            stack[last - n + 1] = Join(thread, stack.AsSpan(last - n + 1, n));
+            stack[last - n + 1] = Join(thread, stack, last - n + 1, n);
             last -= n - 1;
         }
 
@@ -406,45 +406,58 @@ internal static class LuaOps
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsStringLike(LuaValue v) => v.IsString || v.IsNumber;
 
-    /// <summary>Joins strings and numbers (numbers as <c>%.14g</c>) into one string, through the engine's cache.</summary>
+    /// <summary>
+    /// Joins the <paramref name="count"/> strings and numbers from <paramref name="first"/> in <paramref name="stack"/>
+    /// (numbers as <c>%.14g</c>) into one string, through the engine's cache.
+    /// </summary>
+    /// <remarks>The parts aren't passed as a span: with a stackalloc in the method, every call would stall (D-083).</remarks>
     [SkipLocalsInit]
-    public static LuaString Join(LuaThread thread, ReadOnlySpan<LuaValue> parts)
+    private static LuaString Join(LuaThread thread, LuaValue[] stack, int first, int count)
     {
         var strings = thread.Engine.Strings;
+        var parts = stack.AsSpan(first, count);
         if (parts.Length == 2 && parts[0].IsString && parts[1].IsString)
         {
             return strings.Concat(parts[0].StringUnchecked, parts[1].StringUnchecked);
         }
 
-        Span<byte> number = stackalloc byte[NumberFormatter.MaxLength];
+        // The length at most, taking each number as long as any can be. Only if that is too much for the buffer is the
+        // exact length found, which formats each number twice.
+        const int BufferSize = 256;
+        Span<byte> buffer = stackalloc byte[BufferSize];
         long length = 0;
-        foreach (var part in parts)
+        foreach (ref readonly var part in parts)
         {
-            length += part.IsString ? part.StringUnchecked.Length : NumberFormatter.Format(part.NumberUnchecked, number);
+            length += part.IsString ? part.StringUnchecked.Length : NumberFormatter.MaxLength;
         }
 
-        if (length > strings.MaxLength)
+        if (length > BufferSize)
         {
-            LuaErrors.Run(thread, "string length overflow");
+            length = 0;
+            foreach (ref readonly var part in parts)
+            {
+                length += part.IsString ? part.StringUnchecked.Length : NumberFormatter.Format(part.NumberUnchecked, buffer);
+            }
         }
 
-        if (length <= LuaString.ShortLength)
+        if (length <= BufferSize)
         {
-            Span<byte> small = stackalloc byte[LuaString.ShortLength];
-            Fill(parts, small[..(int)length]);
-            return strings.Get(small[..(int)length]);
+            var written = Fill(parts, buffer);
+            CheckJoined(thread, written);
+            return strings.Get(buffer[..written]);
         }
 
-        // Too long to share, so the buffer becomes the string, with no second copy.
+        // Too long to share, so the array becomes the string, with no second copy.
+        CheckJoined(thread, length);
         strings.Memory?.Charge(MemoryBudget.StringBytes((int)length));
         var bytes = new byte[length];
         Fill(parts, bytes);
         return new LuaString(bytes);
 
-        static void Fill(ReadOnlySpan<LuaValue> parts, Span<byte> buffer)
+        static int Fill(ReadOnlySpan<LuaValue> parts, Span<byte> buffer)
         {
             var at = 0;
-            foreach (var part in parts)
+            foreach (ref readonly var part in parts)
             {
                 if (part.IsString)
                 {
@@ -455,6 +468,16 @@ internal static class LuaOps
                 {
                     at += NumberFormatter.Format(part.NumberUnchecked, buffer[at..]);
                 }
+            }
+
+            return at;
+        }
+
+        static void CheckJoined(LuaThread thread, long length)
+        {
+            if (length > thread.Engine.Strings.MaxLength)
+            {
+                LuaErrors.Run(thread, "string length overflow");
             }
         }
     }

@@ -393,23 +393,29 @@ public ref struct LuaCallContext
             throw new ArgumentException("Not a coroutine of this engine.", nameof(coroutine));
         }
 
-        var result = Coroutines.Resume(coroutine, arguments);
+        var kind = Coroutines.Resume(coroutine, arguments, out var error, out var exception);
+        var count = coroutine.ResultCount;
+        TakeResults(_thread, coroutine, count);
+        return new LuaResumeResult(kind, count, error, exception);
+    }
+
+    // Pushes the count values a resumed coroutine left, and releases them there even if the stack can't grow. Apart from
+    // Resume, so that Resume has no try and can be inlined: its result is then written only once (D-083).
+    private static void TakeResults(LuaThread thread, LuaThread coroutine, int count)
+    {
         try
         {
-            if (result.Count > 0)
+            if (count > 0)
             {
-                var thread = _thread;
-                var top = Reserve(thread, result.Count, Interpreter.MinStack);
-                coroutine.Stack.AsSpan(coroutine.ResultBase, result.Count).CopyTo(thread.Stack.AsSpan(top));
-                thread.Top = top + result.Count;
+                var top = Reserve(thread, count, Interpreter.MinStack);
+                coroutine.Stack.AsSpan(coroutine.ResultBase, count).CopyTo(thread.Stack.AsSpan(top));
+                thread.Top = top + count;
             }
         }
         finally
         {
             Coroutines.ReleaseResults(coroutine);
         }
-
-        return result;
     }
 
     /// <summary>

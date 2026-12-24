@@ -32,6 +32,7 @@ internal class Lexer
     private int _lineStart;
     private int _tokenLine;
     private int _tokenColumn;
+    private Token _token;
     private Token _lookahead;
     private bool _hasLookahead;
 
@@ -74,7 +75,7 @@ internal class Lexer
     public string ChunkName => _chunkName;
 
     /// <summary>The current token.</summary>
-    public Token Current { get; private set; }
+    public ref readonly Token Current => ref _token;
 
     /// <summary>The line the scanner has reached.</summary>
     public int LineNumber { get; private set; }
@@ -88,13 +89,13 @@ internal class Lexer
         LastLine = LineNumber;
         if (_hasLookahead)
         {
-            Current = _lookahead;
+            _token = _lookahead;
             _hasLookahead = false;
         }
         else
         {
-            Current = Scan();
-            Count(Current);
+            Scan(ref _token);
+            Count(_token);
         }
     }
 
@@ -121,12 +122,12 @@ internal class Lexer
         });
 
     /// <summary>Reads the token after the current one without moving to it.</summary>
-    public Token Lookahead()
+    public ref readonly Token Lookahead()
     {
-        _lookahead = Scan();
+        Scan(ref _lookahead);
         Count(_lookahead);
         _hasLookahead = true;
-        return _lookahead;
+        return ref _lookahead;
     }
 
     /// <summary>How PUC-Rio names a kind of token in messages.</summary>
@@ -307,7 +308,11 @@ internal class Lexer
         }
     }
 
-    private Token Scan()
+    /// <summary>
+    /// Reads a token into <paramref name="token"/> and returns its kind. The token is written once, when all of it has
+    /// been read: until then an error in it still finds the token before.
+    /// </summary>
+    private TokenKind Scan(ref Token token)
     {
         while (true)
         {
@@ -329,7 +334,7 @@ internal class Lexer
                     Advance();
                     if (_current != '-')
                     {
-                        return Simple(TokenKind.Minus);
+                        return Simple(ref token, TokenKind.Minus);
                     }
 
                     Advance();
@@ -356,12 +361,12 @@ internal class Lexer
                     if (sep >= 0)
                     {
                         var value = ReadLongString(isString: true, sep);
-                        return Token.ForString(value!, (byte)'[', sep, _tokenLine, _tokenColumn);
+                        return token.SetString(value!, (byte)'[', sep, _tokenLine, _tokenColumn);
                     }
 
                     if (sep == -1)
                     {
-                        return Simple(TokenKind.LBracket);
+                        return Simple(ref token, TokenKind.LBracket);
                     }
 
                     throw LexError(LuaDiagnosticKind.InvalidLongStringDelimiter, [.. _buffer]);
@@ -371,69 +376,69 @@ internal class Lexer
                     Advance();
                     if (_current != '=')
                     {
-                        return Simple(TokenKind.Assign);
+                        return Simple(ref token, TokenKind.Assign);
                     }
 
                     Advance();
-                    return Simple(TokenKind.Eq);
+                    return Simple(ref token, TokenKind.Eq);
                 case '<':
                     Advance();
                     if (_current != '=')
                     {
-                        return Simple(TokenKind.Lt);
+                        return Simple(ref token, TokenKind.Lt);
                     }
 
                     Advance();
-                    return Simple(TokenKind.Le);
+                    return Simple(ref token, TokenKind.Le);
                 case '>':
                     Advance();
                     if (_current != '=')
                     {
-                        return Simple(TokenKind.Gt);
+                        return Simple(ref token, TokenKind.Gt);
                     }
 
                     Advance();
-                    return Simple(TokenKind.Ge);
+                    return Simple(ref token, TokenKind.Ge);
                 case '~':
                     Advance();
                     if (_current != '=')
                     {
-                        return Token.Simple(TokenKind.Other, _tokenLine, _tokenColumn, (byte)'~');
+                        return token.SetSimple(TokenKind.Other, _tokenLine, _tokenColumn, (byte)'~');
                     }
 
                     Advance();
-                    return Simple(TokenKind.Ne);
+                    return Simple(ref token, TokenKind.Ne);
                 case ':':
                     Advance();
                     if (_current != ':')
                     {
-                        return Simple(TokenKind.Colon);
+                        return Simple(ref token, TokenKind.Colon);
                     }
 
                     Advance();
-                    return Simple(TokenKind.DoubleColon);
+                    return Simple(ref token, TokenKind.DoubleColon);
                 case '"':
                 case '\'':
-                    return ReadString(_current);
+                    return ReadString(ref token, _current);
                 case '.':
                     SaveAndAdvance();
                     if (CheckNext('.'))
                     {
-                        return CheckNext('.') ? Simple(TokenKind.Dots) : Simple(TokenKind.Concat);
+                        return CheckNext('.') ? Simple(ref token, TokenKind.Dots) : Simple(ref token, TokenKind.Concat);
                     }
 
                     if (!IsDigit(_current))
                     {
-                        return Simple(TokenKind.Dot);
+                        return Simple(ref token, TokenKind.Dot);
                     }
 
-                    return ReadNumeral(_pos - 1);   // the numeral starts at the dot
+                    return ReadNumeral(ref token, _pos - 1);   // the numeral starts at the dot
                 case Eoz:
-                    return Simple(TokenKind.Eof);
+                    return Simple(ref token, TokenKind.Eof);
                 default:
                     if (IsDigit(_current))
                     {
-                        return ReadNumeral(_pos);
+                        return ReadNumeral(ref token, _pos);
                     }
 
                     if (IsIdentifierStart(_current))
@@ -447,18 +452,18 @@ internal class Lexer
 
                         var (name, kind) = _names.Intern(_source.AsSpan(start, _pos - start));
                         return kind == TokenKind.Name
-                            ? Token.ForName(name, _tokenLine, _tokenColumn)
-                            : Simple(kind);
+                            ? token.SetName(name, _tokenLine, _tokenColumn)
+                            : Simple(ref token, kind);
                     }
 
                     var c = (byte)_current;
                     Advance();
-                    return Token.Simple(SingleByteKind(c), _tokenLine, _tokenColumn, c);
+                    return token.SetSimple(SingleByteKind(c), _tokenLine, _tokenColumn, c);
             }
         }
     }
 
-    private Token Simple(TokenKind kind) => Token.Simple(kind, _tokenLine, _tokenColumn);
+    private TokenKind Simple(ref Token token, TokenKind kind) => token.SetSimple(kind, _tokenLine, _tokenColumn);
 
     private static byte[] EofText() => ByteText.Utf8(KindText(TokenKind.Eof));
 
@@ -482,7 +487,7 @@ internal class Lexer
         _ => TokenKind.Other,
     };
 
-    private Token ReadNumeral(int start)
+    private TokenKind ReadNumeral(ref Token token, int start)
     {
         // The numeral is split as LuaJIT's lexer splits it (D3), and read in place: it is contiguous in the source. It
         // runs over name characters and dots, and over a sign after the exponent letter: e or E, or p or P in a numeral
@@ -511,10 +516,10 @@ internal class Lexer
             throw LexError(LuaDiagnosticKind.MalformedNumber, text.ToArray());
         }
 
-        return Token.ForNumber(value, start, text.Length, _tokenLine, _tokenColumn);
+        return token.SetNumber(value, start, text.Length, _tokenLine, _tokenColumn);
     }
 
-    private Token ReadString(int delimiter)
+    private TokenKind ReadString(ref Token token, int delimiter)
     {
         SaveAndAdvance();
         while (_current != delimiter)
@@ -608,7 +613,7 @@ internal class Lexer
 
         Advance();   // the closing delimiter, which the value doesn't include
         var value = BufferSlice(1, _buffer.Count - 1);
-        return Token.ForString(value, (byte)delimiter, 0, _tokenLine, _tokenColumn);
+        return token.SetString(value, (byte)delimiter, 0, _tokenLine, _tokenColumn);
     }
 
     // LuaJIT's escapes (D3). A malformed one is "invalid escape sequence", quoting what the string had so far; the

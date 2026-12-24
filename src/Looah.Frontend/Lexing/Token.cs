@@ -51,15 +51,16 @@ internal enum TokenKind : byte
 
 /// <summary>A token and where it is.</summary>
 /// <remarks>
-/// Kept small, because one is built and copied for every token. What a message quotes for it is rebuilt only when a
-/// message needs it (<see cref="Lexer.NearText"/>): a name from <see cref="Name"/>, a number from its source text, a
-/// string from its delimiter and value.
+/// <para>Written in place and read by reference (D-083). Returned by value, each token was built from narrow writes and at
+/// once copied with wide reads, which the processor can't forward: that stall was over half the time of lexing.</para>
+/// <para>What a message quotes for it is rebuilt only when a message needs it (<see cref="Lexer.NearText"/>): a name from
+/// <see cref="Name"/>, a number from its source text, a string from its delimiter and value.</para>
 /// </remarks>
-internal readonly struct Token
+internal struct Token
 {
-    private readonly object? _payload;
+    private object? _payload;
 
-    private Token(TokenKind kind, int line, int column, byte b, double number, object? payload, int offset, int length)
+    private TokenKind Set(TokenKind kind, int line, int column, byte b, double number, object? payload, int offset, int length)
     {
         Kind = kind;
         Line = line;
@@ -69,45 +70,46 @@ internal readonly struct Token
         _payload = payload;
         Offset = offset;
         Length = length;
+        return kind;
     }
 
     /// <summary>The kind.</summary>
-    public TokenKind Kind { get; }
+    public TokenKind Kind { get; private set; }
 
     /// <summary>The line the token starts on.</summary>
-    public int Line { get; }
+    public int Line { get; private set; }
 
     /// <summary>The 1-based byte column the token starts at.</summary>
-    public int Column { get; }
+    public int Column { get; private set; }
 
     /// <summary>
     /// The byte of an <see cref="TokenKind.Other"/> token; for a string, its opening delimiter: <c>'</c>, <c>"</c> or
     /// <c>[</c> for a long string.
     /// </summary>
-    public byte Byte { get; }
+    public byte Byte { get; private set; }
 
     /// <summary>The value of a <see cref="TokenKind.Number"/>.</summary>
-    public double Number { get; }
+    public double Number { get; private set; }
 
     /// <summary>For a number, where its text starts in the source.</summary>
-    public int Offset { get; }
+    public int Offset { get; private set; }
 
     /// <summary>For a number, the length of its text in the source; for a long string, its level (the <c>=</c> count).</summary>
-    public int Length { get; }
+    public int Length { get; private set; }
 
     /// <summary>The bytes of a <see cref="TokenKind.String"/>.</summary>
-    public byte[]? Value => _payload as byte[];
+    public readonly byte[]? Value => _payload as byte[];
 
     /// <summary>The name of a <see cref="TokenKind.Name"/>, interned for the compilation.</summary>
-    public string? Name => _payload as string;
+    public readonly string? Name => _payload as string;
 
-    public static Token Simple(TokenKind kind, int line, int column, byte b = 0) => new(kind, line, column, b, 0, null, 0, 0);
+    public TokenKind SetSimple(TokenKind kind, int line, int column, byte b = 0) => Set(kind, line, column, b, 0, null, 0, 0);
 
-    public static Token ForName(string name, int line, int column) => new(TokenKind.Name, line, column, 0, 0, name, 0, 0);
+    public TokenKind SetName(string name, int line, int column) => Set(TokenKind.Name, line, column, 0, 0, name, 0, 0);
 
-    public static Token ForNumber(double value, int offset, int length, int line, int column) =>
-        new(TokenKind.Number, line, column, 0, value, null, offset, length);
+    public TokenKind SetNumber(double value, int offset, int length, int line, int column) =>
+        Set(TokenKind.Number, line, column, 0, value, null, offset, length);
 
-    public static Token ForString(byte[] value, byte delimiter, int level, int line, int column) =>
-        new(TokenKind.String, line, column, delimiter, 0, value, 0, level);
+    public TokenKind SetString(byte[] value, byte delimiter, int level, int line, int column) =>
+        Set(TokenKind.String, line, column, delimiter, 0, value, 0, level);
 }
