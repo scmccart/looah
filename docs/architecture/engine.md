@@ -62,6 +62,7 @@ public enum CompiledResult { Returned, Yielded, TailCall }
 - **A static dictionary used as a cache.** Instead: a field on the engine, with a cap.
 - **`Microsoft.Extensions.ObjectPool` or locks in the runtime.** Instead: the engine's own free list; it is single-threaded (D-040).
 - **Pooling something Lua may still hold,** such as a thread from `coroutine.create`.
+- **A hot method that takes a span and also has a `stackalloc`, or that returns a struct of more than 16 bytes.** Each call can write a value in pieces and at once read it back whole, which stalls the processor for ten cycles or more. Instead: put the `stackalloc` in a separate method on the rare path, or let the caller own the buffer; write a big struct in place, or return its parts (D-083).
 
 ## PR checklist
 

@@ -14,7 +14,7 @@ internal static class NumberFormatter
 
     /// <summary>Formats <paramref name="value"/> into <paramref name="destination"/>, returning the byte count.</summary>
     /// <param name="value">The number.</param>
-    /// <param name="destination">At least <see cref="MaxLength"/> bytes.</param>
+    /// <param name="destination">Room for the result, which <see cref="MaxLength"/> bytes always are.</param>
     public static int Format(double value, Span<byte> destination) => LuaNumber.Format(value, destination);
 
     /// <summary>The number as a .NET string.</summary>

@@ -130,6 +130,44 @@ public class LuaStringTests
     public void Hashes_are_the_same_in_every_process(string text, int expected) =>
         Assert.Equal(expected, LuaString.FromString(text).GetHashCode());
 
+    // The hash as defined, a byte at a time: the product reads the last bytes with overlapping loads (D-083), which
+    // differ by length and must give the same word.
+    [Fact]
+    public void Hashes_match_the_definition_at_every_length()
+    {
+        var bytes = new byte[41];
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            bytes[i] = (byte)(0xF1 - (i * 37));
+        }
+
+        for (var length = 0; length <= bytes.Length; length++)
+        {
+            var part = bytes.AsSpan(0, length);
+            Assert.Equal((length, Defined(part)), (length, LuaString.Hash(part)));
+        }
+
+        static int Defined(ReadOnlySpan<byte> bytes)
+        {
+            var h = 0x243F_6A88_85A3_08D3UL ^ ((ulong)bytes.Length * LuaString.Multiplier);
+            for (var at = 0; at < bytes.Length; at += 8)
+            {
+                var word = 0UL;
+                for (var i = at; i < Math.Min(at + 8, bytes.Length); i++)
+                {
+                    word |= (ulong)bytes[i] << (8 * (i - at));
+                }
+
+                h = (h ^ word) * LuaString.Multiplier;
+                h ^= h >> 29;
+            }
+
+            h ^= h >> 31;
+            var result = (int)((ulong)((uint)h ^ (uint)(h >> 32)) * LuaString.Multiplier >> 32);
+            return result == 0 ? 1 : result;
+        }
+    }
+
     [Fact]
     public void Hashing_covers_every_byte()
     {

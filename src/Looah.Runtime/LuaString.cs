@@ -173,17 +173,37 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
 
         if (i < bytes.Length)
         {
-            // The last 1 to 7 bytes as a little-endian word, zero-filled: one read instead of a loop per byte.
-            Span<byte> word = stackalloc byte[8];
-            word.Clear();
-            bytes.Slice(i).CopyTo(word);
-            h = Mix(h ^ BinaryPrimitives.ReadUInt64LittleEndian(word), Multiplier);
+            h = Mix(h ^ LastWord(bytes), Multiplier);
         }
 
         h ^= h >> 31;
         // Without this last multiply, names that end in a number make chains of up to 32 in a full table; with it, 10 (D-082).
         var result = (int)((ulong)((uint)h ^ (uint)(h >> 32)) * Multiplier >> 32);
         return result == 0 ? 1 : result;
+    }
+
+    /// <summary>
+    /// The bytes after the last whole eight, of which there must be some, as a little-endian word filled up with zeros.
+    /// Read from where they are, not through a stack buffer: with one, every call to <see cref="Hash"/> stalls (D-083).
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong LastWord(ReadOnlySpan<byte> bytes)
+    {
+        var length = bytes.Length;
+        if (length >= 8)
+        {
+            return BinaryPrimitives.ReadUInt64LittleEndian(bytes.Slice(length - 8)) >> (8 * (8 - (length & 7)));
+        }
+
+        // The whole string, by reads that may overlap: the bytes they share land in the same place.
+        if (length >= 4)
+        {
+            return BinaryPrimitives.ReadUInt32LittleEndian(bytes)
+                | ((ulong)BinaryPrimitives.ReadUInt32LittleEndian(bytes.Slice(length - 4)) << (8 * (length - 4)));
+        }
+
+        var middle = length >> 1;
+        return bytes[0] | ((ulong)bytes[middle] << (8 * middle)) | ((ulong)bytes[length - 1] << (8 * (length - 1)));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

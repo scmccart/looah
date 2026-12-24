@@ -10,38 +10,64 @@ internal static class Coroutines
     /// <summary>
     /// Resumes <paramref name="co"/> with <paramref name="arguments"/>. Its yielded or returned values are left on its
     /// stack from <see cref="LuaThread.ResultBase"/> to its top, for the caller to copy before
-    /// <see cref="ReleaseResults"/>. A refusal or an error is the result, never an exception.
+    /// <see cref="ReleaseResults"/>; a failure leaves none. A refusal or an error is the result, never an exception.
     /// </summary>
-    public static LuaResumeResult Resume(LuaThread co, ReadOnlySpan<LuaValue> arguments)
+    /// <remarks>
+    /// It gives the parts of a <see cref="LuaResumeResult"/>, which the last caller makes. Passed up as a struct, it was
+    /// written in pieces and at once copied whole at each level, and each copy stalled (D-083).
+    /// </remarks>
+    public static LuaResumeKind Resume(LuaThread co, ReadOnlySpan<LuaValue> arguments, out LuaValue error, out LuaException? exception)
     {
+        error = default;
+        exception = null;
         var engine = co.Engine;
         if (co.State != LuaThreadStatus.Suspended)
         {
-            return Refused(co, co.State switch
+            var message = co.State switch
             {
                 LuaThreadStatus.Running => "cannot resume running coroutine",
                 LuaThreadStatus.Normal => "cannot resume normal coroutine",
                 _ => "cannot resume dead coroutine",
-            });
+            };
+            return Refused(co, message, out error);
         }
 
         // Where the arguments go: above the function before the first resume, or where the yielded values were.
         var at = co.Yielding ? co.ResultBase : 1;
         if ((long)at + arguments.Length + Interpreter.MinStack > engine.Options.MaxStackSlots)
         {
-            return Refused(co, "stack overflow");
+            return Refused(co, "stack overflow", out error);
         }
 
         // Before the nesting level is taken, as the budget may refuse it. The coroutine then stays as it was.
         co.EnsureStack(at + arguments.Length + Interpreter.MinStack);
         if (!engine.TryEnterNested())
         {
-            return Refused(co, "C stack overflow");
+            return Refused(co, "C stack overflow", out error);
         }
 
         arguments.CopyTo(co.Stack.AsSpan(at));
         co.Top = at + arguments.Length;
+        exception = Run(engine, co, arguments.Length);
+        if (exception is not null)
+        {
+            error = exception.Value;
+            return LuaResumeKind.Failed;
+        }
 
+        if (co.Yielding)
+        {
+            return LuaResumeKind.Yielded;
+        }
+
+        co.ResultBase = 0;
+        co.Fault = null;
+        return LuaResumeKind.Completed;
+    }
+
+    // Runs the coroutine until it yields or ends, and returns the error that ended it, if any.
+    private static LuaException? Run(LuaEngine engine, LuaThread co, int argumentCount)
+    {
         var from = engine.Current;
         var hookEpoch = engine.HookEpoch;
         var interrupted = engine.Interrupted;
@@ -70,7 +96,7 @@ internal static class Coroutines
             }
             else
             {
-                Interpreter.StartThread(co, arguments.Length);
+                Interpreter.StartThread(co, argumentCount);
             }
 
             failed = false;
@@ -123,19 +149,7 @@ internal static class Coroutines
             engine.Interrupted = engine.CollectRequested || interrupted || engine.HookEpoch != hookEpoch;
         }
 
-        if (error is not null)
-        {
-            return new LuaResumeResult(error.Value, error);
-        }
-
-        if (co.Yielding)
-        {
-            return new LuaResumeResult(LuaResumeKind.Yielded, co.Top - co.ResultBase);
-        }
-
-        co.ResultBase = 0;
-        co.Fault = null;
-        return new LuaResumeResult(LuaResumeKind.Completed, co.Top);
+        return error;
     }
 
     /// <summary>Clears the values a resume left (<see cref="Resume"/>), once the caller has them.</summary>
@@ -146,9 +160,10 @@ internal static class Coroutines
     }
 
     // A resume that didn't run the coroutine, which stays as it was. Its message has no position, as PUC-Rio's.
-    private static LuaResumeResult Refused(LuaThread co, string message)
+    private static LuaResumeKind Refused(LuaThread co, string message, out LuaValue error)
     {
         co.ResultBase = co.Top;
-        return new LuaResumeResult(new LuaValue(co.Engine.Strings.Pin(LuaString.Utf8.GetBytes(message), owner: null)), null);
+        error = new LuaValue(co.Engine.Strings.Pin(LuaString.Utf8.GetBytes(message), owner: null));
+        return LuaResumeKind.Failed;
     }
 }

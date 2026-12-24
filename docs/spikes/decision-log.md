@@ -228,6 +228,7 @@ These change how far the numbers in the results files can be trusted.
 - **Alternatives:** `string` and `List<T>` without System.Memory, as the spike built it (gives up spans for no gain, since Roslyn loads System.Memory anyway); a `net10.0`-only front end run by an MSBuild step outside the compiler (full API, but generated code no longer updates live in the IDE); a separate front-end assembly packed beside the generator (fragile loading across hosts); a second, generator-only front end (two parsers to keep in agreement).
 - **Evidence:** `RESULTS-modelling.md`: a span lexer (`ReadOnlyMemory<char>` input, token offsets, names interned through a keyword-seeded table) allocates 13–23% less than the `string` one on real scripts and parses about 15–20% faster, on both targets alike. The generator's total time is unchanged (`gencost` clean build 29–31 ms either way), because lowering costs about six times as much as parsing. System.Memory is pinned to 4.6.0, the version Microsoft.CodeAnalysis 5.0.0 depends on, with `PrivateAssets="all"`: a design-time build passes the generator with no System.Memory beside it, and the host supplies it (Visual Studio's .NET Framework host not checked). The embedded IR built as code is about a third of the generated source. System.Memory chosen by the maintainer (2026-12-21).
 - **M1 measurement (byte lexer, `add-lua-front-end` design D1):** `bench/Looah.Benchmarks` `FrontEndBenchmarks`, full job, AMD Ryzen 7 8745HS, .NET 10.0.16, Linux. Lexing alone, looah's byte lexer against the spike's span lexer: `all` (about 20 KB) 91.2 against 62.7 µs and 11.9 against 10.8 KB; `nbody` 12.6 against 8.8 µs and 5.7 against 4.6 KB; `fib` 0.80 against 0.51 µs. Compiling: `all` 399 against 223 µs and 876 against 529 KB. The first measurement was 2.7× the time and 19× the bytes; copying each name and number, parsing long decimals with big integers, a wide token struct and reading through `ReadOnlyMemory.Span` per byte were the causes, and were fixed. The rest is the cost of following PUC-Rio's scanner exactly (its buffer, both line counters, messages' token text) and, in the compiler, of local-variable debug information and PUC-Rio's line rules, which the spike didn't keep. Byte input stays, because literals must keep arbitrary bytes.
+- **Since D-083:** lexing `all` takes 1.17× the spike's time and compiling it 1.78×.
 - **Revisit if:** the front end needs APIs that neither System.Memory nor `#if NET` can cover (share it as a source package instead); or load time shows up in a host's frame budget, since 20 KB of source takes about 0.4 ms.
 
 ## Allocation
@@ -425,6 +426,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - `tailcalls` (1.00–1.12×; the spike's own run varies by ±6%): each tail call nils the callee's whole frame, as PUC-Rio's `luaD_precall` does, because the compiler leaves out `LOADNIL` for registers at a function's start. It also clears what the replaced frame left above the new one (D-060). The spike cleared only the missing parameters, which is wrong for the full language.
 - **Alternatives:** intern strings in a weak table (D-010: slower to create strings, and the cache is already 12% faster on concatenation of distinct strings); skip the frame clear (wrong results for code the compiler emits).
 - **Evidence:** `ScriptBenchmarks`, default job, AMD Ryzen 7 8745HS, .NET 10.0.16, SDK 10.0.405, final run, looah's time ÷ the spike's: `closures` 0.88, `fib` 0.81, `loops` 0.96, `nbody` 0.75, `spectral` 0.94, `strings` 1.60, `tailcalls` 1.00. `fib`, `loops` and `tailcalls` allocate nothing. Before `LuaValue.StoreNumber` (D-017), `loops` was 1.31. In the same run, looah's time ÷ the others': Lua-CSharp 0.45–0.79 (faster on every script), MoonSharp 0.04–0.47, and NLua (native Lua through KeraLua's P/Invoke) 1.27–2.50.
+- **Corrected by D-083:** most of the gap in `strings` was processor stalls, not the cache. Without them it is 1.09×.
 - **Revisit if:** concatenation shows in real scripts; a rope or builder for `..` chains would cut the cache's work on intermediate strings. Or the IL tier (M4) moves the hot path out of the interpreter.
 
 ## Base library (M1)
@@ -962,3 +964,34 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - A script can still make one lookup compare 32 keys, and read 32 long strings if they share a hash. That is a bound, not a cost of zero.
   - Past an engine's shape limits (64 transitions from one shape, 4,096 shapes), whether a dead shape has made room decides if a table keeps its shape, and so its order. That depends on when .NET collects. It is older than this decision, and found by reading, not demonstrated.
 - **Revisit if:** .NET stops keying `string.GetHashCode` per process (tests check, under NativeAOT too); a script needs more than 16 million nodes in one keyed table; or a lockstep game reaches the shape limits.
+
+### D-083 Slower than the spike: store-forwarding stalls, and what remains
+- **Found:** most of what `strings`, `frame_ui` and the lexer lost to the spike was one processor effect. A value written in narrow pieces and at once read back in one wide load can't be forwarded from the store buffer, so the load waits for the stores to finish. Two shapes in C# cause it:
+  - A method with both a span parameter and a `stackalloc`. The JIT's stack protection copies the parameter, in two 8-byte stores, and reads it back as 16 bytes, on every call, whether the `stackalloc` is reached or not. `LuaNumber.Format`, `LuaString.Hash` and `LuaOps.Join` had it.
+  - A large struct filled field by field and then returned or copied whole. The lexer's `Token` (48 bytes) and the result of a coroutine's resume had it.
+- **Decided:** hot methods avoid both shapes (`engine.md`, anti-patterns). Buffers move to a rare path's own method, tokens are written in place, and `Coroutines.Resume` returns the parts of its result. `Join` also formats each number once instead of twice when the result is sure to fit its buffer. Hashes, messages and allocations are unchanged.
+- **Alternatives:**
+  - `ref` parameters or raw pointers instead of spans: not needed once the buffers are out of the way.
+  - Writing the code generator's `ExpDesc` in place too: 3% off compiling, for changes to every expression method.
+- **Evidence:** `ScriptBenchmarks`, `LibraryBenchmarks` and `FrontEndBenchmarks`; AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores; two or three rounds for the scripts, one for the spike, the library and the front end. Medians of launches; `perf` profiles showed the waiting loads.
+
+  | | Before | After | Change | After ÷ spike |
+  |---|---:|---:|---:|---:|
+  | `strings` | 4.22 ms | 2.73 ms | −35% | 1.09 |
+  | `frame_ui` | 51.2 µs | 40.3 µs | −21% | 0.88 |
+  | `coroutines` | 2.48 ms | 2.44 ms | −2% | 1.13 |
+  | `str_gsub` | 2.59 ms | 2.29 ms | −12% | |
+  | `str_gmatch` | 1.31 ms | 1.21 ms | −8% | |
+  | `str_method` | 7.07 ms | 6.53 ms | −8% | |
+  | lexing `all` | 103.8 µs | 73.6 µs | −29% | 1.17 |
+  | compiling `all` | 428 µs | 403 µs | −6% | 1.78 |
+
+  The other scripts are within 3%.
+- **`nbody` did not get slower in M2.** Its one long call per iteration first runs in .NET's intermediate on-stack replacement of the interpreter loop, about 60 ms, and only after about two seconds in the final code. BenchmarkDotNet's launches mix the two. Once in the final code, the means of six launches are 54.1 ms at the end of M1, 53.7 before the memory limit and 54.2 with it, and each version's launches spread over 3 to 4 ms. It takes 0.7 times the spike's time.
+- **Still slower than the spike, and kept:**
+  - `pcall_error` (1.27×): the time is in .NET's exception handling. An `error` that the interpreter unwinds without a .NET exception would avoid it, but is a change of its own.
+  - `coroutines` (1.13×): the nested loop per resume (D-069). `tailcalls` (1.07×): clearing frames (D-063). `strings` (1.09×): the hash and the cache. `frame_ai` (1.04×) is within what runs differ by.
+  - Compiling (1.78×): no single cause. It allocates 1.5 times the spike's bytes, and about a quarter of the time is in .NET's allocation and collection. The rest is spread over what the spike didn't keep (D-037).
+- **Slower than at the end of M1, and kept:** `frame_particles` by about 3%, with the memory limit (D-080), and table inserts of new keys by 10 to 27% in `TableBenchmarks`, probably the bounded chains and the memory limit (D-080, D-082; not profiled). Tables are still faster than the spike's.
+- **Not done:** the number formatters behind `string.format` have the first shape, several deep for `%g`. The spike had no `string.format` to compare with.
+- **Revisit if:** .NET stops copying span parameters in methods with a `stackalloc`, or a profile shows a hot load waiting on a store.
