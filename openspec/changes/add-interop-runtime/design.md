@@ -41,7 +41,8 @@ As converters are (D-068): a static index per binding type into an array on the 
 `__metatable` is the type's name, so `getmetatable(player)` gives `"Player"` and `setmetatable` refuses. The debug library, which a host opts in to, still sees the real one, so the accessors check the object they are given.
 
 ### D7. A binding's members work only on its own userdata
-Methods and accessors check the userdata's metatable, then the object's type. With only the type checked, a script could take `heal` from an object with a full view and call it on one whose binding hides it. An ordinary argument is checked by type alone: the host's method gets the object, and the script gains no member.
+Methods, accessors, arguments and conversions check the userdata's metatable, then the object's type. With only the type checked, a script could take `heal` from an object with a full view and call it on one whose binding hides it, or assign such an object to a property and read it back with the full view.
+- **Cost:** an object crossing under a derived class's binding isn't accepted where the base class is expected. The generator knows both, so `add-generated-objects` decides how a binding names the ones it accepts.
 - `is T` is a call in code .NET shares between types, so a binding keeps the last type that passed and compares that first.
 
 ## Failure cases
@@ -56,4 +57,4 @@ Methods and accessors check the userdata's metatable, then the object's type. Wi
 ## Risks
 
 - **Many short-lived objects fill the map between collections.** → Dead entries go when the map is full or measured, entries are charged, and an attack test covers a host function that makes objects for a script.
-- **A `T` that is a wide interface accepts userdata the host didn't mean,** such as a file handle for `IDisposable`. → Only userdata the host exposed exist; documented.
+- **How many entries of the map are dead is the collector's doing,** so a replay can be refused memory, or stopped by a count hook, at another instruction. → As for weak tables (D-081); documented.

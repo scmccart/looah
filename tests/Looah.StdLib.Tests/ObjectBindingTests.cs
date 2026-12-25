@@ -229,12 +229,13 @@ public sealed class ObjectBindingTests
 
     // Otherwise a view that hides members would be no protection from a script that also has a full one.
     [Fact]
-    public void A_method_is_no_use_on_an_object_of_another_binding()
+    public void A_binding_refuses_the_objects_of_another()
     {
         var hidden = new BoundPlayer();
         var lua = With(new BoundPlayer());
         lua.Engine.Open(LuaLibraries.Debug);
         Set(lua, "s", lua.Engine.Binding<StrangerBinding>().ToLua(hidden));
+        Set(lua, "opaque", lua.Engine.CreateUserdata(hidden));
         Assert.Equal(
             "false\tbad argument #1 to '?' (Player expected, got userdata)\nfalse\tPlayer expected, got userdata\nfalse\tPlayer expected, got userdata\n",
             lua.Run("""
@@ -245,8 +246,38 @@ public sealed class ObjectBindingTests
                 """));
         Assert.Equal(10, hidden.Health);
 
-        // An ordinary argument is an object of the type, however it is shown: the host's method decides what to do with it.
-        Assert.Equal("ann\n", lua.Run("print(p:name_of(s))"));
+        // Nor as an argument, or in a conversion, which a property could give back with the full view.
+        Assert.Equal(
+            """
+            false	bad argument #1 to '?' (Player expected, got userdata)
+            false	bad argument #2 to '?' (Player expected, got userdata)
+            false	test:3: 'friend' of Player can't be a userdata: a Player was expected
+
+            """.ReplaceLineEndings("\n"),
+            lua.Run("""
+                print(pcall(p.heal, opaque, 1))
+                print(pcall(p.name_of, p, s))
+                print(pcall(function() p.friend = s end))
+                """));
+    }
+
+    [Fact]
+    public void A_binding_that_needs_itself_to_be_made_is_misuse()
+    {
+        var lua = new Lua();
+        Assert.Contains("is needed to make itself", Assert.Throws<InvalidOperationException>(lua.Engine.Binding<SelfishBinding>).Message, StringComparison.Ordinal);
+
+        // A script can be the first to need one: it gets an error, and the process goes on.
+        Set(lua, "get", lua.Engine.CreateFunction("get", static (ref c) => c.Return(c.Engine.Binding<SelfishBinding>().ToLua([]))));
+        Assert.Equal("false\tuserdata\n", lua.Run("local ok, e = pcall(get) print(ok, type(e))"));
+    }
+
+    private sealed class SelfishBinding : LuaObjectBinding<object[]>, ILuaBinding<SelfishBinding>
+    {
+        private SelfishBinding(LuaEngine engine)
+            : base(engine, "Selfish") => engine.Binding<SelfishBinding>();
+
+        public static SelfishBinding Create(LuaEngine engine) => new(engine);
     }
 
     [Fact]

@@ -12,7 +12,8 @@ namespace Looah;
 /// <para>A refusal depends on what the engine's scripts did and never on .NET's collector, so a replay fails at the same
 /// instruction. Weak tables are the exception. How many of their entries are dead when they grow is the collector's doing,
 /// and a weak key's value is held, and counted, until the key has been collected (D-081). So before a refusal that such
-/// values could prevent, the budget has .NET collect (<see cref="TryCollect"/>).</para>
+/// values could prevent, the budget has .NET collect (<see cref="TryCollect"/>). So are bound objects, whose
+/// <see cref="IdentityMap"/> has dead entries in the same way.</para>
 /// <para>Only what a running script allocates is refused. What the host makes between calls counts, and brings the next
 /// measurement nearer, but it always succeeds: a host can then clear a global after a script filled the budget.</para>
 /// </remarks>

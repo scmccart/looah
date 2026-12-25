@@ -129,7 +129,8 @@ public abstract class LuaObjectBinding
 /// <see cref="SetProperty"/>. Get it with <see cref="LuaEngine.Binding{TBinding}"/>.</para>
 /// <para>Reading a member that isn't defined gives nil and assigning to one is an error, unless <see cref="GetItem"/> and
 /// <see cref="SetItem"/> say otherwise. Scripts can't reach or replace the metatable.</para>
-/// <para>The constructor can't ask for another binding that in turn needs this one: the methods can, when called.</para>
+/// <para>The constructor can't use this binding, nor another whose constructor does: that throws
+/// <see cref="InvalidOperationException"/>. The methods can, when called.</para>
 /// </remarks>
 public abstract class LuaObjectBinding<T> : LuaObjectBinding
     where T : class
@@ -170,28 +171,17 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
         return userdata;
     }
 
-    /// <summary>The object in a userdata, of any binding, if it is a <typeparamref name="T"/>.</summary>
+    /// <summary>The object in a userdata this binding made.</summary>
+    /// <remarks>
+    /// A userdata of another binding is refused, even if its object is a <typeparamref name="T"/>. That binding may hide what
+    /// this one offers, and a script could otherwise use this one's methods on its objects, or pass one through a property to
+    /// get it back with this one's members. A host that wants the object anyway has <see cref="LuaUserdata.Value"/>.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool TryFromLua(LuaValue value, [NotNullWhen(true)] out T? result)
+    public bool TryFromLua(LuaValue value, [NotNullWhen(true)] out T? result)
     {
-        if (value.TryGetUserdata(out var userdata) && userdata.Value is T found)
-        {
-            result = found;
-            return true;
-        }
-
-        result = null;
-        return false;
-    }
-
-    // The object in a userdata this binding made. One of another binding of the same type is refused: that binding may hide
-    // what this one offers, and a script could otherwise take a method from here and call it on the other's object.
-    //
-    // The type is checked too, since the debug library can give any userdata this metatable. In code shared between types
-    // "is T" is a call, so the last type that passed is kept. Unsafe.As is sound as only a type that passed is stored.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryTarget(LuaValue value, [NotNullWhen(true)] out T? result)
-    {
+        // The type is checked too, since the debug library can give any userdata this metatable. In code shared between types
+        // "is T" is a call, so the last type that passed is kept. Unsafe.As is sound as only a type that passed is stored.
         if (value.TryGetUserdata(out var userdata) && ReferenceEquals(userdata.Metatable, Metatable))
         {
             var target = userdata.Value;
@@ -218,20 +208,12 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
         return true;
     }
 
-    /// <summary>The object a method was called on: argument 0, which must be a userdata of this binding.</summary>
+    /// <summary>The object a method was called on: argument 0.</summary>
     /// <exception cref="LuaException">"bad argument #1 to 'name' (Player expected, got T)": not called with a colon.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    protected T Self(ref LuaCallContext c)
-    {
-        if (!TryTarget(c[0], out var result))
-        {
-            c.TypeError(0, TypeName);
-        }
+    protected T Self(ref LuaCallContext c) => Argument(ref c, 0);
 
-        return result;
-    }
-
-    /// <summary>Argument <paramref name="index"/> (from 0), an object of this type under any binding.</summary>
+    /// <summary>Argument <paramref name="index"/> (from 0), an object of this binding (<see cref="TryFromLua"/>).</summary>
     /// <exception cref="LuaException">"bad argument #n to 'name' (Player expected, got T)".</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T Argument(ref LuaCallContext c, int index)
@@ -328,7 +310,7 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private T Target(LuaThread thread, LuaValue target)
     {
-        if (!TryTarget(target, out var self))
+        if (!TryFromLua(target, out var self))
         {
             LuaErrors.Run(thread, $"{TypeName} expected, got {target.TypeName}");
         }
@@ -391,7 +373,7 @@ internal sealed class BindingConverter<T, TBinding> : LuaConverter<T>
     public override LuaValue ToLua(LuaEngine engine, T value) => engine.Binding<TBinding>().ToLua(value);
 
     public override bool TryFromLua(LuaEngine engine, LuaValue value, [MaybeNullWhen(false)] out T result) =>
-        LuaObjectBinding<T>.TryFromLua(value, out result);
+        engine.Binding<TBinding>().TryFromLua(value, out result);
 }
 
 /// <summary>

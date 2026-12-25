@@ -8,6 +8,7 @@ public sealed partial class LuaEngine
     // Bindings by LuaBindingSlot<TBinding>.Index. Only AddBinding<TBinding> writes slot Index of TBinding, with a
     // TBinding, so the Unsafe.As in Binding<TBinding> is sound.
     private LuaObjectBinding?[] _bindings = [];
+    private readonly HashSet<int> _bindingsBeingMade = [];
 
     /// <summary>Wraps a .NET object as a userdata, for a host that does without a binding.</summary>
     /// <param name="value">The object. Scripts can pass it around, and reach only what <paramref name="metatable"/> offers.</param>
@@ -46,7 +47,22 @@ public sealed partial class LuaEngine
     private TBinding AddBinding<TBinding>(int index)
         where TBinding : LuaObjectBinding, ILuaBinding<TBinding>
     {
-        var binding = TBinding.Create(this);
+        // A binding needed to make itself would recurse without end, or be made twice.
+        if (!_bindingsBeingMade.Add(index))
+        {
+            throw new InvalidOperationException($"{typeof(TBinding).Name} is needed to make itself. Use it from its methods, not its constructor.");
+        }
+
+        TBinding binding;
+        try
+        {
+            binding = TBinding.Create(this);
+        }
+        finally
+        {
+            _bindingsBeingMade.Remove(index);
+        }
+
         if (!ReferenceEquals(binding.Engine, this))
         {
             throw new InvalidOperationException($"{typeof(TBinding).Name}.Create returned a binding for another engine.");
