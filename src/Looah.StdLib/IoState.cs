@@ -100,13 +100,16 @@ internal sealed class IoState : IDisposable, ILuaMemoryHolder
             return LuaPath.Refused;
         }
 
-        Engine.ChargeMemory(IoFile.OpenSize + IoFile.ClosedSize);   // before there is a stream to leak
+        // All that can be refused comes before there is a stream to leak: the memory, then the handle.
+        Engine.ChargeMemory(IoFile.OpenSize + IoFile.ObjectSize);
 
         var admitted = Admit();
         if (!admitted.Succeeded)
         {
             return admitted;
         }
+
+        var made = Wrap(new IoFile(mode.Mode));
 
         if (mode.Exclusive && mode.Mode is not (LuaFileMode.Read or LuaFileMode.ReadUpdate))
         {
@@ -146,7 +149,7 @@ internal sealed class IoState : IDisposable, ILuaMemoryHolder
             }
         }
 
-        handle = Register(new IoFile(stream!, mode.Mode, temporaryPath: null));
+        handle = Register(made, stream!, temporaryPath: null);
         return LuaIoResult.Success;
     }
 
@@ -160,7 +163,8 @@ internal sealed class IoState : IDisposable, ILuaMemoryHolder
             return admitted;
         }
 
-        Engine.ChargeMemory(IoFile.OpenSize + IoFile.ClosedSize);
+        Engine.ChargeMemory(IoFile.OpenSize + IoFile.ObjectSize);
+        var made = Wrap(new IoFile(LuaFileMode.WriteUpdate));   // before there is a file, as in Open
         var created = Files.CreateTemporary(out var path);
         if (!created.Succeeded)
         {
@@ -185,7 +189,7 @@ internal sealed class IoState : IDisposable, ILuaMemoryHolder
             return result;
         }
 
-        handle = Register(new IoFile(stream!, LuaFileMode.WriteUpdate, path));
+        handle = Register(made, stream!, path);
         return LuaIoResult.Success;
     }
 
@@ -317,16 +321,19 @@ internal sealed class IoState : IDisposable, ILuaMemoryHolder
         : _open.Count >= Options.MaxOpenFiles ? LuaIoResult.Failure(LuaIoResult.TooManyOpenFiles)
         : LuaIoResult.Success;
 
-    private LuaUserdata Register(IoFile file)
+    // Opens the handle made by Wrap. Nothing here can fail.
+    private LuaUserdata Register(LuaUserdata handle, Stream stream, string? temporaryPath)
     {
+        var file = (IoFile)handle.Value;
+        file.Attach(stream, temporaryPath);
         file.Slot = _open.Count;
 #pragma warning disable RS0030 // bounded by MaxOpenFiles (engine R4)
         _open.Add(file);
 #pragma warning restore RS0030
-        return Wrap(file);
+        return handle;
     }
 
-    private LuaUserdata Wrap(IoFile file) => new(file) { Metatable = Metatable };
+    private LuaUserdata Wrap(IoFile file) => Engine.CreateUserdata(file, Metatable);
 }
 
 /// <summary>A C <c>fopen</c> mode as glibc reads it (add-host-libraries D4).</summary>

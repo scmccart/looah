@@ -236,6 +236,86 @@ var chunk = (LuaLoadResult.Loaded)engine.Load("return twice(function(x) return x
 Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 42
 ```
 
+The `Check` and `Optional` methods convert between numbers and strings as Lua's own functions do. `c.Argument<T>(i)`
+reads an argument strictly instead, as typed calls do: `"10"` isn't a number.
+
+## Expose a .NET object
+
+A binding says which members of a class scripts can use, and by what names. Nothing else about the object can be reached.
+
+```csharp
+public sealed class Player
+{
+    public double Health { get; set; } = 10;
+
+    public void Heal(double amount) => Health += amount;
+}
+
+public sealed class PlayerBinding : LuaObjectBinding<Player>, ILuaBinding<PlayerBinding>
+{
+    private PlayerBinding(LuaEngine engine)
+        : base(engine, "Player")
+    {
+        DefineProperty("health", id: 0, canWrite: true);
+        DefineMethod("heal", Heal);
+    }
+
+    public static PlayerBinding Create(LuaEngine engine) => new(engine);
+
+    protected override LuaValue GetProperty(Player self, int id) => id switch
+    {
+        0 => self.Health,
+        _ => base.GetProperty(self, id),
+    };
+
+    protected override void SetProperty(Player self, int id, LuaAssignment value)
+    {
+        switch (id)
+        {
+            case 0:
+                self.Health = value.Convert<double>(); // or an error that says a number was expected
+                break;
+            default:
+                base.SetProperty(self, id, value);
+                break;
+        }
+    }
+
+    private int Heal(ref LuaCallContext c)
+    {
+        Self(ref c).Heal(c.Argument<double>(1)); // argument 0 is the player
+        return 0;
+    }
+}
+```
+
+The engine makes one of each binding. `ToLua` turns an object into a value to pass to a script or put in a table:
+
+```csharp
+var engine = new LuaEngine();
+var player = new Player();
+engine.Globals[engine.CreateString("player")] = engine.Binding<PlayerBinding>().ToLua(player);
+var chunk = (LuaLoadResult.Loaded)engine.Load("player.health = 5 player:heal(3) return player.health", "=sample");
+Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 8
+```
+
+- **Reading, assigning and calling allocate nothing**, and neither does passing an object the script still holds.
+- **An unknown member reads as nil,** as in a table. Assigning to one is an error.
+- **An object is the same value each time** while a script keeps it, so it works as a table key. Once scripts have dropped
+  it, it may get a new one. Pass `identity: false` to the base constructor for objects made in great numbers and passed
+  once, such as events: they are cheaper then, and equal by `==`, but not as table keys.
+- **`getmetatable` gives a script the type's name,** and the metatable can't be replaced. The `debug` library can see it.
+- **Exceptions become Lua errors,** as in a host function. A property's accessor can call Lua but can't yield.
+- **A binding accepts only its own objects,** as `self`, as an argument and in conversions. One class can have two bindings,
+  such as a full view and one that hides members, and a script can't turn one into the other.
+- **With `MaxMemory` or a count hook,** where a script that is given objects is stopped can differ between runs by a little,
+  as with weak tables: it depends on when .NET collects.
+- **`engine.RegisterBinding<Player, PlayerBinding>()`** lets `Invoke`, `c.Argument<Player>(i)` and `value.Convert<Player>()`
+  take and give the type.
+- **For a collection, override `GetItem` and `SetItem`,** which get the keys that aren't members' names.
+
+`engine.CreateUserdata(value)` wraps an object that scripts only pass around.
+
 ## Run coroutines
 
 A coroutine is a `LuaThread`. The host makes one from a function, resumes it, and reads what it yielded or

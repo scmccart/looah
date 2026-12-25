@@ -499,8 +499,7 @@ internal sealed class BaseLibrary : LuaLibrary
         public int New(ref LuaCallContext c)
         {
             var argument = c[0];
-            c.Engine.ChargeMemory(Charged.UserdataSize);
-            var proxy = new LuaUserdata(Content);
+            var proxy = c.Engine.CreateUserdata(Content);
             if (argument.IsTruthy)
             {
                 if (argument.IsBoolean)

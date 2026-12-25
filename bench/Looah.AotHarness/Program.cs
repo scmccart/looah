@@ -151,6 +151,18 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
     }
 }
 
+// A bound object (add-interop-runtime): members, identity, a strict argument's message, and a typed call.
+{
+    var engine = TestLua.Engine();
+    var player = new HarnessPlayer { Health = 5 };
+    engine.RegisterBinding<HarnessPlayer, HarnessPlayerBinding>();
+    var binding = engine.Binding<HarnessPlayerBinding>();
+    engine.Globals[engine.CreateString("p")] = binding.ToLua(player);
+    engine.Globals[engine.CreateString("q")] = binding.ToLua(player);
+    Console.WriteLine("bound " + engine.Eval("p.health = p.health + 1 p:heal(2) return p.health, p == q, p.other, pcall(p.heal, p, 'x')"));
+    Console.WriteLine($"bound typed {engine.Invoke<HarnessPlayer, double>(engine.Compile("return (...).health"), player):R}");
+}
+
 // Containment on a 256 KB thread: deep recursion completes, unbounded recursion and .NET nesting fail cleanly.
 string containment = "";
 var thread = new Thread(
@@ -205,6 +217,36 @@ internal enum HarnessSmall : byte
 {
     A,
     B = 200,
+}
+
+internal sealed class HarnessPlayer
+{
+    public double Health { get; set; }
+}
+
+internal sealed class HarnessPlayerBinding : LuaObjectBinding<HarnessPlayer>, ILuaBinding<HarnessPlayerBinding>
+{
+    private HarnessPlayerBinding(LuaEngine engine)
+        : base(engine, "Player")
+    {
+        DefineProperty("health", 0, canWrite: true);
+        DefineMethod("heal", Heal);
+    }
+
+    public static HarnessPlayerBinding Create(LuaEngine engine) => new(engine);
+
+    protected override LuaValue GetProperty(HarnessPlayer self, int id) => self.Health;
+
+    protected override void SetProperty(HarnessPlayer self, int id, LuaAssignment value)
+    {
+        self.Health = value.Convert<double>();
+    }
+
+    private int Heal(ref LuaCallContext c)
+    {
+        Self(ref c).Health += c.Argument<double>(1);
+        return 0;
+    }
 }
 
 internal sealed record HarnessHandle(int Id);

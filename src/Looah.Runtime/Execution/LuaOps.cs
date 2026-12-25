@@ -106,6 +106,12 @@ internal static class LuaOps
 
             if (tm.IsFunction)
             {
+                if (tm.AsObject() is MemberAccessor accessor)
+                {
+                    result = accessor.Binding.Index(thread, t, key);
+                    return true;
+                }
+
                 return CallMeta(thread, tm, t, key, frames, aux: 0, out result);
             }
 
@@ -141,6 +147,12 @@ internal static class LuaOps
 
             if (tm.IsFunction)
             {
+                if (tm.AsObject() is MemberAccessor accessor)
+                {
+                    accessor.Binding.NewIndex(thread, t, key, value);
+                    return true;
+                }
+
                 return CallMeta(thread, tm, t, key, value, frames);
             }
 

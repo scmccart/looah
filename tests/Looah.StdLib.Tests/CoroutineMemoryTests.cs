@@ -74,7 +74,7 @@ public sealed class CoroutineMemoryTests
         {
             var held = new object();
             pushed = new WeakReference<object>(held);
-            c.Push(new LuaUserdata(held));
+            c.Push(c.Engine.CreateUserdata(held));
         }
     }
 

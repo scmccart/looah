@@ -151,15 +151,14 @@ public abstract class LuaFunction : LuaObject
     }
 }
 
-/// <summary>A .NET object passed into Lua. Any object a script can hold that isn't a Lua value is wrapped in one.</summary>
+/// <summary>
+/// A .NET object passed into Lua. Any object a script can hold that isn't a Lua value is wrapped in one, by a
+/// <see cref="LuaObjectBinding{T}"/> or <see cref="LuaEngine.CreateUserdata"/>.
+/// </summary>
 public sealed class LuaUserdata : LuaObject
 {
-    /// <summary>Wraps a .NET object.</summary>
-    public LuaUserdata(object value)
-    {
-        ArgumentNullException.ThrowIfNull(value);
-        Value = value;
-    }
+    /// <summary>Wraps a .NET object, which the caller has charged for (engine R4).</summary>
+    internal LuaUserdata(object value) => Value = value;
 
     /// <summary>The last trace that visited this userdata (<see cref="MemoryTrace"/>).</summary>
     internal int MemoryMark;

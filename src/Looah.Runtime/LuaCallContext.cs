@@ -221,6 +221,32 @@ public ref struct LuaCallContext
         return function;
     }
 
+    /// <summary>
+    /// Argument <paramref name="index"/> converted to <typeparamref name="T"/> as <see cref="LuaConvert{T}"/> does. That is
+    /// stricter than the <c>Check…</c> methods, which convert between numbers and strings as Lua's own functions do.
+    /// </summary>
+    /// <remarks>Nil and an absent argument convert to a nullable value type such as <c>int?</c>.</remarks>
+    /// <exception cref="LuaException">"bad argument #n to 'name' (number expected, got T)".</exception>
+    /// <exception cref="InvalidOperationException"><typeparamref name="T"/> has no conversion.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public readonly T Argument<T>(int index)
+    {
+        if (!LuaConvert<T>.TryFromLua(Engine, this[index], out var result))
+        {
+            ConversionError<T>(index);
+        }
+
+        return result;
+    }
+
+    // The conversion's own text, "a number", without its article, as luaL_argerror's messages have it.
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    private readonly void ConversionError<T>(int index)
+    {
+        var expected = LuaConvert<T>.Expected(Engine);
+        TypeError(index, expected.StartsWith("a ", StringComparison.Ordinal) ? expected[2..] : expected);
+    }
+
     /// <summary>Raises "value expected" if argument <paramref name="index"/> is absent (luaL_checkany).</summary>
     public readonly LuaValue CheckAny(int index)
     {
@@ -556,7 +582,7 @@ public ref struct LuaCallContext
 public delegate int LuaContinuation(ref LuaCallContext context, bool succeeded, int count);
 
 /// <summary>A <see cref="LuaHostFunction"/> as a Lua value, with the name it reports in messages.</summary>
-internal sealed class HostFunction : LuaFunction
+internal class HostFunction : LuaFunction
 {
     public HostFunction(string name, LuaHostFunction body, HostFunctionKind kind = HostFunctionKind.Plain)
     {

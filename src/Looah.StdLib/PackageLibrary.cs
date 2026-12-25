@@ -539,8 +539,8 @@ internal sealed class PackageLibrary : LuaLibrary
             Loaded = engine.CreateTable();
             Source = source;
             Overrides = overrides;
-            Self = new LuaUserdata(this);
-            Sentinel = new LuaUserdata(new object());
+            Self = engine.CreateUserdata(this);
+            Sentinel = engine.CreateUserdata(new object());
             Text = new StringState(engine);
             LoadersKey = engine.CreateString("loaders");
             PreloadKey = engine.CreateString("preload");
