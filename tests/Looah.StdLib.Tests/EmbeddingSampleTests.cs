@@ -1,6 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSample.Player;
+using PlayerBinding = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSample.PlayerBinding;
 
 namespace Looah.StdLib.Tests;
 
@@ -359,6 +361,65 @@ public sealed partial class EmbeddingSampleTests
         Console.WriteLine(engine.Call(chunk.Function)); // 1970-01-02 00:01
 
         Assert.Equal(["1970-01-02 00:01"], Console.Lines);
+    }
+
+    [Fact]
+    public void Expose_an_object()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        var player = new Player();
+        engine.Globals[engine.CreateString("player")] = engine.Binding<PlayerBinding>().ToLua(player);
+        var chunk = (LuaLoadResult.Loaded)engine.Load("player.health = 5 player:heal(3) return player.health", "=sample");
+        Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 8
+
+        Assert.Equal(["8"], Console.Lines);
+    }
+
+    // The classes of the sample above, at the indentation the samples are looked for with.
+    public static class BindingSample
+    {
+        public sealed class Player
+        {
+            public double Health { get; set; } = 10;
+
+            public void Heal(double amount) => Health += amount;
+        }
+
+        public sealed class PlayerBinding : LuaObjectBinding<Player>, ILuaBinding<PlayerBinding>
+        {
+            private PlayerBinding(LuaEngine engine)
+                : base(engine, "Player")
+            {
+                DefineProperty("health", id: 0, canWrite: true);
+                DefineMethod("heal", Heal);
+            }
+
+            public static PlayerBinding Create(LuaEngine engine) => new(engine);
+
+            protected override LuaValue GetProperty(Player self, int id) => id switch
+            {
+                0 => self.Health,
+                _ => base.GetProperty(self, id),
+            };
+
+            protected override bool SetProperty(Player self, int id, LuaValue value)
+            {
+                if (id != 0 || !TryConvert<double>(value, out var health))
+                {
+                    return false; // the script gets an error that says a number was expected
+                }
+
+                self.Health = health;
+                return true;
+            }
+
+            private int Heal(ref LuaCallContext c)
+            {
+                Self(ref c).Heal(c.Argument<double>(1)); // argument 0 is the player
+                return 0;
+            }
+        }
     }
 
     [GeneratedRegex("```csharp\n(.*?)```", RegexOptions.Singleline)]

@@ -7,9 +7,6 @@ namespace Looah;
 /// </summary>
 internal static class Charged
 {
-    /// <summary>A <see cref="LuaUserdata"/>'s size: the runtime's <c>MemoryBudget.UserdataSize</c>, which isn't public.</summary>
-    public const int UserdataSize = 40;
-
     /// <summary>The size of a .NET string of <paramref name="length"/> characters.</summary>
     public static long TextSize(int length) => 24 + (2L * length);
 

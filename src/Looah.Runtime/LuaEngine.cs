@@ -64,6 +64,11 @@ public sealed partial class LuaEngine : IDisposable
         {
             trace.Mark(spare);
         }
+
+        foreach (var binding in _bindings)
+        {
+            binding?.MeasureMemory(trace);
+        }
     }
 
     // An id tostring gave: about two slots of the store and a weak handle. Charged by the id, not as the store grows, and

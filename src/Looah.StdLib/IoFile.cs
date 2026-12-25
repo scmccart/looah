@@ -27,10 +27,8 @@ internal sealed class IoFile : ILuaMemoryHolder
     /// <summary>What an open file is taken to hold: this buffer, a stream's own of the same size, and the stream.</summary>
     public const int OpenSize = (2 * BufferSize) + 512;
 
-    /// <summary>What a handle keeps once closed, with its userdata: this object.</summary>
-    public const int ClosedSize = Charged.UserdataSize + ObjectSize;
-
-    private const int ObjectSize = 96;
+    /// <summary>What a handle keeps once closed, beside its userdata: this object.</summary>
+    public const int ObjectSize = 96;
 
     /// <summary>What the handle a script holds adds; <see cref="IoState"/> counts what being open takes.</summary>
     public void MeasureMemory(LuaMemoryMeter meter) => meter.AddBytes(ObjectSize + (TemporaryPath is { } path ? Charged.TextSize(path.Length) : 0));
@@ -45,13 +43,18 @@ internal sealed class IoFile : ILuaMemoryHolder
     private int _end;
     private IoBuffering _buffering;
 
-    /// <summary>A file opened from the file system as <paramref name="mode"/>, which takes <paramref name="stream"/>.</summary>
-    public IoFile(Stream stream, LuaFileMode mode, string? temporaryPath)
+    /// <summary>A file about to be opened as <paramref name="mode"/>: <see cref="Attach"/> gives it the stream.</summary>
+    public IoFile(LuaFileMode mode)
     {
-        _stream = stream;
         Readable = mode.CanRead;
         Writable = mode.CanWrite;
         Append = mode.Appends;
+    }
+
+    /// <summary>Gives the file the stream opened for it, which it then owns, and the path of a temporary one.</summary>
+    public void Attach(Stream stream, string? temporaryPath)
+    {
+        _stream = stream;
         TemporaryPath = temporaryPath;
     }
 
@@ -86,7 +89,7 @@ internal sealed class IoFile : ILuaMemoryHolder
     public bool Append { get; }
 
     /// <summary>The <c>io.tmpfile</c> file's path, removed when it closes; else null.</summary>
-    public string? TemporaryPath { get; }
+    public string? TemporaryPath { get; private set; }
 
     /// <summary>This handle's slot in the engine's list of open files, or -1 if it isn't there.</summary>
     public int Slot { get; set; } = -1;

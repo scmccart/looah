@@ -80,7 +80,7 @@ public sealed class DebugLibraryTests
     public void Only_Lua_functions_and_threads_have_changeable_environments()
     {
         var lua = WithDebug();
-        lua.Engine.Globals[lua.Engine.CreateString("ud")] = new LuaUserdata(new object());
+        lua.Engine.Globals[lua.Engine.CreateString("ud")] = lua.Engine.CreateUserdata(new object());
         Assert.Equal("nil\n", lua.Run("print(debug.getfenv(ud))"));
         Assert.Equal("false\t'setfenv' cannot change environment of given object\n", lua.Run("print(pcall(debug.setfenv, print, {}))"));
         Assert.Equal("false\t'setfenv' cannot change environment of given object\n", lua.Run("print(pcall(debug.setfenv, ud, {}))"));

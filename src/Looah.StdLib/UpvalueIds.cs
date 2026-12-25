@@ -14,8 +14,8 @@ namespace Looah;
 /// </remarks>
 internal sealed class UpvalueIds(LuaEngine engine) : ILuaMemoryHolder
 {
-    // An entry with its weak handle, and an id: a userdata, and the slots an id can come to.
-    private const int EntrySize = 24 + 16, IdSize = Charged.UserdataSize + (3 * EntrySize);
+    // An entry with its weak handle, and what an id adds beside its userdata: the slots it can come to.
+    private const int EntrySize = 24 + 16, IdSize = 3 * EntrySize;
 
     // What every id holds: nothing, since only the userdata's own identity matters. Immutable, so engines may share it.
     private static readonly object Content = new();
@@ -61,13 +61,14 @@ internal sealed class UpvalueIds(LuaEngine engine) : ILuaMemoryHolder
         if (_entries[i].Id is null)
         {
             engine.ChargeMemory(IdSize);   // before anything changes; it may rehash (MeasureMemory)
+            var made = engine.CreateUserdata(Content);
             if ((_used + 1) * 4 > _entries.Length * 3)
             {
                 Rehash();
             }
 
             i = Slot(_entries, hash, variable);
-            _entries[i] = new Entry { Hash = hash, Id = new LuaUserdata(Content), Variable = new WeakGCHandle<object>(variable) };
+            _entries[i] = new Entry { Hash = hash, Id = made, Variable = new WeakGCHandle<object>(variable) };
             _used++;
         }
 
