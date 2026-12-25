@@ -16,6 +16,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Looah.Runtime\Looah.Runtime.csproj" />
     <ProjectReference Include="..\..\src\Looah.StdLib\Looah.StdLib.csproj" />
+    <ProjectReference Include="..\..\src\Looah.Generators\Looah.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
     <!-- The conformance corpus and its runner, as the conformance tests run them (add-base-library 4.2). -->

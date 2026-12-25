@@ -21,12 +21,14 @@ Only marked members are reachable. A class that is generic, or nested in one tha
 `MaxHealth` → `max_health`, `HTTPServer` → `http_server`, `X2` → `x2`: a break goes before an upper-case letter that follows a lower-case letter or digit, or that starts a word after a run of capitals. The user chose this default. An explicit name wins. `[assembly: LuaNaming(...)]` picks `AsDeclared` or `CamelCase`. Type names stay as declared. Two members with one name are an error that names both.
 
 ### D3. A derived binding extends its base's
-A derived class's binding has every member of its nearest marked base class, then its own, and names that base's binding. The base's binding accepts userdata of a binding that extends it. Nothing hidden is exposed, since the derived binding already offers all the base's members. This settles what D-085 left open.
-- **Cost:** one comparison more, only after the exact match fails, and the last binding accepted is kept.
+A derived class's binding names the binding of its nearest marked base class. It looks there for a member it doesn't define itself, and has the base's operators unless it defines its own. The base's binding accepts userdata of a binding that extends it. Nothing hidden is exposed, since the derived binding already offers all the base's members. This settles what D-085 left open.
+- For a class the host doesn't own, `[LuaBinding(Extends = typeof(...))]` says so. It isn't implied, as a binding may be there to show less.
+- **Cost:** one comparison more, only after the exact match fails, and the last binding accepted is kept. An inherited member takes one more table lookup per class between.
+- **Alternative:** generating the inherited members again. A base's private marked members can't be reached from the derived binding, and the code grows with each class.
 
 ### D4. An owned object crosses under its own type's binding
-Each `[LuaObject]` class implements the interface `ILuaObject` explicitly, with one method that converts through its binding. A `Mage` returned as `Player` is therefore a `Mage` to scripts, and the same userdata as when returned as `Mage`. No type switch and no reflection.
-- A sealed class is converted directly.
+Each `[LuaObject]` class implements the interface `ILuaObject` explicitly, with one method that gives its binding. When a binding meets an object it holds no userdata for, it hands it to the object's own binding if that one extends it. A `Mage` returned as `Player` is therefore a `Mage` to scripts, and the same userdata as when returned as `Mage`. No type switch and no reflection.
+- A binding the object's own doesn't extend, such as one that hides members, still shows only what it defines.
 - A derived class without the attribute crosses under its base's binding.
 - **Alternative:** the declared type's binding. One object would then be two table keys.
 
@@ -36,7 +38,7 @@ A parameter, property or result converts by the first that applies: `[LuaMarshal
 `ILuaMarshaler<T>`'s methods are static abstract and take the engine, which strings need. A method whose only parameter is `ref LuaCallContext` and that returns `int` is used as it is.
 
 ### D6. The pipeline
-Each marked class becomes an equatable model with no symbols (pure-core R5). A separate step collects the assembly's bindings, marshalers and naming policy. A pure step resolves names and conversions and finds every diagnostic, and only then is text printed (R6), one file per class. Runtime names used in the output are in one file (R8).
+Each marked class becomes an equatable model with no symbols (pure-core R5). A separate step collects the assembly's `[LuaBinding]` classes. A pure step resolves names and conversions and finds every diagnostic, and only then is text printed (R6), one file per class. Runtime names used in the output are in one file (R8).
 
 ### D7. Overloads wait
 A second method with the same Lua name is an error that says so, until `add-generated-method-shapes`.

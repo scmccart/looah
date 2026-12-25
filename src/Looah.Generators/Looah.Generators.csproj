@@ -12,6 +12,14 @@
     <PackageReference Include="System.Memory" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Looah.Generators.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The diagnostics each release has, which the Roslyn analyzers check against the code. -->
+    <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
+    <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="../Looah.Frontend/**/*.cs" Exclude="../Looah.Frontend/obj/**;../Looah.Frontend/bin/**" LinkBase="Frontend" />
   </ItemGroup>
 </Project>

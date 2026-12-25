@@ -239,11 +239,17 @@ public ref struct LuaCallContext
         return result;
     }
 
-    // The conversion's own text, "a number", without its article, as luaL_argerror's messages have it.
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
-    private readonly void ConversionError<T>(int index)
+    private readonly void ConversionError<T>(int index) => ConversionError(index, LuaConvert<T>.Expected(Engine));
+
+    /// <summary>
+    /// Raises the error of an argument that a conversion refused. It is <see cref="TypeError"/> with the conversion's own
+    /// text, such as "a number", without its article, as Lua's messages have it.
+    /// </summary>
+    [DoesNotReturn]
+    public readonly void ConversionError(int index, string expected)
     {
-        var expected = LuaConvert<T>.Expected(Engine);
+        ArgumentNullException.ThrowIfNull(expected);
         TypeError(index, expected.StartsWith("a ", StringComparison.Ordinal) ? expected[2..] : expected);
     }
 
