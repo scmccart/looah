@@ -14,7 +14,7 @@ A .NET function can already return `LuaCallContext.Continue` after asking for a 
 
 ### D1. An error is a third kind of request
 `Raise` records the value and returns `Continue`. `RunHost`, which starts every request, looks for a protected frame from the top down to the loop's bottom (`FrameKind.Boundary`).
-- **Found:** it sets `LuaThread.Raised` and `Interrupted`. The loop leaves as for a yield, and `RunLoops` unwinds with the code it uses for an exception.
+- **Found:** it sets `LuaThread.Leaving` and `LuaEngine.Interrupted`. The loop leaves as for a yield, and `RunLoops` unwinds with the code it uses for an exception.
 - **Not found:** it throws a `LuaException`. The error then has .NET frames to pass, and everything from there on (outer handlers, the traceback, the host) is as before.
 - **Alternative:** a separate sentinel to return, which would add a comparison to every host call.
 

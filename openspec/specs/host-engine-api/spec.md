@@ -55,3 +55,14 @@ The system SHALL offer a checked mode that throws when a second thread enters an
 #### Scenario: Second thread
 - **WHEN** checked mode is on and a second thread calls into a running engine
 - **THEN** that call throws `InvalidOperationException` and the first is unaffected
+
+### Requirement: Host functions can raise errors by returning
+The system SHALL let a .NET function raise any Lua value as an error through its return value, with the same effect for scripts and hosts as throwing the error.
+
+#### Scenario: Caught by the script
+- **WHEN** a script calls such a function under `pcall`
+- **THEN** `pcall` returns false and the value, and no .NET exception is thrown
+
+#### Scenario: Not caught
+- **WHEN** no protected call is active
+- **THEN** the host gets a `LuaException` with the value and the traceback
