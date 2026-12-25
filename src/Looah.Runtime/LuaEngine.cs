@@ -749,8 +749,8 @@ public sealed partial class LuaEngine : IDisposable
     internal bool CollectRequested;
 
     /// <summary>
-    /// The innermost interpreter loop leaves at the next return of a .NET function: for a collection, or because the
-    /// running coroutine yielded (<see cref="LuaThread.Yielding"/>). One flag, so a call instruction tests one field.
+    /// The innermost interpreter loop leaves at the next return of a .NET function: for a collection, a hook change, a
+    /// yield or a raised error (<see cref="LuaThread.Leaving"/>). One flag, so a call instruction tests one field.
     /// </summary>
     internal bool Interrupted;
 

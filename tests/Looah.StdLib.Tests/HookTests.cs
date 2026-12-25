@@ -409,6 +409,42 @@ public sealed class HookTests
         Assert.Equal(5, fired);
     }
 
+    // The hook is set in a loop that an error then leaves, through the .NET call pcall(pcall, ...) makes. The loop that
+    // goes on after it must still change its form: lines 5 and 6 are its own.
+    [Theory]
+    [InlineData("pcall(pcall, function() debug.sethook(hook, 'l') error('x') end)")]
+    [InlineData("pcall(pcall, function() debug.sethook(hook, 'l') local t = nil; t.x = 1 end)")]
+    [InlineData("pcall(pcall, function() pcall(function() debug.sethook(hook, 'l') error('x') end) error('y') end)")]
+    public void A_hook_set_before_an_error_reaches_the_loop_that_goes_on(string setAndFail)
+    {
+        Assert.Equal("5,6,\n", Hooked().Run(
+            $$"""
+            local lines = ''
+            local function hook(_, line) if line > 4 then lines = lines .. line .. ',' end end
+            local a
+            {{setAndFail}}
+            a = 1
+            debug.sethook()
+            print(lines)
+            """));
+    }
+
+    [Fact]
+    public void An_error_raised_in_a_hook_is_caught_where_the_hooked_code_is()
+    {
+        Assert.Equal("false\tstop\n2\n", Hooked().Run(
+            """
+            local calls = 0
+            print(pcall(function()
+              debug.sethook(function() debug.sethook() pcall(error, 'inner') error('stop', 0) end, 'l')
+              local x = 1
+            end))
+            pcall(function() calls = calls + 1 error('x') end)
+            pcall(function() calls = calls + 1 error('x') end)
+            print(calls)
+            """));
+    }
+
     private static Lua Hooked(LuaEngineOptions? options = null)
     {
         var lua = new Lua(options);

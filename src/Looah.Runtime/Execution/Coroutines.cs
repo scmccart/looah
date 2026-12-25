@@ -91,7 +91,7 @@ internal static class Coroutines
         {
             if (co.Yielding)
             {
-                co.Yielding = false;
+                co.Leaving = LeaveReason.None;
                 Interpreter.ContinueThread(co);
             }
             else
@@ -117,7 +117,7 @@ internal static class Coroutines
             {
                 // An error or a fault ends the coroutine. After a Lua error its frames stay readable; after a fault
                 // (or a script's exit) drop them, close its upvalues, and keep nothing alive.
-                co.Yielding = false;
+                co.Leaving = LeaveReason.None;
                 if (error is not null)
                 {
                     co.KeepDeadFrames();
