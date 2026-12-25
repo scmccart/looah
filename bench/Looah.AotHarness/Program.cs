@@ -155,6 +155,7 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
 {
     var engine = TestLua.Engine();
     var player = new HarnessPlayer { Health = 5 };
+    engine.RegisterBinding<HarnessPlayer, HarnessPlayerBinding>();
     var binding = engine.Binding<HarnessPlayerBinding>();
     engine.Globals[engine.CreateString("p")] = binding.ToLua(player);
     engine.Globals[engine.CreateString("q")] = binding.ToLua(player);
@@ -236,15 +237,9 @@ internal sealed class HarnessPlayerBinding : LuaObjectBinding<HarnessPlayer>, IL
 
     protected override LuaValue GetProperty(HarnessPlayer self, int id) => self.Health;
 
-    protected override bool SetProperty(HarnessPlayer self, int id, LuaValue value)
+    protected override void SetProperty(HarnessPlayer self, int id, LuaAssignment value)
     {
-        if (!TryConvert<double>(value, out var health))
-        {
-            return false;
-        }
-
-        self.Health = health;
-        return true;
+        self.Health = value.Convert<double>();
     }
 
     private int Heal(ref LuaCallContext c)

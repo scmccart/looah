@@ -30,6 +30,10 @@ The system SHALL give an object the same userdata under one binding for as long 
 - **WHEN** an object is passed under two bindings
 - **THEN** each userdata offers only its own binding's members
 
+#### Scenario: Borrowed method
+- **WHEN** a script takes a method from one binding's object and calls it on an object of another binding of the same type
+- **THEN** it gets an error, and the method doesn't run
+
 #### Scenario: Turned off
 - **WHEN** a binding turns identity off and an object is passed twice
 - **THEN** the two userdata are equal with `==`

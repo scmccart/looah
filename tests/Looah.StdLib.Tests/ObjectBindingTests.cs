@@ -48,35 +48,27 @@ internal sealed class BoundPlayerBinding : LuaObjectBinding<BoundPlayer>, ILuaBi
         _ => base.GetProperty(self, id),
     };
 
-    protected override bool SetProperty(BoundPlayer self, int id, LuaValue value)
+    protected override void SetProperty(BoundPlayer self, int id, LuaAssignment value)
     {
         switch (id)
         {
             case 0:
-                if (!TryConvert<double>(value, out var health))
-                {
-                    return false;
-                }
-
-                self.Health = health;
-                return true;
+                self.Health = value.Convert<double>();
+                break;
             case 2:
-                if (!TryConvert<string>(value, out var password))
-                {
-                    return false;
-                }
-
-                self.Password = password;
-                return true;
+                self.Password = value.Convert<string>();
+                break;
             case 3:
-                self.Callback = value;
-                return true;
+                self.Callback = value.Value;
+                break;
             case 4:
                 throw self.Failure!;
             case 5:
-                return TryFromLua(value, out _) || Expected("a Player");
+                value.Convert<BoundPlayer>();
+                break;
             default:
-                return base.SetProperty(self, id, value);
+                base.SetProperty(self, id, value);
+                break;
         }
     }
 
@@ -100,12 +92,39 @@ internal sealed class StrangerBinding : LuaObjectBinding<BoundPlayer>, ILuaBindi
     protected override LuaValue GetProperty(BoundPlayer self, int id) => Engine.CreateString(self.Name);
 }
 
+/// <summary>A list, as a collection's binding is to be written.</summary>
+internal sealed class ItemsBinding : LuaObjectBinding<List<double>>, ILuaBinding<ItemsBinding>
+{
+    private ItemsBinding(LuaEngine engine)
+        : base(engine, "Items") => DefineProperty("count", 0);
+
+    public static ItemsBinding Create(LuaEngine engine) => new(engine);
+
+    protected override LuaValue GetProperty(List<double> self, int id) => self.Count;
+
+    protected override LuaValue GetItem(List<double> self, LuaValue key) =>
+        LuaConvert<int>.TryFromLua(Engine, key, out var i) && i >= 1 && i <= self.Count ? self[i - 1] : LuaValue.Nil;
+
+    protected override void SetItem(List<double> self, LuaValue key, LuaAssignment value)
+    {
+        if (LuaConvert<int>.TryFromLua(Engine, key, out var i) && i >= 1 && i <= self.Count)
+        {
+            self[i - 1] = value.Convert<double>();
+        }
+        else
+        {
+            base.SetItem(self, key, value);
+        }
+    }
+}
+
 /// <summary>How .NET objects look to scripts (object-bindings, D-085).</summary>
 public sealed class ObjectBindingTests
 {
     private static Lua With(BoundPlayer player)
     {
         var lua = new Lua();
+        lua.Engine.RegisterBinding<BoundPlayer, BoundPlayerBinding>();
         Set(lua, "p", lua.Engine.Binding<BoundPlayerBinding>().ToLua(player));
         return lua;
     }
@@ -127,6 +146,7 @@ public sealed class ObjectBindingTests
     [InlineData("p.name = 'bob'", "'name' of Player can't be assigned to")]
     [InlineData("p.heal = 1", "'heal' of Player can't be assigned to")]
     [InlineData("p.nothing = 1", "Player has no member 'nothing'")]
+    [InlineData("p[3] = 1", "Player has no member [3]")]
     [InlineData("p[{}] = 1", "Player has no member a table key")]
     [InlineData("p[('x'):rep(1e5)] = 1", "Player has no member a string key")]
     [InlineData("local x = p.password", "'password' of Player can't be read")]
@@ -207,6 +227,51 @@ public sealed class ObjectBindingTests
         Assert.Equal("ann\tnil\t10\n", lua.Run("print(s.name, s.health, p.health)"));
     }
 
+    // Otherwise a view that hides members would be no protection from a script that also has a full one.
+    [Fact]
+    public void A_method_is_no_use_on_an_object_of_another_binding()
+    {
+        var hidden = new BoundPlayer();
+        var lua = With(new BoundPlayer());
+        lua.Engine.Open(LuaLibraries.Debug);
+        Set(lua, "s", lua.Engine.Binding<StrangerBinding>().ToLua(hidden));
+        Assert.Equal(
+            "false\tbad argument #1 to '?' (Player expected, got userdata)\nfalse\tPlayer expected, got userdata\nfalse\tPlayer expected, got userdata\n",
+            lua.Run("""
+                local mt = debug.getmetatable(p)
+                print(pcall(p.heal, s, 1))
+                print(pcall(mt.__index, s, 'health'))
+                print(pcall(mt.__newindex, s, 'health', 1))
+                """));
+        Assert.Equal(10, hidden.Health);
+
+        // An ordinary argument is an object of the type, however it is shown: the host's method decides what to do with it.
+        Assert.Equal("ann\n", lua.Run("print(p:name_of(s))"));
+    }
+
+    [Fact]
+    public void An_object_of_the_wrong_type_under_the_metatable_is_refused()
+    {
+        var lua = With(new BoundPlayer());
+        lua.Engine.Open(LuaLibraries.Debug);
+        Assert.Equal(
+            "false\ttest:1: Player expected, got userdata\n10\n",
+            lua.Run("local x = newproxy() debug.setmetatable(x, debug.getmetatable(p)) print(pcall(function() return x.health end)) print(p.health)"));
+    }
+
+    [Fact]
+    public void Items_are_read_and_assigned_by_any_key()
+    {
+        var lua = new Lua();
+        var items = new List<double> { 1, 2 };
+        Set(lua, "v", lua.Engine.Binding<ItemsBinding>().ToLua(items));
+        Assert.Equal("2\t1\tnil\t5\n", lua.Run("v[1] = 5 print(v.count, 1, v[3], v[1])"));
+        Assert.Equal([5, 2], items);
+        Assert.Equal("test:1: [1] of Items can't be a string: a number was expected", Assert.Throws<LuaException>(() => lua.Run("v[1] = 'x'")).Message);
+        Assert.Equal("test:1: Items has no member 'x'", Assert.Throws<LuaException>(() => lua.Run("v.x = 1")).Message);
+        Assert.Equal("test:1: 'count' of Items can't be assigned to", Assert.Throws<LuaException>(() => lua.Run("v.count = 1")).Message);
+    }
+
     [Fact]
     public void Null_is_nil_and_a_derived_object_is_what_its_binding_says()
     {
@@ -254,7 +319,7 @@ public sealed class ObjectBindingTests
     public void A_bound_type_converts_in_typed_calls()
     {
         var lua = new Lua();
-        lua.Engine.Binding<BoundPlayerBinding>();
+        lua.Engine.RegisterBinding<BoundPlayer, BoundPlayerBinding>();   // and no binding made yet
         var player = new BoundPlayer();
         Assert.Equal(10, lua.Engine.Invoke<BoundPlayer, double>(lua.Compile("return (...).health"), player));
         Assert.Same(player, lua.Engine.Invoke<BoundPlayer, BoundPlayer>(lua.Compile("return ..."), player));

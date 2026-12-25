@@ -268,15 +268,17 @@ public sealed class PlayerBinding : LuaObjectBinding<Player>, ILuaBinding<Player
         _ => base.GetProperty(self, id),
     };
 
-    protected override bool SetProperty(Player self, int id, LuaValue value)
+    protected override void SetProperty(Player self, int id, LuaAssignment value)
     {
-        if (id != 0 || !TryConvert<double>(value, out var health))
+        switch (id)
         {
-            return false; // the script gets an error that says a number was expected
+            case 0:
+                self.Health = value.Convert<double>(); // or an error that says a number was expected
+                break;
+            default:
+                base.SetProperty(self, id, value);
+                break;
         }
-
-        self.Health = health;
-        return true;
     }
 
     private int Heal(ref LuaCallContext c)
@@ -304,8 +306,13 @@ Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 8
   once, such as events: they are cheaper then, and equal by `==`, but not as table keys.
 - **`getmetatable` gives a script the type's name,** and the metatable can't be replaced. The `debug` library can see it.
 - **Exceptions become Lua errors,** as in a host function. A property's accessor can call Lua but can't yield.
-- **A method that takes a type accepts any userdata whose object is one.** Avoid a wide interface such as `IDisposable`:
-  an open file is one too.
+- **A method works only on its own binding's objects.** One class can have two bindings, such as a full view and one that
+  hides members, and a script can't use one's methods on the other's objects.
+- **An argument is accepted by its .NET type,** whatever binding made it. Avoid a wide interface such as `IDisposable`: an
+  open file is one too.
+- **`engine.RegisterBinding<Player, PlayerBinding>()`** lets `Invoke`, `c.Argument<Player>(i)` and `value.Convert<Player>()`
+  take and give the type.
+- **For a collection, override `GetItem` and `SetItem`,** which get the keys that aren't members' names.
 
 `engine.CreateUserdata(value)` wraps an object that scripts only pass around.
 

@@ -19,7 +19,9 @@ A binding's `__index` and `__newindex` are a `MemberAccessor`, a kind of host fu
 - **Alternatives:** an ordinary `__index` function, with the name found by a table or by comparing bytes. Both are measured in `MemberDispatchBenchmarks`.
 
 ### D2. Names are looked up in a table per binding
-A `LuaTable` maps a name to a method's function or a property's number, and the binding switches on the number. The lookup uses the hash the string already has. Reading an unknown name gives nil, as a table does. Assigning to one is an error, since the value would be lost.
+A `LuaTable` maps a name to a method's function or a property's number, and the binding switches on the number. The lookup uses the hash the string already has. Reading an unknown name gives nil, as a table does. Assigning to one is an error, since the value would be lost. `GetItem` and `SetItem` get such keys, so that a collection's view can use a binding too.
+
+A setter gets a `LuaAssignment`, whose `Convert<T>` raises the error with the member's name. One line per property is then all the generator writes.
 
 ### D3. Identity: a map from the object to a weak handle on its userdata
 One map per binding, chained by the object's identity hash. The userdata holds the object, never the reverse, so nothing chains through the collector (D-081). When Lua drops the userdata and .NET collects it, the object gets a new one next time.
@@ -30,13 +32,17 @@ One map per binding, chained by the object's identity hash. The userdata holds t
 ### D4. Bindings are found by a slot per type
 As converters are (D-068): a static index per binding type into an array on the engine. No reflection, and `static abstract Create` makes the binding, so NativeAOT needs nothing kept.
 
-Making a binding also registers a conversion for `T`, unless the host has registered one, so `Invoke<Player, double>` works.
+`RegisterBinding<T, TBinding>()` makes `T` convert through the binding wherever `LuaConvert<T>` is used, so generated code treats a bound type as any other. The binding is made on first use: types that refer to each other would otherwise make one another without end.
 
 ### D5. Script arguments convert strictly
 `Argument<T>` accepts what `LuaConvert<T>` does: `"10"` isn't a number. Overloads will be chosen by Lua type, which coercion would make ambiguous. The `Check…` methods keep `luaL_check*`'s rules.
 
 ### D6. Metatables are protected
 `__metatable` is the type's name, so `getmetatable(player)` gives `"Player"` and `setmetatable` refuses. The debug library, which a host opts in to, still sees the real one, so the accessors check the object they are given.
+
+### D7. A binding's members work only on its own userdata
+Methods and accessors check the userdata's metatable, then the object's type. With only the type checked, a script could take `heal` from an object with a full view and call it on one whose binding hides it. An ordinary argument is checked by type alone: the host's method gets the object, and the script gains no member.
+- `is T` is a call in code .NET shares between types, so a binding keeps the last type that passed and compares that first.
 
 ## Failure cases
 

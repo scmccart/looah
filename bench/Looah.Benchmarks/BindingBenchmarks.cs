@@ -45,44 +45,25 @@ public sealed class BenchPlayerBinding : LuaObjectBinding<BenchPlayer>, ILuaBind
         _ => base.GetProperty(self, id),
     };
 
-    protected override bool SetProperty(BenchPlayer self, int id, LuaValue value)
+    protected override void SetProperty(BenchPlayer self, int id, LuaAssignment value)
     {
         switch (id)
         {
             case 0:
-                if (!TryConvert<double>(value, out var health))
-                {
-                    return false;
-                }
-
-                self.Health = health;
-                return true;
+                self.Health = value.Convert<double>();
+                break;
             case 1:
-                if (!TryConvert<string>(value, out var name))
-                {
-                    return false;
-                }
-
-                self.Name = name;
-                return true;
+                self.Name = value.Convert<string>();
+                break;
             case 2:
-                if (!TryConvert<double>(value, out var armor))
-                {
-                    return false;
-                }
-
-                self.Armor = armor;
-                return true;
+                self.Armor = value.Convert<double>();
+                break;
             case 3:
-                if (!TryConvert<double>(value, out var speed))
-                {
-                    return false;
-                }
-
-                self.Speed = speed;
-                return true;
+                self.Speed = value.Convert<double>();
+                break;
             default:
-                return base.SetProperty(self, id, value);
+                base.SetProperty(self, id, value);
+                break;
         }
     }
 

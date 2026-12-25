@@ -20,6 +20,16 @@ public sealed partial class LuaEngine
         return new LuaUserdata(value) { Metatable = metatable };
     }
 
+    /// <summary>
+    /// Makes <typeparamref name="T"/> convert through <typeparamref name="TBinding"/> in typed calls and
+    /// <see cref="LuaConvert{T}"/>. Replaces an earlier registration for the type, as
+    /// <see cref="RegisterConversion{T}"/> does. The binding is made when first used, so types may refer to each other.
+    /// </summary>
+    public void RegisterBinding<T, TBinding>()
+        where T : class
+        where TBinding : LuaObjectBinding<T>, ILuaBinding<TBinding> =>
+        RegisterConversion(new BindingConverter<T, TBinding>(this));
+
     /// <summary>This engine's <typeparamref name="TBinding"/>, made the first time.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public TBinding Binding<TBinding>()
@@ -47,7 +57,6 @@ public sealed partial class LuaEngine
             Array.Resize(ref _bindings, Math.Max(index + 1, _bindings.Length * 2));
         }
 
-        binding.RegisterConversion();
         _bindings[index] = binding;
         return binding;
     }

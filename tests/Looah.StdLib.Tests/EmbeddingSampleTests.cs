@@ -403,15 +403,17 @@ public sealed partial class EmbeddingSampleTests
                 _ => base.GetProperty(self, id),
             };
 
-            protected override bool SetProperty(Player self, int id, LuaValue value)
+            protected override void SetProperty(Player self, int id, LuaAssignment value)
             {
-                if (id != 0 || !TryConvert<double>(value, out var health))
+                switch (id)
                 {
-                    return false; // the script gets an error that says a number was expected
+                    case 0:
+                        self.Health = value.Convert<double>(); // or an error that says a number was expected
+                        break;
+                    default:
+                        base.SetProperty(self, id, value);
+                        break;
                 }
-
-                self.Health = health;
-                return true;
             }
 
             private int Heal(ref LuaCallContext c)
