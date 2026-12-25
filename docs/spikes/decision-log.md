@@ -1016,7 +1016,22 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Script arguments convert strictly:** `context.Argument<T>` refuses `"10"` for a number. Overloads are to be chosen by Lua type (D-029), which coercion would make ambiguous.
   - **Metatables are protected:** `getmetatable` gives the type's name.
 - **Alternatives:** an ordinary `__index` function that finds the name in a table, or by comparing bytes in a generated `switch`; no identity map; accepting any object of the right type.
-- **Evidence:** PENDING
+- **Evidence:** `MemberDispatchBenchmarks` and `IdentityBenchmarks`; AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores. A script loop that uses a member 1,000 times, 0 bytes in every case:
+
+  | | Binding | `__index` function, bytes compared | `__index` function, table |
+  |---|---:|---:|---:|
+  | read a property | 20.1 µs | 45.3 µs | 47.9 µs |
+  | assign to it | 20.9 µs | 37.4 µs | 38.8 µs |
+  | call a method | 38.9 µs | 64.9 µs | 72.3 µs |
+
+  Passing one object to Lua:
+
+  | | With the map | Without |
+  |---|---:|---:|
+  | still held by a script | 4.2 ns, 0 B | 9.7 ns, 40 B |
+  | new (its own 48 bytes included) | 116 ns, 113 B | 13 ns, 88 B |
+
+  `ScriptBenchmarks` before and after, two rounds each: every script's median is between 0.93 and 1.03 times what it was, within the spread of the launches, and allocations are the same.
 - **Costs:**
   - An accessor can't yield, since it has no frame. A method can.
   - An object passed only once costs more with the map than without.

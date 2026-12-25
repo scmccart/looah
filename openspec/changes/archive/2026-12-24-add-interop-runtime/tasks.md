@@ -6,5 +6,5 @@
 - [x] 4. `LuaCallContext.Argument<T>` (D5); verify `ObjectBindingTests`
 - [x] 5. Containment: zero-byte tests in `AllocationTests`, hoarding and churn in `MemoryAttackTests`, `DroppedEngineTests` with bindings; verify they pass
 - [x] 6. A bound object in the NativeAOT harness; verify the CI `aot` job's outputs match
-- [ ] 7. Full-job `MemberDispatchBenchmarks` and `IdentityBenchmarks`, and `ScriptBenchmarks` before and after for the index path (engine R14); record in D-085
-- [ ] 8. D-085, D-016, D-031, `docs/embedding.md` with tested samples, and the enforcement table; verify `EmbeddingSampleTests`
+- [x] 7. Full-job `MemberDispatchBenchmarks` and `IdentityBenchmarks`, and `ScriptBenchmarks` before and after for the index path (engine R14); record in D-085
+- [x] 8. D-085, D-016, D-031, `docs/embedding.md` with tested samples, and the enforcement table; verify `EmbeddingSampleTests`
