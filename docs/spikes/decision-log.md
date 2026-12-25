@@ -163,6 +163,7 @@ These change how far the numbers in the results files can be trusted.
 - **Revisit if:** marshalers need per-host configuration (instances would then be required).
 
 ### D-016 Generate both copies and views; `__index` uses a string `switch`
+- **Revised by D-085** for objects: names are looked up in a table per binding, and the generated `switch` is on a number.
 - **Decided:** keep `[LuaTable]` (copy) and `[LuaTableView]` (live view) as separate opt-ins; generated `__index` matches keys with a C# string `switch` (the `Frozen` and `Interned` strategies stay in the spike only).
 - **Alternatives:** copies only (a one-field read costs 512 ns and 664 B against 15 ns and 0 B); `FrozenDictionary` or identity dispatch (no measurable gain at 4–64 members, plus startup cost or a dependency on interning).
 - **Evidence:** `spikes/generated-marshalers/RESULTS.md`, table shapes and `__index` dispatch; generated matches hand-written in every benchmark, AOT publish clean.
@@ -185,7 +186,7 @@ These change how far the numbers in the results files can be trusted.
 
 ### D-031 Identity-cached userdata; `__gc` through a host-pumped queue
 - **Superseded in part by D-081:** the identity cache can't be a `ConditionalWeakTable`, whose dependent handles would lengthen every collection and let scripts build chains.
-  - **For M3 to try (argued, not built):** a map per engine and wrapper type, from the object's identity hash to a weak handle on its userdata, which holds the object strongly and is compared by reference. An object Lua has let go of then gets a new userdata next time. Only state put on the old userdata itself, or its use as a weak key, shows the difference; an object that needs one userdata for life can hold it in a field.
+  - **Built in M3 (D-085):** a map per engine and wrapper type, from the object's identity hash to a weak handle on its userdata, which holds the object strongly and is compared by reference. An object Lua has let go of then gets a new userdata next time. Only state put on the old userdata itself, or its use as a weak key, shows the difference; an object that needs one userdata for life can hold it in a field.
   - The ban on these types covers `src/`, not generated code in a host's project, so the generator's tests must check it.
 - **Decided:** each .NET object crosses as one userdata per wrapper, kept in a `ConditionalWeakTable` that is weak on the object. Each wrapper type has its own cache, and in M1 each Lua state does too. A shared cache would give an object crossing under a second wrapper the first wrapper's metatable, exposing members the second one hides. Types opt out with `[LuaObject(Identity = false)]`. A type with a `Gc` metamethod crosses as a userdata whose finalizer only enqueues it, and the host runs `__gc` handlers on its own thread by pumping `LuaFinalizers.Run()` (from the scheduler tick in M1). Cycles between Lua tables and .NET objects need nothing special.
 - **Alternatives:** a new userdata per crossing (breaks `rawequal` and loses per-userdata metatables, and allocates every time); running `__gc` on the finalizer thread (races with the VM).
@@ -1006,3 +1007,20 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Fixed with it:** a hook set in a loop that an error then left through .NET code was missed by the loop that went on, which kept running its unhooked form (D-075). A loop left by an error now always makes the one that catches it choose again.
 - **Limit:** a function can't call Lua between `Raise` and its return, for example in a `finally` block, because the request is still pending.
 - **Revisit if:** scripts catch many of the runtime's own errors in hot loops, or errors ending coroutines show in a profile.
+
+### D-085 .NET objects cross through per-engine bindings that the index operation calls directly
+- **Decided:** a class is exposed by an `LuaObjectBinding<T>`, one per engine, written by hand or by the M3 generator.
+  - **Dispatch:** the binding's `__index` and `__newindex` are a `MemberAccessor`, which the shared index helpers call with no frame. A table per binding maps a name to a method's function or a property's number, and the binding switches on the number. This revises D-016.
+  - **Identity:** a map per binding from an object to a weak handle on its userdata, as D-081 proposed. It revises D-031. `identity: false` turns it off, and `==` then compares the objects.
+  - **Own objects only:** a binding's methods, properties, arguments and conversions accept only userdata it made. Otherwise a script could use a full binding's method on an object whose own binding hides it, or pass the object through a property and get it back with the full view.
+  - **Script arguments convert strictly:** `context.Argument<T>` refuses `"10"` for a number. Overloads are to be chosen by Lua type (D-029), which coercion would make ambiguous.
+  - **Metatables are protected:** `getmetatable` gives the type's name.
+- **Alternatives:** an ordinary `__index` function that finds the name in a table, or by comparing bytes in a generated `switch`; no identity map; accepting any object of the right type.
+- **Evidence:** PENDING
+- **Costs:**
+  - An accessor can't yield, since it has no frame. A method can.
+  - An object passed only once costs more with the map than without.
+  - An object under a derived class's binding isn't accepted where the base class is expected. `add-generated-objects` decides how a binding names others it accepts.
+  - How many dead entries the map holds depends on when .NET collects. With a memory limit or a count hook, a replay that is given objects can stop at a slightly different place, as with weak tables (D-081).
+- **Breaking:** `LuaUserdata`'s constructor is no longer public. `LuaEngine.CreateUserdata` replaces it, so that every userdata is charged to the memory limit.
+- **Revisit if:** member lookup shows in profiles (cache it at the instruction, as shapes would allow), or a type's objects are mostly passed once (turn identity off for it).
