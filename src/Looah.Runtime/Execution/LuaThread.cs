@@ -346,22 +346,14 @@ public sealed class LuaThread : LuaObject
     /// <summary>Whether a yield made now would suspend this thread rather than be refused.</summary>
     internal bool CanYield => !IsMain && NativeCalls == 0;
 
-    /// <summary>
-    /// Set by a yield, from the moment it is made until the next resume. The frame on top is then the .NET function that
-    /// yielded, its <see cref="CallInfo.Pc"/> the slot where the resume's values go, and the loops on the .NET stack
-    /// leave without touching the stack.
-    /// </summary>
-    internal bool Yielding;
+    /// <summary>Why the loop running this thread must leave without touching the stack, if it must.</summary>
+    internal LeaveReason Leaving;
 
-    /// <summary>
-    /// Set while the running loop leaves to unwind an error a .NET function raised with
-    /// <see cref="LuaCallContext.Raise(LuaValue)"/>, whose value is <see cref="RaisedError"/>. The function's frame is
-    /// still on top, and a protected frame that catches the error is in the same loop.
-    /// </summary>
-    internal bool Raised;
+    /// <summary>Whether the thread yielded and hasn't been resumed (<see cref="LeaveReason.Yield"/>).</summary>
+    internal bool Yielding => Leaving == LeaveReason.Yield;
 
-    /// <summary>Whether the loop must leave without touching the stack: for a yield, or to unwind a raised error.</summary>
-    internal bool Leaving => Yielding | Raised;
+    /// <summary>Whether the running loop must unwind a raised error (<see cref="LeaveReason.Error"/>).</summary>
+    internal bool Raised => Leaving == LeaveReason.Error;
 
     /// <summary>After a resume: where the values yielded or returned start, up to <see cref="Top"/>.</summary>
     internal int ResultBase;
@@ -433,10 +425,9 @@ public sealed class LuaThread : LuaObject
         HandlerDepth = 0;
         Fault = null;
         PendingThen = null;
-        Pending = PendingKind.Call;
+        Pending = PendingKind.None;
         RaisedError = default;
-        Raised = false;
-        Yielding = false;
+        Leaving = LeaveReason.None;
         InHook = false;
         TracePc = 0;
 
@@ -494,8 +485,8 @@ public sealed class LuaThread : LuaObject
     internal Exception? Fault;
 
     /// <summary>
-    /// The call a running .NET function asked for with <see cref="LuaCallContext.CallThen"/>, which the interpreter
-    /// starts when the function returns <see cref="LuaCallContext.Continue"/>; null otherwise.
+    /// The rest of a .NET function that asked for a call or a yield (<see cref="Pending"/>), until the interpreter
+    /// starts it, when the function returns <see cref="LuaCallContext.Continue"/>; null otherwise.
     /// </summary>
     internal LuaContinuation? PendingThen;
 
@@ -509,9 +500,8 @@ public sealed class LuaThread : LuaObject
     internal bool PendingProtected, PendingHandler;
 
     /// <summary>
-    /// What the pending request asks for. A yield's values are the <see cref="PendingArgs"/> values from
-    /// <see cref="PendingFunc"/>; an error's is <see cref="RaisedError"/>. Meaningful only while
-    /// <see cref="PendingThen"/> is set: every request writes it.
+    /// What a running .NET function has asked for and the interpreter hasn't started. A yield's values are the
+    /// <see cref="PendingArgs"/> values from <see cref="PendingFunc"/>; an error's is <see cref="RaisedError"/>.
     /// </summary>
     internal PendingKind Pending;
 

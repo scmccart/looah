@@ -148,6 +148,20 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void Raise_an_error()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        engine.Globals[engine.CreateString("take")] = engine.CreateFunction("take", static (ref LuaCallContext c) =>
+            c.CheckNumber(0) > 10 ? c.Raise(c.Engine.CreateString("not enough gold"), level: 1) : c.Return(true));
+        var chunk = (LuaLoadResult.Loaded)engine.Load("local ok, message = pcall(function() take(50) end) return message", "=sample");
+        Console.WriteLine(engine.Call(chunk.Function).AsString()); // sample:1: not enough gold
+
+        Assert.Equal(["sample:1: not enough gold"], Console.Lines);
+    }
+
+    [Fact]
     public void Call_Lua_and_continue()
     {
         var Console = new Output();

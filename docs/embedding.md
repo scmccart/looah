@@ -209,6 +209,19 @@ The function is named in messages as the calling code named it, as in PUC-Rio Lu
 A host function can call back into Lua with `c.Call`. Errors pass through in both directions: a Lua error raised
 inside the callback unwinds through the host function to the nearest `pcall`.
 
+To raise an error of your own, throw a `LuaException`, call `c.Error`, or return `c.Raise(value)`. Scripts can't tell
+them apart. `Raise` is the one to use for errors scripts are expected to catch: a `pcall` in the same Lua code catches
+it without a .NET exception, which is many times faster and allocates nothing.
+
+```csharp
+var engine = new LuaEngine();
+engine.Open(LuaLibraries.Safe);
+engine.Globals[engine.CreateString("take")] = engine.CreateFunction("take", static (ref LuaCallContext c) =>
+    c.CheckNumber(0) > 10 ? c.Raise(c.Engine.CreateString("not enough gold"), level: 1) : c.Return(true));
+var chunk = (LuaLoadResult.Loaded)engine.Load("local ok, message = pcall(function() take(50) end) return message", "=sample");
+Console.WriteLine(engine.Call(chunk.Function).AsString()); // sample:1: not enough gold
+```
+
 `c.Call` runs the callee in a nested interpreter loop, which counts against `MaxNesting`. A function that calls Lua
 and then carries on, as the base library's `print` does with `tostring`, can instead return `c.CallThen(...)`: the
 interpreter makes the call on its own frames and then runs the continuation with the results pushed. `CallProtectedThen`

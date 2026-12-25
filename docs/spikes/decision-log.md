@@ -138,6 +138,7 @@ These change how far the numbers in the results files can be trusted.
 - **Alternatives:** resuming on whatever thread completes the task (that needs locking the whole VM); status codes inside the interpreter instead of exceptions (that saves at most about 0.6 µs per caught error and costs a check after every operation that can fail).
 - **Evidence:** `SchedulerTests`: 40 of 40 callbacks run on the host thread. `SchedulerTick`: 10k parked coroutines cost 8 ns per tick when none is due, 366 ns per resume when a quarter are due, and nothing is allocated. `pcall_error`: 2.6 µs per caught error under the JIT and about 1.4 µs under NativeAOT, against 2.0 µs for NLua (native Lua). `ErrorTests` covers the error model.
 - **Revisit if:** mods use `error` for control flow in hot loops, or a host needs Lua driven from a `SynchronizationContext` (post `RunPending` to it).
+- **Revised by D-084** for errors a function raises and a protected call in the same loop catches: those need no exception, and no check after other operations.
 
 ## Generated interop
 

@@ -258,7 +258,7 @@ public ref struct LuaCallContext
     public readonly void Error(LuaString message, int level = 1)
     {
         ArgumentNullException.ThrowIfNull(message);
-        throw new LuaException(level > 0 ? LuaErrors.AtLevel(_thread, level, message) : message);
+        throw new LuaException(Positioned(message, level));
     }
 
     /// <summary>Calls a Lua value from this function, passing results and errors through both ways.</summary>
@@ -321,11 +321,7 @@ public ref struct LuaCallContext
     {
         ArgumentNullException.ThrowIfNull(then);
         var thread = _thread;
-        if (thread.PendingThen is not null)
-        {
-            throw new InvalidOperationException("A call is already pending: return LuaCallContext.Continue after CallThen.");
-        }
-
+        ThrowIfPending(thread);
         var hasHandler = !handler.IsNil;
         var top = Reserve(thread, (hasHandler ? 1 : 0) + 1 + arguments.Length, Interpreter.MinStack);
         var func = top + (hasHandler ? 1 : 0);
@@ -350,19 +346,19 @@ public ref struct LuaCallContext
     /// <summary>
     /// Raises <paramref name="error"/>, any value, as it is, once this function returns <see cref="Continue"/>:
     /// <c>return context.Raise(value);</c>. A script sees the same as when the function throws a
-    /// <see cref="LuaException"/>, but a <c>pcall</c> or <c>xpcall</c> in the same run of Lua code catches it without a
-    /// .NET exception, which is many times cheaper and allocates nothing. Where nothing there catches it, it is thrown.
+    /// <see cref="LuaException"/>, but a <c>pcall</c>, <c>xpcall</c> or <see cref="CallProtectedThen"/> in the same run of
+    /// Lua code catches it without a .NET exception, which is many times cheaper and allocates nothing. Where nothing
+    /// there catches it, it is thrown.
     /// </summary>
+    /// <remarks>
+    /// The function must not call Lua between this and its return, for example in a <c>finally</c> block: the request is
+    /// still pending then. Throw instead.
+    /// </remarks>
     /// <returns><see cref="Continue"/>, which this function must return.</returns>
     public readonly int Raise(LuaValue error)
     {
         var thread = _thread;
-        if (thread.PendingThen is not null)
-        {
-            throw new InvalidOperationException("A call or yield is already pending: return LuaCallContext.Continue.");
-        }
-
-        thread.PendingThen = Interpreter.RaiseRequest;
+        ThrowIfPending(thread);
         thread.Pending = PendingKind.Error;
         thread.RaisedError = error;
         return Continue;
@@ -376,7 +372,18 @@ public ref struct LuaCallContext
     public readonly int Raise(LuaString message, int level)
     {
         ArgumentNullException.ThrowIfNull(message);
-        return Raise(new LuaValue(level > 0 ? LuaErrors.AtLevel(_thread, level, message) : message));
+        return Raise(Positioned(message, level));
+    }
+
+    private readonly LuaValue Positioned(LuaString message, int level) =>
+        level > 0 ? LuaErrors.AtLevel(_thread, level, message) : message;
+
+    private static void ThrowIfPending(LuaThread thread)
+    {
+        if (thread.Pending != PendingKind.None)
+        {
+            throw new InvalidOperationException("A call, a yield or an error is already pending: return LuaCallContext.Continue.");
+        }
     }
 
     /// <summary>
@@ -395,11 +402,7 @@ public ref struct LuaCallContext
     {
         ArgumentNullException.ThrowIfNull(then);
         var thread = _thread;
-        if (thread.PendingThen is not null)
-        {
-            throw new InvalidOperationException("A call or yield is already pending: return LuaCallContext.Continue.");
-        }
-
+        ThrowIfPending(thread);
         var top = Reserve(thread, values.Length, Interpreter.MinStack);
         values.CopyTo(thread.Stack.AsSpan(top));
         thread.Top = top + values.Length;
@@ -578,6 +581,9 @@ internal sealed class HostFunction : LuaFunction
 /// <summary>What a .NET function asked for before returning <see cref="LuaCallContext.Continue"/>.</summary>
 internal enum PendingKind : byte
 {
+    /// <summary>Nothing.</summary>
+    None,
+
     /// <summary>A call: <see cref="LuaCallContext.CallThen"/> or <see cref="LuaCallContext.CallProtectedThen"/>.</summary>
     Call,
 
@@ -585,6 +591,26 @@ internal enum PendingKind : byte
     Yield,
 
     /// <summary><see cref="LuaCallContext.Raise(LuaValue)"/>.</summary>
+    Error,
+}
+
+/// <summary>Why a loop leaves with every frame in place (<see cref="LuaThread.Leaving"/>).</summary>
+internal enum LeaveReason : byte
+{
+    /// <summary>It doesn't.</summary>
+    None,
+
+    /// <summary>
+    /// A yield, from the moment it is made until the next resume. The frame on top is the .NET function that yielded, its
+    /// <see cref="CallInfo.Pc"/> the slot where the resume's values go, and every loop up to the resume leaves.
+    /// </summary>
+    Yield,
+
+    /// <summary>
+    /// An error a .NET function raised (<see cref="LuaCallContext.Raise(LuaValue)"/>), whose value is
+    /// <see cref="LuaThread.RaisedError"/>. The function's frame is on top, and a protected frame that catches the error
+    /// is in the same loop, which unwinds to it.
+    /// </summary>
     Error,
 }
 

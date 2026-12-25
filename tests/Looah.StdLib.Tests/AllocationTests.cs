@@ -2,8 +2,7 @@ namespace Looah.StdLib.Tests;
 
 /// <summary>
 /// The base functions a script calls in its loops allocate nothing once warm (engine R5, testing R5, add-base-library
-/// "Allocation" risk). Each chunk returns the loop to measure, so its setup is not counted. Raising an error allocates
-/// its exception, so the failing pcall is measured by the benchmark instead.
+/// "Allocation" risk). Each chunk returns the loop to measure, so its setup is not counted.
 /// </summary>
 public sealed class AllocationTests
 {
@@ -26,6 +25,10 @@ public sealed class AllocationTests
     [InlineData("select vararg", "local f = function(...) return select('#', ...) end return function() for i = 1, 100 do f(1, 2, 3) end end")]
     [InlineData("tostring", "local s = 'x' return function() for i = 1, 100 do tostring(s) end end")]
     [InlineData("assert", "return function() for i = 1, 100 do assert(i, 'm') end end")]
+    // Errors caught in the same Lua code make no exception (D-084). A short message comes from the string cache.
+    [InlineData("error table", "local e = {} local f = function() error(e) end return function() for i = 1, 100 do pcall(f) end end")]
+    [InlineData("error message", "local f = function() error('bad') end return function() for i = 1, 100 do pcall(f) end end")]
+    [InlineData("assert fails", "local f = function() assert(false, 'bad') end return function() for i = 1, 100 do pcall(f) end end")]
     // The string library's simple functions: short results come from the engine's string cache (add-string-library D5).
     [InlineData("string.byte", "local s = 'hello' return function() for i = 1, 100 do local a, b = string.byte(s, 1, 2) end end")]
     [InlineData("string.len", "local s = 'hello' return function() for i = 1, 100 do local n = string.len(s) + s:len() end end")]

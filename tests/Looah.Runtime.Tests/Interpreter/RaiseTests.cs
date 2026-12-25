@@ -13,11 +13,10 @@ public class RaiseTests
     private static LuaEngine Engine(bool raise)
     {
         var engine = TestLua.Engine();
-        void Set(string name, LuaHostFunction body) => engine.Globals[engine.CreateString(name)] = engine.CreateFunction(name, body);
-        Set("fail", raise
+        engine.Define("fail", raise
             ? static (ref LuaCallContext c) => c.Raise(c[0])
             : static (ref LuaCallContext c) => throw new LuaException(c[0]));
-        Set("failAt", raise
+        engine.Define("failAt", raise
             ? static (ref LuaCallContext c) => c.Raise(c.CheckString(0), level: 1)
             : static (ref LuaCallContext c) =>
             {
@@ -26,11 +25,24 @@ public class RaiseTests
             });
 
         // The same from a continuation: calls f protected, and raises its error again.
-        Set("again", raise
+        engine.Define("again", raise
             ? static (ref LuaCallContext c) => c.CallProtectedThen(c[0], c.Arguments[1..], static (ref LuaCallContext c, bool ok, int count) =>
                 ok ? count : c.Raise(c.Pushed(1)[0]))
             : static (ref LuaCallContext c) => c.CallProtectedThen(c[0], c.Arguments[1..], static (ref LuaCallContext c, bool ok, int count) =>
                 ok ? count : throw new LuaException(c.Pushed(1)[0])));
+
+        // Yields its argument, and raises what it is resumed with.
+        engine.Define("wait", raise
+            ? static (ref LuaCallContext c) => c.Yield(c.Arguments, static (ref LuaCallContext c, bool ok, int count) => c.Raise(c.Pushed(count)[0]))
+            : static (ref LuaCallContext c) => c.Yield(c.Arguments, static (ref LuaCallContext c, bool ok, int count) =>
+                throw new LuaException(c.Pushed(count)[0])));
+        engine.Define("handled", static (ref LuaCallContext c) => c.CallProtectedThen(
+            c[0], [], static (ref LuaCallContext c, bool ok, int count) => c.Return(ok, c.Pushed(1)[0]), handler: c[1]));
+        engine.Define("collect", static (ref LuaCallContext c) =>
+        {
+            c.Engine.Collect();
+            return 0;
+        });
         return engine;
     }
 
@@ -63,6 +75,9 @@ public class RaiseTests
     [InlineData("return pcall(function() return again(fail, 'x') end)", "false\tx")]
     [InlineData("return pcall(again, again, function() fail('x') end)", "false\tx")]
     [InlineData("return again(function(...) return ... end, 1, 2)", "1\t2")]
+    [InlineData("return handled(function() fail('x') end, function(m) return m .. '!' end)", "false\tx!")]
+    // A handler that leaves its own loop, for a collection.
+    [InlineData("return xpcall(function() local t = {} fail('x') return t end, function(m) collect() return m .. '!' end)", "false\tx!")]
     public void A_raised_error_is_a_thrown_one_to_a_script(string source, string expected)
     {
         var thrown = Engine(raise: false).Eval(source);
@@ -100,6 +115,20 @@ public class RaiseTests
         Assert.Equal(0, exceptions);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_error_after_a_resume_reaches_the_pcall_from_before_the_yield(bool raise)
+    {
+        var engine = Engine(raise);
+        var co = engine.CreateThread(engine.Compile("local ok, e = pcall(wait, 'in') return tostring(ok) .. e"));
+        var results = new LuaValue[1];
+        Assert.Equal(1, co.Resume([], results).Count);
+        Assert.Equal("in", results[0].ToString());
+        Assert.Equal(1, co.Resume([engine.CreateString("out")], results).Count);
+        Assert.Equal("falseout", results[0].ToString());
+    }
+
     [Fact]
     public void An_uncaught_raised_error_reaches_the_host_with_the_same_traceback()
     {
@@ -115,8 +144,7 @@ public class RaiseTests
     public void Called_from_dotnet_it_throws()
     {
         var engine = Engine(raise: true);
-        var fail = engine.Globals[engine.CreateString("fail")];
-        Assert.Equal("x", Assert.Throws<LuaException>(() => engine.Call(fail, [engine.CreateString("x")], [])).Message);
+        Assert.Equal("x", Assert.Throws<LuaException>(() => engine.Call(engine.Global("fail"),[engine.CreateString("x")], [])).Message);
         Assert.Equal("true\t1", engine.Eval("return pcall(function() return 1 end)"));
     }
 
@@ -125,12 +153,12 @@ public class RaiseTests
     {
         // "Interrupted" is one flag for both reasons to leave the loop.
         var engine = Engine(raise: true);
-        engine.Globals[engine.CreateString("collectAndFail")] = engine.CreateFunction("collectAndFail", static (ref LuaCallContext c) =>
+        engine.Define("collectAndFail", static (ref LuaCallContext c) =>
         {
             c.Engine.Collect();
             return c.Raise(c[0]);
         });
-        engine.Globals[engine.CreateString("noop")] = engine.CreateFunction("noop", static (ref LuaCallContext c) => 0);
+        engine.Define("noop", static (ref LuaCallContext c) => 0);
         Assert.Equal(
             "false\tx\t0",
             engine.Eval(
@@ -148,13 +176,12 @@ public class RaiseTests
     public void Misuse_is_a_host_error()
     {
         var engine = Engine(raise: true);
-        void Set(string name, LuaHostFunction body) => engine.Globals[engine.CreateString(name)] = engine.CreateFunction(name, body);
-        Set("forgot", static (ref LuaCallContext c) =>
+        engine.Define("forgot", static (ref LuaCallContext c) =>
         {
             c.Raise(c[0]);
             return 0;
         });
-        Set("twice", static (ref LuaCallContext c) =>
+        engine.Define("twice", static (ref LuaCallContext c) =>
         {
             c.Raise(c[0]);
             return c.Raise(c[0]);
