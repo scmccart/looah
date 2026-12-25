@@ -55,9 +55,10 @@ public abstract class LuaObjectBinding
         Metatable[engine.CreateString("__index")] = new MemberAccessor("__index", CallIndex, this);
         Metatable[engine.CreateString("__newindex")] = new MemberAccessor("__newindex", CallNewIndex, this);
         Metatable[engine.CreateString("__metatable")] = engine.CreateString(typeName);
-        if (!identity)
+        LuaValue eq = engine.CreateString("__eq");
+        if (!identity && Metatable.RawGet(eq).IsNil)
         {
-            Metatable[engine.CreateString("__eq")] = engine.CreateFunction("__eq", static (ref c) => c.Return(
+            Metatable[eq] = engine.CreateFunction("__eq", static (ref c) => c.Return(
                 c[0].TryGetUserdata(out var a) && c[1].TryGetUserdata(out var b) && ReferenceEquals(a.Value, b.Value)));
         }
     }
@@ -75,6 +76,9 @@ public abstract class LuaObjectBinding
     private protected LuaTable Members { get; }
 
     private protected LuaTable Metatable { get; }
+
+    /// <summary>What a value must be, for messages.</summary>
+    internal string Expected => "a " + TypeName;
 
     internal abstract Type BoundType { get; }
 
@@ -112,6 +116,12 @@ public abstract class LuaObjectBinding
             throw new ArgumentException($"{TypeName} already has a member '{name}'.", nameof(name));
         }
 
+        // The base binding accepts this one's objects, so a script could always use its member instead (AcceptsMetatable).
+        if (InheritedFrom(key, out _) is { } inherited)
+        {
+            throw new ArgumentException($"{TypeName} already has a member '{name}', from {inherited.TypeName}, which it extends.", nameof(name));
+        }
+
         Members.RawSet(key, member);
     }
 
@@ -141,7 +151,26 @@ public abstract class LuaObjectBinding
         return false;
     }
 
-    // Whether a metatable that isn't this binding's belongs to one that extends it, and so hides nothing this one offers.
+    // Whether showing an object under this binding hides members of its own binding that a script could get back: it would
+    // pass the object to a binding both extend, which gives it out again under its own.
+    private protected bool HidesInVain(LuaObjectBinding own)
+    {
+        if (Extends is null || IsOrExtends(own))
+        {
+            return false;
+        }
+
+        var root = Extends;
+        while (root.Extends is not null)
+        {
+            root = root.Extends;
+        }
+
+        return own.IsOrExtends(root);
+    }
+
+    // Whether a metatable that isn't this binding's belongs to one that extends it. Such a binding hides nothing this one
+    // offers, as it can't redefine a member (Define), and nothing the object's own offers (HidesInVain).
     private protected bool AcceptsMetatable(LuaTable? metatable)
     {
         if (metatable is null)
@@ -165,17 +194,19 @@ public abstract class LuaObjectBinding
         return true;
     }
 
-    // The binding that offers a member this one doesn't define, or null.
-    private protected LuaObjectBinding? InheritedFrom(LuaValue key)
+    // The binding that offers a member this one doesn't define, and the member, or null.
+    private protected LuaObjectBinding? InheritedFrom(LuaValue key, out LuaValue member)
     {
         for (var binding = Extends; binding is not null; binding = binding.Extends)
         {
-            if (!binding.Members.RawGet(key).IsNil)
+            member = binding.Members.RawGet(key);
+            if (!member.IsNil)
             {
                 return binding;
             }
         }
 
+        member = default;
         return null;
     }
 
@@ -229,8 +260,9 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
     /// <see cref="ToLua"/> makes a userdata, equal (<c>==</c>) to the object's others but not the same key.
     /// </param>
     /// <param name="extends">
-    /// The binding of a base class. This one then offers its members too, unless it defines one of the same name, and it
-    /// accepts this one's objects.
+    /// The binding of a base class. This one then offers its members too, and can't redefine them. The base binding accepts
+    /// this one's objects, so this one can add to it but not restrict it: that also goes for what <see cref="GetItem"/> and
+    /// <see cref="SetItem"/> refuse. Metamethods can be redefined.
     /// </param>
     protected LuaObjectBinding(LuaEngine engine, string typeName, bool identity = true, LuaObjectBinding? extends = null)
         : base(engine, typeName, identity, extends)
@@ -248,6 +280,10 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
     /// Scripts reach what this binding defines, whatever other members the object's own type has. An <see cref="ILuaObject"/>
     /// whose own binding extends this one crosses under that one, so that it is one value however the host declares it.
     /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The object is an <see cref="ILuaObject"/> with another binding, and both bindings extend the same one. A script could
+    /// pass the object through that one to get what this one hides. Use a binding that extends none.
+    /// </exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LuaValue ToLua(T? value)
     {
@@ -262,9 +298,18 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
     [MethodImpl(MethodImplOptions.NoInlining)]
     private LuaValue Wrap(T value)
     {
-        if (value is ILuaObject own && own.GetLuaBinding(Engine) is { } binding && !ReferenceEquals(binding, this) && binding.IsOrExtends(this))
+        if (value is ILuaObject own && own.GetLuaBinding(Engine) is { } binding && !ReferenceEquals(binding, this))
         {
-            return binding.ObjectToLua(value);
+            if (binding.IsOrExtends(this))
+            {
+                return binding.ObjectToLua(value);
+            }
+
+            if (HidesInVain(binding))
+            {
+                throw new InvalidOperationException(
+                    $"{TypeName} can't show an object whose own binding is {binding.TypeName}: both extend the same binding, through which a script would get the other's members.");
+            }
         }
 
         var userdata = Engine.CreateUserdata(value, Metatable);
@@ -343,7 +388,7 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
     {
         if (!TryFromLua(value.Value, out var result))
         {
-            value.TypeError("a " + TypeName);
+            value.TypeError(Expected);
         }
 
         return result;
@@ -392,9 +437,9 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
             return member;
         }
 
-        if (member.IsNil && Extends is not null && InheritedFrom(key) is { } inherited)
+        if (member.IsNil && Extends is not null && InheritedFrom(key, out var offered) is { } inherited)
         {
-            return inherited.Index(thread, target, key);
+            return offered.IsFunction ? offered : inherited.Index(thread, target, key);
         }
 
         var property = member.IsNumber ? (long)member.NumberUnchecked : Readable;
@@ -420,7 +465,7 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
     {
         var self = Target(thread, target);
         var member = Members.RawGet(key);
-        if (member.IsNil && Extends is not null && InheritedFrom(key) is { } inherited)
+        if (member.IsNil && Extends is not null && InheritedFrom(key, out _) is { } inherited)
         {
             inherited.NewIndex(thread, target, key, value);
             return;
@@ -516,7 +561,7 @@ internal sealed class BindingConverter<T, TBinding> : LuaConverter<T>
 
     public BindingConverter(LuaEngine engine) => _engine = engine;
 
-    public override string Expected => "a " + _engine.Binding<TBinding>().TypeName;
+    public override string Expected => _engine.Binding<TBinding>().Expected;
 
     public override LuaValue ToLua(LuaEngine engine, T value) => engine.Binding<TBinding>().ToLua(value);
 

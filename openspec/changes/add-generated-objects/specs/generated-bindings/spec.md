@@ -27,7 +27,7 @@ The system SHALL name members in snake_case unless the member gives a name or th
 - **THEN** the build fails with an error that names both
 
 ### Requirement: Derived classes extend their base
-The system SHALL give a derived class's objects their base's members, accept them where the base is expected, and keep one identity for an object whatever type the host declares.
+The system SHALL give the objects of a class marked `[LuaObject]` the members of its marked base classes, accept them where the base is expected, and keep one identity for an object whatever type the host declares.
 
 #### Scenario: Derived object returned as its base
 - **WHEN** a host method declared to return `Player` returns a `Mage`, whose class is marked and adds `mana`

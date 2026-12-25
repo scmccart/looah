@@ -14,22 +14,22 @@ namespace Game
             private LuaBinding(global::Looah.LuaEngine engine)
                 : base(engine, "Player")
             {
-                DefineProperty("health", 0, canWrite: true);
-                DefineProperty("title", 1, canWrite: true);
-                DefineProperty("friend", 2, canWrite: true);
-                DefineProperty("held", 3, canWrite: true);
-                DefineMethod("heal", LuaMethod0);
-                DefineMetamethod("__tostring", LuaMetamethod0);
+                base.DefineProperty("health", 0, canWrite: true);
+                base.DefineProperty("title", 1, canWrite: true);
+                base.DefineProperty("friend", 2, canWrite: true);
+                base.DefineProperty("held", 3, canWrite: true);
+                base.DefineMethod("heal", LuaMethod0);
+                base.DefineMetamethod("__tostring", LuaMetamethod0);
             }
 
             public static LuaBinding Create(global::Looah.LuaEngine engine) => new LuaBinding(engine);
 
             protected override global::Looah.LuaValue GetProperty(global::Game.Player self, int id) => id switch
             {
-                0 => global::Looah.LuaConvert<double>.ToLua(Engine, self.Health),
-                1 => global::Looah.LuaConvert<string>.ToLua(Engine, self.Title),
-                2 => Engine.Binding<global::Game.Player.LuaBinding>().ToLua(self.Friend),
-                3 => Engine.Binding<global::Game.ItemBinding>().ToLua(self.Held),
+                0 => global::Looah.LuaConvert<double>.ToLua(base.Engine, self.Health),
+                1 => global::Looah.LuaConvert<string>.ToLua(base.Engine, self.Title),
+                2 => base.ToLua(self.Friend),
+                3 => base.Engine.Binding<global::Game.ItemBinding>().ToLua(self.Held),
                 _ => base.GetProperty(self, id),
             };
 
@@ -49,12 +49,12 @@ namespace Game
                     }
                     case 2:
                     {
-                        self.Friend = value.Value.IsNil ? null : Engine.Binding<global::Game.Player.LuaBinding>().Assigned(value);
+                        self.Friend = value.Value.IsNil ? null : base.Assigned(value);
                         break;
                     }
                     case 3:
                     {
-                        self.Held = value.Value.IsNil ? null : Engine.Binding<global::Game.ItemBinding>().Assigned(value);
+                        self.Held = value.Value.IsNil ? null : base.Engine.Binding<global::Game.ItemBinding>().Assigned(value);
                         break;
                     }
                     default:
@@ -67,7 +67,7 @@ namespace Game
 
             private int LuaMethod0(ref global::Looah.LuaCallContext c)
             {
-                var self = Self(ref c);
+                var self = base.Self(ref c);
                 double a1 = c.Argument<double>(1);
                 self.Heal(a1);
                 return 0;
@@ -75,8 +75,8 @@ namespace Game
 
             private int LuaMetamethod0(ref global::Looah.LuaCallContext c)
             {
-                global::Game.Player a0 = Argument(ref c, 0);
-                return c.Return(global::Looah.LuaConvert<string>.ToLua(Engine, global::Game.Player.Describe(a0)));
+                global::Game.Player a0 = base.Argument(ref c, 0);
+                return c.Return(global::Looah.LuaConvert<string>.ToLua(base.Engine, global::Game.Player.Describe(a0)));
             }
         }
     }
@@ -92,14 +92,14 @@ namespace Game
         private ItemBinding(global::Looah.LuaEngine engine)
             : base(engine, "Item")
         {
-            DefineProperty("weight", 0, canWrite: true);
+            base.DefineProperty("weight", 0, canWrite: true);
         }
 
         public static ItemBinding Create(global::Looah.LuaEngine engine) => new ItemBinding(engine);
 
         protected override global::Looah.LuaValue GetProperty(global::Game.Item self, int id) => id switch
         {
-            0 => global::Looah.LuaConvert<int>.ToLua(Engine, self.Weight),
+            0 => global::Looah.LuaConvert<int>.ToLua(base.Engine, self.Weight),
             _ => base.GetProperty(self, id),
         };
 

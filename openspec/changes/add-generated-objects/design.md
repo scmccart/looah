@@ -21,7 +21,11 @@ Only marked members are reachable. A class that is generic, or nested in one tha
 `MaxHealth` → `max_health`, `HTTPServer` → `http_server`, `X2` → `x2`: a break goes before an upper-case letter that follows a lower-case letter or digit, or that starts a word after a run of capitals. The user chose this default. An explicit name wins. `[assembly: LuaNaming(...)]` picks `AsDeclared` or `CamelCase`. Type names stay as declared. Two members with one name are an error that names both.
 
 ### D3. A derived binding extends its base's
-A derived class's binding names the binding of its nearest marked base class. It looks there for a member it doesn't define itself, and has the base's operators unless it defines its own. The base's binding accepts userdata of a binding that extends it. Nothing hidden is exposed, since the derived binding already offers all the base's members. This settles what D-085 left open.
+A derived class's binding names the binding of its nearest marked base class. It looks there for a member it doesn't define itself, and has the base's operators unless it defines its own. The base's binding accepts userdata of a binding that extends it. This settles what D-085 left open. Two rules keep it from exposing what a binding hides:
+- **A derived binding can't redefine a member.** A script could pass the object through the base's binding and use the member it has there, so a redefinition that narrows would be no protection. It is a build error, and an exception from a binding written by hand. An override of a marked member needs no mark. Metamethods can be redefined.
+- **A binding that extends another can't show an object whose own binding (D4) extends it too.** Passed through the shared one, the object would come back under its own binding, with what the first one hides. That is a build error where the bound class is a `[LuaObject]`, and an exception from `ToLua` where only the object's class is. A binding that hides members therefore extends nothing.
+
+Also:
 - For a class the host doesn't own, `[LuaBinding(Extends = typeof(...))]` says so. It isn't implied, as a binding may be there to show less.
 - **Cost:** one comparison more, only after the exact match fails, and the last binding accepted is kept. An inherited member takes one more table lookup per class between.
 - **Alternative:** generating the inherited members again. A base's private marked members can't be reached from the derived binding, and the code grows with each class.
@@ -30,6 +34,7 @@ A derived class's binding names the binding of its nearest marked base class. It
 Each `[LuaObject]` class implements the interface `ILuaObject` explicitly, with one method that gives its binding. When a binding meets an object it holds no userdata for, it hands it to the object's own binding if that one extends it. A `Mage` returned as `Player` is therefore a `Mage` to scripts, and the same userdata as when returned as `Mage`. No type switch and no reflection.
 - A binding the object's own doesn't extend, such as one that hides members, still shows only what it defines.
 - A derived class without the attribute crosses under its base's binding.
+- Bindings of classes the host doesn't own have no such interface. An object given out under two of them is two values, even if one extends the other.
 - **Alternative:** the declared type's binding. One object would then be two table keys.
 
 ### D5. Conversions

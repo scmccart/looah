@@ -54,7 +54,7 @@ internal sealed record Setter(string Before, string After);
 
 /// <param name="Name">What scripts call it, or a metamethod's event.</param>
 /// <param name="Display">What the host calls it, for messages.</param>
-/// <param name="Target">What to call: <c>self.Heal</c>, or a static method's full name.</param>
+/// <param name="Target">What to call: <c>self.Heal</c>, a static method's full name, or an operator.</param>
 /// <param name="Self">How it gets the object.</param>
 /// <param name="Parameters">How the arguments cross, without the object's.</param>
 /// <param name="Result">How the result crosses, or null for void.</param>
@@ -73,11 +73,11 @@ internal enum SelfForm
     /// <summary>All of Lua's arguments are parameters, as in a metamethod, either operand of which can be the object.</summary>
     None,
 
-    /// <summary>An instance method that takes the call context and reads the arguments itself.</summary>
-    InstanceContext,
+    /// <summary>As <see cref="None"/>, but the target is a C# operator, which can't be called by name.</summary>
+    Operator,
 
-    /// <summary>A static method that takes the call context.</summary>
-    StaticContext,
+    /// <summary>The method takes the call context and reads the arguments itself.</summary>
+    Context,
 }
 
 /// <summary>A class to generate a binding for: everything the output depends on, and no symbols (pure-core R5).</summary>
@@ -108,8 +108,17 @@ internal sealed record BindingModel(
     public string Binding => IsObject ? Type + "." + RuntimeNames.NestedBinding : Type;
 }
 
-/// <summary>What reading a marked class gives. Without a model, the class itself is refused.</summary>
-internal sealed record ReadResult(BindingModel? Model, EquatableArray<Problem> Problems);
+/// <summary>What reading a marked class gives.</summary>
+/// <param name="Model">The class, or null if it is refused itself.</param>
+/// <param name="Offered">What it converts for the assembly's other bindings, or null.</param>
+/// <param name="Inherited">The members of the bindings it extends.</param>
+/// <param name="Problems">What is refused.</param>
+internal sealed record ReadResult(
+    BindingModel? Model, BoundType? Offered, EquatableArray<InheritedMember> Inherited, EquatableArray<Problem> Problems);
 
-/// <summary>A class of the assembly that binds another.</summary>
+/// <summary>A class, and the class of the assembly that binds it.</summary>
 internal sealed record BoundType(string Type, string Binding);
+
+/// <param name="Name">What scripts call it.</param>
+/// <param name="Display">What the host calls it, for messages.</param>
+internal sealed record InheritedMember(string Name, string Display);

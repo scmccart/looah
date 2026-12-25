@@ -21,12 +21,26 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
         var objects = Read(context, RuntimeNames.ObjectAttribute, isObject: true);
         var bindings = Read(context, RuntimeNames.BindingAttribute, isObject: false);
         var bound = bindings
-            .Where(static r => r.Model is not null)
-            .Select(static (r, _) => new BoundType(r.Model!.BoundType, r.Model.Binding))
+            .Where(static r => r.Offered is not null)
+            .Select(static (r, _) => r.Offered!)
             .Collect()
             .Select(static (all, _) => all.OrderBy(b => b.Type, StringComparer.Ordinal).ThenBy(b => b.Binding, StringComparer.Ordinal).ToEquatable());
-        Register(context, objects, bound);
-        Register(context, bindings, bound);
+
+        // Almost always empty. Roslyn ignores the case of file names, and ends a generator that gives one twice.
+        var ambiguous = objects.Collect().Combine(bindings.Collect()).Select(static (all, _) => all.Left.Concat(all.Right)
+            .Where(r => r.Model is not null)
+            .Select(r => r.Model!.Type)
+            .GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1)
+            .SelectMany(g => g)
+            .OrderBy(t => t, StringComparer.Ordinal)
+            .ToEquatable());
+        Register(context, objects, bound, ambiguous);
+        Register(context, bindings, bound, ambiguous);
+
+        var stray = context.SyntaxProvider.ForAttributeWithMetadataName(
+            RuntimeNames.MemberAttribute, static (_, _) => true, static (c, _) => BindingReader.StrayMark(c));
+        context.RegisterSourceOutput(stray, Report);
     }
 
     private static IncrementalValuesProvider<ReadResult> Read(IncrementalGeneratorInitializationContext context, string attribute, bool isObject) =>
@@ -36,16 +50,27 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
             (c, cancel) => BindingReader.Read(c, isObject, cancel));
 
     private static void Register(
-        IncrementalGeneratorInitializationContext context, IncrementalValuesProvider<ReadResult> read, IncrementalValueProvider<EquatableArray<BoundType>> bound)
+        IncrementalGeneratorInitializationContext context, IncrementalValuesProvider<ReadResult> read,
+        IncrementalValueProvider<EquatableArray<BoundType>> bound, IncrementalValueProvider<EquatableArray<string>> ambiguous)
     {
         var resolved = read.Combine(bound).Select(static (pair, _) => BindingResolver.Resolve(pair.Left, pair.Right));
-        context.RegisterSourceOutput(resolved.SelectMany(static (r, _) => r.Problems), static (c, problem) => c.ReportDiagnostic(problem.ToDiagnostic()));
+        context.RegisterSourceOutput(resolved.SelectMany(static (r, _) => r.Problems), Report);
 
         // Without the places members are declared at, so that an edit above them prints nothing again.
         var models = resolved
             .Where(static r => r.Model is not null)
             .Select(static (r, _) => BindingWriter.WithoutPlaces(r.Model!))
             .WithTrackingName(ModelStep);
-        context.RegisterSourceOutput(models, static (c, model) => c.AddSource(BindingWriter.FileName(model), BindingWriter.Write(model)));
+        context.RegisterSourceOutput(
+            models.Combine(ambiguous),
+            static (c, pair) => c.AddSource(BindingWriter.FileName(pair.Left, pair.Right), BindingWriter.Write(pair.Left)));
+    }
+
+    private static void Report(SourceProductionContext context, Problem? problem)
+    {
+        if (problem is not null)
+        {
+            context.ReportDiagnostic(problem.ToDiagnostic());
+        }
     }
 }

@@ -136,7 +136,7 @@ public sealed class GeneratorTests
 
     private const string Prelude = """
         using Looah;
-        public class Thing { public int Size; public int Weight { get; set; } public void Do() { } public void Do(int x) { } int _own; }
+        public class Thing { public int Size; public int Weight { get; set; } public void Do() { } public void Do(int x) { } int _own => 0; }
         public abstract class Wrong : ILuaMarshaler<int>
         {
             public static string Expected => "";
@@ -186,6 +186,25 @@ public sealed class GeneratorTests
     [InlineData("[LuaObject] public partial class A { [LuaMember, LuaMarshal(typeof(Wrong))] public string B = \"\"; }", "LUA007 at B: 'Wrong' isn't an ILuaMarshaler<string>, nor a binding of that class.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember, LuaMarshal(typeof(Hiding))] public Thing B = new(); }", "LUA007 at B: 'Hiding' must implement 'ToLua' as a public member, not explicitly.")]
     [InlineData("[LuaBinding(typeof(Thing))] public partial class A { } [LuaBinding(typeof(Thing))] public partial class B { } [LuaObject] public partial class C { [LuaMember] public Thing D = new(); }", "LUA001 at D: 'Thing' has several bindings in this assembly. Pick one with [LuaMarshal].")]
+    [InlineData("file partial class O { [LuaObject] public partial class A { } }", "LUA002 at A: 'O' is local to its file, where generated code can't reach it.")]
+    [InlineData("[LuaObject] public partial class A { public int LuaBinding; }", "LUA002 at A: 'A' can't use the name 'LuaBinding', which a generated member has.")]
+    [InlineData("[LuaBinding(typeof(Thing))] public partial class A { [LuaMember] public static void Create(Thing t) { } }", "LUA002 at A: 'A' can't use the name 'Create', which a generated member has.")]
+    [InlineData("[LuaObject, LuaBinding(typeof(Thing))] public partial class A { }", "LUA002 at A: 'A' can't be both a [LuaObject] and a [LuaBinding].")]
+    [InlineData("[LuaBinding(typeof(Thing))] public abstract partial class A { }", "LUA002 at A: 'A' can't be abstract or a record, or have a constructor: it becomes a LuaObjectBinding, which the engine makes.")]
+    [InlineData("[LuaBinding(typeof(Thing))] public partial record A { }", "LUA002 at A: 'A' can't be abstract or a record, or have a constructor: it becomes a LuaObjectBinding, which the engine makes.")]
+    [InlineData("[LuaBinding(typeof(Thing))] public partial class A(int x) { public int X => x; }", "LUA002 at A: 'A' can't be abstract or a record, or have a constructor: it becomes a LuaObjectBinding, which the engine makes.")]
+    [InlineData("class T { } [LuaBinding(typeof(T))] public partial class A { }", "LUA002 at A: 'A' can't be more accessible than 'T', which it binds.")]
+    [InlineData("class T { } [LuaBinding(typeof(System.Collections.Generic.List<T[]>))] public partial class A { }", "LUA002 at A: 'A' can't be more accessible than 'List<T[]>', which it binds.")]
+    [InlineData("file class T { } [LuaBinding(typeof(T))] partial class A { }", "LUA002 at A: 'T' is local to its file, where generated code can't reach it.")]
+    [InlineData("[LuaObject] public partial class P { } [LuaObject] public partial class M : P { } [LuaBinding(typeof(M), Extends = typeof(P))] public partial class A { }", "LUA002 at A: 'A' can't extend another binding: 'M' is a [LuaObject], and scripts could get what its own binding shows through the other.")]
+    [InlineData("[LuaObject] public class P { } [LuaObject] public partial class A : P { [LuaMember] public P B; }", "LUA002 at P: 'P' must be partial, so that the binding of 'P' can be added to it.")]
+    [InlineData("[LuaObject] public partial class P { [LuaMember] public virtual int B => 0; } public partial class Q : P { } [LuaObject] public partial class A : Q { [LuaMember] public override int B => 1; }", "LUA003 at B: 'A.B' can't replace 'P.B', which is 'b' to scripts: they could still use that one. Give it another name, or don't mark it if it is an override.")]
+    [InlineData("public class T : Thing { } [LuaBinding(typeof(Thing)), LuaInclude(\"Size\")] public partial class P { } [LuaBinding(typeof(T), Extends = typeof(P)), LuaInclude(\"Size\", ReadOnly = true)] public partial class A { }", "LUA003 at LuaInclude(\"Size\", ReadOnly = true): 'Thing.Size' can't replace 'P: Size', which is 'size' to scripts: they could still use that one. Give it another name, or don't mark it if it is an override.")]
+    [InlineData("public class T : Thing { } [LuaBinding(typeof(Thing))] public partial class P { [LuaProperty(\"x\")] public static int X(Thing t) => 0; } [LuaBinding(typeof(T), Extends = typeof(P))] public partial class A { [LuaMember] public static void X(T t) { } }", "LUA003 at X: 'A.X(T)' can't replace 'P.X(Thing)', which is 'x' to scripts: they could still use that one. Give it another name, or don't mark it if it is an override.")]
+    [InlineData("public class A { [LuaMember] public int B; }", "LUA004 at B: 'A.B' is marked, but 'A' isn't, so scripts can't reach it. Mark the class [LuaObject].")]
+    [InlineData("[LuaBinding(typeof(Thing))] public partial class A { [LuaProperty(\"b\")] public static string? B(Thing x) => null; [LuaProperty(\"b\")] public static void C(Thing x, int v) { } }", "LUA004 at C: 'A.B(Thing)' and 'A.C(Thing, int)' must have one type, and convert it alike, to be the property 'b'.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMetamethod(LuaMetamethod.ToString)] public static explicit operator string(A a) => \"\"; }", "LUA005 at string: 'A.explicit operator string(A)' must be an ordinary method, or an operator such as +, to be __tostring.")]
+    [InlineData("file abstract class F : ILuaMarshaler<int> { public static string Expected => \"\"; public static LuaValue ToLua(LuaEngine e, int v) => default; public static bool TryFromLua(LuaEngine e, LuaValue v, out int r) { r = 0; return false; } } [LuaObject] public partial class A { [LuaMember, LuaMarshal(typeof(F))] public int B; }", "LUA007 at B: 'F' is local to its file, where generated code can't reach it.")]
     public void What_cant_be_bound_is_an_error_at_its_place(string source, string expected)
     {
         var generation = new Generation([Prelude + source]);
@@ -206,6 +225,36 @@ public sealed class GeneratorTests
         Assert.Empty(generation.Refused);
         Assert.Contains("Engine.Binding<global::B>().ToLua(self.D)", generation.Text, StringComparison.Ordinal);
     }
+
+    // Members with the names of the runtime's, a private view, names that differ only in case, and an ambiguous interface.
+    [Theory]
+    [InlineData("[LuaBinding(typeof(Thing))] public partial class A { [LuaProperty(\"engine\")] static new string Engine(Thing t) => \"\"; [LuaProperty(\"self\")] static Thing Self(Thing t) => t; [LuaMember] static int Argument(Thing t, Thing u) => 0; }")]
+    [InlineData("partial class Shop { [LuaBinding(typeof(Thing))] private partial class View { } } [LuaBinding(typeof(Thing))] public partial class All { } [LuaObject] public partial class A { [LuaMember] public Thing B = new(); }")]
+    [InlineData("[LuaObject] public partial class Item { } [LuaObject] public partial class ITEM { }")]
+    [InlineData("public interface I { int Count { get; } } public interface J { int Count { get; } } public interface K : I, J { } [LuaBinding(typeof(K)), LuaInclude(\"Count\")] public partial class A { }")]
+    [InlineData("class T { } [LuaBinding(typeof(T))] partial class A { }")]
+    public void Unusual_code_is_bound(string source)
+    {
+        var generation = new Generation([Prelude + source]);
+        Assert.Empty(generation.Refused);
+        Assert.Empty(generation.CompilerDiagnostics);
+    }
+
+    // The compiler's errors, but the generator must go on and bind the other classes.
+    [Theory]
+    [InlineData("[LuaObject] public partial class B { [LuaProperty(\"x\")] public int X { get; set; } }")]
+    [InlineData("[LuaObject] public partial class B { [LuaMetamethod(LuaMetamethod.Len)] public int X; }")]
+    [InlineData("[LuaObject] public partial class B { } [LuaObject] public partial class B { }")]
+    [InlineData("public class T : Thing { } [LuaBinding(typeof(Thing), Extends = typeof(D))] public partial class B { } [LuaBinding(typeof(T), Extends = typeof(B))] public partial class D { }")]
+    [InlineData("[LuaObject] public partial class B { [field: LuaMember] public int X { get; set; } }")]
+    public void A_misplaced_attribute_leaves_the_other_classes_bound(string source) =>
+        Assert.Contains("class A : ", new Generation([Prelude + "[LuaObject] public partial class A { } " + source]).Text, StringComparison.Ordinal);
+
+    [Theory]
+    [InlineData("[LuaObject] public partial class Player { [LuaMember] public virtual int B { get; set; } } [LuaBinding(typeof(C)), LuaInclude(\"B\")] public partial class A { } public class C : Player { public override int B { get => 1; } }", "canWrite: true")]
+    [InlineData("[LuaBinding(typeof(C)), LuaInclude(\"B\")] public partial class A { } public class C { public int B { get; internal set; } }", "DefineProperty(\"b\", 0);")]
+    public void A_setter_is_scripts_if_it_is_users(string source, string expected) =>
+        Assert.Contains(expected, new Generation([Prelude + source]).Text.Split("partial class A :")[1], StringComparison.Ordinal);
 
     [Theory]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public Missing B; }")]

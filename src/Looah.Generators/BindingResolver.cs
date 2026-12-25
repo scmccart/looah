@@ -34,6 +34,19 @@ internal static class BindingResolver
             return true;
         }
 
+        // The base's binding accepts this one's objects, so a script could always use its member instead (D-086).
+        bool TakeMember(string name, string display, SourcePlace place)
+        {
+            if (read.Inherited.FirstOrDefault(m => m.Name == name) is { } inherited)
+            {
+                problems.Add(new(Diagnostics.NameClash, place,
+                    $"'{display}' can't replace '{inherited.Display}', which is '{name}' to scripts: they could still use that one. Give it another name, or don't mark it if it is an override."));
+                return false;
+            }
+
+            return Take(name, display, place);
+        }
+
         Conversion? Convert(Conversion conversion, SourcePlace place)
         {
             if (conversion.Kind != ConversionKind.Unknown)
@@ -53,46 +66,45 @@ internal static class BindingResolver
             return null;
         }
 
-        MethodModel? ResolveMethod(MethodModel method)
+        EquatableArray<MethodModel> ResolveAll(EquatableArray<MethodModel> methods, Func<string, string, SourcePlace, bool> take)
         {
-            var parameters = method.Parameters.Select(p => Convert(p, method.Place)).ToList();
-            var result = method.Result is null ? null : Convert(method.Result, method.Place);
-            return parameters.Contains(null) || (method.Result is not null && result is null)
-                ? null
-                : method with { Parameters = parameters.Select(p => p!).ToEquatable(), Result = result };
+            var resolved = new List<MethodModel>();
+            foreach (var method in methods)
+            {
+                if (!take(method.Name, method.Display, method.Place))
+                {
+                    continue;
+                }
+
+                var parameters = method.Parameters.Select(p => Convert(p, method.Place)).ToList();
+                var result = method.Result is null ? null : Convert(method.Result, method.Place);
+                if (!parameters.Contains(null) && (method.Result is null || result is not null))
+                {
+                    resolved.Add(method with { Parameters = parameters.Select(p => p!).ToEquatable(), Result = result });
+                }
+            }
+
+            return resolved.ToEquatable();
         }
 
         var properties = new List<PropertyModel>();
         foreach (var property in model.Properties)
         {
-            if (Take(property.Name, property.Display, property.Place) && Convert(property.Conversion, property.Place) is { } conversion)
+            if (TakeMember(property.Name, property.Display, property.Place) && Convert(property.Conversion, property.Place) is { } conversion)
             {
                 properties.Add(property with { Conversion = conversion });
             }
         }
 
-        var methods = new List<MethodModel>();
-        foreach (var method in model.Methods)
-        {
-            if (Take(method.Name, method.Display, method.Place) && ResolveMethod(method) is { } resolved)
-            {
-                methods.Add(resolved);
-            }
-        }
+        var members = ResolveAll(model.Methods, TakeMember);
 
         // Events have their own names: a member may be called '__add'.
         names.Clear();
-        var metamethods = new List<MethodModel>();
-        foreach (var method in model.Metamethods)
+        var metamethods = ResolveAll(model.Metamethods, Take);
+        return read with
         {
-            if (Take(method.Name, method.Display, method.Place) && ResolveMethod(method) is { } resolved)
-            {
-                metamethods.Add(resolved);
-            }
-        }
-
-        return new(
-            model with { Properties = properties.ToEquatable(), Methods = methods.ToEquatable(), Metamethods = metamethods.ToEquatable() },
-            problems.ToEquatable());
+            Model = model with { Properties = properties.ToEquatable(), Methods = members, Metamethods = metamethods },
+            Problems = problems.ToEquatable(),
+        };
     }
 }

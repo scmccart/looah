@@ -128,6 +128,12 @@ public partial class Player
     [LuaMetamethod(LuaMetamethod.Add)]
     private static double Add(Player player, double amount) => player.Health + amount;
 
+    [LuaMetamethod(LuaMetamethod.Sub)]
+    public static double operator -(Player player, double amount) => player.Health - amount;
+
+    [LuaMetamethod(LuaMetamethod.Unm)]
+    public static double operator -(Player player) => -player.Health;
+
     [LuaMetamethod(LuaMetamethod.Lt)]
     public static bool IsWeaker(Player a, Player b) => a.Health < b.Health;
 

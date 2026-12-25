@@ -106,7 +106,7 @@ internal sealed class WitchBinding : LuaObjectBinding<BoundWitch>, ILuaBinding<W
         : base(engine, "Witch", extends: engine.Binding<BoundPlayerBinding>())
     {
         DefineProperty("mana", 0, canWrite: true);
-        DefineProperty("password", 1);
+        DefineProperty("spell", 1);
         DefineMethod("cast", (ref c) =>
         {
             Self(ref c).Mana--;
@@ -117,7 +117,7 @@ internal sealed class WitchBinding : LuaObjectBinding<BoundWitch>, ILuaBinding<W
 
     public static WitchBinding Create(LuaEngine engine) => new(engine);
 
-    protected override LuaValue GetProperty(BoundWitch self, int id) => id == 0 ? self.Mana : Engine.CreateString("hidden");
+    protected override LuaValue GetProperty(BoundWitch self, int id) => id == 0 ? self.Mana : Engine.CreateString("hex");
 
     protected override void SetProperty(BoundWitch self, int id, LuaAssignment value) => self.Mana = value.Convert<double>();
 }
@@ -302,7 +302,7 @@ public sealed class ObjectBindingTests
             10	7	ann
             13	6
             Player ann	99	Witch
-            hidden	false	test:4: 'password' of Witch can't be assigned to
+            hex	false	test:4: 'spell' of Witch can't be assigned to
             nil	false	test:5: Witch has no member 'nothing'
             ann	ann
 
@@ -311,7 +311,7 @@ public sealed class ObjectBindingTests
                 print(w.health, w.mana, w.name)
                 w:heal(3) w:cast() print(w.health, w.mana)
                 print(tostring(w), #w, getmetatable(w))
-                print(w.password, pcall(function() w.password = 'x' end))
+                print(w.spell, pcall(function() w.spell = 'x' end))
                 print(w.nothing, pcall(function() w.nothing = 1 end))
                 p.friend = w print(p:name_of(w), w:name_of(w))
                 """));
@@ -338,12 +338,69 @@ public sealed class ObjectBindingTests
     public void A_binding_extends_only_a_base_class_in_its_engine()
     {
         LuaEngine first = new(), second = new();
-        Assert.Throws<ArgumentException>(() => new LooseBinding(first, second.Binding<BoundPlayerBinding>()));
-        Assert.Throws<ArgumentException>(() => new LooseBinding(first, first.Binding<ItemsBinding>()));
-        Assert.Same(first.Binding<BoundPlayerBinding>(), new LooseBinding(first, first.Binding<BoundPlayerBinding>()).Extends);
+        Assert.Throws<ArgumentException>(() => new View<BoundMage>(first, second.Binding<BoundPlayerBinding>()));
+        Assert.Throws<ArgumentException>(() => new View<BoundMage>(first, first.Binding<ItemsBinding>()));
+        Assert.Same(first.Binding<BoundPlayerBinding>(), new View<BoundMage>(first, first.Binding<BoundPlayerBinding>()).Extends);
     }
 
-    private sealed class LooseBinding(LuaEngine engine, LuaObjectBinding extends) : LuaObjectBinding<BoundMage>(engine, "Loose", extends: extends);
+    /// <summary>A binding with what a test needs of it.</summary>
+    private sealed class View<T> : LuaObjectBinding<T>
+        where T : class
+    {
+        public View(LuaEngine engine, LuaObjectBinding? extends, string? member = null, bool identity = true)
+            : base(engine, "View", identity, extends)
+        {
+            if (member is not null)
+            {
+                DefineProperty(member, 0);
+            }
+        }
+
+        protected override LuaValue GetProperty(T self, int id) => 42;
+    }
+
+    // A script could pass the object through the base's binding and use the member it has there.
+    [Fact]
+    public void A_binding_cant_redefine_what_it_inherits()
+    {
+        var engine = new LuaEngine();
+        var player = engine.Binding<BoundPlayerBinding>();
+        var error = Assert.Throws<ArgumentException>(() => new View<BoundMage>(engine, player, "password"));
+        Assert.StartsWith("View already has a member 'password', from Player, which it extends.", error.Message, StringComparison.Ordinal);
+        var between = new View<BoundMage>(engine, player, "extra");
+        Assert.Throws<ArgumentException>(() => new View<BoundMage>(engine, between, "heal"));
+        Assert.Throws<ArgumentException>(() => new View<BoundMage>(engine, between, "extra"));
+    }
+
+    // Else 'p.friend = view' and then 'p.friend' would give a script the object under its own binding.
+    [Fact]
+    public void A_view_that_extends_a_binding_refuses_an_object_whose_own_extends_it_too()
+    {
+        var lua = With(new BoundPlayer());
+        var player = lua.Engine.Binding<BoundPlayerBinding>();
+        var error = Assert.Throws<InvalidOperationException>(() => new View<BoundWitch>(lua.Engine, player).ToLua(new BoundWitch()));
+        Assert.StartsWith("View can't show an object whose own binding is Witch", error.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => new View<BoundPlayer>(lua.Engine, new View<BoundPlayer>(lua.Engine, player)).ToLua(new BoundWitch()));
+
+        // One that extends nothing hides what it does for good, and one that adds to the object's own binding hides nothing.
+        Set(lua, "v", new View<BoundWitch>(lua.Engine, null, "n").ToLua(new BoundWitch()));
+        Set(lua, "more", new View<BoundWitch>(lua.Engine, lua.Engine.Binding<WitchBinding>(), "n").ToLua(new BoundWitch()));
+        Assert.Equal(
+            "42\tnil\tfalse\n42\t7\t10\n",
+            lua.Run("print(v.n, v.mana, (pcall(p.name_of, p, v))) print(more.n, more.mana, more.health)"));
+    }
+
+    [Fact]
+    public void Equality_is_inherited_with_the_other_operators()
+    {
+        var lua = new Lua();
+        var mage = new BoundMage();
+        var based = new View<BoundPlayer>(lua.Engine, null, identity: false);
+        Set(lua, "a", based.ToLua(mage));
+        Set(lua, "b", new View<BoundMage>(lua.Engine, based, identity: false).ToLua(mage));
+        Set(lua, "c", based.ToLua(new BoundMage()));
+        Assert.Equal("true\tfalse\tfalse\n", lua.Run("print(a == b, rawequal(a, b), c == b)"));
+    }
 
     [Fact]
     public void A_binding_that_needs_itself_to_be_made_is_misuse()

@@ -88,6 +88,7 @@ public sealed class GeneratedObjectTests
         AddPlayer();
         Set("q", _lua.Engine.Binding<Player.LuaBinding>().ToLua(new Player { Health = 1 }));
         AssertPrints("Player(ann)\t15\t3\tann: hey!\ttrue\tfalse", "print(tostring(p), p + 5, #p, p('hey'), q < p, p < q)");
+        AssertPrints("4\t-10", "print(p - 6, -p)");
         AssertPrints("Player", "print(getmetatable(p))");
     }
 
