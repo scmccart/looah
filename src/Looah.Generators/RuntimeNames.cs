@@ -17,7 +17,7 @@ internal static class RuntimeNames
     public const string MarshalAttribute = "Looah.LuaMarshalAttribute";
     public const string MarshalerAttribute = "Looah.LuaMarshalerAttribute";
     public const string ViewAttribute = "Looah.LuaCollectionViewAttribute";
-    public const string NamingAttribute ="Looah.LuaNamingAttribute";
+    public const string NamingAttribute = "Looah.LuaNamingAttribute";
     public const string TableAttribute = "Looah.LuaTableAttribute";
     public const string IgnoreAttribute = "Looah.LuaIgnoreAttribute";
     public const string ExtraAttribute = "Looah.LuaExtraAttribute";

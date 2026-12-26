@@ -234,6 +234,7 @@ public sealed class CollectionViewTests
         Assert.All(nested, l => Assert.Equal(2, l.Count));
     }
 
+    // The engine has .NET collect them, as they would be refused otherwise.
     [Fact]
     public void A_collection_the_host_drops_no_longer_counts()
     {
@@ -242,7 +243,6 @@ public sealed class CollectionViewTests
         for (var i = 0; i < 40; i++)
         {
             Fill(lua, fill);
-            GC.Collect();
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

@@ -19,8 +19,9 @@ internal sealed record SourcePlace(string Path, TextSpan Span, LinePositionSpan 
     public Location ToLocation() => Location.Create(Path, Span, Lines);
 
     /// <summary>The place in the host's code itself, where a <c>#pragma warning disable</c> applies.</summary>
-    public Location ToLocation(Compilation compilation) =>
-        compilation.SyntaxTrees.FirstOrDefault(t => t.FilePath == Path && Span.End <= t.Length) is { } tree ? Location.Create(tree, Span) : ToLocation();
+    /// <param name="trees">The compilation's syntax trees by their paths.</param>
+    public Location ToLocation(ILookup<string, SyntaxTree> trees) =>
+        trees[Path].FirstOrDefault(t => Span.End <= t.Length) is { } tree ? Location.Create(tree, Span) : ToLocation();
 }
 
 /// <summary>A diagnostic as a value (types-and-errors R4). A descriptor holds no symbols, and equals one with the same text.</summary>
@@ -31,7 +32,7 @@ internal sealed record Problem(DiagnosticDescriptor Rule, SourcePlace Place, str
 
     public Diagnostic ToDiagnostic() => Diagnostic.Create(Rule, Place.ToLocation(), Message);
 
-    public Diagnostic ToDiagnostic(Compilation compilation) => Diagnostic.Create(Rule, Place.ToLocation(compilation), Message);
+    public Diagnostic ToDiagnostic(ILookup<string, SyntaxTree> trees) => Diagnostic.Create(Rule, Place.ToLocation(trees), Message);
 }
 
 /// <summary>What the generator refuses. Listed in AnalyzerReleases.Unshipped.md too.</summary>

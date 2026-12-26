@@ -1,4 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Looah;
 
@@ -62,6 +64,33 @@ internal abstract class ListViewBase<TList, T, TMarshaler> : LuaObjectBinding<TL
     }
 }
 
+/// <summary>What can be read of a view whether or not scripts can change it.</summary>
+internal static class Views
+{
+    /// <summary>The list that <paramref name="value"/> is a view of either kind of, with these elements.</summary>
+    public static bool TryRead<T, TMarshaler>(LuaEngine engine, LuaValue value, [NotNullWhen(true)] out IEnumerable<T>? items, out int count)
+        where TMarshaler : ILuaMarshaler<T>
+    {
+        (items, count) = engine.Binding<ListView<T, TMarshaler>>().TryFromLua(value, out var writable) ? (writable, writable.Count)
+            : engine.Binding<ReadOnlyListView<T, TMarshaler>>().TryFromLua(value, out var fixedItems) ? (fixedItems, fixedItems.Count)
+            : ((IEnumerable<T>?)null, 0);
+        return items is not null;
+    }
+
+    /// <summary>The dictionary that <paramref name="value"/> is a view of either kind of, with these entries.</summary>
+    public static bool TryRead<TKey, TValue, TKeyMarshaler, TValueMarshaler>(
+        LuaEngine engine, LuaValue value, [NotNullWhen(true)] out IEnumerable<KeyValuePair<TKey, TValue>>? entries, out int count)
+        where TKey : notnull
+        where TKeyMarshaler : ILuaMarshaler<TKey>
+        where TValueMarshaler : ILuaMarshaler<TValue>
+    {
+        (entries, count) = engine.Binding<DictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshaler>>().TryFromLua(value, out var writable) ? (writable, writable.Count)
+            : engine.Binding<ReadOnlyDictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshaler>>().TryFromLua(value, out var fixedEntries) ? (fixedEntries, fixedEntries.Count)
+            : ((IEnumerable<KeyValuePair<TKey, TValue>>?)null, 0);
+        return entries is not null;
+    }
+}
+
 /// <summary>A view through which scripts read a list.</summary>
 internal sealed class ReadOnlyListView<T, TMarshaler>(LuaEngine engine)
     : ListViewBase<IReadOnlyList<T>, T, TMarshaler>(engine, "read-only list"), ILuaBinding<ReadOnlyListView<T, TMarshaler>>
@@ -80,12 +109,9 @@ internal sealed class ListView<T, TMarshaler> : ListViewBase<IList<T>, T, TMarsh
 {
     private const string FixedSize = "the list's size is fixed";
 
-    private readonly HostGrowth _growth;
-
     private ListView(LuaEngine engine)
         : base(engine, "list")
     {
-        _growth = new HostGrowth(engine.Memory, static l => ((IList<T>)l).Count, ViewElement<T>.IsLua ? MarkItems : null);
         DefineMethod("insert", Insert);
         DefineMethod("remove", Remove);
     }
@@ -115,38 +141,44 @@ internal sealed class ListView<T, TMarshaler> : ListViewBase<IList<T>, T, TMarsh
             value.Refuse(FixedSize);
         }
 
-        var item = value.Convert<T, TMarshaler>(out var size);
+        var item = value.Convert<T, TMarshaler>(ViewElement<T>.IsNoted, out var made);
         if (index == count)
         {
-            Add(self, count, item, size);
+            Add(self, count, item, made);
+            return;
         }
-        else if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && (size > 0 || ViewElement<T>.IsSized))
-        {
-            var growth = _growth.Charge(self, size);
-            var old = ViewElement<T>.SizeOf(self[index]);
-            self[index] = item;
-            growth.Replaced(size, old, count);
-        }
-        else
-        {
-            self[index] = item;
-        }
+
+        var growth = Engine.Growth.Prepare(self, ListKind<T>.Instance, count, 0, item, made);
+        var old = growth is null ? 0 : ViewElement<T>.SizeOf(self[index]);
+        self[index] = item;
+        growth?.Replaced(ViewElement<T>.SizeOf(item, made), old, count);
     }
 
-    private void Add(IList<T> list, int index, T item, long size)
+    private void Add(IList<T> list, int index, T item, in Made made)
     {
-        size += ViewElement<T>.PlaceSize;
-        var growth = _growth.Charge(list, size);
-        if (index == list.Count)
+        // The conversion may have called the host, and so changed it.
+        var count = list.Count;
+        var growth = Engine.Growth.Prepare(list, ListKind<T>.Instance, count, ListKind<T>.GrowthOf(list), item, made);
+        var storage = growth is null ? 0 : ListKind<T>.StorageOf(list);
+        try
         {
-            list.Add(item);
+            if (index == count)
+            {
+                list.Add(item);
+            }
+            else
+            {
+                list.Insert(index, item);
+            }
         }
-        else
+        finally
         {
-            list.Insert(index, item);
+            // A list that tells others it changed may throw after it has.
+            if (growth is not null && list.Count is var now && now > count)
+            {
+                growth.Added(ViewElement<T>.SizeOf(item, made), ListKind<T>.StorageOf(list) - storage, now);
+            }
         }
-
-        growth.Added(size);
     }
 
     // As table.insert: v:insert(x) or v:insert(position, x).
@@ -170,8 +202,8 @@ internal sealed class ListView<T, TMarshaler> : ListViewBase<IList<T>, T, TMarsh
             c.Error(FixedSize);
         }
 
-        var item = c.Argument<T, TMarshaler>(c.ArgumentCount - 1, out var size);
-        Add(list, (int)position - 1, item, size);
+        var item = c.Argument<T, TMarshaler>(c.ArgumentCount - 1, ViewElement<T>.IsNoted, out var made);
+        Add(list, (int)position - 1, item, made);
         return 0;
     }
 
@@ -193,31 +225,11 @@ internal sealed class ListView<T, TMarshaler> : ListViewBase<IList<T>, T, TMarsh
         var index = (int)position - 1;
         var item = list[index];
         var removed = ToLua(item);
+        var growth = Engine.Growth.Known(list);
+        var (count, storage) = growth is null ? default : (list.Count, ListKind<T>.StorageOf(list));
         list.RemoveAt(index);
-        _growth.Known(list)?.Removed(ViewElement<T>.SizeOf(item) + ViewElement<T>.PlaceSize);
+        growth?.Removed(ViewElement<T>.SizeOf(item), ListKind<T>.StorageOf(list) - storage, count);
         return c.Return(removed);
-    }
-
-    internal override void MeasureMemory(MemoryTrace trace)
-    {
-        base.MeasureMemory(trace);
-        _growth.MeasureMemory(trace);
-    }
-
-    // Only of .NET's own collections: a measurement runs none of the host's code.
-    private void MarkItems(object list, MemoryTrace trace)
-    {
-        var items = list switch
-        {
-            T[] array => array,
-            List<T> values => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(values),
-            _ => default(ReadOnlySpan<T>),
-        };
-        trace.AddScan(items.Length);
-        foreach (var item in items)
-        {
-            trace.Mark(LuaMarshal.ToLua<T, LuaValueMarshaler<T>>(Engine, item));
-        }
     }
 }
 
@@ -246,7 +258,7 @@ internal abstract class DictionaryViewBase<TDictionary, TKey, TValue, TKeyMarsha
 
     protected abstract int CountOf(TDictionary dictionary);
 
-    protected abstract bool TryGet(TDictionary dictionary, TKey key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value);
+    protected abstract bool TryGet(TDictionary dictionary, TKey key, [MaybeNullWhen(false)] out TValue value);
 
     protected abstract IEnumerator<KeyValuePair<TKey, TValue>> Entries(TDictionary dictionary);
 
@@ -262,7 +274,8 @@ internal abstract class DictionaryViewBase<TDictionary, TKey, TValue, TKeyMarsha
         return key.IsString && key.StringUnchecked.Equals(_iterName) ? _iterate : default(LuaValue);
     }
 
-    private bool TryFind(TDictionary self, LuaValue key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value)
+    [SkipLocalsInit]
+    private bool TryFind(TDictionary self, LuaValue key, [MaybeNullWhen(false)] out TValue value)
     {
         if (TryLookup(self, key, out var lookup))
         {
@@ -288,8 +301,10 @@ internal abstract class DictionaryViewBase<TDictionary, TKey, TValue, TKeyMarsha
     protected static bool TryLookup(TDictionary self, LuaValue key, out Dictionary<string, TValue>.AlternateLookup<ReadOnlySpan<char>> lookup)
     {
         if (typeof(TKeyMarshaler) == typeof(LuaStringMarshaler) && key.IsString && key.StringUnchecked.Length <= MaxStackKey
-            && self is Dictionary<string, TValue> strings)
+            && self.GetType() == typeof(Dictionary<string, TValue>))
         {
+            // Not one derived from it, which may implement the interface its own way.
+            var strings = Unsafe.As<Dictionary<string, TValue>>(self);
             return strings.TryGetAlternateLookup(out lookup);
         }
 
@@ -305,8 +320,13 @@ internal abstract class DictionaryViewBase<TDictionary, TKey, TValue, TKeyMarsha
     private int Iterate(ref LuaCallContext c) =>
         c.Return(Engine.CreateFunction("next", new Cursor(Entries(Self(ref c))).Next));
 
-    private sealed class Cursor(IEnumerator<KeyValuePair<TKey, TValue>> entries)
+    private sealed class Cursor(IEnumerator<KeyValuePair<TKey, TValue>> entries) : ILuaMemoryHolder
     {
+        // About what .NET's enumerators take: the largest is that of a sorted dictionary, which has a stack.
+        private const int Size = 256;
+
+        public void MeasureMemory(LuaMemoryMeter meter) => meter.AddBytes(Size);
+
         public int Next(ref LuaCallContext c)
         {
             if (!entries.MoveNext())
@@ -333,7 +353,7 @@ internal sealed class ReadOnlyDictionaryView<TKey, TValue, TKeyMarshaler, TValue
 
     protected override int CountOf(IReadOnlyDictionary<TKey, TValue> dictionary) => dictionary.Count;
 
-    protected override bool TryGet(IReadOnlyDictionary<TKey, TValue> dictionary, TKey key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value) =>
+    protected override bool TryGet(IReadOnlyDictionary<TKey, TValue> dictionary, TKey key, [MaybeNullWhen(false)] out TValue value) =>
         dictionary.TryGetValue(key, out value);
 
     protected override IEnumerator<KeyValuePair<TKey, TValue>> Entries(IReadOnlyDictionary<TKey, TValue> dictionary) => dictionary.GetEnumerator();
@@ -347,27 +367,23 @@ internal sealed class DictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshale
     where TKeyMarshaler : ILuaMarshaler<TKey>
     where TValueMarshaler : ILuaMarshaler<TValue>
 {
-    // What an entry takes beside its key and value, with its bucket, at most half used.
-    private const int EntryOverhead = 24;
-
-    private readonly HostGrowth _growth;
-
     private DictionaryView(LuaEngine engine)
-        : base(engine, "dictionary") =>
-        _growth = new HostGrowth(engine.Memory, static d => ((IDictionary<TKey, TValue>)d).Count, ViewElement<TValue>.IsLua ? MarkValues : null);
+        : base(engine, "dictionary")
+    {
+    }
 
     public static DictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshaler> Create(LuaEngine engine) => new(engine);
 
     protected override int CountOf(IDictionary<TKey, TValue> dictionary) => dictionary.Count;
 
-    protected override bool TryGet(IDictionary<TKey, TValue> dictionary, TKey key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out TValue value) =>
+    protected override bool TryGet(IDictionary<TKey, TValue> dictionary, TKey key, [MaybeNullWhen(false)] out TValue value) =>
         dictionary.TryGetValue(key, out value);
 
     protected override IEnumerator<KeyValuePair<TKey, TValue>> Entries(IDictionary<TKey, TValue> dictionary) => dictionary.GetEnumerator();
 
     protected override void SetItem(IDictionary<TKey, TValue> self, LuaValue key, LuaAssignment value)
     {
-        if (TryReplace(self, key, value))
+        if (TrySetShort(self, key, value))
         {
             return;
         }
@@ -378,99 +394,91 @@ internal sealed class DictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshale
             value.Refuse($"each key must be {TKeyMarshaler.Expected}");
         }
 
-        if (value.Value.IsNil)
+        if (!value.Value.IsNil)
         {
-            if (self.TryGetValue(k, out var gone) && self.Remove(k))
+            var item = value.Convert<TValue, TValueMarshaler>(ViewElement<TValue>.IsNoted, out var made);
+            if (self.TryGetValue(k, out var old))
             {
-                _growth.Known(self)?.Removed(ViewElement<TValue>.SizeOf(gone) + ViewElement<TKey>.SizeOf(k) + PlaceSize);
+                var growth = Engine.Growth.Prepare(self, DictionaryKind<TKey, TValue>.Instance, self.Count, 0, item, made);
+                self[k] = item;
+                growth?.Replaced(ViewElement<TValue>.SizeOf(item, made), ViewElement<TValue>.SizeOf(old), self.Count);
             }
-
-            return;
+            else
+            {
+                Add(self, k, item, made);
+            }
         }
-
-        var item = value.Convert<TValue, TValueMarshaler>(out var size);
-        if (self.TryGetValue(k, out var old))
+        else if (self.TryGetValue(k, out var gone))
         {
-            var growth = ChargeReplaced(self, size);
-            self[k] = item;
-            growth?.Replaced(size, ViewElement<TValue>.SizeOf(old), self.Count);
-        }
-        else
-        {
-            size += reading.Bytes + PlaceSize;
-            var growth = _growth.Charge(self, size);
-            self[k] = item;
-            growth.Added(size);
+            var growth = Engine.Growth.Known(self);
+            var (count, storage) = growth is null ? default : (self.Count, DictionaryKind<TKey, TValue>.StorageOf(self));
+            if (self.Remove(k))
+            {
+                growth?.Removed(ViewElement<TValue>.SizeOf(gone) + ViewElement<TKey>.SizeOf(k), DictionaryKind<TKey, TValue>.StorageOf(self) - storage, count);
+            }
         }
     }
 
-    // Assigns to an entry there is, without making a string of its key.
-    private bool TryReplace(IDictionary<TKey, TValue> self, LuaValue key, LuaAssignment value)
+    private void Add(IDictionary<TKey, TValue> self, TKey key, TValue item, in Made made)
     {
-        if (value.Value.IsNil || !TryLookup(self, key, out var lookup))
+        var count = self.Count;
+        var keySize = ViewElement<TKey>.SizeOf(key, default);
+        var growth = Engine.Growth.Prepare(self, DictionaryKind<TKey, TValue>.Instance, count, DictionaryKind<TKey, TValue>.GrowthOf(self), item, made, keySize);
+        var storage = growth is null ? 0 : DictionaryKind<TKey, TValue>.StorageOf(self);
+        try
+        {
+            self[key] = item;
+        }
+        finally
+        {
+            if (growth is not null && self.Count is var now && now > count)
+            {
+                growth.Added(keySize + ViewElement<TValue>.SizeOf(item, made), DictionaryKind<TKey, TValue>.StorageOf(self) - storage, now);
+            }
+        }
+    }
+
+    // Changes the entry of a short string key, and makes a .NET string of it only if the entry is new.
+    [SkipLocalsInit]
+    private bool TrySetShort(IDictionary<TKey, TValue> self, LuaValue key, LuaAssignment value)
+    {
+        if (!TryLookup(self, key, out var lookup))
         {
             return false;
         }
 
         Span<char> buffer = stackalloc char[MaxStackKey];
         var text = Decode(key, buffer);
-        if (!lookup.TryGetValue(text, out var old))
+        if (value.Value.IsNil)
         {
-            return false;
-        }
-
-        var item = value.Convert<TValue, TValueMarshaler>(out var size);
-        var growth = ChargeReplaced(self, size);
-        lookup[text] = item;
-        growth?.Replaced(size, ViewElement<TValue>.SizeOf(old), self.Count);
-        return true;
-    }
-
-    // Null if the new value takes what the old one did, or nothing that can be told.
-    private HostGrowth.Entry? ChargeReplaced(IDictionary<TKey, TValue> self, long size) =>
-        RuntimeHelpers.IsReferenceOrContainsReferences<TValue>() && (size > 0 || ViewElement<TValue>.IsSized) ? _growth.Charge(self, size) : null;
-
-    private static long PlaceSize => ViewElement<TKey>.PlaceSize + ViewElement<TValue>.PlaceSize + EntryOverhead;
-
-    internal override void MeasureMemory(MemoryTrace trace)
-    {
-        base.MeasureMemory(trace);
-        _growth.MeasureMemory(trace);
-    }
-
-    private void MarkValues(object dictionary, MemoryTrace trace)
-    {
-        if (dictionary is Dictionary<TKey, TValue> entries)
-        {
-            trace.AddScan(entries.Count);
-            foreach (var (_, item) in entries)
+            var count = lookup.Dictionary.Count;
+            if (lookup.Remove(text, out var known, out var gone))
             {
-                trace.Mark(LuaMarshal.ToLua<TValue, LuaValueMarshaler<TValue>>(Engine, item));
+                Engine.Growth.Known(self)?.Removed(ViewElement<TValue>.SizeOf(gone) + MemoryBudget.TextBytes(known.Length), 0, count);
             }
+
+            return true;
         }
+
+        // Before the entry is looked up: it may run a host's marshaler.
+        var item = value.Convert<TValue, TValueMarshaler>(ViewElement<TValue>.IsNoted, out var made);
+        ref var place = ref CollectionsMarshal.GetValueRefOrNullRef(lookup, text);
+        if (Unsafe.IsNullRef(ref place))
+        {
+            var name = new string(text);
+            Add(self, Unsafe.As<string, TKey>(ref name), item, made);   // TryLookup accepts only string keys
+            return true;
+        }
+
+        // Nothing here changes the dictionary, so the place stays valid.
+        var growth = Engine.Growth.Prepare(self, DictionaryKind<TKey, TValue>.Instance, lookup.Dictionary.Count, 0, item, made);
+        growth?.Replaced(ViewElement<TValue>.SizeOf(item, made), ViewElement<TValue>.SizeOf(place), lookup.Dictionary.Count);
+        place = item;
+        return true;
     }
 }
 
 internal static class ViewText
 {
     public const string ReadOnly = "scripts can only read it";
-}
-
-/// <summary>What an element of a collection takes, as far as its type tells.</summary>
-internal static class ViewElement<T>
-{
-    /// <summary>Whether it is a Lua value, which a measurement marks.</summary>
-    public static readonly bool IsLua = typeof(T) == typeof(LuaValue) || typeof(LuaObject).IsAssignableFrom(typeof(T));
-
-    /// <summary>Whether elements differ in size although a conversion counts nothing, as a null string and a Lua value do.</summary>
-    public static readonly bool IsSized = IsLua || typeof(T) == typeof(string);
-
-    /// <summary>Its place in a collection that keeps up to half its storage free.</summary>
-    public static long PlaceSize => 2 * Unsafe.SizeOf<T>();
-
-    /// <summary>What it takes beside its place, or null if only its conversion told.</summary>
-    public static long? SizeOf(T item) =>
-        typeof(T) == typeof(string) ? item is null ? 0 : MemoryBudget.TextBytes(Unsafe.As<T, string>(ref item).Length)
-        : IsLua || !RuntimeHelpers.IsReferenceOrContainsReferences<T>() ? 0
-        : null;
 }

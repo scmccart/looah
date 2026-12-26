@@ -418,7 +418,8 @@ internal sealed class BindingReader
         }
         else
         {
-            _properties[index] = other with { Get = other.Get ?? added.Get, Set = other.Set ?? added.Set };
+            // At the getter, which is what a warning of a copy is about.
+            _properties[index] = other with { Get = other.Get ?? added.Get, Set = other.Set ?? added.Set, Place = isGetter ? place : other.Place };
         }
     }
 

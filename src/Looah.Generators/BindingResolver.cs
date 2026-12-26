@@ -142,7 +142,7 @@ internal static class BindingResolver
                 if (property.Get is not null && conversion.Copies)
                 {
                     problems.Add(new(Diagnostics.Copy, property.Place, conversion.Kind == ConversionKind.View
-                        ? $"'{property.Display}' is a view, but its elements are collections, which are copied each time a script reads one, and changes to the copy are lost. Make the elements IList<T> or IDictionary<TKey, TValue>."
+                        ? $"'{property.Display}' is a view, but its elements are collections, which are copied each time a script reads one, and changes to the copy are lost. Make the elements IList<T> or IDictionary<TKey, TValue>, which scripts can change, or read them with a method."
                         : $"'{property.Display}' is copied each time a script reads it, and changes to the copy are lost. Mark it [LuaCollectionView] to give scripts the collection itself, or make it a method."));
                 }
             }

@@ -491,12 +491,18 @@ Console.WriteLine($"{string.Join(", ", camp.Notes)}; {string.Join(", ", camp.Sto
 - **A script can pass a view where a copy is taken,** and a table where a view is, if a new `List<T>`, array or
   `Dictionary<K, V>` fits: `camp.notes = { "new" }` works if the property can be set. A method that changes a list it is
   given then changes one the script never sees.
-- **What scripts add counts against `MaxMemory`** while it is in the collection. Values you take out to keep elsewhere no
-  longer do. Lua values in a collection count only if it is a `List<T>`, an array or a `Dictionary<K, V>`.
+- **What scripts add counts against `MaxMemory`** while it is in the collection, and so does a collection made of a script's
+  table while anything holds it. Values you take out to keep elsewhere no longer count. In a collection of another class
+  than `List<T>`, an array or `Dictionary<K, V>`, looah sees what you took out only when a script next uses the view, and
+  only by the number of elements. It refuses to put strings or tables into such a collection as Lua values, because it
+  couldn't count them; .NET strings are fine.
+- **Elements that are references are shared.** A method that takes a `List<List<int>>` and changes an inner list changes your
+  own if a script passes it a view. `ReadOnly = true` is about the collection itself: elements that are views can be changed.
 - **Give a dictionary with number keys `LuaMarshal.KeyComparer<TKey>()`** if scripts can add to it. .NET hashes a number to
   itself, so a script could choose keys that collide and make every lookup slow. String keys need nothing.
-- **Reading and assigning allocate nothing** beside what an element needs, and a `for` over a list doesn't either. One over
-  a dictionary allocates its iterator.
+- **Reading and assigning allocate nothing** beside what an element needs, and a `for` over a list doesn't either. String
+  keys are free in a `Dictionary` itself, up to 128 bytes long; others make a .NET string at each use. A `for` over a
+  dictionary allocates its iterator, which isn't disposed if the script leaves the loop early.
 - **To use a view in a call,** register its marshaler:
   `engine.RegisterMarshaler<IList<int>, LuaListViewMarshaler<IList<int>, int, LuaValueMarshaler<int>>>()`. Views whose
   elements differ, if only as `string` and `string?`, aren't accepted for each other.

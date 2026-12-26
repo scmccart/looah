@@ -59,10 +59,20 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
         var problems = resolved.SelectMany(static (r, _) => r.Problems);
         context.RegisterSourceOutput(problems.Where(static p => !p.IsWarning), Report);
 
-        // The one step that sees the compilation, and so runs after every edit, for each warning there is.
+        // The one step that sees the compilation, and so runs after every edit: once for all the warnings there are.
         context.RegisterSourceOutput(
-            problems.Where(static p => p.IsWarning).Combine(context.CompilationProvider),
-            static (c, pair) => c.ReportDiagnostic(pair.Left.ToDiagnostic(pair.Right)));
+            problems.Where(static p => p.IsWarning).Collect().Combine(context.CompilationProvider),
+            static (c, pair) =>
+            {
+                if (pair.Left.Length > 0)
+                {
+                    var trees = pair.Right.SyntaxTrees.ToLookup(static t => t.FilePath);
+                    foreach (var problem in pair.Left)
+                    {
+                        c.ReportDiagnostic(problem.ToDiagnostic(trees));
+                    }
+                }
+            });
 
         // Without the places members are declared at, so that an edit above them prints nothing again.
         var models = resolved

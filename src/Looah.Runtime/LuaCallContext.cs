@@ -246,20 +246,25 @@ public ref struct LuaCallContext
     /// <exception cref="LuaException">"bad argument #n to 'name' ('items[3]' is a string: a number was expected)".</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly T Argument<T, TMarshaler>(int index)
-        where TMarshaler : ILuaMarshaler<T> => Argument<T, TMarshaler>(index, out _);
+        where TMarshaler : ILuaMarshaler<T> => Argument<T, TMarshaler>(index, notes: false, out _);
 
-    /// <summary>The same, with the bytes the result takes as far as its conversion counted them.</summary>
+    /// <summary>The same, with what the conversion made if <paramref name="notes"/> is true.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal readonly T Argument<T, TMarshaler>(int index, out long size)
+    internal readonly T Argument<T, TMarshaler>(int index, bool notes, out Made made)
         where TMarshaler : ILuaMarshaler<T>
     {
         var reading = new LuaReading(Engine);
+        if (notes)
+        {
+            reading.BeginMade(holds: !ViewElement<T>.IsLua);
+        }
+
         if (!TMarshaler.TryFromLua(ref reading, this[index], out var result))
         {
             ConversionError(index, reading.Failure, TMarshaler.Expected);
         }
 
-        size = reading.Bytes;
+        made = notes ? reading.EndMade(default, apart: false) : default;
         return result;
     }
 

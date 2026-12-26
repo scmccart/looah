@@ -65,7 +65,7 @@ public readonly struct LuaValueMarshaler<T> : ILuaMarshaler<T>
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result) =>
-        LuaConvert<T>.TryFromLua(ref reading, value, out result);
+        LuaConvert<T>.TryFromLua(ref reading, value, out result) && (!ViewElement<T>.IsLua || reading.Hold(value));
 }
 
 /// <summary>Converts a string, which it counts by its length: a table can have one long string many times.</summary>
@@ -190,7 +190,8 @@ public readonly struct LuaArrayMarshaler<T, TMarshaler> : ILuaMarshaler<T[]>, IL
     {
         if (value.IsUserdata)
         {
-            return LuaSequence.TryCopyView<T, TMarshaler>(ref reading, value, out result);
+            result = LuaSequence.TryTakeView<T, TMarshaler>(ref reading, value, out var view) ? [.. view] : null;
+            return result is not null;
         }
 
         result = null;
@@ -235,11 +236,7 @@ public readonly struct LuaListMarshaler<T, TMarshaler> : ILuaMarshaler<List<T>>
         result = null;
         if (value.IsUserdata)
         {
-            if (LuaSequence.TryCopyView<T, TMarshaler>(ref reading, value, out var viewed))
-            {
-                result = [.. viewed];
-            }
-
+            result = LuaSequence.TryTakeView<T, TMarshaler>(ref reading, value, out var view) ? [.. view] : null;
             return result is not null;
         }
 
@@ -311,35 +308,60 @@ internal static class LuaSequence
 
         // A border can be far past the entries (t[2^30] = 1), and storage of that length is not to be allocated.
         return count <= table.Capacity
-            ? reading.TryTake(count) && reading.TryCharge<T>(count)
+            ? TryTake<T>(ref reading, count)
             : reading.Refuse("table too sparse to be a list");
     }
 
-    /// <summary>Copies the collection a script has a view of, so that it can pass <c>player.items</c> where a copy is taken.</summary>
+    /// <summary>
+    /// The collection a script has a view of, to copy, so that it can pass <c>player.items</c> where a copy is taken. What the
+    /// copy will take is charged, and so is what the two share: the view's collection may lose it first.
+    /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static bool TryCopyView<T, TMarshaler>(ref LuaReading reading, LuaValue value, [NotNullWhen(true)] out T[]? items)
+    public static bool TryTakeView<T, TMarshaler>(ref LuaReading reading, LuaValue value, [NotNullWhen(true)] out IEnumerable<T>? items)
         where TMarshaler : ILuaMarshaler<T>
     {
-        items = null;
-        if (reading.Engine.Binding<ListView<T, TMarshaler>>().TryFromLua(value, out var list))
-        {
-            if (!TryTake<T>(ref reading, list.Count))
-            {
-                return false;
-            }
-
-            items = [.. list];
-            return true;
-        }
-
-        if (!reading.Engine.Binding<ReadOnlyListView<T, TMarshaler>>().TryFromLua(value, out var fixedList) || !TryTake<T>(ref reading, fixedList.Count))
+        if (!Views.TryRead<T, TMarshaler>(reading.Engine, value, out items, out var count) || !TryTake<T>(ref reading, count)
+            || (!ViewElement<T>.IsSized && !TryShare(ref reading, items)))
         {
             return false;
         }
 
-        items = [.. fixedList];
+        if (typeof(T) == typeof(string) || (ViewElement<T>.IsLua && reading.Holds))
+        {
+            foreach (var item in items)
+            {
+                if (!TryShareItem(ref reading, item))
+                {
+                    return false;
+                }
+            }
+        }
+
         return true;
     }
+
+    /// <summary>Counts what scripts are known to have put into a collection whose elements don't tell their size.</summary>
+    public static bool TryShare(ref LuaReading reading, object items)
+    {
+        if (reading.Engine.Growth.Known(items) is not { } entry)
+        {
+            return true;
+        }
+
+        foreach (var value in entry.Held ?? [])
+        {
+            if (!reading.Hold(value))
+            {
+                return false;
+            }
+        }
+
+        return reading.TryAdd(entry.Contents);
+    }
+
+    /// <summary>Counts an element that a collection and its copy share.</summary>
+    public static bool TryShareItem<T>(ref LuaReading reading, T item) =>
+        reading.TryAdd(ViewElement<T>.SizeOf(item) ?? 0) && (!ViewElement<T>.IsLua || !reading.Holds || reading.Hold(ViewElement<T>.ToLua(reading.Engine, item)));
 
     private static bool TryTake<T>(ref LuaReading reading, int count) => reading.TryTake(count) && reading.TryCharge<T>(count);
 
@@ -374,9 +396,6 @@ public readonly struct LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValu
     where TKeyMarshaler : ILuaMarshaler<TKey>
     where TValueMarshaler : ILuaMarshaler<TValue>
 {
-    // What an entry of a Dictionary takes beside its key and value, with its bucket.
-    private const int EntryOverhead = 12;
-
     // Whether two keys can be one Lua number: the integers beyond 2^53, and what a decimal rounds to.
     private static readonly bool CanRound = typeof(TKey).IsValueType && Unsafe.SizeOf<TKey>() >= sizeof(long)
         && typeof(TKey) != typeof(double) && typeof(TKey) != typeof(LuaValue);
@@ -432,27 +451,29 @@ public readonly struct LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValu
     private static bool TryCopyView(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out Dictionary<TKey, TValue> result)
     {
         result = null;
-        var engine = reading.Engine;
-        var (entries, count) =
-            engine.Binding<DictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshaler>>().TryFromLua(value, out var writable) ? (writable, writable.Count)
-            : engine.Binding<ReadOnlyDictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshaler>>().TryFromLua(value, out var fixedEntries) ? (fixedEntries, fixedEntries.Count)
-            : ((IEnumerable<KeyValuePair<TKey, TValue>>?)null, 0);
-        if (entries is null || !TryTake(ref reading, count))
+        if (!Views.TryRead<TKey, TValue, TKeyMarshaler, TValueMarshaler>(reading.Engine, value, out var entries, out var count)
+            || !TryTake(ref reading, count) || (!ViewElement<TValue>.IsSized && !LuaSequence.TryShare(ref reading, entries)))
         {
             return false;
         }
 
-        result = new Dictionary<TKey, TValue>(count, KeyedComparer<TKey>.For(count));
+        var copy = new Dictionary<TKey, TValue>(count, KeyedComparer<TKey>.For(count));
         foreach (var (key, item) in entries)
         {
-            result[key] = item;   // the host's comparer may tell more keys apart
+            if (!LuaSequence.TryShareItem(ref reading, key) || !LuaSequence.TryShareItem(ref reading, item))
+            {
+                return false;
+            }
+
+            copy[key] = item;   // the host's comparer may tell more keys apart
         }
 
+        result = copy;
         return true;
     }
 
     private static bool TryTake(ref LuaReading reading, int count) =>
-        reading.TryTake(count) && reading.TryCharge<(TKey, TValue)>(count) && reading.TryCharge<byte>((long)count * EntryOverhead);
+        reading.TryTake(count) && reading.TryCharge<(TKey, TValue)>(count) && reading.TryCharge<byte>((long)count * DictionaryKind<TKey, TValue>.EntryOverhead);
 
     /// <param name="reading">The conversion.</param>
     /// <param name="value">The table.</param>

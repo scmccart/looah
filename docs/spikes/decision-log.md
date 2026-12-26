@@ -1112,13 +1112,16 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Assigning nil to a list's element doesn't remove it.** It stores a null or is an error. `insert` and `remove` are methods.
   - **A dictionary's entry `iter` hides the method,** and calling the view iterates whatever it holds.
   - **A view is accepted where a copy is, and a table where a view is.** Otherwise, turning a member into a view would break scripts that pass it on.
-  - **What scripts add to a collection counts against `MaxMemory`** for as long as it is there: per collection, a weak reference, the elements added and their size, less in proportion when the collection has shrunk.
+  - **What scripts add to a collection counts against `MaxMemory`** for as long as it is there. An engine keeps an entry, with a weak reference, for each collection scripts added to, for each one made from a script's table, and for each object made as an element. The entry has the storage the collection grew by, the size of the elements, and the Lua values nested in them.
+    - **What isn't known counts for too much, not too little,** as a script picks what it replaces. A struct with a string in it tells no size, so replacing one takes off the least that any of them took.
+    - **A measurement runs none of the host's code.** It looks into a `List<T>`, an array and a `Dictionary<TKey, TValue>`, and counts no more than is there. Another class is looked at when a script next uses its view. Lua strings and objects are refused in one if there is a limit, as nothing could mark them.
   - **LUA009, a warning,** is reported for a bound property that copies a collection on each read, and can be suppressed for one member. Shapes are left out, against D-030's proposal: they have no view to turn to, and a position is one. So are parameters, for which a table is the natural argument.
-- **Alternatives:** a generated binding per collection type; `iter` as an ordinary member, which hides an entry of that name without a sign; a limit on the count of elements, which long strings evade; charging an added element for good, which in the end refuses a script that fills a queue the host drains.
+- **Alternatives:** a generated binding per collection type; `iter` as an ordinary member, which hides an entry of that name without a sign; a limit on the count of elements, which long strings evade; charging an added element for good, which in the end refuses a script that fills a queue the host drains; taking off the average for an element of unknown size, with which a script hides large elements behind small ones; a method of every marshaler that measures a value, which would run a host's property getters during a measurement.
 - **Evidence:** PENDING
 - **Costs:**
-  - An element whose size only its conversion told, such as a nested list, counts for the average when it is replaced.
+  - Each object or collection made for a view has an entry of about 200 bytes, which counts too.
+  - Churn of structs that hold strings of very different lengths counts for more than it holds, until the collection is empty. So does text that a host replaces in place in a collection of its own class.
   - .NET hashes a number to itself, so a script can make the keys of a host's `Dictionary<int, T>` collide. `LuaMarshal.KeyComparer<TKey>()` prevents it, and the guide says when to use it. A dictionary the view makes from a table has it.
   - Each `for` over a dictionary allocates its iterator.
-  - Lua values in a collection count only if it is a `List<T>`, an array or a `Dictionary<TKey, TValue>`, as a measurement runs none of the host's code.
+  - A host's own marshaler or `LuaConverter<T>` that keeps Lua values in a .NET object isn't seen to.
 - **Revisit if:** hosts want sets or queues as views, or `pairs` over a view (LuaJIT has `__pairs` only in its 5.2 mode).

@@ -64,9 +64,7 @@ public readonly struct LuaReadOnlyListViewMarshaler<TList, T, TMarshaler> : ILua
     {
         if (value.IsUserdata)
         {
-            result = reading.Engine.Binding<ReadOnlyListView<T, TMarshaler>>().TryFromLua(value, out var list) ? list as TList
-                : reading.Engine.Binding<ListView<T, TMarshaler>>().TryFromLua(value, out var writable) ? writable as TList
-                : null;
+            result = Views.TryRead<T, TMarshaler>(reading.Engine, value, out var list, out _) ? list as TList : null;
             return result is not null;
         }
 
@@ -148,10 +146,7 @@ public readonly struct LuaReadOnlyDictionaryViewMarshaler<TDictionary, TKey, TVa
     {
         if (value.IsUserdata)
         {
-            var engine = reading.Engine;
-            result = engine.Binding<ReadOnlyDictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshaler>>().TryFromLua(value, out var found) ? found as TDictionary
-                : engine.Binding<DictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshaler>>().TryFromLua(value, out var writable) ? writable as TDictionary
-                : null;
+            result = Views.TryRead<TKey, TValue, TKeyMarshaler, TValueMarshaler>(reading.Engine, value, out var found, out _) ? found as TDictionary : null;
             return result is not null;
         }
 
@@ -168,11 +163,20 @@ internal static class ViewOf<TList, T, TMarshaler>
 
     public static string Expected => IsList || typeof(TList) == typeof(T[]) ? LuaSequence.Expected : "a view of a " + typeof(TList).Name;
 
+    // A script can keep what is made by its view, however often the host's member gets another: so it is counted by itself.
     public static bool TryMake(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out TList result)
     {
-        result = IsList ? (LuaListMarshaler<T, TMarshaler>.TryFromLua(ref reading, value, out var list) ? list as TList : null)
-            : typeof(TList) == typeof(T[]) && LuaArrayMarshaler<T, TMarshaler>.TryFromLua(ref reading, value, out T[]? array) ? array as TList
+        var scope = reading.BeginMade(holds: !ViewElement<T>.IsLua);
+        ICollection<T>? items = IsList ? (LuaListMarshaler<T, TMarshaler>.TryFromLua(ref reading, value, out var list) ? list : null)
+            : typeof(TList) == typeof(T[]) && LuaArrayMarshaler<T, TMarshaler>.TryFromLua(ref reading, value, out T[]? array) ? array
             : null;
+        var made = reading.EndMade(scope, apart: items is not null);
+        if (items is not null)
+        {
+            reading.Engine.Growth.Track(items, ListKind<T>.Instance, items.Count, made);
+        }
+
+        result = items as TList;
         return result is not null;
     }
 }
@@ -191,9 +195,15 @@ internal static class ViewOf<TDictionary, TKey, TValue, TKeyMarshaler, TValueMar
     // With the keyed comparer however few its keys are, as a script can add others through its view (D-082).
     public static bool TryMake(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out TDictionary result)
     {
-        result = IsDictionary && LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValueMarshaler>.TryRead(ref reading, value, grows: true, out var made)
-            ? made as TDictionary
-            : null;
+        var scope = reading.BeginMade(holds: !ViewElement<TValue>.IsLua);
+        var entries = IsDictionary && LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValueMarshaler>.TryRead(ref reading, value, grows: true, out var read) ? read : null;
+        var made = reading.EndMade(scope, apart: entries is not null);
+        if (entries is not null)
+        {
+            reading.Engine.Growth.Track(entries, DictionaryKind<TKey, TValue>.Instance, entries.Count, made);
+        }
+
+        result = entries as TDictionary;
         return result is not null;
     }
 }

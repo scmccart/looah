@@ -160,6 +160,19 @@ public sealed class GeneratorTests
     }
 
     [Fact]
+    public void A_warning_of_a_pair_of_accessors_is_at_the_getter()
+    {
+        const string source = """
+            [Looah.LuaBinding(typeof(System.Text.StringBuilder))] public partial class A
+            {
+                [Looah.LuaProperty("b")] public static void Set(System.Text.StringBuilder s, int[] value) { }
+                [Looah.LuaProperty("b")] public static int[] Get(System.Text.StringBuilder s) => [];
+            }
+            """;
+        Assert.StartsWith("LUA009 at Get: ", Assert.Single(new Generation([source]).Refused), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_binding_of_a_collection_replaces_a_view_nobody_asked_for()
     {
         const string binding = "[LuaBinding(typeof(System.Collections.Generic.IList<int>))] public partial class Own { } ";
@@ -313,7 +326,8 @@ public sealed class GeneratorTests
     [InlineData("[LuaObject] public partial class A { [LuaMember, LuaCollectionView] public System.Collections.Immutable.ImmutableArray<int> B; }", "LUA001 at B: 'ImmutableArray<int>' can't be a view: that takes a class or interface that is one IList<T> or IDictionary<TKey, TValue>, or a read-only one.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember, LuaCollectionView(ReadOnly = true)] public System.Collections.Generic.IList<int> B = null!; }", "LUA001 at B: 'IList<int>' can't be a read-only view: that takes a class or interface that is one IReadOnlyList<T> or IReadOnlyDictionary<TKey, TValue>.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public int[] B = null!; }", "LUA009 at B: 'A.B' is copied each time a script reads it, and changes to the copy are lost. Mark it [LuaCollectionView] to give scripts the collection itself, or make it a method.")]
-    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.IList<int[]> B = null!; }", "LUA009 at B: 'A.B' is a view, but its elements are collections, which are copied each time a script reads one, and changes to the copy are lost. Make the elements IList<T> or IDictionary<TKey, TValue>.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.IList<int[]> B = null!; }", "LUA009 at B: 'A.B' is a view, but its elements are collections, which are copied each time a script reads one, and changes to the copy are lost. Make the elements IList<T> or IDictionary<TKey, TValue>, which scripts can change, or read them with a method.")]
+    [InlineData("public class L : System.Collections.ObjectModel.Collection<L.E> { internal enum E { } } public class M : System.Collections.ObjectModel.Collection<M.E> { enum E { } } [LuaObject] public partial class A { [LuaMember, LuaCollectionView] public L? C; [LuaMember, LuaCollectionView] public M? B; }", "LUA001 at B: 'M' can't be a view: generated code can't reach 'M.E', the type of what is in it.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.Dictionary<int[], int> B = new(); }", "LUA001 at B: 'Dictionary<int[], int>' has no Lua conversion: its keys must be strings, numbers, enums, bool or char.")]
     [InlineData("[LuaTable] public class A { }", "LUA008 at A: 'A' must be partial, so that the conversion of 'A' can be added to it.")]
     [InlineData("[LuaTable] public partial class A<T> { }", "LUA008 at A: 'A' can't be converted: 'A' is generic.")]

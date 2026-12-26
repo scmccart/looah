@@ -250,7 +250,10 @@ public sealed class LuaMarshalAttribute(Type marshaler) : Attribute
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter | AttributeTargets.ReturnValue)]
 public sealed class LuaCollectionViewAttribute : Attribute
 {
-    /// <summary>Keeps scripts from changing the collection. Its type must be a read-only interface or have one.</summary>
+    /// <summary>
+    /// Keeps scripts from changing the collection, but not elements that are views themselves. Its type must be a read-only
+    /// interface or have one.
+    /// </summary>
     public bool ReadOnly { get; set; }
 }
 

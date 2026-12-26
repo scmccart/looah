@@ -32,9 +32,11 @@ D-030 decided that collections copy by default and that views are opt-in userdat
 - A read-only view isn't accepted where one that can be changed is expected.
 
 ### D5. What scripts add is budgeted while it is there
-The engine can't see a host's collection, and a loop that appends would otherwise fill the process under any `MaxMemory`. Each view binding keeps, for the collections that scripts have added to, a weak reference, how many elements they added and how much those take. A measurement counts that, less in proportion once the collection has fewer elements than were added, so a queue that the host drains costs nothing. Lua values in such a collection are marked like a table's.
-- It is an estimate where an element is replaced whose size can't be told, such as a nested list: the average of what was added is taken off.
-- **Alternatives:** a limit on the count alone, which long strings evade; charging for ever, which refuses a queue's script in the end; walking each collection, whose elements' sizes only strings and Lua values tell.
+The engine can't see a host's collection, and a loop that appends would otherwise fill the process under any `MaxMemory`. The engine keeps an entry with a weak reference for each collection that scripts have added to: the storage it grew by, the size of its elements, and how many are the scripts'. So a queue that the host drains costs nothing but its storage. Lua values in such a collection are marked like a table's.
+- **What a conversion makes has an entry too,** if it is a collection for a view or an object that becomes an element, with the Lua values nested in it. A script can keep such a collection by its view after the host's member has another.
+- **A script chooses what it replaces,** so an unknown size is never estimated in its favour: a struct that holds references takes off the least any of them took, and nothing while the element could be the host's.
+- **A measurement runs none of the host's code.** It counts no more than is really in a `List<T>`, array or `Dictionary<TKey, TValue>`; others are looked at when a script next uses the view. Lua strings and objects are refused in those others under a limit.
+- **Alternatives:** the average for an element of unknown size, which small elements bring down while large ones stay; a limit on the count alone, which long strings evade; charging for ever, which refuses a queue's script in the end; walking each collection, whose elements' sizes only strings and Lua values tell.
 
 ### D6. Keys a script chooses
 .NET hashes a number to itself, so a script can fill a host's `Dictionary<int, T>` with keys that collide. The view can't change the host's comparer. A dictionary it makes from a table has the keyed one (D-082), and `LuaMarshal.KeyComparer<TKey>()` gives it to hosts. The guide says when to use it.

@@ -1,23 +1,24 @@
+using Looah.StdLib.Tests;
+
 namespace Looah.Generators.Tests;
 
 /// <summary>Which members become views, and what scripts do with them (collection-views; D-088). Camp is in Samples.cs.</summary>
 public sealed class GeneratedViewTests
 {
-    private readonly LuaEngine _engine = new();
+    private readonly Lua _lua = new();
 
     public GeneratedViewTests()
     {
-        _engine.Globals[_engine.CreateString("camp")] = _engine.Binding<Camp.LuaBinding>().ToLua(Camp);
-        _engine.Globals[_engine.CreateString("player")] = _engine.Binding<Player.LuaBinding>().ToLua(new Player());
+        var engine = _lua.Engine;
+        engine.Globals[engine.CreateString("camp")] = engine.Binding<Camp.LuaBinding>().ToLua(Camp);
+        engine.Globals[engine.CreateString("player")] = engine.Binding<Player.LuaBinding>().ToLua(new Player());
     }
 
     private Camp Camp { get; } = new();
 
-    private LuaFunction Load(string source) => ((LuaLoadResult.Loaded)_engine.Load(source, "=test")).Function;
+    private T Run<T>(string source) => _lua.Engine.Invoke<T>(_lua.Compile(source));
 
-    private T Run<T>(string source) => _engine.Invoke<T>(Load(source));
-
-    private void Run(string source) => _engine.Call(Load(source));
+    private void Run(string source) => _lua.Run(source);
 
     private string Error(string source) => Assert.Throws<LuaException>(() => Run(source)).Message;
 

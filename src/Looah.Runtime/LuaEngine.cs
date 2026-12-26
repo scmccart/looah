@@ -41,6 +41,7 @@ public sealed partial class LuaEngine : IDisposable
         Memory = new MemoryBudget(this, Options.MaxMemory);
         Strings = new StringCache(maxLength: Options.MaxStringLength) { Memory = Memory };
         Shapes = new ShapeTree { Memory = Memory };
+        Growth = new HostGrowth(this);
         NameN = Strings.Pin("n"u8, owner: null);
         Globals = new LuaTable(Shapes);
         MainThread = new LuaThread(this);
@@ -69,6 +70,8 @@ public sealed partial class LuaEngine : IDisposable
         {
             binding?.MeasureMemory(trace);
         }
+
+        Growth.MeasureMemory(trace);
     }
 
     // An id tostring gave: about two slots of the store and a weak handle. Charged by the id, not as the store grows, and
@@ -226,6 +229,9 @@ public sealed partial class LuaEngine : IDisposable
     internal StringCache Strings { get; }
 
     internal ShapeTree Shapes { get; }
+
+    /// <summary>What scripts have put into the host's collections.</summary>
+    internal HostGrowth Growth { get; }
 
     /// <summary>The engine's main thread, which runs calls from .NET (for <see cref="LuaThread.SetHook"/>).</summary>
     public LuaThread MainThread { get; }

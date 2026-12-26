@@ -64,6 +64,13 @@ internal sealed class ConversionReader
             var readOnly = Named(view, RuntimeNames.ReadOnly) is true;
             if (ViewOf(type, readOnly) is { } interfaceOf)
             {
+                // A class can have an interface whose elements its users can't name.
+                if (interfaceOf.TypeArguments.FirstOrDefault(a => ReachOf(a) < ReachOf(type) && !_compilation.IsSymbolAccessibleWithin(a, _compilation.Assembly)) is { } hidden)
+                {
+                    Report(Diagnostics.NoConversion, place, $"'{Display(type.WithNullableAnnotation(NullableAnnotation.None))}' can't be a view: generated code can't reach '{Display(hidden)}', the type of what is in it.");
+                    return null;
+                }
+
                 return ReadParts(ConversionKind.View, type, RuntimeNames.ViewMarshaler(interfaceOf.MetadataName)!, interfaceOf.TypeArguments, place) is { } chosen
                     ? chosen with { IsChosen = true }
                     : null;
@@ -120,8 +127,10 @@ internal sealed class ConversionReader
     }
 
     private static bool IsViewInterface(ITypeSymbol type) =>
-        type is INamedTypeSymbol { TypeKind: TypeKind.Interface, ContainingType: null }
-        && RuntimeNames.ViewMarshaler(type.MetadataName) is not null && type.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic";
+        type.TypeKind == TypeKind.Interface && RuntimeNames.ViewMarshaler(type.MetadataName) is not null && IsGenericCollection(type);
+
+    private static bool IsGenericCollection(ITypeSymbol type) =>
+        type is INamedTypeSymbol { ContainingType: null } && type.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic";
 
     // The interface a view of a type goes through: one that scripts can change it by, if it has one. Null if it has none, or
     // several of one kind, as a list of two types of elements.
@@ -166,7 +175,7 @@ internal sealed class ConversionReader
         parts = type switch
         {
             IArrayTypeSymbol { IsSZArray: true } array => new[] { array.ElementType },
-            INamedTypeSymbol { ContainingType: null } named when named.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" => named.TypeArguments.ToArray(),
+            INamedTypeSymbol named when IsGenericCollection(named) => named.TypeArguments.ToArray(),
             _ => System.Array.Empty<ITypeSymbol>(),
         };
         return parts.Length == 0 ? null : RuntimeNames.CollectionMarshaler(type is IArrayTypeSymbol ? "T[]" : type.MetadataName);

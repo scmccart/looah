@@ -221,7 +221,7 @@ public abstract class LuaObjectBinding
 
     // The engine calls this for each of its bindings. Not an ILuaMemoryHolder: the target of the methods' delegates, a
     // binding would be measured once for each of them.
-    internal virtual void MeasureMemory(MemoryTrace trace)
+    internal void MeasureMemory(MemoryTrace trace)
     {
         trace.Mark(Metatable);
         trace.Mark(Members);
@@ -550,20 +550,25 @@ public readonly ref struct LuaAssignment
     /// <exception cref="LuaException">"'spawn.items[3]' of Level can't be a string: a number was expected".</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public TValue Convert<TValue, TMarshaler>()
-        where TMarshaler : ILuaMarshaler<TValue> => Convert<TValue, TMarshaler>(out _);
+        where TMarshaler : ILuaMarshaler<TValue> => Convert<TValue, TMarshaler>(notes: false, out _);
 
-    /// <summary>The same, with the bytes the result takes as far as its conversion counted them.</summary>
+    /// <summary>The same, with what the conversion made if <paramref name="notes"/> is true.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal TValue Convert<TValue, TMarshaler>(out long size)
+    internal TValue Convert<TValue, TMarshaler>(bool notes, out Made made)
         where TMarshaler : ILuaMarshaler<TValue>
     {
         var reading = new LuaReading(_binding.Engine);
+        if (notes)
+        {
+            reading.BeginMade(holds: !ViewElement<TValue>.IsLua);
+        }
+
         if (!TMarshaler.TryFromLua(ref reading, Value, out var result))
         {
             Fail(reading.Failure, TMarshaler.Expected);
         }
 
-        size = reading.Bytes;
+        made = notes ? reading.EndMade(default, apart: false) : default;
         return result;
     }
 
