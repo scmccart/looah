@@ -1306,7 +1306,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Constants and readonly fields are values,** converted once. Properties and fields that can change are refused (LUA004), as the table would hold a copy that looks live.
   - **One object can be opened in several engines.** Its functions take the engine from the call.
   - **`Type` with `[LuaInclude]` takes static members of a class the host doesn't own,** such as `MathF`. `Global = true` leaves out the table. The partial method `OnInstall` adds what isn't generated.
-  - **An event's sender is nil,** as scripts have no object for the module.
+  - **An event's sender is nil,** as scripts have no object for the module. A callback such as `Action<object, int>` no longer counts as having a sender (D-093), in any class: only events and `EventHandler` do. In a module its value was always lost, and elsewhere unless it was an object of the class. It is now LUA001.
   - **A class that can't be a module is LUA012.**
 - **Alternatives:** static methods only, which pushes the host's state into statics that all engines share; a userdata like a class object, which scripts can't change, but which `pairs` doesn't list and which would differ from `string` and `math`; live properties through a metatable, which `[LuaObject]` already gives.
 - **Evidence:** `ModuleBenchmarks`, a script's call in a loop. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux:

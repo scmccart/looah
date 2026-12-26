@@ -110,30 +110,41 @@ internal sealed class BindingReader
             return $"'{type.Name}' can't be abstract or a record, or have a base class: it becomes a LuaLibrary.";
         }
 
-        if (WhyNotNamed(type, "Name", "Install") is { } taken)
+        if ((WhyNotNamed(type, "Name", "Install") ?? WhyNotNumbered(type)) is { } taken)
         {
             return taken;
         }
 
+        if (type.Name == RuntimeNames.InstallHook)
+        {
+            return $"'{type.Name}' can't use its name, which a generated member has.";
+        }
+
         if (type.GetMembers(RuntimeNames.InstallHook).FirstOrDefault(m => IsInTheHooksPlace(m, cancel)) is { } other)
         {
-            return $"'{Display(other)}' must be 'partial void {RuntimeNames.InstallHook}(LuaEngine engine, LuaTable table)', which the module calls, or have another name.";
+            return $"'{Display(other)}' must be 'partial void {RuntimeNames.InstallHook}(LuaEngine engine, LuaTable table) {{ ... }}', with no other modifier or declaration, which the module calls, or have another name.";
         }
 
         return Named(attribute, RuntimeNames.Type) switch
         {
-            null or INamedTypeSymbol { TypeKind: TypeKind.Error } // the compiler's error
-                or INamedTypeSymbol { IsUnboundGenericType: false, TypeKind: TypeKind.Class or TypeKind.Struct or TypeKind.Interface } => null,
+            null or INamedTypeSymbol { TypeKind: TypeKind.Error } => null, // the compiler's error
+            INamedTypeSymbol { IsUnboundGenericType: false, TypeKind: TypeKind.Class or TypeKind.Struct or TypeKind.Interface } from =>
+                ReachOf(from) == Reach.File ? LocalToItsFile(from) : null,
             _ => $"'{type.Name}' can only include members of a class, struct or interface that isn't an open generic.",
         };
     }
 
-    // Whether a member of the hook's name leaves no place for it. An overload with other parameters does.
+    private static string LocalToItsFile(INamedTypeSymbol type) => $"'{Display(type)}' is local to its file, where generated code can't reach it.";
+
+    // Whether a member of the hook's name leaves no place for it. An overload with other parameters does, and so does the
+    // hook's body, which must have the modifiers of the generated declaration. Only 'async' needn't be on both.
     private static bool IsInTheHooksPlace(ISymbol member, CancellationToken cancel) =>
         member is not IMethodSymbol method
         || (!method.IsGenericMethod && TakesEngineAndTable(method)
-            && !(method is { ReturnsVoid: true, IsStatic: false }
-                && method.DeclaringSyntaxReferences.Any(r => r.GetSyntax(cancel) is MethodDeclarationSyntax m && m.Modifiers.Any(SyntaxKind.PartialKeyword))));
+            && !(method is { ReturnsVoid: true, IsPartialDefinition: false }
+                && method.DeclaringSyntaxReferences.All(r => r.GetSyntax(cancel) is MethodDeclarationSyntax m
+                    && m.Modifiers.Any(SyntaxKind.PartialKeyword)
+                    && m.Modifiers.All(x => x.IsKind(SyntaxKind.PartialKeyword) || x.IsKind(SyntaxKind.AsyncKeyword)))));
 
     // Why a class of this assembly can't be bound, or null if it can.
     private static string? WhyNot(INamedTypeSymbol type, INamedTypeSymbol bound, bool isObject, CancellationToken cancel)
@@ -152,6 +163,11 @@ internal sealed class BindingReader
         if (isObject)
         {
             return Attribute(type, RuntimeNames.BindingAttribute) is null ? null : $"'{type.Name}' can't be both a [LuaObject] and a [LuaBinding].";
+        }
+
+        if (WhyNotNumbered(type) is { } numbered)
+        {
+            return numbered;
         }
 
         if (type.BaseType is { SpecialType: not SpecialType.System_Object })
@@ -175,7 +191,7 @@ internal sealed class BindingReader
         }
 
         var reach = ReachOf(bound);
-        return reach == Reach.File ? $"'{Display(bound)}' is local to its file, where generated code can't reach it."
+        return reach == Reach.File ? LocalToItsFile(bound)
             : reach < ReachOf(type) ? $"'{type.Name}' can't be more accessible than '{Display(bound)}', which it binds."
             : null;
     }
@@ -508,9 +524,9 @@ internal sealed class BindingReader
     // Adds a member to the objects or to the class object. A generic method is added once for each list of types.
     private void Add(ISymbol member, string name, bool readOnly, bool isOfClass, IReadOnlyCollection<ITypeSymbol?[]> types, SourcePlace place)
     {
-        if (member is { IsStatic: true, IsVirtual: true })
+        if (member.IsStatic && (member.IsVirtual || member.IsAbstract))
         {
-            Report(Diagnostics.Member, place, $"'{Display(member)}' can't be bound: it belongs to the types that implement '{Display(_bound)}', and not to it.");
+            Report(Diagnostics.Member, place, $"'{Display(member)}' can't be bound: it belongs to the types that implement '{Display(member.ContainingType)}', and not to it.");
             return;
         }
 

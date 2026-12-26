@@ -178,8 +178,9 @@ internal sealed class ConversionReader
             return null;
         }
 
-        // All of them, so that each that can't be converted is reported.
-        var hasSender = invoke.Parameters.Length == 2 && invoke.Parameters[0].Type.SpecialType == SpecialType.System_Object
+        // All of them, so that each that can't be converted is reported. An object that a method gives its callback is no sender.
+        var hasSender = (taker is IEventSymbol || IsSystemType(type, "EventHandler"))
+            && invoke.Parameters.Length == 2 && invoke.Parameters[0].Type.SpecialType == SpecialType.System_Object
             && Attribute(invoke.Parameters[0], RuntimeNames.MarshalAttribute) is null;
         var parameters = invoke.Parameters.Select((p, i) =>
         {

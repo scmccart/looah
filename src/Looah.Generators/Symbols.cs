@@ -84,6 +84,16 @@ internal static class Symbols
             ? $"'{type.Name}' can't use the name '{taken}', which a generated member has."
             : null;
 
+    /// <summary>Why functions, whose names are numbered, can't be added to a type, or null if they can.</summary>
+    public static string? WhyNotNumbered(INamedTypeSymbol type) =>
+        type.GetMembers().Select(m => m.Name).Prepend(type.Name).FirstOrDefault(IsNumbered) is { } taken
+            ? $"'{type.Name}' can't use the name '{taken}', which a generated member can have."
+            : null;
+
+    private static bool IsNumbered(string name) =>
+        name.StartsWith("Lua", StringComparison.Ordinal) && name[name.Length - 1] is >= '0' and <= '9'
+        && name.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9') is "LuaFunction" or "LuaMethod" or "LuaStaticMethod" or "LuaMetamethod" or "LuaHandler";
+
     public static bool IsConstructor(ISymbol member) => member is IMethodSymbol { MethodKind: MethodKind.Constructor };
 
     public static bool IsRequiredMember(ISymbol symbol) => symbol is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true };

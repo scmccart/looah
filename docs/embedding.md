@@ -282,7 +282,8 @@ Console.WriteLine(engine.Call(chunk.Function)); // 7
 Console.WriteLine(string.Join(", ", spawned)); // 1 orc, 2 orc
 ```
 
-- **What a module can reach is what you give its constructor.** One module object can be opened in several engines.
+- **What a module can reach is what you give its constructor.** One module object can be opened in several engines. Don't
+  keep a `LuaTable` or another Lua value in such a one: scripts of each engine could reach it.
 - **Parameters and results are those of [bound objects](#expose-a-net-object):** overloads, optional parameters, lists,
   callbacks and the rest work the same. A marked event gives `game.add_saved(f)` and `game.remove_saved(f)`.
 - **Names are snake_case** unless the attribute gives one, or `[assembly: LuaNaming]` another policy. Without a name in
@@ -561,7 +562,8 @@ boss.Hit(1); // the script's handler is gone
 - **The same function gives an equal delegate** for parameters of one type in one class, so an `Off(callback)` of your own
   finds what `On(callback)` added. Two classes, even a base and a derived one, get different ones.
 - **`(object sender, T e)` handlers get the sender** if it is an object of the class that declares the event, and otherwise
-  nil. A plain `EventArgs` is left out.
+  nil. A plain `EventArgs` is left out. In a module the sender is always nil. A method's callback can't take an `object`,
+  unless its type is `EventHandler`.
 - **Raise events on the engine's thread.** A handler runs Lua, and an engine isn't thread-safe. A handler can't yield.
 - **Raising an event allocates nothing** if its arguments don't: numbers, and objects that scripts hold.
 - **What can't be bound is a build error:** delegates with `ref`, `out`, span or pointer parameters, and delegates as
