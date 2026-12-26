@@ -550,16 +550,32 @@ public readonly ref struct LuaAssignment
     /// <exception cref="LuaException">"'spawn.items[3]' of Level can't be a string: a number was expected".</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public TValue Convert<TValue, TMarshaler>()
+        where TMarshaler : ILuaMarshaler<TValue> => Convert<TValue, TMarshaler>(notes: false, out _);
+
+    /// <summary>The same, with what the conversion made if <paramref name="notes"/> is true.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal TValue Convert<TValue, TMarshaler>(bool notes, out Made made)
         where TMarshaler : ILuaMarshaler<TValue>
     {
         var reading = new LuaReading(_binding.Engine);
+        if (notes)
+        {
+            reading.BeginMade(holds: !ViewElement<TValue>.IsLua);
+        }
+
         if (!TMarshaler.TryFromLua(ref reading, Value, out var result))
         {
             Fail(reading.Failure, TMarshaler.Expected);
         }
 
+        made = notes ? reading.EndMade(default, apart: false) : default;
         return result;
     }
+
+    /// <summary>Raises the error of an assignment that is refused whatever the value.</summary>
+    [DoesNotReturn]
+    internal void Refuse(string reason) =>
+        LuaErrors.Run(_thread, $"{LuaObjectBinding.KeyText(_key)} of {_binding.TypeName} can't be assigned: {reason}");
 
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
     private void Fail(ReadingFailure? failure, string expected)

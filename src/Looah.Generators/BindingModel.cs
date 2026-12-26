@@ -18,6 +18,9 @@ internal enum ConversionKind
     /// <summary>By the runtime's marshaler <see cref="Conversion.Target"/>, with those of <see cref="Conversion.Parts"/>.</summary>
     Collection,
 
+    /// <summary>Live, by the runtime's marshaler <see cref="Conversion.Target"/> of the type, with those of <see cref="Conversion.Parts"/>.</summary>
+    View,
+
     /// <summary>None known from the type alone. The assembly may have a binding for it.</summary>
     Unknown,
 }
@@ -64,6 +67,15 @@ internal sealed record Conversion(ConversionKind Kind, string Type, string Displ
     /// </summary>
     public bool IsKey { get; init; }
 
+    /// <summary>Whether the host asked for this conversion, so that a binding of the type doesn't replace it.</summary>
+    public bool IsChosen { get; init; }
+
+    /// <summary>
+    /// Whether a script that reads the value, or an element of it, gets a copy of a collection: slow, and what it changes is
+    /// lost.
+    /// </summary>
+    public bool Copies => Kind == ConversionKind.Collection || (Kind == ConversionKind.View && Parts.Last().Copies);
+
     /// <summary>The type a variable for the converted value has.</summary>
     public string DeclaredType => Null == NullForm.None ? Type : Type + "?";
 
@@ -72,6 +84,8 @@ internal sealed record Conversion(ConversionKind Kind, string Type, string Displ
 
     /// <summary>The same, with nil as null.</summary>
     public Conversion Optional => TakesNil ? this : this with { Null = Form == TypeForm.Reference ? NullForm.Reference : NullForm.Value };
+
+    private string PartArguments => string.Join(", ", Parts.Select(p => p.DeclaredType).Concat(Parts.Select(p => p.Marshaler)));
 
     /// <summary>The marshaler of <see cref="DeclaredType"/>, for code that takes one as a type argument.</summary>
     public string Marshaler
@@ -83,7 +97,8 @@ internal sealed record Conversion(ConversionKind Kind, string Type, string Displ
                 ConversionKind.BuiltIn when Type == "string" => RuntimeNames.StringMarshaler,
                 ConversionKind.BuiltIn => $"{RuntimeNames.ValueMarshaler}<{Type}>",
                 ConversionKind.Binding => $"{RuntimeNames.BindingMarshaler}<{Type}, {Target}>",
-                ConversionKind.Collection => $"{Target}<{string.Join(", ", Parts.Select(p => p.DeclaredType).Concat(Parts.Select(p => p.Marshaler)))}>",
+                ConversionKind.Collection => $"{Target}<{PartArguments}>",
+                ConversionKind.View => $"{Target}<{Type}, {PartArguments}>",
                 _ => Target,
             };
             return Null switch

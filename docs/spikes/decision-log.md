@@ -179,7 +179,7 @@ These change how far the numbers in the results files can be trusted.
 - **Revisit if:** overload walks show up in profiles (switch on the Lua type first), or users hit the hash-only-table-as-empty-list case (add `[LuaPreferred]`).
 
 ### D-030 Collections copy by default; views are opt-in userdata
-- **Copies built in M3** (D-087). Views and the analyzer come with `add-generated-views`, class tables, enums and events with `add-generated-method-shapes`.
+- **Copies built in M3** (D-087), and so are views and the warning (D-088). Class tables, enums and events with `add-generated-method-shapes`.
 - **Decided:** `List<T>`, `T[]` and `Dictionary<string, T>` cross as copied tables. `[LuaCollectionView]`, or an interface type (`IList<T>`, `IDictionary<string, T>`), makes a live userdata view: 1-based indexing, `#`, appending only at `#v + 1`, and `v:iter()` for a generic `for`. Views are generic over a generated `ILuaElement<T>`, so they need no reflection, and they are identity-cached. Static members, constructors and `[LuaEnum]` enums live on class tables (`Type.LuaClass`, with `__type`). Events become `add_<name>`/`remove_<name>`, and a per-function delegate cache makes removal work.
 - **Alternatives:** views by default (Lua code expects tables, and views let Lua mutate host state invisibly); proxy tables with `__index` (no `#` on tables in 5.1, and they cost the same as userdata).
 - **Evidence:** `CollectionTests`, `ClassTableTests` and `EventTests` in `RESULTS-coverage.md`.
@@ -1104,3 +1104,37 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - A key type a host converts itself is hashed by its own `GetHashCode`, which a script may be able to make collide. The guide says so.
   - An error in a member of a marked base class is reported again for each marked class derived from it.
 - **Revisit if:** hosts need tables of classes they don't own (a `[LuaTable(typeof(T))]`, as `[LuaBinding]` has).
+
+### D-088 Live views are bindings over a collection's interface, and what scripts add is budgeted
+- **Decided:** a member of type `IList<T>` or `IDictionary<TKey, TValue>`, or one marked `[LuaCollectionView]`, crosses as a userdata over the host's own collection. This builds D-030.
+  - **A view is an `LuaObjectBinding`** (D-085) of the interface, generic over the marshalers of D-087. The generator only names a marshaler. A list is one value whether it is declared `IList<T>` or `List<T>`.
+  - **Read-only views** come from `[LuaCollectionView(ReadOnly = true)]`, or the attribute on `IReadOnlyList<T>` or `IReadOnlyDictionary<TKey, TValue>`, which are still copied without it. One isn't accepted where a view that can be changed is expected.
+  - **Assigning nil to a list's element doesn't remove it.** It stores a null or is an error. `insert` and `remove` are methods.
+  - **A dictionary's entry `iter` hides the method,** and calling the view iterates whatever it holds.
+  - **A view is accepted where a copy is, and a table where a view is.** Otherwise, turning a member into a view would break scripts that pass it on.
+  - **What scripts add to a collection counts against `MaxMemory`** for as long as it is there. An engine keeps an entry, with a weak reference, for each collection scripts added to, for each one made from a script's table, and for each object made as an element. The entry has the storage the collection grew by, the size of the elements, and the Lua values nested in them.
+    - **What isn't known counts for too much, not too little,** as a script picks what it replaces. A struct with a string in it tells no size, so replacing one takes off the least that any of them took, and nothing while it could be the host's. What that leaves can't add up: the elements never count for more than their number times the largest.
+    - **A measurement runs none of the host's code.** It looks into a `List<T>`, an array and a `Dictionary<TKey, TValue>`, and counts no more than is there. Another class is looked at when a script next uses its view. Lua strings and objects are refused in one if there is a limit, as nothing could mark them.
+  - **LUA009, a warning,** is reported for a bound property that copies a collection on each read, and can be suppressed for one member. Shapes are left out, against D-030's proposal: they have no view to turn to, and a position is one. So are parameters, for which a table is the natural argument.
+- **Alternatives:** a generated binding per collection type; `iter` as an ordinary member, which hides an entry of that name without a sign; a limit on the count of elements, which long strings evade; charging an added element for good, which in the end refuses a script that fills a queue the host drains; taking off the average for an element of unknown size, with which a script hides large elements behind small ones; a method of every marshaler that measures a value, which would run a host's property getters during a measurement.
+- **Evidence:** `CollectionViewBenchmarks`, on a list of 1,000 numbers and a dictionary of 100 entries. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores, with other work on the machine. Nothing allocates:
+
+  | | View | Binding by hand | Lua table |
+  |---|---:|---:|---:|
+  | sum 1,000 by index | 20.2 µs | 19.7 µs | 9.7 µs |
+  | sum 1,000 by `iter`, or `ipairs` | 34.0 µs | | 34.4 µs |
+  | assign 1,000 | 18.2 µs | 12.8 µs | 7.7 µs |
+  | append and remove 1,000 | 103 µs | | 62.9 µs |
+  | read 300 entries by name | 8.9 µs | | 2.9 µs |
+  | assign 300 entries by name | 9.2 µs | | 2.3 µs |
+
+  The binding by hand checks no index and no budget. Before and after the change, 1,000 uses of a generated member take 22.0 and 21.8 µs to read, 17.5 and 17.5 µs to assign, and 38.9 and 38.7 µs to call; copies of tables differ by no more than their spread. Two reviews of the budget found ways round it, most of them now tests in `CollectionViewMemoryTests`; the costs below list those that are left.
+- **Costs:**
+  - Each object or collection made for a view has an entry of about 200 bytes, which counts too.
+  - Structs that hold strings of very different lengths can count for up to the largest each, until the collection is empty. So can text that a host replaces in place in a collection of its own class.
+  - What is nested in a table that became a collection, such as the lists of `{ {s}, {s} }`, counts until that collection is empty.
+  - A string of the host's that a script replaces takes its size off what the scripts' strings count, if scripts put in at least as many elements as there are. A host that keeps writing such strings lets a script keep as much more.
+  - .NET hashes a number to itself, so a script can make the keys of a host's `Dictionary<int, T>` collide. `LuaMarshal.KeyComparer<TKey>()` prevents it, and the guide says when to use it. A dictionary the view makes from a table has it.
+  - Each `for` over a dictionary allocates its iterator.
+  - What a host's own marshaler or `LuaConverter<T>` keeps in a .NET object, Lua values or other memory, isn't seen, unless it converts it with looah's marshalers.
+- **Revisit if:** hosts want sets or queues as views, or `pairs` over a view (LuaJIT has `__pairs` only in its 5.2 mode).

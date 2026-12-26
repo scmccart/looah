@@ -125,7 +125,7 @@ internal sealed class ShapeReader
             Type = type;
             Place = place;
             Mark = Of(RuntimeNames.MemberAttribute);
-            Marshal = Of(RuntimeNames.MarshalAttribute);
+            Conversion = new[] { Of(RuntimeNames.MarshalAttribute), Of(RuntimeNames.ViewAttribute) }.OfType<AttributeData>().ToList();
             IsIgnored = Of(RuntimeNames.IgnoreAttribute) is not null;
             IsExtra = Of(RuntimeNames.ExtraAttribute) is not null;
             IsReadOnly = Mark is { } mark && Named(mark, RuntimeNames.ReadOnly) is true;
@@ -144,7 +144,8 @@ internal sealed class ShapeReader
         /// <summary>Its <c>[LuaMember]</c>, which asks for it. If not, one that can't be both read and set is left out.</summary>
         public AttributeData? Mark { get; }
 
-        public AttributeData? Marshal { get; }
+        /// <summary>The attributes that say how it converts.</summary>
+        public IReadOnlyList<AttributeData> Conversion { get; }
 
         public bool IsIgnored { get; }
 
@@ -343,8 +344,8 @@ internal sealed class ShapeReader
             return null;
         }
 
-        var attributes = candidate.Marshal is { } marshal ? new[] { marshal } : Enumerable.Empty<AttributeData>();
-        if (_conversions.Read(parameter?.Type ?? candidate.Type, parameter is null ? attributes : attributes.Concat(parameter.GetAttributes()), candidate.Place) is not { } conversion)
+        var attributes = parameter is null ? candidate.Conversion : candidate.Conversion.Concat(parameter.GetAttributes());
+        if (_conversions.Read(parameter?.Type ?? candidate.Type, attributes, candidate.Place) is not { } conversion)
         {
             _refusedElsewhere = true;
             return null;

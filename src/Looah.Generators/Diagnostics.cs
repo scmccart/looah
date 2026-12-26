@@ -17,12 +17,22 @@ internal sealed record SourcePlace(string Path, TextSpan Span, LinePositionSpan 
         new(location.SourceTree?.FilePath ?? "", location.SourceSpan, location.GetLineSpan().Span);
 
     public Location ToLocation() => Location.Create(Path, Span, Lines);
+
+    /// <summary>The place in the host's code itself, where a <c>#pragma warning disable</c> applies.</summary>
+    /// <param name="trees">The compilation's syntax trees by their paths.</param>
+    public Location ToLocation(ILookup<string, SyntaxTree> trees) =>
+        trees[Path].FirstOrDefault(t => Span.End <= t.Length) is { } tree ? Location.Create(tree, Span) : ToLocation();
 }
 
 /// <summary>A diagnostic as a value (types-and-errors R4). A descriptor holds no symbols, and equals one with the same text.</summary>
 internal sealed record Problem(DiagnosticDescriptor Rule, SourcePlace Place, string Message)
 {
+    /// <summary>Whether a host can suppress it at its place, so that it has to be located in the code itself.</summary>
+    public bool IsWarning => Rule.DefaultSeverity == DiagnosticSeverity.Warning;
+
     public Diagnostic ToDiagnostic() => Diagnostic.Create(Rule, Place.ToLocation(), Message);
+
+    public Diagnostic ToDiagnostic(ILookup<string, SyntaxTree> trees) => Diagnostic.Create(Rule, Place.ToLocation(trees), Message);
 }
 
 /// <summary>What the generator refuses. Listed in AnalyzerReleases.Unshipped.md too.</summary>
@@ -37,6 +47,8 @@ internal static class Diagnostics
     public static readonly DiagnosticDescriptor Marshaler = Rule("LUA007", "Marshaler doesn't fit");
     public static readonly DiagnosticDescriptor Table = Rule("LUA008", "Type can't be converted to a Lua table");
 
-    private static DiagnosticDescriptor Rule(string id, string title) =>
-        new(id, title, "{0}", "Looah.Interop", DiagnosticSeverity.Error, isEnabledByDefault: true);
+    public static readonly DiagnosticDescriptor Copy = Rule("LUA009", "Property copies a collection each time it is read", DiagnosticSeverity.Warning);
+
+    private static DiagnosticDescriptor Rule(string id, string title, DiagnosticSeverity severity = DiagnosticSeverity.Error) =>
+        new(id, title, "{0}", "Looah.Interop", severity, isEnabledByDefault: true);
 }

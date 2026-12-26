@@ -26,9 +26,15 @@ public ref struct LuaReading
     // What an entry of a table takes at most: a node of a key, a value and a link, in an array that is at least half full.
     private const int EntrySize = 80;
 
+    // A weak reference to a Lua value, with its handle and its place in an array.
+    private const int HeldSize = 64;
+
     private int _depth;
     private long _entries;
     private long _bytes;
+    private long _apart;   // of _bytes, what has an entry of its own
+    private List<LuaValue>? _held;
+    private bool _holds;
     private ReadingFailure? _failure;
 
     /// <summary>Starts a conversion.</summary>
@@ -44,6 +50,50 @@ public ref struct LuaReading
     public LuaEngine Engine { get; }
 
     internal readonly ReadingFailure? Failure => _failure;
+
+    /// <summary>
+    /// Starts to note what is made from here on, for an entry in <see cref="HostGrowth"/>. End it with <see cref="EndMade"/>
+    /// of the result, whether or not the conversion succeeds.
+    /// </summary>
+    /// <param name="holds">Whether to note the Lua values too. Needless for a collection of them, which is marked itself.</param>
+    internal MadeScope BeginMade(bool holds)
+    {
+        var scope = new MadeScope(_bytes - _apart, _held, _holds);
+        _held = null;
+        _holds = holds;
+        return scope;
+    }
+
+    /// <summary>What was made since <see cref="BeginMade"/>.</summary>
+    /// <param name="scope">What that returned.</param>
+    /// <param name="apart">Whether it gets an entry of its own, and so is no part of what it is in.</param>
+    internal Made EndMade(in MadeScope scope, bool apart)
+    {
+        var made = new Made(_bytes - _apart - scope.Bytes, _held);
+        if (apart)
+        {
+            _apart += made.Bytes;
+        }
+
+        (_held, _holds) = (scope.Held, scope.Holds);
+        return made;
+    }
+
+    /// <summary>Whether Lua values are to be noted with <see cref="Hold"/>.</summary>
+    internal readonly bool Holds => _holds;
+
+    /// <summary>Notes a Lua value in what is made, which a measurement couldn't find there.</summary>
+    /// <returns>False if that is too many.</returns>
+    internal bool Hold(LuaValue value)
+    {
+        if (!_holds || value.AsObject() is null)
+        {
+            return true;
+        }
+
+        (_held ??= []).Add(value);
+        return TryAdd(HeldSize);
+    }
 
     /// <summary>
     /// The value as a table to convert the entries of. After true, call <see cref="Leave"/> when done. Read the table with
@@ -91,12 +141,15 @@ public ref struct LuaReading
     public bool Try<T, TMarshaler>(LuaValue value, [MaybeNullWhen(false)] out T result)
         where TMarshaler : ILuaMarshaler<T>
     {
-        var (depth, failure) = (_depth, _failure);
+        var (depth, failure, made, held) = (_depth, _failure, _bytes - _apart, _held?.Count ?? 0);
         if (TMarshaler.TryFromLua(ref this, value, out result))
         {
             return true;
         }
 
+        // It counts for this conversion, but isn't in what comes of it.
+        _apart = _bytes - made;
+        _held?.RemoveRange(held, _held.Count - held);
         (_depth, _failure) = (depth, failure);
         return false;
     }
@@ -157,7 +210,7 @@ public ref struct LuaReading
             }
         }
 
-        return true;
+        return others is null || Hold(new LuaValue(others));
     }
 
     private static bool IsOneOf(LuaValue key, ReadOnlySpan<LuaString> keys)
@@ -235,6 +288,9 @@ public ref struct LuaReading
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryAdd(long bytes) => (_bytes += bytes) <= Engine.Memory.Max || Refuse(TooLarge);
 }
+
+/// <summary>What <see cref="LuaReading.BeginMade"/> interrupts.</summary>
+internal readonly record struct MadeScope(long Bytes, List<LuaValue>? Held, bool Holds);
 
 /// <summary>Why a conversion failed, and where: the keys that lead to it, from the inside out.</summary>
 internal sealed class ReadingFailure

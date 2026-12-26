@@ -65,6 +65,9 @@ internal sealed class MemoryTrace
     /// </summary>
     public long WithoutWeakKeys { get; private set; }
 
+    /// <summary>What marks the Lua values in the host's collections once everything else is, as those are weakly held.</summary>
+    public HostGrowth? Growth { get; set; }
+
     public void Begin()
     {
         _epoch++;
@@ -93,6 +96,8 @@ internal sealed class MemoryTrace
         }
 
         MarkAll(CollectionsMarshal.AsSpan(_weaklyHeld));
+        Growth?.MarkHeld(this);
+        Growth = null;
         Drain();
         Empty(_weakKeyed);
         Empty(_weaklyHeld);

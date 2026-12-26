@@ -59,6 +59,29 @@ internal sealed class ConversionReader
             return null;
         }
 
+        if (attributes.FirstOrDefault(a => Is(a, RuntimeNames.ViewAttribute)) is { } view)
+        {
+            var readOnly = Named(view, RuntimeNames.ReadOnly) is true;
+            if (ViewOf(type, readOnly) is { } interfaceOf)
+            {
+                // A class can have an interface whose elements its users can't name.
+                if (interfaceOf.TypeArguments.FirstOrDefault(a => ReachOf(a) < ReachOf(type) && !_compilation.IsSymbolAccessibleWithin(a, _compilation.Assembly)) is { } hidden)
+                {
+                    Report(Diagnostics.NoConversion, place, $"'{Display(type.WithNullableAnnotation(NullableAnnotation.None))}' can't be a view: generated code can't reach '{Display(hidden)}', the type of what is in it.");
+                    return null;
+                }
+
+                return ReadParts(ConversionKind.View, type, RuntimeNames.ViewMarshaler(interfaceOf.MetadataName)!, interfaceOf.TypeArguments, place) is { } chosen
+                    ? chosen with { IsChosen = true }
+                    : null;
+            }
+
+            Report(Diagnostics.NoConversion, place, readOnly
+                ? $"'{Display(type)}' can't be a read-only view: that takes a class or interface that is one IReadOnlyList<T> or IReadOnlyDictionary<TKey, TValue>."
+                : $"'{Display(type)}' can't be a view: that takes a class or interface that is one IList<T> or IDictionary<TKey, TValue>, or a read-only one.");
+            return null;
+        }
+
         if (_marshalers.FirstOrDefault(m => Marshals(m, type)) is { } own)
         {
             return FromMarshaler(own, type, NullForm.None, place);
@@ -93,12 +116,45 @@ internal sealed class ConversionReader
             return Make(ConversionKind.BuiltIn, type, "") with { IsKey = value is null && !IsRuntimeType(type, type.Name) };
         }
 
-        return CollectionOf(type, out var parts) is { } collection
-            ? ReadCollection(type, collection, parts, place)
+        if (CollectionOf(type, out var parts) is { } collection)
+        {
+            return ReadParts(ConversionKind.Collection, type, collection, parts, place);
+        }
+
+        return IsViewInterface(type) && type.Name is "IList" or "IDictionary"
+            ? ReadParts(ConversionKind.View, type, RuntimeNames.ViewMarshaler(type.MetadataName)!, ((INamedTypeSymbol)type).TypeArguments, place)
             : Make(ConversionKind.Unknown, type, "");
     }
 
-    private Conversion? ReadCollection(ITypeSymbol type, string marshaler, ITypeSymbol[] parts, SourcePlace place)
+    private static bool IsViewInterface(ITypeSymbol type) =>
+        type.TypeKind == TypeKind.Interface && RuntimeNames.ViewMarshaler(type.MetadataName) is not null && IsGenericCollection(type);
+
+    private static bool IsGenericCollection(ITypeSymbol type) =>
+        type is INamedTypeSymbol { ContainingType: null } && type.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic";
+
+    // The interface a view of a type goes through: one that scripts can change it by, if it has one. Null if it has none, or
+    // several of one kind, as a list of two types of elements.
+    private static INamedTypeSymbol? ViewOf(ITypeSymbol type, bool readOnly)
+    {
+        if (!type.IsReferenceType)
+        {
+            return null;
+        }
+
+        var interfaces = type.AllInterfaces.Concat(type is INamedTypeSymbol self ? new[] { self } : Enumerable.Empty<INamedTypeSymbol>()).Where(IsViewInterface).ToList();
+        foreach (var name in readOnly ? new[] { "IReadOnlyDictionary", "IReadOnlyList" } : new[] { "IDictionary", "IList", "IReadOnlyDictionary", "IReadOnlyList" })
+        {
+            var found = interfaces.Where(i => i.Name == name).ToList();
+            if (found.Count > 0)
+            {
+                return found.Count == 1 ? found[0] : null;
+            }
+        }
+
+        return null;
+    }
+
+    private Conversion? ReadParts(ConversionKind kind, ITypeSymbol type, string marshaler, IEnumerable<ITypeSymbol> parts, SourcePlace place)
     {
         var conversions = new List<Conversion>();
         foreach (var part in parts)
@@ -111,7 +167,7 @@ internal sealed class ConversionReader
             conversions.Add(conversion);
         }
 
-        return Make(ConversionKind.Collection, type, marshaler) with { Parts = conversions.ToEquatable() };
+        return Make(kind, type, marshaler) with { Parts = conversions.ToEquatable() };
     }
 
     private static string? CollectionOf(ITypeSymbol type, out ITypeSymbol[] parts)
@@ -119,7 +175,7 @@ internal sealed class ConversionReader
         parts = type switch
         {
             IArrayTypeSymbol { IsSZArray: true } array => new[] { array.ElementType },
-            INamedTypeSymbol { ContainingType: null } named when named.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" => named.TypeArguments.ToArray(),
+            INamedTypeSymbol named when IsGenericCollection(named) => named.TypeArguments.ToArray(),
             _ => System.Array.Empty<ITypeSymbol>(),
         };
         return parts.Length == 0 ? null : RuntimeNames.CollectionMarshaler(type is IArrayTypeSymbol ? "T[]" : type.MetadataName);

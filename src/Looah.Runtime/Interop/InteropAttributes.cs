@@ -238,6 +238,25 @@ public sealed class LuaMarshalAttribute(Type marshaler) : Attribute
     public Type Marshaler { get; } = marshaler;
 }
 
+/// <summary>
+/// Gives scripts a list or dictionary as a live view, through which they read and change the host's own, in place of a copy.
+/// Members, parameters and results of type <see cref="IList{T}"/> and <see cref="IDictionary{TKey, TValue}"/> are views
+/// without it.
+/// </summary>
+/// <remarks>
+/// For a class or interface that is an <see cref="IList{T}"/> or <see cref="IDictionary{TKey, TValue}"/>. One that is only an
+/// <see cref="IReadOnlyList{T}"/> or <see cref="IReadOnlyDictionary{TKey, TValue}"/> gets a view scripts can't change.
+/// </remarks>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter | AttributeTargets.ReturnValue)]
+public sealed class LuaCollectionViewAttribute : Attribute
+{
+    /// <summary>
+    /// Keeps scripts from changing the collection, but not elements that are views themselves. Its type must be a read-only
+    /// interface or have one.
+    /// </summary>
+    public bool ReadOnly { get; set; }
+}
+
 /// <summary>Converts a type with a marshaler wherever the assembly's generated bindings meet it.</summary>
 /// <param name="marshaler">A type that implements <see cref="ILuaMarshaler{T}"/>, for one or more types.</param>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]

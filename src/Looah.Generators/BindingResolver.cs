@@ -50,19 +50,20 @@ internal static class BindingResolver
 
     private static Conversion? Convert(Conversion conversion, SourcePlace place, EquatableArray<BoundType> bound, List<Problem> problems, string otherwise = "")
     {
-        if (conversion.Kind is not (ConversionKind.Collection or ConversionKind.Unknown))
+        var hasParts = conversion.Kind is ConversionKind.Collection or ConversionKind.View;
+        if (!hasParts && conversion.Kind != ConversionKind.Unknown)
         {
             return conversion;
         }
 
-        // A host that binds a collection's type wants it live, not copied.
-        var bindings = bound.Where(b => b.Type == conversion.Type).ToList();
+        // A host that binds a collection's type wants it live, and in its own way.
+        var bindings = bound.Where(b => b.Type == conversion.Type && !conversion.IsChosen).ToList();
         if (bindings.Count == 1)
         {
             return conversion with { Kind = ConversionKind.Binding, Target = bindings[0].Binding };
         }
 
-        if (conversion.Kind == ConversionKind.Collection && bindings.Count == 0)
+        if (hasParts && bindings.Count == 0)
         {
             if (conversion.Parts.Count == 2 && !conversion.Parts[0].IsKey)
             {
@@ -138,6 +139,12 @@ internal static class BindingResolver
             if (TakeMember(property.Name, property.Display, property.Place) && Convert(property.Conversion, property.Place, bound, problems) is { } conversion)
             {
                 properties.Add(property with { Conversion = conversion });
+                if (property.Get is not null && conversion.Copies)
+                {
+                    problems.Add(new(Diagnostics.Copy, property.Place, conversion.Kind == ConversionKind.View
+                        ? $"'{property.Display}' is a view, but its elements are collections, which are copied each time a script reads one, and changes to the copy are lost. Make the elements IList<T> or IDictionary<TKey, TValue>, which scripts can change, or read them with a method."
+                        : $"'{property.Display}' is copied each time a script reads it, and changes to the copy are lost. Mark it [LuaCollectionView] to give scripts the collection itself, or make it a method."));
+                }
             }
         }
 
