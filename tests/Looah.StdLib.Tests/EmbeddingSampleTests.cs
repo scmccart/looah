@@ -1,8 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSample.Player;
-using PlayerBinding = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSample.PlayerBinding;
+using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
 
 namespace Looah.StdLib.Tests;
 
@@ -369,46 +368,90 @@ public sealed partial class EmbeddingSampleTests
         var Console = new Output();
         var engine = new LuaEngine();
         var player = new Player();
-        engine.Globals[engine.CreateString("player")] = engine.Binding<PlayerBinding>().ToLua(player);
+        engine.Globals[engine.CreateString("player")] = engine.Binding<Player.LuaBinding>().ToLua(player);
         var chunk = (LuaLoadResult.Loaded)engine.Load("player.health = 5 player:heal(3) return player.health", "=sample");
         Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 8
 
         Assert.Equal(["8"], Console.Lines);
+        engine.Open(LuaLibraries.Base);
+        engine.Globals[engine.CreateString("version")] = engine.Binding<BindingSamples.VersionBinding>().ToLua(new Version(4, 2));
+        engine.Globals[engine.CreateString("door")] = engine.Binding<BindingSamples.DoorBinding>().ToLua(new BindingSamples.Door());
+        chunk = (LuaLoadResult.Loaded)engine.Load(
+            """
+            player:heal(99) player.friend = player door.angle = 10 door:push(5)
+            assert(player.health == player.max_health and player.friend == player and not pcall(function() player.max_health = 1 end))
+            assert(tostring(player) == "a player with 10 health")
+            assert(version.major == 4 and version.minor_version == 2 and version:is_at_least(4) and version.text == "4.2")
+            assert(door.angle == 15)
+            """,
+            "=sample");
+        engine.Call(chunk.Function);
     }
 
-    // The classes of the sample above, at the indentation the samples are looked for with.
-    public static class BindingSample
+    // The classes of the guide's samples, at the indentation the samples are looked for with.
+    public static partial class BindingSamples
     {
-        public sealed class Player
+        [LuaObject]
+        public partial class Player
         {
-            public double Health { get; set; } = 10;
+            [LuaMember]
+            public double MaxHealth { get; private set; } = 10; // scripts can't assign to it either
 
-            public void Heal(double amount) => Health += amount;
+            [LuaMember]
+            public double Health { get; set; } = 1;
+
+            [LuaMember]
+            public Player? Friend { get; set; } // nil is null, as the type is nullable
+
+            [LuaMember]
+            public void Heal(double amount) => Health = Math.Min(Health + amount, MaxHealth);
+
+            [LuaMetamethod(LuaMetamethod.ToString)]
+            public static string Describe(Player player) => $"a player with {player.Health} health";
         }
 
-        public sealed class PlayerBinding : LuaObjectBinding<Player>, ILuaBinding<PlayerBinding>
+        [LuaBinding(typeof(Version))]
+        [LuaInclude(nameof(Version.Major))]
+        [LuaInclude(nameof(Version.Minor), "minor_version")]
+        public sealed partial class VersionBinding
         {
-            private PlayerBinding(LuaEngine engine)
-                : base(engine, "Player")
+            [LuaMember]
+            private static bool IsAtLeast(Version version, int major) => version.Major >= major;
+
+            [LuaProperty("text")]
+            private static string GetText(Version version) => version.ToString();
+        }
+
+        public sealed class Door
+        {
+            public double Angle { get; set; }
+
+            public void Push(double degrees) => Angle += degrees;
+        }
+
+        public sealed class DoorBinding : LuaObjectBinding<Door>, ILuaBinding<DoorBinding>
+        {
+            private DoorBinding(LuaEngine engine)
+                : base(engine, "Door")
             {
-                DefineProperty("health", id: 0, canWrite: true);
-                DefineMethod("heal", Heal);
+                DefineProperty("angle", id: 0, canWrite: true);
+                DefineMethod("push", Push);
             }
 
-            public static PlayerBinding Create(LuaEngine engine) => new(engine);
+            public static DoorBinding Create(LuaEngine engine) => new(engine);
 
-            protected override LuaValue GetProperty(Player self, int id) => id switch
+            protected override LuaValue GetProperty(Door self, int id) => id switch
             {
-                0 => self.Health,
+                0 => self.Angle,
                 _ => base.GetProperty(self, id),
             };
 
-            protected override void SetProperty(Player self, int id, LuaAssignment value)
+            protected override void SetProperty(Door self, int id, LuaAssignment value)
             {
                 switch (id)
                 {
                     case 0:
-                        self.Health = value.Convert<double>(); // or an error that says a number was expected
+                        self.Angle = value.Convert<double>(); // or an error that says a number was expected
                         break;
                     default:
                         base.SetProperty(self, id, value);
@@ -416,9 +459,9 @@ public sealed partial class EmbeddingSampleTests
                 }
             }
 
-            private int Heal(ref LuaCallContext c)
+            private int Push(ref LuaCallContext c)
             {
-                Self(ref c).Heal(c.Argument<double>(1)); // argument 0 is the player
+                Self(ref c).Push(c.Argument<double>(1)); // argument 0 is the door
                 return 0;
             }
         }

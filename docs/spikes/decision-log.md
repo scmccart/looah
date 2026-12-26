@@ -156,6 +156,7 @@ These change how far the numbers in the results files can be trusted.
 - **Revisit if:** real hosts rely on `init` members with non-default initializers; then emit a `with`-expression path for records or a diagnostic.
 
 ### D-014 Generated code calls marshalers' statics directly
+- **Built in M3** (D-086): the methods also take the engine, which a marshaler needs to make a string or a table, and `Expected` gives the text for messages.
 - **Decided:** for `[LuaMarshal(typeof(M))]` and assembly `[LuaMarshaler]`s, the generator knows `M` and emits `M.ToLua(x)` / `M.TryFromLua(...)`; `ILuaMarshaler<T>` (static abstract) is the contract the generator checks, not a call site.
 - **Alternatives:** a constrained generic helper `Convert<TM>()` (same code after specialisation for struct marshalers, more indirection to read); instance marshalers in static fields (interface dispatch per call).
 - **Evidence:** `MarshalerBenchmarks` TwoMembers_* (static vs instance) in `RESULTS.md`.
@@ -1035,7 +1036,38 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Costs:**
   - An accessor can't yield, since it has no frame. A method can.
   - An object passed only once costs more with the map than without.
-  - An object under a derived class's binding isn't accepted where the base class is expected. `add-generated-objects` decides how a binding names others it accepts.
+  - An object under a derived class's binding isn't accepted where the base class is expected, unless that binding extends the base's (D-086).
   - How many dead entries the map holds depends on when .NET collects. With a memory limit or a count hook, a replay that is given objects can stop at a slightly different place, as with weak tables (D-081).
 - **Breaking:** `LuaUserdata`'s constructor is no longer public. `LuaEngine.CreateUserdata` replaces it, so that every userdata is charged to the memory limit.
 - **Revisit if:** member lookup shows in profiles (cache it at the instruction, as shapes would allow), or a type's objects are mostly passed once (turn identity off for it).
+
+### D-086 Bindings are generated from attributes, and one that extends another only adds to it
+- **Decided:** `[LuaObject]` on a partial class generates its binding (D-085) as the nested class `LuaBinding`. `[LuaBinding(typeof(T))]` makes a partial class the binding of a class the host doesn't own. Only marked or included members are reachable.
+  - **Names are snake_case by default,** the maintainer's choice (2026-12-24). A member can give its name, and an assembly can choose `CamelCase` or `AsDeclared`. Two members with one name are a build error.
+  - **Conversions:** the first that applies of `[LuaMarshal]` on the member, an assembly's `[LuaMarshaler]`, a `[LuaObject]`'s own binding, the assembly's one `[LuaBinding]` for the type, and `LuaConvert<T>`.
+  - **A derived class's binding extends its base's.** It offers the base's members, and the base's binding accepts its objects.
+  - **An object crosses under its own class's binding,** whatever type a member declares: the generated `ILuaObject.GetLuaBinding` says which. It is then one value and one table key.
+  - **A binding can't redefine a member it inherits,** and one that extends another refuses an object whose own binding shares a base with it. In both cases a script could otherwise pass the object through the base's binding and get what the first one hides. They are build errors where the build can tell, and exceptions otherwise. To hide members, a binding extends nothing.
+  - **What can't be bound is an error at its place,** LUA001 to LUA007. Overloads and optional, `params`, `ref` and `out` parameters are refused until `add-generated-method-shapes`.
+- **Alternatives:** names as declared, or camelCase; generating inherited members again in each class, which can't reach a base's private ones; the declared type's binding, which gives one object two identities; letting a derived binding redefine members and documenting that this is no restriction.
+- **Evidence:** `MemberDispatchBenchmarks` and `MemberComparisonBenchmarks`; AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores, with other work on the machine. A script loop that uses a member 1,000 times:
+
+  | | Generated | Written by hand | Inherited from a base's binding |
+  |---|---:|---:|---:|
+  | read a property | 23.8 µs | 23.4 µs | 30.9 µs |
+  | assign to it | 18.6 µs | 19.1 µs | 31.2 µs |
+  | call a method | 41.8 µs | 41.4 µs | 44.4 µs |
+
+  0 bytes in every case. Against other implementations, each with its own way to bind a class:
+
+  | | looah | Lua-CSharp 0.5.8 | MoonSharp 2.0.0 | NLua 1.7.9 |
+  |---|---:|---:|---:|---:|
+  | read a property | 20.8 µs, 0 B | 72.8 µs, 120 B | 145.6 µs, 401 KB | 206.1 µs, 160 KB |
+  | assign to it | 18.4 µs, 0 B | 71.1 µs, 120 B | 123.9 µs, 281 KB | 148.3 µs, 136 KB |
+  | call a method | 39.0 µs, 0 B | 104.4 µs, 120 B | 199.8 µs, 705 KB | 183.7 µs, 48 KB |
+- **Costs:**
+  - An inherited property costs 7 to 13 ns more per use than an own one.
+  - Classes the host doesn't own have no `ILuaObject`, so an object given out under two of their bindings is two values.
+  - What a derived binding's `GetItem` or `SetItem` refuses can still be reached through the base's. That is documented, not checked.
+  - The generator doesn't see private marked members of a base class in another assembly. A clash with one is an exception when the binding is made.
+- **Revisit if:** hosts need a restricted view that shares a base with the full one (the base could then give an object back under the binding it came in with).

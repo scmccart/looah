@@ -1,0 +1,124 @@
+namespace Looah.Generators;
+
+/// <summary>How a type crosses between .NET and Lua.</summary>
+internal enum ConversionKind
+{
+    /// <summary>By the runtime's <c>LuaConvert</c>.</summary>
+    BuiltIn,
+
+    /// <summary>Through the binding <see cref="Conversion.Target"/>.</summary>
+    Binding,
+
+    /// <summary>By the static methods of the marshaler <see cref="Conversion.Target"/>.</summary>
+    Marshaler,
+
+    /// <summary>None known from the type alone. The assembly may have a binding for it.</summary>
+    Unknown,
+}
+
+/// <summary>How a type's null and Lua's nil correspond.</summary>
+internal enum NullForm
+{
+    /// <summary>nil is refused, or the conversion deals with it.</summary>
+    None,
+
+    /// <summary>A reference type marked nullable: nil is null.</summary>
+    Reference,
+
+    /// <summary>A nullable value type whose value a marshaler converts.</summary>
+    Value,
+}
+
+/// <param name="Kind">Who converts.</param>
+/// <param name="Type">The type converted, fully qualified, without the nullability in <paramref name="Null"/>.</param>
+/// <param name="Display">The type in messages.</param>
+/// <param name="IsReference">Whether the type is a reference type, which can be null whatever its annotation.</param>
+/// <param name="Null">What nil becomes.</param>
+/// <param name="Target">The binding or marshaler, fully qualified, or empty.</param>
+internal sealed record Conversion(ConversionKind Kind, string Type, string Display, bool IsReference, NullForm Null, string Target)
+{
+    /// <summary>The type a variable for the converted value has.</summary>
+    public string DeclaredType => Null == NullForm.None ? Type : Type + "?";
+}
+
+/// <param name="Name">What scripts call it.</param>
+/// <param name="Display">What the host calls it, for messages.</param>
+/// <param name="Conversion">How its value crosses.</param>
+/// <param name="Get">The expression that reads it, given <c>self</c>, or null.</param>
+/// <param name="Set">What assigns to it, or null.</param>
+/// <param name="Place">Where it is declared.</param>
+internal sealed record PropertyModel(string Name, string Display, Conversion Conversion, string? Get, Setter? Set, SourcePlace Place);
+
+/// <summary>The text around the value in the statement that assigns it: <c>self.X = </c>, or <c>SetX(self, </c> and <c>)</c>.</summary>
+internal sealed record Setter(string Before, string After);
+
+/// <param name="Name">What scripts call it, or a metamethod's event.</param>
+/// <param name="Display">What the host calls it, for messages.</param>
+/// <param name="Target">What to call: <c>self.Heal</c>, a static method's full name, or an operator.</param>
+/// <param name="Self">How it gets the object.</param>
+/// <param name="Parameters">How the arguments cross, without the object's.</param>
+/// <param name="Result">How the result crosses, or null for void.</param>
+/// <param name="Place">Where it is declared.</param>
+internal sealed record MethodModel(
+    string Name, string Display, string Target, SelfForm Self, EquatableArray<Conversion> Parameters, Conversion? Result, SourcePlace Place);
+
+internal enum SelfForm
+{
+    /// <summary>The object is what the method is called on.</summary>
+    Instance,
+
+    /// <summary>The object is a static method's first argument.</summary>
+    FirstArgument,
+
+    /// <summary>All of Lua's arguments are parameters, as in a metamethod, either operand of which can be the object.</summary>
+    None,
+
+    /// <summary>As <see cref="None"/>, but the target is a C# operator, which can't be called by name.</summary>
+    Operator,
+
+    /// <summary>The method takes the call context and reads the arguments itself.</summary>
+    Context,
+}
+
+/// <summary>A class to generate a binding for: everything the output depends on, and no symbols (pure-core R5).</summary>
+/// <param name="Namespace">Its namespace, or empty.</param>
+/// <param name="Containers">The declarations it is nested in, such as <c>partial class Outer</c>, from the outside in.</param>
+/// <param name="Declaration">Its own declaration, such as <c>partial class Player</c>.</param>
+/// <param name="Type">Its full name.</param>
+/// <param name="IsObject">Whether it is a <c>[LuaObject]</c>, which gets a nested binding, or a <c>[LuaBinding]</c>, which becomes one.</param>
+/// <param name="BoundType">The class bound.</param>
+/// <param name="LuaName">The type's name to scripts.</param>
+/// <param name="Identity">Whether an object keeps one userdata.</param>
+/// <param name="Extends">The binding of a base class, or null.</param>
+internal sealed record BindingModel(
+    string Namespace,
+    EquatableArray<string> Containers,
+    string Declaration,
+    string Type,
+    bool IsObject,
+    string BoundType,
+    string LuaName,
+    bool Identity,
+    string? Extends,
+    EquatableArray<PropertyModel> Properties,
+    EquatableArray<MethodModel> Methods,
+    EquatableArray<MethodModel> Metamethods)
+{
+    /// <summary>The binding's full name.</summary>
+    public string Binding => IsObject ? Type + "." + RuntimeNames.NestedBinding : Type;
+}
+
+/// <summary>What reading a marked class gives.</summary>
+/// <param name="Model">The class, or null if it is refused itself.</param>
+/// <param name="Offered">What it converts for the assembly's other bindings, or null.</param>
+/// <param name="Inherited">The members of the bindings it extends.</param>
+/// <param name="Problems">What is refused.</param>
+internal sealed record ReadResult(
+    BindingModel? Model, BoundType? Offered, EquatableArray<InheritedMember> Inherited, EquatableArray<Problem> Problems);
+
+/// <summary>A class, and the class of the assembly that binds it.</summary>
+internal sealed record BoundType(string Type, string Binding);
+
+/// <param name="Name">What scripts call it.</param>
+/// <param name="Display">What the host calls it, for messages.</param>
+internal sealed record InheritedMember(string Name, string Display);

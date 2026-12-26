@@ -1,0 +1,14 @@
+; Unshipped analyzer release
+; https://github.com/dotnet/roslyn-analyzers/blob/main/src/Microsoft.CodeAnalysis.Analyzers/ReleaseTrackingAnalyzers.Help.md
+
+### New Rules
+
+Rule ID | Category | Severity | Notes
+--------|----------|----------|-------
+LUA001 | Looah.Interop | Error | Type has no Lua conversion
+LUA002 | Looah.Interop | Error | Class can't be bound to Lua
+LUA003 | Looah.Interop | Error | Two members have one Lua name
+LUA004 | Looah.Interop | Error | Member can't be bound to Lua
+LUA005 | Looah.Interop | Error | Method doesn't fit its metamethod
+LUA006 | Looah.Interop | Error | Included member not found
+LUA007 | Looah.Interop | Error | Marshaler doesn't fit

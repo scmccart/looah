@@ -241,51 +241,27 @@ reads an argument strictly instead, as typed calls do: `"10"` isn't a number.
 
 ## Expose a .NET object
 
-A binding says which members of a class scripts can use, and by what names. Nothing else about the object can be reached.
+Mark a partial class and the members scripts can use. A source generator writes its binding, the nested class `LuaBinding`,
+when the project is built. Nothing else about the object can be reached.
 
 ```csharp
-public sealed class Player
+[LuaObject]
+public partial class Player
 {
-    public double Health { get; set; } = 10;
+    [LuaMember]
+    public double MaxHealth { get; private set; } = 10; // scripts can't assign to it either
 
-    public void Heal(double amount) => Health += amount;
-}
+    [LuaMember]
+    public double Health { get; set; } = 1;
 
-public sealed class PlayerBinding : LuaObjectBinding<Player>, ILuaBinding<PlayerBinding>
-{
-    private PlayerBinding(LuaEngine engine)
-        : base(engine, "Player")
-    {
-        DefineProperty("health", id: 0, canWrite: true);
-        DefineMethod("heal", Heal);
-    }
+    [LuaMember]
+    public Player? Friend { get; set; } // nil is null, as the type is nullable
 
-    public static PlayerBinding Create(LuaEngine engine) => new(engine);
+    [LuaMember]
+    public void Heal(double amount) => Health = Math.Min(Health + amount, MaxHealth);
 
-    protected override LuaValue GetProperty(Player self, int id) => id switch
-    {
-        0 => self.Health,
-        _ => base.GetProperty(self, id),
-    };
-
-    protected override void SetProperty(Player self, int id, LuaAssignment value)
-    {
-        switch (id)
-        {
-            case 0:
-                self.Health = value.Convert<double>(); // or an error that says a number was expected
-                break;
-            default:
-                base.SetProperty(self, id, value);
-                break;
-        }
-    }
-
-    private int Heal(ref LuaCallContext c)
-    {
-        Self(ref c).Heal(c.Argument<double>(1)); // argument 0 is the player
-        return 0;
-    }
+    [LuaMetamethod(LuaMetamethod.ToString)]
+    public static string Describe(Player player) => $"a player with {player.Health} health";
 }
 ```
 
@@ -294,27 +270,116 @@ The engine makes one of each binding. `ToLua` turns an object into a value to pa
 ```csharp
 var engine = new LuaEngine();
 var player = new Player();
-engine.Globals[engine.CreateString("player")] = engine.Binding<PlayerBinding>().ToLua(player);
+engine.Globals[engine.CreateString("player")] = engine.Binding<Player.LuaBinding>().ToLua(player);
 var chunk = (LuaLoadResult.Loaded)engine.Load("player.health = 5 player:heal(3) return player.health", "=sample");
 Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 8
 ```
 
+- **Names are snake_case to scripts:** `MaxHealth` is `max_health`. `[LuaMember("hp")]` gives another name, and
+  `[assembly: LuaNaming(LuaNaming.AsDeclared)]` or `CamelCase` another rule.
+- **A derived class marked `[LuaObject]` adds to its base.** An object is one value to scripts, with all its own class
+  offers, whatever type a member declares. A derived class that isn't marked looks like its base. It can't redefine a member
+  of its base's; an override of a marked member needs no mark.
+- **A C# operator can be a metamethod,** as can any static method: put `[LuaMetamethod(LuaMetamethod.Add)]` on it.
+- **A type converts** if it is a number, a string, `bool`, `char`, an enum, one of looah's own types such as `LuaTable`, or a
+  class with a binding. For others, write an `ILuaMarshaler<T>` and name it in `[LuaMarshal(typeof(...))]` on the member or
+  parameter, or in `[assembly: LuaMarshaler(typeof(...))]`.
+- **A method can take `ref LuaCallContext`** alone and return its number of results, to read any arguments itself.
+- **What can't be bound is a build error** at the member. That includes overloads, and optional, `params`, `ref` and `out`
+  parameters, for now.
+
+For a class you can't change, mark a partial class as its binding:
+
+```csharp
+[LuaBinding(typeof(Version))]
+[LuaInclude(nameof(Version.Major))]
+[LuaInclude(nameof(Version.Minor), "minor_version")]
+public sealed partial class VersionBinding
+{
+    [LuaMember]
+    private static bool IsAtLeast(Version version, int major) => version.Major >= major;
+
+    [LuaProperty("text")]
+    private static string GetText(Version version) => version.ToString();
+}
+```
+
+`Extends = typeof(...)` names the binding of a base class, whose members this one then adds to. To **hide** members from some
+scripts, use a second binding that extends nothing: a binding accepts the objects of those that extend it, so a script could
+get back what one of them left out.
+
+### What scripts see
+
 - **Reading, assigning and calling allocate nothing**, and neither does passing an object the script still holds.
 - **An unknown member reads as nil,** as in a table. Assigning to one is an error.
 - **An object is the same value each time** while a script keeps it, so it works as a table key. Once scripts have dropped
-  it, it may get a new one. Pass `identity: false` to the base constructor for objects made in great numbers and passed
-  once, such as events: they are cheaper then, and equal by `==`, but not as table keys.
+  it, it may get a new one. Set `Identity = false` in the attribute for objects made in great numbers and passed once,
+  such as events: they are cheaper then, and equal by `==`, but not as table keys. Under two bindings, an object is two
+  values.
 - **`getmetatable` gives a script the type's name,** and the metatable can't be replaced. The `debug` library can see it.
 - **Exceptions become Lua errors,** as in a host function. A property's accessor can call Lua but can't yield.
-- **A binding accepts only its own objects,** as `self`, as an argument and in conversions. One class can have two bindings,
-  such as a full view and one that hides members, and a script can't turn one into the other.
+- **A binding accepts only its own objects,** and those of bindings that extend it, as `self`, as an argument and in
+  conversions. One class can have two bindings, such as a full view and one that hides members, and a script can't turn one
+  into the other.
 - **With `MaxMemory` or a count hook,** where a script that is given objects is stopped can differ between runs by a little,
   as with weak tables: it depends on when .NET collects.
-- **`engine.RegisterBinding<Player, PlayerBinding>()`** lets `Invoke`, `c.Argument<Player>(i)` and `value.Convert<Player>()`
-  take and give the type.
-- **For a collection, override `GetItem` and `SetItem`,** which get the keys that aren't members' names.
+- **`engine.RegisterBinding<Player, Player.LuaBinding>()`** lets `Invoke` and `c.Argument<Player>(i)` take and give the type.
 
 `engine.CreateUserdata(value)` wraps an object that scripts only pass around.
+
+### Without the generator
+
+A binding is a class that can be written by hand, for what the attributes don't cover:
+
+```csharp
+public sealed class Door
+{
+    public double Angle { get; set; }
+
+    public void Push(double degrees) => Angle += degrees;
+}
+
+public sealed class DoorBinding : LuaObjectBinding<Door>, ILuaBinding<DoorBinding>
+{
+    private DoorBinding(LuaEngine engine)
+        : base(engine, "Door")
+    {
+        DefineProperty("angle", id: 0, canWrite: true);
+        DefineMethod("push", Push);
+    }
+
+    public static DoorBinding Create(LuaEngine engine) => new(engine);
+
+    protected override LuaValue GetProperty(Door self, int id) => id switch
+    {
+        0 => self.Angle,
+        _ => base.GetProperty(self, id),
+    };
+
+    protected override void SetProperty(Door self, int id, LuaAssignment value)
+    {
+        switch (id)
+        {
+            case 0:
+                self.Angle = value.Convert<double>(); // or an error that says a number was expected
+                break;
+            default:
+                base.SetProperty(self, id, value);
+                break;
+        }
+    }
+
+    private int Push(ref LuaCallContext c)
+    {
+        Self(ref c).Push(c.Argument<double>(1)); // argument 0 is the door
+        return 0;
+    }
+}
+```
+
+- **For a collection, override `GetItem` and `SetItem`,** which get the keys that aren't members' names.
+- **`extends`,** a parameter of the base constructor, names the binding of a base class. What `GetItem` and `SetItem` refuse
+  is no restriction then, as a script can use the object through the base's binding.
 
 ## Run coroutines
 

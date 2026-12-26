@@ -1,0 +1,211 @@
+using Looah;
+using Looah.Generators.Tests;
+
+[assembly: LuaMarshaler(typeof(PointMarshaler))]
+
+namespace Looah.Generators.Tests;
+
+// What the build runs the generator on: classes as a host would write them. GeneratedObjectTests uses them from scripts.
+
+public enum Mood
+{
+    Calm,
+    Angry,
+}
+
+public readonly record struct Point(double X, double Y);
+
+/// <summary>A point as a string, "x,y", for want of tables.</summary>
+public abstract class PointMarshaler : ILuaMarshaler<Point>
+{
+    public static string Expected => "a point";
+
+    public static LuaValue ToLua(LuaEngine engine, Point value) =>
+        engine.CreateString(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{value.X},{value.Y}"));
+
+    public static bool TryFromLua(LuaEngine engine, LuaValue value, out Point result)
+    {
+        result = default;
+        if (!value.TryGetString(out var text) || text.ToString().Split(',') is not [var x, var y])
+        {
+            return false;
+        }
+
+        result = new(double.Parse(x, System.Globalization.CultureInfo.InvariantCulture), double.Parse(y, System.Globalization.CultureInfo.InvariantCulture));
+        return true;
+    }
+}
+
+/// <summary>A string in brackets, to tell a member's own marshaler from the built-in conversion.</summary>
+public abstract class BracketMarshaler : ILuaMarshaler<string>
+{
+    public static string Expected => "a string in brackets";
+
+    public static LuaValue ToLua(LuaEngine engine, string value) => engine.CreateString($"[{value}]");
+
+    public static bool TryFromLua(LuaEngine engine, LuaValue value, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out string result)
+    {
+        result = value.TryGetString(out var text) && text.ToString() is ['[', .. var inner, ']'] ? inner : null;
+        return result is not null;
+    }
+}
+
+[LuaObject]
+public partial class Player
+{
+    [LuaMember]
+    private int _secretLevel = 3;
+
+    [LuaMember]
+    public readonly int Id = 7;
+
+    [LuaMember]
+    public double Health { get; set; } = 10;
+
+    [LuaMember]
+    public double MaxHealth { get; private set; } = 100;
+
+    [LuaMember("title")]
+    public string? Nickname { get; set; }
+
+    [LuaMember]
+    public string Name { get; set; } = "ann";
+
+    [LuaMember(ReadOnly = true)]
+    public int Score { get; set; } = 5;
+
+    [LuaMember]
+    public Mood Mood { get; set; }
+
+    [LuaMember]
+    public Player? Friend { get; set; }
+
+    [LuaMember]
+    public Monster? Target { get; set; }
+
+    [LuaMember]
+    public Point Position { get; set; }
+
+    [LuaMember]
+    public Point? Home { get; set; }
+
+    [LuaMember, LuaMarshal(typeof(BracketMarshaler))]
+    public string? Tag { get; set; }
+
+    [LuaMember]
+    public string Password { set => Name = value; }
+
+    [LuaMember]
+    public int? @class { get; set; }
+
+    public string Hidden { get; set; } = "hidden";
+
+    public int SecretLevel => _secretLevel;
+
+    [LuaMember]
+    public void Heal(double amount) => Health += amount;
+
+    [LuaMember]
+    public string Greet(Player other, string? with) => $"{Name} greets {other.Name} with {with ?? "nothing"}";
+
+    [LuaMember]
+    public Player? FindFriend() => Friend;
+
+    [LuaMember]
+    public Point Move(Point by, Point? twice) =>
+        Position = new(Position.X + by.X + (twice?.X ?? 0), Position.Y + by.Y + (twice?.Y ?? 0));
+
+    [LuaMember]
+    [return: LuaMarshal(typeof(BracketMarshaler))]
+    public string Quote([LuaMarshal(typeof(BracketMarshaler))] string text) => text + "!";
+
+    [LuaMember]
+    public int CountArguments(ref LuaCallContext c) => c.Return(c.ArgumentCount);
+
+    [LuaMetamethod(LuaMetamethod.ToString)]
+    public static string Describe(Player player) => $"Player({player.Name})";
+
+    [LuaMetamethod(LuaMetamethod.Add)]
+    private static double Add(Player player, double amount) => player.Health + amount;
+
+    [LuaMetamethod(LuaMetamethod.Sub)]
+    public static double operator -(Player player, double amount) => player.Health - amount;
+
+    [LuaMetamethod(LuaMetamethod.Unm)]
+    public static double operator -(Player player) => -player.Health;
+
+    [LuaMetamethod(LuaMetamethod.Lt)]
+    public static bool IsWeaker(Player a, Player b) => a.Health < b.Health;
+
+    [LuaMetamethod(LuaMetamethod.Len)]
+    public static int Length(Player player) => player.Name.Length;
+
+    [LuaMetamethod(LuaMetamethod.Call)]
+    public static string Shout(Player player, string words) => $"{player.Name}: {words}!";
+}
+
+[LuaObject]
+public sealed partial class Mage : Player
+{
+    [LuaMember]
+    public double Mana { get; set; } = 7;
+
+    [LuaMember]
+    public Player AsPlayer() => this;
+
+    [LuaMember]
+    public Mage AsMage() => this;
+
+    // In the place of the base's.
+    [LuaMetamethod(LuaMetamethod.Len)]
+    public static int ManaLength(Mage mage) => (int)mage.Mana;
+}
+
+/// <summary>A class of the host's that isn't marked: to scripts it is a Player.</summary>
+public sealed class Rogue : Player;
+
+/// <summary>A class the host doesn't own.</summary>
+public class Monster
+{
+    public string Species { get; set; } = "orc";
+
+    public int HitPoints { get; set; } = 20;
+
+    public string Secret { get; set; } = "secret";
+
+    public void TakeDamage(int amount) => HitPoints -= amount;
+}
+
+public sealed class Boss : Monster
+{
+    public int Phase { get; set; } = 1;
+}
+
+[LuaBinding(typeof(Monster))]
+[LuaInclude(nameof(Monster.Species), ReadOnly = true)]
+[LuaInclude(nameof(Monster.HitPoints), "hp")]
+[LuaInclude(nameof(Monster.TakeDamage))]
+public sealed partial class MonsterBinding
+{
+    [LuaMember]
+    private static string Roar(Monster monster, int times) => string.Concat(Enumerable.Repeat(monster.Species, times));
+
+    [LuaProperty("enraged")]
+    private static bool IsEnraged(Monster monster) => monster.HitPoints < 10;
+
+    [LuaProperty("enraged")]
+    private static void SetEnraged(Monster monster, bool value) => monster.HitPoints = value ? 1 : 20;
+
+    [LuaMember]
+    private static int Raw(ref LuaCallContext c) => c.Return(c.ArgumentCount);
+}
+
+[LuaBinding(typeof(Boss), "BigBoss", Extends = typeof(MonsterBinding), Identity = false)]
+[LuaInclude(nameof(Boss.Phase))]
+public sealed partial class BossBinding;
+
+public static partial class Outer
+{
+    [LuaObject("Nested")]
+    internal sealed partial record Inner([property: LuaMember] int Value);
+}

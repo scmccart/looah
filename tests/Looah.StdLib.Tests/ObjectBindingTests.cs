@@ -92,6 +92,36 @@ internal sealed class StrangerBinding : LuaObjectBinding<BoundPlayer>, ILuaBindi
     protected override LuaValue GetProperty(BoundPlayer self, int id) => Engine.CreateString(self.Name);
 }
 
+/// <summary>A derived class that says which binding shows all of it, as the generator is to write one.</summary>
+internal sealed class BoundWitch : BoundPlayer, ILuaObject
+{
+    public double Mana { get; set; } = 7;
+
+    public LuaObjectBinding GetLuaBinding(LuaEngine engine) => engine.Binding<WitchBinding>();
+}
+
+internal sealed class WitchBinding : LuaObjectBinding<BoundWitch>, ILuaBinding<WitchBinding>
+{
+    private WitchBinding(LuaEngine engine)
+        : base(engine, "Witch", extends: engine.Binding<BoundPlayerBinding>())
+    {
+        DefineProperty("mana", 0, canWrite: true);
+        DefineProperty("spell", 1);
+        DefineMethod("cast", (ref c) =>
+        {
+            Self(ref c).Mana--;
+            return 0;
+        });
+        DefineMetamethod("__len", static (ref c) => c.Return(99));
+    }
+
+    public static WitchBinding Create(LuaEngine engine) => new(engine);
+
+    protected override LuaValue GetProperty(BoundWitch self, int id) => id == 0 ? self.Mana : Engine.CreateString("hex");
+
+    protected override void SetProperty(BoundWitch self, int id, LuaAssignment value) => self.Mana = value.Convert<double>();
+}
+
 /// <summary>A list, as a collection's binding is to be written.</summary>
 internal sealed class ItemsBinding : LuaObjectBinding<List<double>>, ILuaBinding<ItemsBinding>
 {
@@ -262,6 +292,117 @@ public sealed class ObjectBindingTests
     }
 
     [Fact]
+    public void A_binding_can_extend_another()
+    {
+        var witch = new BoundWitch();
+        var lua = With(new BoundPlayer());
+        Set(lua, "w", lua.Engine.Binding<WitchBinding>().ToLua(witch));
+        Assert.Equal(
+            """
+            10	7	ann
+            13	6
+            Player ann	99	Witch
+            hex	false	test:4: 'spell' of Witch can't be assigned to
+            nil	false	test:5: Witch has no member 'nothing'
+            ann	ann
+
+            """.ReplaceLineEndings("\n"),
+            lua.Run("""
+                print(w.health, w.mana, w.name)
+                w:heal(3) w:cast() print(w.health, w.mana)
+                print(tostring(w), #w, getmetatable(w))
+                print(w.spell, pcall(function() w.spell = 'x' end))
+                print(w.nothing, pcall(function() w.nothing = 1 end))
+                p.friend = w print(p:name_of(w), w:name_of(w))
+                """));
+        Assert.Equal(
+            "false\tbad argument #1 to '?' (Witch expected, got userdata)\n",
+            lua.Run("print(pcall(w.cast, p))"));
+    }
+
+    [Fact]
+    public void An_object_is_one_value_however_the_host_declares_it()
+    {
+        var witch = new BoundWitch();
+        var lua = With(new BoundPlayer());
+        Set(lua, "w", lua.Engine.Binding<WitchBinding>().ToLua(witch));
+        Set(lua, "as_player", lua.Engine.Binding<BoundPlayerBinding>().ToLua(witch));
+        Set(lua, "converted", LuaConvert<BoundPlayer>.ToLua(lua.Engine, witch));
+        Set(lua, "s", lua.Engine.Binding<StrangerBinding>().ToLua(witch));
+
+        // But a binding that hides members, which its own doesn't extend, still hides them.
+        Assert.Equal("true\ttrue\tnil\n", lua.Run("print(rawequal(w, as_player), rawequal(w, converted), s.mana)"));
+    }
+
+    [Fact]
+    public void A_binding_extends_only_a_base_class_in_its_engine()
+    {
+        LuaEngine first = new(), second = new();
+        Assert.Throws<ArgumentException>(() => new View<BoundMage>(first, second.Binding<BoundPlayerBinding>()));
+        Assert.Throws<ArgumentException>(() => new View<BoundMage>(first, first.Binding<ItemsBinding>()));
+        Assert.Same(first.Binding<BoundPlayerBinding>(), new View<BoundMage>(first, first.Binding<BoundPlayerBinding>()).Extends);
+    }
+
+    /// <summary>A binding with what a test needs of it.</summary>
+    private sealed class View<T> : LuaObjectBinding<T>
+        where T : class
+    {
+        public View(LuaEngine engine, LuaObjectBinding? extends, string? member = null, bool identity = true)
+            : base(engine, "View", identity, extends)
+        {
+            if (member is not null)
+            {
+                DefineProperty(member, 0);
+            }
+        }
+
+        protected override LuaValue GetProperty(T self, int id) => 42;
+    }
+
+    // A script could pass the object through the base's binding and use the member it has there.
+    [Fact]
+    public void A_binding_cant_redefine_what_it_inherits()
+    {
+        var engine = new LuaEngine();
+        var player = engine.Binding<BoundPlayerBinding>();
+        var error = Assert.Throws<ArgumentException>(() => new View<BoundMage>(engine, player, "password"));
+        Assert.StartsWith("View already has a member 'password', from Player, which it extends.", error.Message, StringComparison.Ordinal);
+        var between = new View<BoundMage>(engine, player, "extra");
+        Assert.Throws<ArgumentException>(() => new View<BoundMage>(engine, between, "heal"));
+        Assert.Throws<ArgumentException>(() => new View<BoundMage>(engine, between, "extra"));
+    }
+
+    // Else 'p.friend = view' and then 'p.friend' would give a script the object under its own binding.
+    [Fact]
+    public void A_view_that_extends_a_binding_refuses_an_object_whose_own_extends_it_too()
+    {
+        var lua = With(new BoundPlayer());
+        var player = lua.Engine.Binding<BoundPlayerBinding>();
+        var error = Assert.Throws<InvalidOperationException>(() => new View<BoundWitch>(lua.Engine, player).ToLua(new BoundWitch()));
+        Assert.StartsWith("View can't show an object whose own binding is Witch", error.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => new View<BoundPlayer>(lua.Engine, new View<BoundPlayer>(lua.Engine, player)).ToLua(new BoundWitch()));
+
+        // One that extends nothing hides what it does for good, and one that adds to the object's own binding hides nothing.
+        Set(lua, "v", new View<BoundWitch>(lua.Engine, null, "n").ToLua(new BoundWitch()));
+        Set(lua, "more", new View<BoundWitch>(lua.Engine, lua.Engine.Binding<WitchBinding>(), "n").ToLua(new BoundWitch()));
+        Assert.Equal(
+            "42\tnil\tfalse\n42\t7\t10\n",
+            lua.Run("print(v.n, v.mana, (pcall(p.name_of, p, v))) print(more.n, more.mana, more.health)"));
+    }
+
+    [Fact]
+    public void Equality_is_inherited_with_the_other_operators()
+    {
+        var lua = new Lua();
+        var mage = new BoundMage();
+        var based = new View<BoundPlayer>(lua.Engine, null, identity: false);
+        Set(lua, "a", based.ToLua(mage));
+        Set(lua, "b", new View<BoundMage>(lua.Engine, based, identity: false).ToLua(mage));
+        Set(lua, "c", based.ToLua(new BoundMage()));
+        Assert.Equal("true\tfalse\tfalse\n", lua.Run("print(a == b, rawequal(a, b), c == b)"));
+    }
+
+    [Fact]
     public void A_binding_that_needs_itself_to_be_made_is_misuse()
     {
         var lua = new Lua();
@@ -383,6 +524,8 @@ public sealed class ObjectBindingTests
     [InlineData("call", "return function() for i = 1, 100 do p:heal(1) end end")]
     [InlineData("read a short string", "return function() for i = 1, 100 do local n = p.name end end")]
     [InlineData("pass a held object", "return function() for i = 1, 100 do local n = again() end end")]
+    [InlineData("use inherited members", "return function() for i = 1, 100 do w.health = w.health + 1 w:heal(1) end end")]
+    [InlineData("pass a held object as its base", "return function() for i = 1, 100 do local n = witch() end end")]
     public void Members_allocate_nothing_when_warm(string name, string source)
     {
         _ = name;
@@ -390,6 +533,9 @@ public sealed class ObjectBindingTests
         var lua = With(player);
         var binding = lua.Engine.Binding<BoundPlayerBinding>();
         Set(lua, "again", lua.Engine.CreateFunction("again", (ref c) => c.Return(binding.ToLua(player))));
+        var witch = new BoundWitch();
+        Set(lua, "w", binding.ToLua(witch));
+        Set(lua, "witch", lua.Engine.CreateFunction("witch", (ref c) => c.Return(binding.ToLua(witch))));
         lua.AssertWarmLoopAllocatesNothing(source);
     }
 
