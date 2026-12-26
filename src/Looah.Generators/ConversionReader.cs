@@ -110,6 +110,13 @@ internal sealed class ConversionReader
                 : Make(ConversionKind.Marshaler, shape, FullName(shape) + "." + RuntimeNames.NestedShape, value is null ? NullForm.None : NullForm.Value);
         }
 
+        if ((value ?? type) is INamedTypeSymbol overTable && Attribute(overTable, RuntimeNames.TableViewAttribute) is not null)
+        {
+            return TableViewReader.IsRefused(overTable, _compilation)
+                ? null
+                : Make(ConversionKind.Marshaler, overTable,FullName(overTable) + "." + RuntimeNames.NestedView, value is null ? NullForm.None : NullForm.Value);
+        }
+
         if (IsBuiltIn(type) || (value is not null && IsBuiltIn(value) && value.ContainingNamespace?.Name != RuntimeNames.Namespace))
         {
             // Of the runtime's own types only a string would do as a key, and that has a .NET one.

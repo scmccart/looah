@@ -49,6 +49,8 @@ internal static class Diagnostics
 
     public static readonly DiagnosticDescriptor Copy = Rule("LUA009", "Property copies a collection each time it is read", DiagnosticSeverity.Warning);
 
+    public static readonly DiagnosticDescriptor TableView = Rule("LUA010", "Type can't be a view of a Lua table");
+
     private static DiagnosticDescriptor Rule(string id, string title, DiagnosticSeverity severity = DiagnosticSeverity.Error) =>
         new(id, title, "{0}", "Looah.Interop", severity, isEnabledByDefault: true);
 }

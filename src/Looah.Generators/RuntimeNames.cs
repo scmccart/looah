@@ -19,7 +19,8 @@ internal static class RuntimeNames
     public const string ViewAttribute = "Looah.LuaCollectionViewAttribute";
     public const string NamingAttribute = "Looah.LuaNamingAttribute";
     public const string TableAttribute = "Looah.LuaTableAttribute";
-    public const string IgnoreAttribute = "Looah.LuaIgnoreAttribute";
+    public const string TableViewAttribute = "Looah.LuaTableViewAttribute";
+    public const string IgnoreAttribute= "Looah.LuaIgnoreAttribute";
     public const string ExtraAttribute = "Looah.LuaExtraAttribute";
     public const string MarshalerInterface = "ILuaMarshaler";
     public const string CallContextType = "LuaCallContext";
@@ -37,6 +38,12 @@ internal static class RuntimeNames
     /// <summary>The nested struct generated for a type that converts to a table.</summary>
     public const string NestedShape = "LuaShape";
 
+    /// <summary>The nested struct generated for a view of a table, which converts between the two.</summary>
+    public const string NestedView = "LuaView";
+
+    /// <summary>The field generated for a view of a table.</summary>
+    public const string ViewField = "_luaTable";
+
     // Types in the output.
     public const string Engine = "global::Looah.LuaEngine";
     public const string Value = "global::Looah.LuaValue";
@@ -50,7 +57,8 @@ internal static class RuntimeNames
     public const string Reading = "global::Looah.LuaReading";
     public const string Table = "global::Looah.LuaTable";
     public const string Marshaler = "global::Looah.ILuaMarshaler";
-    public const string TableKeys = "global::Looah.ILuaTableKeys";
+    public const string TableAccess = "global::Looah.LuaTableAccess";
+    public const string TableKeys ="global::Looah.ILuaTableKeys";
     public const string ValueMarshaler = "global::Looah.LuaValueMarshaler";
     public const string StringMarshaler = "global::Looah.LuaStringMarshaler";
     public const string BindingMarshaler = "global::Looah.LuaBindingMarshaler";

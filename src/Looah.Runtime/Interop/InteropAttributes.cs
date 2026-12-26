@@ -202,6 +202,18 @@ public sealed class LuaIgnoreAttribute : Attribute;
 public sealed class LuaExtraAttribute : Attribute;
 
 /// <summary>
+/// Makes a partial struct or class a live view of a Lua table: each of its partial properties reads and writes one entry,
+/// converted. Make one with <c>new View(engine, table)</c>. The nested struct <c>LuaView</c> converts between it and the table.
+/// </summary>
+/// <remarks>
+/// Nothing is kept, so a view sees what scripts change. No metamethod runs. Reading an entry that is missing or has another
+/// type throws a <see cref="LuaException"/>, unless it is missing and the property can be null. Setting null removes it. A
+/// struct costs no allocation; a class allows <c>view.Stats.Agility = 1</c>, which C# refuses if <c>Stats</c> is a struct.
+/// </remarks>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
+public sealed class LuaTableViewAttribute : Attribute;
+
+/// <summary>
 /// A conversion of <typeparamref name="T"/>, for generated code: one a host wrote, or one of looah's own, which take others
 /// as type arguments to convert what is in a collection. It needs no registration and costs no virtual call. A struct is
 /// fastest. The methods run no Lua code.

@@ -15,8 +15,39 @@ internal static class BindingResolver
     {
         BindingModel binding => Resolve(read, binding, bound),
         ShapeModel shape => Resolve(read, shape, bound),
+        TableViewModel view => Resolve(read, view, bound),
         _ => read,
     };
+
+    // A property that is refused keeps its place, as the compiler wants a body for it.
+    private static ReadResult Resolve(ReadResult read, TableViewModel model, EquatableArray<BoundType> bound)
+    {
+        var problems = new List<Problem>(read.Problems);
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        var properties = new List<ViewProperty>();
+        foreach (var property in model.Properties)
+        {
+            var isTaken = names.TryGetValue(property.Name, out var first);
+            if (isTaken)
+            {
+                problems.Add(InOneTable(first!, property.Display, property.Name, property.Place));
+            }
+            else
+            {
+                names.Add(property.Name, property.Display);
+            }
+
+            properties.Add(property with
+            {
+                Conversion = isTaken || property.Conversion is null ? null : Convert(property.Conversion, property.Place, bound, problems),
+            });
+        }
+
+        return read with { Model = model with { Properties = properties.ToEquatable() }, Problems = problems.ToEquatable() };
+    }
+
+    private static Problem InOneTable(string first, string second, string name, SourcePlace place) =>
+        new(Diagnostics.NameClash, place, $"'{first}' and '{second}' are both '{name}' in the table. Give one another name.");
 
     // A type is refused as a whole if a member is: an object can't be made without all of what its constructor wants.
     private static ReadResult Resolve(ReadResult read, ShapeModel model, EquatableArray<BoundType> bound)
@@ -28,7 +59,7 @@ internal static class BindingResolver
         {
             if (names.TryGetValue(member.Name, out var first))
             {
-                problems.Add(new(Diagnostics.NameClash, member.Place, $"'{first}' and '{member.Display}' are both '{member.Name}' in the table. Give one another name."));
+                problems.Add(InOneTable(first, member.Display, member.Name, member.Place));
             }
             else
             {

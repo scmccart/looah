@@ -444,6 +444,51 @@ Members and parameters of a bound object can have these types with no registrati
   than `MaxMemory`. A .NET object that contains itself is an
   `InvalidOperationException`.
 
+### Use a table in place
+
+To read a few entries of a large table, or to change a table that scripts keep, declare a view of it. Mark a partial struct or
+class `[LuaTableView]` and give it partial properties, whose bodies the generator writes:
+
+```csharp
+[LuaTableView]
+public readonly partial struct UnitView
+{
+    public partial string Name { get; }
+    public partial int Level { get; set; }
+    public partial string? Title { get; set; } // null if the table lacks it
+    public partial Position At { get; }
+}
+
+[LuaTableView]
+public sealed partial class Position
+{
+    public partial double X { get; set; }
+    public partial double Y { get; set; }
+}
+```
+
+```csharp
+var engine = new LuaEngine();
+var script = (LuaLoadResult.Loaded)engine.Load("unit = { name = 'Ada', level = 7, at = { x = 1, y = 2 } } return unit", "=unit");
+var unit = new UnitView(engine, engine.Invoke<LuaTable>(script.Function));
+unit.Level++;
+unit.At.X = 5;
+var check = (LuaLoadResult.Loaded)engine.Load("return unit.level + unit.at.x", "=check");
+Console.WriteLine($"{unit.Name} {unit.Title ?? "no title"} {engine.Invoke<double>(check.Function)}"); // Ada no title 13
+```
+
+- **Each use of a property reads or writes the table,** with names as for bindings; `[LuaMember("name")]` gives another.
+  Nothing is kept, so you see what scripts change. Metamethods are ignored.
+- **An entry that is missing or has the wrong type** is a `LuaException` when you read it:
+  `'UnitView.level' is a string: a whole number that fits int was expected`. A property that can be null is null if the entry
+  is missing, so `unit.Level ?? 1` on an `int?` gives a default. Assigning null removes the entry.
+- **A struct allocates nothing,** nor does reading a nested one. But C# refuses `unit.At.X = 5` if `At` is a struct: put it in
+  a variable first. A class allows it, and is an allocation each time it is read.
+- **Collections and `[LuaTable]` types are copied,** at each use: read `unit.Scores` once, change it and assign it back.
+- **A view converts to and from its table** wherever a `[LuaTable]` type does: as a member, parameter or result of a bound
+  object, in a collection or a shape, and in calls after `engine.RegisterMarshaler<UnitView, UnitView.LuaView>()`. No entry is
+  looked at until you read it.
+
 ## Let scripts change a collection
 
 A member, parameter or result of type `IList<T>` or `IDictionary<K, V>` is a live view: scripts read and change the host's

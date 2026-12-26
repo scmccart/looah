@@ -64,7 +64,7 @@ internal sealed class BindingReader
     public static Problem? StrayMark(GeneratorAttributeSyntaxContext context) =>
         context.TargetSymbol.ContainingType is { } type
         && Attribute(type, RuntimeNames.ObjectAttribute) is null && Attribute(type, RuntimeNames.BindingAttribute) is null
-        && Attribute(type, RuntimeNames.TableAttribute) is null
+        && Attribute(type, RuntimeNames.TableAttribute) is null && Attribute(type, RuntimeNames.TableViewAttribute) is null
             ? new(Diagnostics.Member, SourcePlace.Of(context.TargetSymbol, SourcePlace.Of(context.TargetNode.GetLocation())),
                 $"'{Display(context.TargetSymbol)}' is marked, but '{type.Name}' isn't, so scripts can't reach it. Mark the type [LuaObject] or [LuaTable].")
             : null;
