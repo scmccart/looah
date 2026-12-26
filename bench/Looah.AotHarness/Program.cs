@@ -227,6 +227,34 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
     Console.WriteLine($"jobs {length.Result} {failed2.Result} {stopped.IsCanceled} {scheduler.Count} {string.Join(',', errors)} " + engine.Eval("return log, pcall(wait, 1)"));
 }
 
+// Finalizers (add-userdata-finalizers): NativeAOT has a collector of its own build. Handlers in order, an error, a weak table
+// that dies with its proxy and comes back, and proxies that a script drops while it runs.
+{
+    var engine = TestLua.Engine();
+    engine.Open(LuaLibraries.Safe);
+    Console.WriteLine("finalizers " + engine.Eval("""
+        local log = {}
+        local function proxy(gc) local p = newproxy(true) getmetatable(p).__gc = gc return p end
+        local function drop()
+          for i = 1, 3 do proxy(function() log[#log + 1] = i end) end
+          local p = proxy(function(p) local w = getmetatable(p).w log[#log + 1] = w[p] .. w.name .. tostring(w.value) end)
+          local w = setmetatable({}, { __mode = 'kv' })
+          w[p], w.name, w.value = 'key ', 'name ', p
+          getmetatable(p).w = w
+        end
+        drop()
+        collectgarbage()
+        local ok, message = pcall(function() proxy(function() error('raised', 0) end) collectgarbage() end)
+        local n, made = 0, 0
+        local function count() n = n + 1 end
+        local function many() for i = 1, 200000 do proxy(count) made = made + 1 end end
+        many()
+        local during = n > 0
+        collectgarbage()
+        return table.concat(log, ' '), message, during, n == made
+        """));
+}
+
 // Generated contracts (add-generated-contracts): a Lua class as an interface, with a property, a member that the interface has a
 // body for, a contract as an argument, and an error.
 {
