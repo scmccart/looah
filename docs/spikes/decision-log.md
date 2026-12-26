@@ -1278,10 +1278,10 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 
   | Raise | 1 handler | 8 handlers |
   |---|---:|---:|
-  | the host's own delegate calling `Invoke` | 29.9 ns | 240 ns |
-  | `Action<int>` | 40.3 ns | 346 ns |
-  | `Func<double, double>` | 44.4 ns | 359 ns |
-  | `EventHandler` with its sender | 47.3 ns | 382 ns |
+  | the host's own delegate calling `Invoke` | 31.8 ns | 238 ns |
+  | `Action<int>` | 42.1 ns | 327 ns |
+  | `Func<double, double>` | 47.3 ns | 367 ns |
+  | `EventHandler` with its sender | 47.9 ns | 390 ns |
 
   | Use in a script's loop | Time | Allocated |
   |---|---:|---:|
@@ -1291,7 +1291,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 
   What existed costs the same within the spread (`MemberDispatchBenchmarks`): 1,000 generated calls take 39.9 µs before and 38.8 µs after, reads 21.8 µs both times, and writes 17.5 and 17.8 µs.
 - **Costs:**
-  - A generated handler costs 10 to 17 ns more than a delegate the host writes over `Invoke`.
+  - A generated handler costs 10 to 19 ns more per call than a delegate the host writes over `Invoke`.
   - A host event that holds its handlers weakly loses a script's handler, as nothing else holds the delegate.
   - Delegates of one function are equal only within a binding and delegate type. `Action<string>` and `Action<string?>` are two.
   - Engines that share an object share its event's list. A script pays only for its own engine's handlers when it removes one.
