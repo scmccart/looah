@@ -26,7 +26,7 @@ A getter looks up the key and converts; a setter converts and stores. Nothing is
 nil is null for a type that can be null, and an error for one that can't. Setting null removes the entry. There are no defaults: `player.Level ?? 1` says it at the use.
 
 ### D4. A failed read is a `LuaException`
-The table's contents are the script's doing, so it is a Lua error, as a wrong result of a call is. In a method a script called it goes on to that script. The message starts with the view: `'PlayerView.level' is a string: a number was expected`. A view without a table, `default(PlayerView)`, is the host's mistake: `InvalidOperationException`.
+The table's contents are the script's doing, so it is a Lua error, as a wrong result of a call is. In a method a script called it goes on to that script. The message starts with the view: `'PlayerView.level' is a string: a number was expected`. A view without a table, `default(PlayerView)`, is the host's mistake: `InvalidOperationException`. So that a script can't cause that, a `[LuaTable]` shape requires its struct views unless they can be null.
 
 ### D5. The nested `LuaView` is a marshaler
 To Lua it gives the table itself, not a copy; from Lua it wraps any table, without looking at the entries. A `[LuaTableView]` type is therefore converted wherever a `[LuaTable]` one is: in bindings, shapes, collections and other views, and in typed calls after `RegisterMarshaler`. The table counts as a Lua value that .NET holds, so the budget for collections (D-088) treats a struct view as a struct with a Lua value in it.
@@ -38,12 +38,12 @@ A `List<T>` or `[LuaTable]` property copies at each read and stores a new table 
 
 | Case | Result |
 | --- | --- |
-| Type that isn't partial, is generic, static, abstract, a ref struct, has a base class, a primary constructor, a `required` member or a second mark, or a struct with fields of its own, which would have no order (CS0282) | LUA010 at the type |
+| Type that isn't partial, is a record (its `ToString` would follow a script's cycle), generic, static, abstract, a ref struct, has a base class, a primary constructor, a `required` member or a second mark, or a struct with fields of its own, which would have no order (CS0282) | LUA010 at the type |
 | Partial property that is static, an indexer, by reference, or has an `init` accessor | LUA004 at the property |
 | Type without a conversion | LUA001 at the property |
 | Two properties with one key | LUA003 |
 
-A refused property still gets a body, so that it has one error and not the compiler's too.
+A refused property still gets a body, so that it has one error and not the compiler's too. An indexer and a property by reference don't, nor does one whose type doesn't exist.
 
 ## Risks
 

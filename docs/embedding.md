@@ -487,7 +487,9 @@ Console.WriteLine($"{unit.Name} {unit.Title ?? "no title"} {engine.Invoke<double
 - **Collections and `[LuaTable]` types are copied,** at each use: read `unit.Scores` once, change it and assign it back.
 - **A view converts to and from its table** wherever a `[LuaTable]` type does: as a member, parameter or result of a bound
   object, in a collection or a shape, and in calls after `engine.RegisterMarshaler<UnitView, UnitView.LuaView>()`. No entry is
-  looked at until you read it.
+  looked at until you read it. In a `[LuaTable]` type, a struct view must be in the table unless its type is `UnitView?`.
+- **A view can't be a record,** whose `ToString` would read every entry, and a struct can't have fields of its own. A class can,
+  with a constructor that calls the generated one: `: this(engine, table)`.
 
 ## Let scripts change a collection
 

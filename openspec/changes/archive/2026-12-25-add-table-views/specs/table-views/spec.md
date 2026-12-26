@@ -55,6 +55,14 @@ The system SHALL convert a view to the table it is over, and any table to a view
 - **WHEN** a script passes a table to a bound method that takes a view and returns it
 - **THEN** it gets the same table back
 
+#### Scenario: Left out of a shape
+- **WHEN** a script's table lacks the entry of a `[LuaTable]` type's member whose type is a struct view
+- **THEN** the conversion fails with an error that names the entry
+
+#### Scenario: Another engine
+- **WHEN** a host gives a view to an engine other than the table's
+- **THEN** it gets an `InvalidOperationException`
+
 #### Scenario: Memory limit
 - **WHEN** a script adds tables to a host's list of struct views under a memory limit
 - **THEN** it can't keep more than the limit allows
@@ -65,6 +73,10 @@ The system SHALL report a type or property it can't generate as a build error at
 #### Scenario: Type isn't partial
 - **WHEN** a type marked `[LuaTableView]` isn't partial
 - **THEN** the build fails with an error at the type
+
+#### Scenario: Record
+- **WHEN** a record is marked `[LuaTableView]`
+- **THEN** the build fails with an error at the type, as its `ToString` would read a table that a script can make cyclic
 
 #### Scenario: Property without a conversion
 - **WHEN** a partial property's type has no Lua conversion

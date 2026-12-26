@@ -167,6 +167,7 @@ These change how far the numbers in the results files can be trusted.
 
 ### D-016 Generate both copies and views; `__index` uses a string `switch`
 - **Revised by D-085** for objects: names are looked up in a table per binding, and the generated `switch` is on a number.
+- **Built in M3:** copies (D-087) and views (D-089).
 - **Decided:** keep `[LuaTable]` (copy) and `[LuaTableView]` (live view) as separate opt-ins; generated `__index` matches keys with a C# string `switch` (the `Frozen` and `Interned` strategies stay in the spike only).
 - **Alternatives:** copies only (a one-field read costs 512 ns and 664 B against 15 ns and 0 B); `FrozenDictionary` or identity dispatch (no measurable gain at 4–64 members, plus startup cost or a dependency on interning).
 - **Evidence:** `spikes/generated-marshalers/RESULTS.md`, table shapes and `__index` dispatch; generated matches hand-written in every benchmark, AOT publish clean.
@@ -1138,3 +1139,27 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - Each `for` over a dictionary allocates its iterator.
   - What a host's own marshaler or `LuaConverter<T>` keeps in a .NET object, Lua values or other memory, isn't seen, unless it converts it with looah's marshalers.
 - **Revisit if:** hosts want sets or queues as views, or `pairs` over a view (LuaJIT has `__pairs` only in its 5.2 mode).
+
+### D-089 A view of a Lua table is a generated type with partial properties, over raw access
+- **Decided:** `[LuaTableView]` on a partial struct or class gives its partial properties bodies that read or write one entry each, converted by the marshalers of D-087. This builds the views of D-016.
+  - **Struct or class, as the host chooses.** A struct allocates nothing, also when nested. C# refuses `unit.At.X = 5` if `At` is a struct (CS1612), and a class allows it for an allocation at each read.
+  - **Raw and uncached.** No metamethod runs in a property, so no script code does, and a view always shows what is in the table.
+  - **nil is null** for a type that can be null, and otherwise an error at the read. There are no other defaults, as `?? 1` gives one.
+  - **A wrong entry is a `LuaException`** that names the view and the entry, as the table is the script's. A view without a table, `default`, is the host's mistake, an `InvalidOperationException`. So a `[LuaTable]` shape requires its struct views, or a script could cause it by leaving one out.
+  - **A view converts to its table and any table to a view,** without a look at the entries. A view knows its engine and isn't given to another.
+  - **Records are refused,** as their `ToString` reads every property: a script's `t.self = t` would overflow the stack of a host that logs a view, and a missing entry would make logging throw. So are structs with fields of their own, which C# gives no order (CS0282).
+- **Alternatives:** interfaces that the generator implements, which box or dispatch and leave no type to construct; metamethods in reads, which could yield, fail or change the table within a property; a default per property by an attribute.
+- **Evidence:** `TableViewBenchmarks`, per use of one entry. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores, with other work on the machine:
+
+  | | View | Raw access by hand |
+  |---|---:|---:|
+  | read a number | 3.0 ns | 2.0 ns |
+  | assign a number | 2.5 ns | 2.1 ns |
+  | read a number in a nested view | 7.3 ns | 4.2 ns |
+  | read a string of 3 characters | 11.7 ns, 32 B | 9.4 ns, 32 B |
+
+  A copy of the whole table, five entries and a nested object, takes 97 ns and 184 B. The nanosecond more is mostly what bounds a conversion (`LuaReading`), which a number doesn't need. A special case for numbers was left out as not worth its code.
+- **Costs:**
+  - A collection or shape in a view is copied at each read and written whole.
+  - **Open:** a table that a script assigns to a host object's property is held by the host, and a measurement of the script's memory doesn't see it there. By chaining tables through a `LuaTable` property, `h.leader = { prev = h.leader, pad = pad }`, a script held 114 MB under a limit of 8 MB. Bindings had this gap before views, and a view property has it too. It needs a change of its own.
+- **Revisit if:** hosts want a live list over a table's array part, or defaults other than null.
