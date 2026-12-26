@@ -63,7 +63,7 @@ public ref struct LuaReading
         }
 
         _depth++;
-        return TryTake(1) && TryCharge<byte>(ObjectSize);
+        return TryTake(1) && TryAdd(ObjectSize);
     }
 
     /// <summary>Ends what <see cref="TryEnter"/> began. A failed conversion needn't.</summary>
@@ -228,7 +228,12 @@ public ref struct LuaReading
         return TryAdd(bytes);
     }
 
-    private bool TryAdd(long bytes) => (_bytes += bytes) <= Engine.Memory.Max || Refuse(TooLarge);
+    /// <summary>
+    /// Counts what a conversion is about to make against the limit for all of it. Enough for a small object, which isn't
+    /// worth a charge to the script.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryAdd(long bytes) => (_bytes += bytes) <= Engine.Memory.Max || Refuse(TooLarge);
 }
 
 /// <summary>Why a conversion failed, and where: the keys that lead to it, from the inside out.</summary>

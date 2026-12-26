@@ -58,7 +58,10 @@ internal sealed record Conversion(ConversionKind Kind, string Type, string Displ
     /// <summary>How what is in a collection crosses: its elements, or its keys and values.</summary>
     public EquatableArray<Conversion> Parts { get; init; }
 
-    /// <summary>Whether it can be a dictionary's key: not if each conversion makes another object of it.</summary>
+    /// <summary>
+    /// Whether it can be a dictionary's key: not if each conversion makes another object of it, or if it can be null, which
+    /// has no key and whose .NET hash a script could make collide.
+    /// </summary>
     public bool IsKey { get; init; }
 
     /// <summary>The type a variable for the converted value has.</summary>

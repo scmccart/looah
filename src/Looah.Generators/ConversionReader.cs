@@ -90,7 +90,7 @@ internal sealed class ConversionReader
         if (IsBuiltIn(type) || (value is not null && IsBuiltIn(value) && value.ContainingNamespace?.Name != RuntimeNames.Namespace))
         {
             // Of the runtime's own types only a string would do as a key, and that has a .NET one.
-            return Make(ConversionKind.BuiltIn, type, "") with { IsKey = !IsRuntimeType(type, type.Name) };
+            return Make(ConversionKind.BuiltIn, type, "") with { IsKey = value is null && !IsRuntimeType(type, type.Name) };
         }
 
         return CollectionOf(type, out var parts) is { } collection
@@ -138,7 +138,7 @@ internal sealed class ConversionReader
             return null;
         }
 
-        return Make(ConversionKind.Marshaler, type, FullName(marshaler), nullForm) with { IsKey = true };
+        return Make(ConversionKind.Marshaler, type, FullName(marshaler), nullForm) with { IsKey = nullForm == NullForm.None };
     }
 
     private static bool Marshals(INamedTypeSymbol marshaler, ITypeSymbol type) => marshaler.AllInterfaces.Any(i =>
