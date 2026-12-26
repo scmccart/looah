@@ -14,6 +14,7 @@ using IEnemyLua = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.IEnemyL
 using Shop = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Shop;
 using Spell = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Spell;
 using UnitView =Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.UnitView;
+using World = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.World;
 
 namespace Looah.StdLib.Tests;
 
@@ -159,6 +160,34 @@ public sealed partial class EmbeddingSampleTests
 
         Assert.Equal(["name?", "hello, Ada"], Console.Lines);
     }
+
+#pragma warning disable xUnit1031, xUnit1051 // The task is done when its result is read, and the guide has no test to cancel.
+    [Fact]
+    public void Run_jobs()
+    {
+        var Console = new Output();
+        var file = new TaskCompletionSource<int>();
+        var engine = new LuaEngine(new LuaEngineOptions { HandlerError = e => Console.WriteLine("script: " + e.Message) });
+        var scheduler = new LuaScheduler(engine);
+        engine.Open(new World(name => file.Task), scheduler);
+        var chunk = (LuaLoadResult.Loaded)engine.Load(
+            """
+            local enemies = world.load_level("forest") -- until the task is done
+            wait(2)                                    -- until two seconds have passed
+            return enemies
+            """,
+            "=sample");
+        Task<int> intro = scheduler.RunAsync<int>(chunk.Function);
+        scheduler.Tick(0.5);  // once a frame, with the time since the last one
+        file.SetResult(3);    // any thread may complete a task
+        scheduler.Tick(0.5);  // now the script goes on, and sleeps
+        Console.WriteLine(intro.IsCompleted); // False
+        scheduler.Tick(2);
+        Console.WriteLine(intro.Result); // 3
+
+        Assert.Equal(["False", "3"], Console.Lines);
+    }
+#pragma warning restore xUnit1031, xUnit1051
 
     [Fact]
     public void Raise_an_error()
@@ -573,6 +602,13 @@ public sealed partial class EmbeddingSampleTests
     // The classes of the guide's samples, at the indentation the samples are looked for with.
     public static partial class BindingSamples
     {
+        [LuaModule("world")]
+        public partial class World(Func<string, Task<int>> load)
+        {
+            [LuaMember]
+            public Task<int> LoadLevel(string name) => load(name); // or an async method
+        }
+
         [LuaModule("game")]
         public partial class GameApi(List<string> spawned)
         {
@@ -590,7 +626,7 @@ public sealed partial class EmbeddingSampleTests
             public static double Distance(double x, double y) => Math.Sqrt(x * x + y * y);
         }
 
-        [LuaModule("float", Type = typeof(MathF))]
+        [LuaModule("float",Type = typeof(MathF))]
         [LuaInclude("Cbrt")]
         [LuaInclude("Log")]
         public partial class FloatFunctions;

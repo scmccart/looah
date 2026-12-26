@@ -20,7 +20,7 @@ A job that yields or waits again during a tick isn't resumed again by the same t
 
 An internal field of `LuaThread` points to its job, so finding it neither needs a dictionary nor makes the thread visible. A job's thread is reused when it ends, as that of `coroutine.wrap` is, if no script has seen it.
 
-A script can get a job's thread with `coroutine.running()`, and resume it from elsewhere while it waits. `wait` would then return early, and the timer would wake the job at some later yield. So only the scheduler resumes a job: `coroutine.resume` gives "cannot resume a scheduled coroutine", as for one that is running.
+A script can get a job's thread with `coroutine.running()`, and resume it from elsewhere while it waits. `wait` would then return early, and the timer would wake the job at some later yield. So only the scheduler resumes a job: `coroutine.resume` gives "cannot resume scheduled coroutine", as for one that is running.
 
 What waits in a queue is the job, not its thread. A wake-up for a job that was stopped does nothing, also if another job has its thread by now.
 
