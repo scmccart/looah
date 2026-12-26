@@ -22,3 +22,5 @@ function library()
   end
   return count
 end
+
+bench = operators   -- what the NativeAOT harness times
