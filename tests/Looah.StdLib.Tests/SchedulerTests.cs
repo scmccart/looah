@@ -119,6 +119,140 @@ public sealed class SchedulerTests
     }
 
     [Fact]
+    public void A_task_done_before_a_tick_is_seen_by_it()
+    {
+        // Its callbacks would go to the thread pool. RunAsync's own task is such a one.
+        _load = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        _engine.Define("run", (ref c) => c.Await(_scheduler.RunAsync<double>(c.CheckFunction(0), cancel: TestContext.Current.CancellationToken)));
+        for (var i = 0; i < 100; i++)
+        {
+            _load = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _scheduler.Start(Function("log(load())"));
+            _scheduler.Start(Function("log(run(function() wait(1) return 5 end))"));
+            _load.SetResult(3);
+            _scheduler.Tick(1);
+            Assert.Equal("3", Logged());
+            _scheduler.RunPending();
+            Assert.Equal("5", Logged());
+        }
+    }
+
+    [Fact]
+    public void Jobs_whose_tasks_are_done_run_in_the_order_they_began_to_wait_and_before_the_others()
+    {
+        var tasks = Enumerable.Range(0, 3).Select(_ => new TaskCompletionSource<double>()).ToArray();
+        _engine.Define("task", (ref c) => c.Await(tasks[(int)c.CheckNumber(0)].Task));
+        _scheduler.Start(Function("coroutine.yield() log('yield')"));
+        _scheduler.Start(Function("wait(1) log('timer')"));
+        for (var i = 0; i < 3; i++)
+        {
+            _scheduler.Start(Function("log(task(...))"), i);
+        }
+
+        tasks[2].SetResult(2);
+        tasks[0].SetResult(0);
+        _scheduler.Tick(1);
+        Assert.Equal("0 2 timer yield", Logged());
+        tasks[1].SetResult(1);
+        _scheduler.RunPending();
+        Assert.Equal("1", Logged());
+    }
+
+    [Fact]
+    public void A_wait_that_its_function_failed_to_make_leaves_nothing()
+    {
+        var never = new TaskCompletionSource<double>();
+        _engine.Define("bad", (ref c) =>
+        {
+            c.Await(never.Task);
+            return c.Await(never.Task); // throws, as the first is pending
+        });
+        _scheduler.Start(Function("log(pcall(bad)) coroutine.yield() log('next tick')"));
+        _scheduler.Start(Function("log(pcall(bad)) wait(2) log('timer')"));
+        _scheduler.Start(Function("log(pcall(bad)) log(load())"));
+        Assert.Equal("false false false", Logged());
+        _scheduler.Tick(1);
+        Assert.Equal("next tick", Logged());
+        never.SetResult(1);
+        _scheduler.RunPending();
+        Assert.Equal("", Logged());
+        _load.SetResult(3);
+        _scheduler.Tick(1);
+        Assert.Equal("3 timer", Logged());
+    }
+
+    [Theory]
+    [InlineData("load()")]
+    [InlineData("coroutine.yield()")]
+    [InlineData("wait(1000)")]
+    public void Stopped_jobs_are_forgotten(string wait)
+    {
+        // Though their task isn't done, the host doesn't tick, and their time hasn't come.
+        var jobs = StartAndStop(Function(wait));
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.InRange(jobs.Count(j => j.TryGetTarget(out _)), 0, 65); // timers are cleared for many at once
+        GC.KeepAlive(_scheduler);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        List<WeakReference<LuaJob>> StartAndStop(LuaFunction function)
+        {
+            var started = new List<WeakReference<LuaJob>>();
+            for (var i = 0; i < 1000; i++)
+            {
+                var job = _scheduler.Start(function);
+                job.Stop();
+                started.Add(new(job));
+            }
+
+            return started;
+        }
+    }
+
+    [Fact]
+    public void Stopping_some_sleepers_leaves_the_others_their_times()
+    {
+        var jobs = Enumerable.Range(0, 500).Select(i => _scheduler.Start(Function("local i = ... wait(1 + i % 5) log(i)"), i)).ToList();
+        foreach (var job in jobs.Where((_, i) => i % 50 != 7))
+        {
+            job.Stop();
+        }
+
+        Assert.Equal(10, _scheduler.Count);
+        _scheduler.Tick(2);
+        Assert.Equal("", Logged());
+        _scheduler.Tick(1);
+        Assert.Equal(string.Join(" ", Enumerable.Range(0, 10).Select(i => i * 50 + 7)), Logged());
+    }
+
+    [Fact]
+    public async Task A_job_there_is_no_memory_for_fails_as_any_other()
+    {
+        var (engine, scheduler) = New(new LuaEngineOptions { MaxMemory = 4 << 20, HandlerError = _errors.Add });
+        var many = new LuaValue[230];
+        Task? task = null;
+        engine.Define("start", (ref c) =>
+        {
+            scheduler.Start(c.CheckFunction(0), many);
+            task = scheduler.RunAsync(c.CheckFunction(0), many, TestContext.Current.CancellationToken);
+            return 0;
+        });
+        engine.Run("""
+            local keep, size = {}, 16
+            local function f() end
+            local function fill() keep[#keep + 1] = ('x'):rep(2 ^ size) .. #keep end
+            while size >= 0 do
+              if not pcall(fill) then size = size - 1 end
+            end
+            start(f)
+            """);
+        Assert.Contains("not enough memory", Assert.Single(_errors).Message, StringComparison.Ordinal);
+        Assert.Contains("not enough memory", (await Assert.ThrowsAsync<LuaException>(() => task!)).Message, StringComparison.Ordinal);
+        Assert.Equal(0, scheduler.Count);
+    }
+
+    [Fact]
     public void Lua_runs_only_on_the_hosts_thread()
     {
         var threads = new HashSet<int>();

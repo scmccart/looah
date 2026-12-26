@@ -3,8 +3,8 @@ using BenchmarkDotNet.Attributes;
 namespace Looah.Benchmarks;
 
 /// <summary>
-/// A scheduler's work per frame (D-096): a tick while 10,000 jobs wait and none is due, a resume of one that is due or that
-/// yielded, and an await of a task that the host completes.
+/// A scheduler's work per frame (D-096): a tick while 10,000 jobs wait for a time or for tasks and none is due, a resume of one
+/// that is due or that yielded, and an await of a task that the host completes.
 /// </summary>
 [MemoryDiagnoser]
 public class SchedulerBenchmarks
@@ -13,6 +13,7 @@ public class SchedulerBenchmarks
     private const int Due = Jobs / 4;
 
     private LuaScheduler _idle = null!;
+    private LuaScheduler _loading = null!;
     private LuaScheduler _due = null!;
     private LuaScheduler _yielded = null!;
     private LuaScheduler _awaiting = null!;
@@ -25,6 +26,10 @@ public class SchedulerBenchmarks
     {
         (_idle, var function) = New("wait(1e9)");
         Start(_idle, function);
+
+        // Each waits for a task of its own, which isn't done.
+        (_loading, function) = New("never()");
+        Start(_loading, function);
 
         // A quarter is due at each tick of a second.
         (_due, function) = New("wait(...) while true do wait(4) end");
@@ -42,6 +47,9 @@ public class SchedulerBenchmarks
 
     [Benchmark]
     public void TickNoneDue() => _idle.Tick(0.016);
+
+    [Benchmark]
+    public void TickAllAwaiting() => _loading.Tick(0.016);
 
     [Benchmark(OperationsPerInvoke = Due)]
     public void ResumeDue() => _due.Tick(1);
@@ -68,6 +76,7 @@ public class SchedulerBenchmarks
         engine.Open(LuaLibraries.Safe);
         engine.Open(scheduler);
         engine.Globals[engine.CreateString("fetch")] = engine.CreateFunction("fetch", (ref LuaCallContext c) => c.Await(_source.Task));
+        engine.Globals[engine.CreateString("never")] = engine.CreateFunction("never", static (ref LuaCallContext c) => c.Await(new TaskCompletionSource().Task));
         return (scheduler, ((LuaLoadResult.Loaded)engine.Load(source, "=bench")).Function);
     }
 

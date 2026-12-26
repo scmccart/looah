@@ -64,15 +64,5 @@ public ref partial struct LuaCallContext
         return 0;
     }
 
-    private readonly int Sleep(Task task, LuaContinuation then)
-    {
-        var job = LuaJob.Of(in this);
-        var result = Yield([], then);
-        if (IsYieldable)
-        {
-            job.Park(task);
-        }
-
-        return result;
-    }
+    private readonly int Sleep(Task task, LuaContinuation then) => LuaJob.Wait(in this, task, 0, then);
 }

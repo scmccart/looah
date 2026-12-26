@@ -3,24 +3,35 @@ namespace Looah;
 /// <summary>A Lua function that a <see cref="LuaScheduler"/> runs as a coroutine.</summary>
 public class LuaJob
 {
+    // What the job last asked to wait for, and the continuation that the request named.
+    private LuaContinuation? _then;
+
     internal LuaJob(LuaScheduler scheduler) => Scheduler = scheduler;
 
     /// <summary>Whether it returned, raised an error or was stopped.</summary>
     public bool IsDone => Thread is null;
 
-    /// <summary>Its scheduler, until it ends: a task that never does would keep the engine through its job.</summary>
+    /// <summary>Its scheduler, until it ends: a host that keeps the job doesn't keep the engine.</summary>
     internal LuaScheduler? Scheduler { get; private set; }
 
     /// <summary>Its coroutine, until it ends.</summary>
     internal LuaThread? Thread { get; set; }
 
-    /// <summary>Its neighbours in the scheduler's list of jobs.</summary>
+    /// <summary>The one list it is in until it ends, and its neighbours there.</summary>
+    internal LuaJobList? List { get; set; }
+
     internal LuaJob? Previous { get; set; }
 
     internal LuaJob? Next { get; set; }
 
-    /// <summary>Whether a time or a task wakes it. If not, a yield lasts until the next tick.</summary>
-    internal bool IsParked { get; set; }
+    /// <summary>The task it waits for, and later its result.</summary>
+    internal Task? Awaited { get; private set; }
+
+    /// <summary>The seconds it waits for, if <see cref="Awaited"/> is null.</summary>
+    internal double Seconds { get; private set; }
+
+    /// <summary>Whether it has an entry among the scheduler's timers.</summary>
+    internal bool IsTimed { get; set; }
 
     /// <summary>Whether it ends as soon as it waits, or at the next pump. Another thread can set it.</summary>
     internal bool IsStopping
@@ -41,14 +52,23 @@ public class LuaJob
             return;
         }
 
-        if (thread.State == LuaThreadStatus.Suspended)
+        var engine = thread.Engine;
+        engine.EnterChecked();
+        try
         {
-            Scheduler!.Drop(this);
-            Stopped();
+            if (thread.State == LuaThreadStatus.Suspended)
+            {
+                Scheduler!.Drop(this);
+                Stopped();
+            }
+            else
+            {
+                IsStopping = true;
+            }
         }
-        else
+        finally
         {
-            IsStopping = true;
+            engine.ExitChecked();
         }
     }
 
@@ -61,32 +81,40 @@ public class LuaJob
         Awaited = null;
     }
 
-    /// <summary>The job of the coroutine that called a function.</summary>
-    /// <exception cref="LuaException">It is no job.</exception>
-    internal static LuaJob Of(in LuaCallContext c)
+    /// <summary>
+    /// Has the job that called a function wait, once the function returns what this does: for a task, or for a time.
+    /// </summary>
+    /// <exception cref="LuaException">The coroutine that called is no job.</exception>
+    internal static int Wait(in LuaCallContext c, Task? task, double seconds, LuaContinuation then)
     {
         if (c.RunningThread.Job is not { } job)
         {
             c.Error("can only wait in a scheduled coroutine");
-            return null!; // not reached
+            return 0; // not reached
         }
 
-        return job;
+        var result = c.Yield([], then);
+        job.Awaited = task;
+        job.Seconds = seconds;
+        job._then = then;
+        return result;
     }
 
-    /// <summary>The task it waits for, and later its result.</summary>
-    internal Task? Awaited { get; private set; }
-
-    /// <summary>Has a task wake it.</summary>
-    internal void Park(Task task)
+    /// <summary>
+    /// Whether the yield that the coroutine is at is the wait it asked for. The function that asked may have failed after it,
+    /// and then the job runs on, and can yield for something else.
+    /// </summary>
+    internal bool TakeWait()
     {
-        Awaited = task;
-        IsParked = true;
+        // Only Wait names these continuations, so where one is waiting, the last request was its own.
+        var asked = _then is { } then && ReferenceEquals(then, Thread!.Frames[Thread.Depth].Continuation);
+        _then = null;
+        if (!asked)
+        {
+            Awaited = null;
+        }
 
-        // Not as 'await' does it: where there is a synchronization context, that wakes the job from the thread pool, and a task
-        // the host completed just before a tick could miss it.
-        _ = task.ContinueWith(
-            static (_, state) => ((LuaJob)state!).Wake(), this, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return asked;
     }
 
     /// <summary>The task that woke it, once.</summary>
@@ -97,15 +125,12 @@ public class LuaJob
         return task;
     }
 
-    /// <summary>Has the next pump stop it. Any thread may call it.</summary>
+    /// <summary>Has the next pump stop it. Any thread may call it, and the job may end meanwhile.</summary>
     internal void RequestStop()
     {
         IsStopping = true;
-        Wake();
+        Scheduler?.StopAtPump(this);
     }
-
-    // On any thread, so the job may end meanwhile.
-    private void Wake() => Scheduler?.Wake(this);
 
     internal virtual void Completed(LuaEngine engine, LuaValue result)
     {
@@ -177,5 +202,55 @@ internal sealed class LuaJob<T>(LuaScheduler scheduler, LuaFunction function) : 
         var ended = _function!;
         _function = null;
         return ended;
+    }
+}
+
+/// <summary>Jobs in the order they were added. A job is in one list at a time, and leaves it at no cost.</summary>
+internal sealed class LuaJobList
+{
+    private LuaJob? _last;
+
+    public LuaJob? First { get; private set; }
+
+    /// <summary>Adds a job at the end, and takes it out of the list it was in.</summary>
+    public void Add(LuaJob job)
+    {
+        job.List?.Remove(job);
+        job.List = this;
+        job.Previous = _last;
+        if (_last is null)
+        {
+            First = job;
+        }
+        else
+        {
+            _last.Next = job;
+        }
+
+        _last = job;
+    }
+
+    public void Remove(LuaJob job)
+    {
+        if (job.Previous is { } previous)
+        {
+            previous.Next = job.Next;
+        }
+        else
+        {
+            First = job.Next;
+        }
+
+        if (job.Next is { } next)
+        {
+            next.Previous = job.Previous;
+        }
+        else
+        {
+            _last = job.Previous;
+        }
+
+        job.Previous = job.Next = null;
+        job.List = null;
     }
 }

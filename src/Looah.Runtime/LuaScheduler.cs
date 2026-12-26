@@ -13,19 +13,24 @@ namespace Looah;
 /// </remarks>
 public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
 {
-    // What a job takes beside its thread: the object, its place in a queue, and a task's registration.
+    // What a job takes beside its thread: the object, a timer, and the task of RunAsync.
     private const int JobSize = 256;
 
     private readonly LuaEngine _engine;
 
-    // By time, and for the same time in the order they began to wait.
-    private readonly PriorityQueue<LuaJob, (double Time, long Order)> _timers = new();
-    private readonly Queue<LuaJob> _yielded = new();
+    // Every job is in one of these lists until it ends.
+    private readonly LuaJobList _others = new(); // those that run, or wait for a time
+    private readonly LuaJobList _awaiting = new();
+    private readonly LuaJobList _yielded = new();
+    private readonly LuaJobList _due = new(); // empty between pumps, unless an error left some
 
-    // Jobs whose task is done, or that are to be stopped. The only thing that other threads touch.
-    private readonly ConcurrentQueue<LuaJob> _woken = new();
-    private LuaJob? _first;
+    // By time, and for the same time in the order they began to wait. A job that was stopped stays for a while (Drop).
+    private readonly PriorityQueue<LuaJob, (double Time, long Order)> _timers = new();
+    private int _endedTimers;
     private long _order;
+
+    // Jobs whose token was cancelled. The only thing that other threads touch.
+    private readonly ConcurrentQueue<LuaJob> _toStop = new();
     private bool _pumping;
     private bool _disposed;
 
@@ -58,7 +63,8 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
             throw new ArgumentException("The scheduler was made for another engine.", nameof(engine));
         }
 
-        engine.Globals[engine.CreateString("wait")] = engine.CreateFunction("wait", Wait);
+        engine.Globals[engine.CreateString("wait")] = engine.CreateFunction("wait", static (ref c) =>
+            LuaJob.Wait(in c, task: null, c.OptionalNumber(0, 0), static (ref _, _, _) => 0));
     }
 
     /// <summary>Runs a function as a job, until it first waits.</summary>
@@ -124,18 +130,26 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
         try
         {
             Time += seconds;
-            var yielded = _yielded.Count; // those that yield from here on wait for the next tick
-            ResumeWoken();
+            TakeAwaited();
             while (_timers.TryPeek(out var job, out var due) && due.Time <= Time)
             {
                 _timers.Dequeue();
-                Resume(job, []);
+                if (job.IsDone)
+                {
+                    _endedTimers--;
+                    continue;
+                }
+
+                job.IsTimed = false;
+                _due.Add(job);
             }
 
-            for (; yielded > 0; yielded--)
+            while (_yielded.First is { } job)
             {
-                Resume(_yielded.Dequeue(), []);
+                _due.Add(job);
             }
+
+            RunDue();
         }
         finally
         {
@@ -143,7 +157,9 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
         }
     }
 
-    /// <summary>Resumes the jobs whose task is done, without advancing the time.</summary>
+    /// <summary>
+    /// Resumes the jobs whose task is done, without advancing the time, and those that the error of another kept from running.
+    /// </summary>
     /// <exception cref="LuaException">A job raised an error, and the host set no <c>HandlerError</c>. The others stay due.</exception>
     /// <exception cref="InvalidOperationException">A script, or this scheduler, is running.</exception>
     public void RunPending()
@@ -151,7 +167,8 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
         BeginPump();
         try
         {
-            ResumeWoken();
+            TakeAwaited();
+            RunDue();
         }
         finally
         {
@@ -163,60 +180,53 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
     public void Dispose()
     {
         _disposed = true;
-        _timers.Clear(); // to take out each job alone would search them all each time
-        for (var job = _first; job is not null;)
+        foreach (var list in Lists)
         {
-            var next = job.Next;
-            job.Stop();
-            job = next;
+            for (var job = list.First; job is not null;)
+            {
+                var next = job.Next;
+                job.Stop(); // one that runs stays in its list
+                job = next;
+            }
         }
     }
 
     void ILuaMemoryHolder.MeasureMemory(LuaMemoryMeter meter)
     {
-        for (var job = _first; job is not null; job = job.Next)
+        foreach (var list in Lists)
         {
-            meter.Add(new LuaValue(job.Thread));
-            meter.AddBytes(JobSize);
-        }
-    }
-
-    /// <summary>Has the next pump look at a job. Any thread may call it.</summary>
-    internal void Wake(LuaJob job) => _woken.Enqueue(job);
-
-    /// <summary>Ends a job that waits, without running it.</summary>
-    internal void Drop(LuaJob job)
-    {
-        if (job is { IsParked: true, Awaited: null })
-        {
-            _timers.Remove(job, out _, out _); // it may be due in a year; other queues are emptied at each tick
-        }
-
-        var thread = job.Thread!;
-        Forget(job);
-        Coroutines.Kill(thread);
-        _engine.ReturnThread(thread);
-    }
-
-    // Until a time, or if that isn't later than now, the next tick.
-    private static int Wait(ref LuaCallContext c)
-    {
-        var seconds = c.OptionalNumber(0, 0);
-        var job = LuaJob.Of(in c);
-        var result = c.Yield([], static (ref LuaCallContext _, bool _, int _) => 0);
-        if (c.IsYieldable)
-        {
-            var scheduler = job.Scheduler!;
-            var due = scheduler.Time + seconds;
-            if (due > scheduler.Time)
+            for (var job = list.First; job is not null; job = job.Next)
             {
-                scheduler._timers.Enqueue(job, (due, scheduler._order++));
-                job.IsParked = true;
+                meter.Add(new LuaValue(job.Thread));
+                meter.AddBytes(JobSize);
             }
         }
-
-        return result;
     }
+
+    /// <summary>Has the next pump stop a job. Any thread may call it.</summary>
+    internal void StopAtPump(LuaJob job) => _toStop.Enqueue(job);
+
+    /// <summary>Ends a job that doesn't run, without running it.</summary>
+    internal void Drop(LuaJob job)
+    {
+        var thread = job.Thread!;
+        job.List!.Remove(job);
+        job.Release();
+        Count--;
+        Coroutines.Kill(thread);
+        _engine.ReturnThread(thread);
+
+        // To find its timer takes a search of them all, so they are searched once for many.
+        if (job.IsTimed && ++_endedTimers > 64 && _endedTimers > _timers.Count / 2)
+        {
+            var live = _timers.UnorderedItems.Where(static t => !t.Element.IsDone).ToArray();
+            _timers.Clear();
+            _timers.EnqueueRange(live);
+            _endedTimers = 0;
+        }
+    }
+
+    private LuaJobList[] Lists => [_others, _awaiting, _yielded, _due];
 
     private void Begin(LuaJob job, LuaFunction function, ReadOnlySpan<LuaValue> arguments)
     {
@@ -225,11 +235,20 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
         _engine.EnterChecked();
         try
         {
-            job.Thread = _engine.RentThread(function);
-            job.Thread.Job = job;
-            job.Next = _first;
-            _first?.Previous = job;
-            _first = job;
+            LuaThread thread;
+            try
+            {
+                thread = _engine.RentThread(function);
+            }
+            catch (LuaException e)
+            {
+                Report(job, e); // there is no memory for it
+                return;
+            }
+
+            job.Thread = thread;
+            thread.Job = job;
+            _others.Add(job);
             Count++;
             Resume(job, arguments);
         }
@@ -250,6 +269,10 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
         }
 
         _pumping = true;
+        while (_toStop.TryDequeue(out var job))
+        {
+            job.Stop();
+        }
     }
 
     private void EndPump()
@@ -258,36 +281,53 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
         _engine.ExitChecked();
     }
 
-    // Not those woken meanwhile: a job whose tasks are always done at once would never let this end.
-    private void ResumeWoken()
+    // Tasks are looked at, and don't call back when they are done. That would keep a stopped job for as long as its task runs,
+    // and with TaskCreationOptions.RunContinuationsAsynchronously it comes too late for a tick that follows at once.
+    private void TakeAwaited()
     {
-        for (var count = _woken.Count; count > 0 && _woken.TryDequeue(out var job); count--)
+        for (var job = _awaiting.First; job is not null;)
+        {
+            var next = job.Next;
+            if (job.Awaited!.IsCompleted)
+            {
+                _due.Add(job);
+            }
+
+            job = next;
+        }
+    }
+
+    // What these jobs wait for next isn't due before the next pump, so this ends if they do.
+    private void RunDue()
+    {
+        while (_due.First is { } job)
         {
             Resume(job, []);
         }
     }
 
-    // Runs a job until it waits or ends. Does nothing for one that was stopped.
+    // Runs a job until it waits or ends.
     private void Resume(LuaJob job, ReadOnlySpan<LuaValue> arguments)
     {
-        if (job.Thread is not { } thread)
-        {
-            return;
-        }
-
         if (job.IsStopping)
         {
             job.Stop();
             return;
         }
 
-        job.IsParked = false;
+        _others.Add(job);
+        var thread = job.Thread!;
         var kind = LuaResumeKind.None;
-        LuaValue error;
-        LuaException? exception;
+        LuaValue error = default;
+        LuaException? exception = null;
         try
         {
             kind = Coroutines.Resume(thread, arguments, out error, out exception, job);
+        }
+        catch (LuaException e)
+        {
+            kind = LuaResumeKind.Failed; // there is no memory for its arguments
+            exception = e;
         }
         finally
         {
@@ -306,9 +346,9 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
                 {
                     job.Stop();
                 }
-                else if (!job.IsParked)
+                else
                 {
-                    _yielded.Enqueue(job);
+                    Sleep(job);
                 }
 
                 break;
@@ -324,35 +364,40 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
                 exception ??= new LuaException(error);
                 LuaEngine.AttachTraceback(thread, depth: -1, exception);
                 Drop(job);
-                if (!job.Failed(exception))
-                {
-                    if (_engine.Options.HandlerError is not { } handler)
-                    {
-                        throw exception;
-                    }
-
-                    handler(exception);
-                }
-
+                Report(job, exception);
                 break;
         }
     }
 
-    // Takes a job off the list.
-    private void Forget(LuaJob job)
+    // Puts a job that yielded where it waits. A time that isn't later than now is the next tick, as is a plain yield.
+    private void Sleep(LuaJob job)
     {
-        job.Release();
-        if (job.Previous is { } previous)
+        var asked = job.TakeWait();
+        if (asked && job.Awaited is not null)
         {
-            previous.Next = job.Next;
+            _awaiting.Add(job);
+        }
+        else if (asked && Time + job.Seconds is var due && due > Time)
+        {
+            _timers.Enqueue(job, (due, _order++));
+            job.IsTimed = true;
         }
         else
         {
-            _first = job.Next;
+            _yielded.Add(job);
         }
+    }
 
-        job.Next?.Previous = job.Previous;
-        job.Previous = job.Next = null;
-        Count--;
+    private void Report(LuaJob job, LuaException exception)
+    {
+        if (!job.Failed(exception))
+        {
+            if (_engine.Options.HandlerError is not { } handler)
+            {
+                throw exception;
+            }
+
+            handler(exception);
+        }
     }
 }

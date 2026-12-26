@@ -919,6 +919,12 @@ internal sealed class BindingReader
             return;
         }
 
+        if (!isCall && IsTask(method.ReturnType))
+        {
+            Report(Diagnostics.Metamethod, place, $"'{Display(method)}' returns a task, and a script can't wait inside {metamethod.Event}. Make it a [LuaMember] method.");
+            return;
+        }
+
         if (!isCall && method.Parameters.FirstOrDefault(p => p.RefKind is RefKind.Ref or RefKind.Out || p.IsParams) is { } odd)
         {
             Report(Diagnostics.Metamethod, place, $"'{Display(method)}': parameter '{odd.Name}' can't be ref, out or params, as {metamethod.Event} gets its operands and gives one result.");
