@@ -626,7 +626,7 @@ public sealed partial class EmbeddingSampleTests
             public static double Distance(double x, double y) => Math.Sqrt(x * x + y * y);
         }
 
-        [LuaModule("float",Type = typeof(MathF))]
+        [LuaModule("float", Type = typeof(MathF))]
         [LuaInclude("Cbrt")]
         [LuaInclude("Log")]
         public partial class FloatFunctions;

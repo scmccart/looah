@@ -137,7 +137,7 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** Lua resumes only inside `LuaScheduler.Tick`/`RunPending` on the host's thread. A task that completes elsewhere only enqueues its coroutine. Exported `async` methods yield and park on their task. Timers sit in a priority queue. .NET awaits a coroutine through `RunAsync`. Lua errors are .NET exceptions carrying a Lua value, with a traceback when they reach the host. A .NET exception thrown by a callback becomes userdata, so `pcall` catches it and the original is kept as `InnerException`.
 - **Alternatives:** resuming on whatever thread completes the task (that needs locking the whole VM); status codes inside the interpreter instead of exceptions (that saves at most about 0.6 µs per caught error and costs a check after every operation that can fail).
 - **Evidence:** `SchedulerTests`: 40 of 40 callbacks run on the host thread. `SchedulerTick`: 10k parked coroutines cost 8 ns per tick when none is due, 366 ns per resume when a quarter are due, and nothing is allocated. `pcall_error`: 2.6 µs per caught error under the JIT and about 1.4 µs under NativeAOT, against 2.0 µs for NLua (native Lua). `ErrorTests` covers the error model.
-- **Revisit if:** mods use `error` for control flow in hot loops, or a host needs Lua driven from a `SynchronizationContext` (post `RunPending` to it).
+- **Revisit if:** mods use `error` for control flow in hot loops, or a host needs Lua driven from a `SynchronizationContext` (post `RunPending` to it). (As built in M3, D-096.)
 - **Revised by D-084** for errors a function raises and a protected call in the same loop catches: those need no exception, and no check after other operations.
 
 ## Generated interop
@@ -258,7 +258,7 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** a thread made for `coroutine.wrap` or a scheduler job goes back to a free list (capped at 64) when it dies, after its upvalues are closed and its stack, frames and buffers are cleared. Threads from `coroutine.create`, and any thread Lua has seen through `coroutine.running`, are never pooled, because Lua may still hold them. The runtime uses its own free lists rather than `Microsoft.Extensions.ObjectPool`, since the engine is single-threaded and doesn't need the pool's thread safety.
 - **Alternatives:** no pooling (1,768 B and 91 ns per coroutine); `ObjectPool<T>` (20 ns per rent and return against 4 ns, and a dependency); pooling every dead thread (a dead coroutine is still a Lua value).
 - **Evidence:** `RESULTS-flyweights.md`: `ai` 13.5 KB → 2.1 KB a frame and no collections; `FlyweightTests` and `PooledJobTests` show a reused thread carries nothing over.
-- **Revisit if:** the engine becomes usable from several threads at once. (As built in M1, D-069: only `coroutine.wrap` threads are pooled; a thread becomes unpoolable when code reads `LuaCallContext.Thread`.)
+- **Revisit if:** the engine becomes usable from several threads at once. (As built in M1, D-069: only `coroutine.wrap` threads are pooled; a thread becomes unpoolable when code reads `LuaCallContext.Thread`. M3's scheduler, D-096, pools the threads of its jobs in the same way.)
 
 ### D-041 M1 allocation budgets for frame workloads
 - **Decided:** M1's benchmarks check per-frame allocation on the frame workloads against budgets: 0 B for a host-to-Lua call and for interop through a view, 152 B per new `{x, y}` record, and 2.1 KB per 100 respawned `coroutine.wrap` agents. Strings and closures are bounded by what Lua itself creates.
@@ -1353,3 +1353,32 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - The contract object itself counts in its conversion, as 64 bytes, but not afterwards (D-090). It takes about 40, 8 more for each optional member, and 48 for each whose body has run: 1.2 kB with 21 of them. A host that stores one at every call, of one table, reports that itself.
   - A body's steps count, but the count hook runs only at the next Lua instruction. A host's body that walks a script's tables in a loop needs its own bound, as one that walks a view does.
 - **Revisit if:** hosts call contracts so often that 14 ns matter, or want a check of all members up front.
+
+### D-096 `LuaScheduler`: jobs that the host pumps, and methods that return tasks
+- **Decided:** `LuaScheduler` runs functions as coroutines, called jobs, as D-028 planned. The host calls `Tick(seconds)` once a frame, or `RunPending()`. A bound method that returns `Task`, `Task<T>`, `ValueTask` or `ValueTask<T>` puts the job that called it to sleep until the task is done:
+  - **Time is what the host passes.** The scheduler reads no clock, so a paused or replayed game needs nothing special. A tick resumes the jobs whose task is done, then those whose time has come, then those that yielded before it, and none twice.
+  - **Another thread only adds to a queue.** Lua runs on the thread that pumps. A task wakes its job by a synchronous `ContinueWith` and not by an awaiter: where there is a `SynchronizationContext`, an awaiter's callback goes to the thread pool, and a task completed just before a tick could miss it.
+  - **Only the scheduler resumes a job.** A script can get its thread with `coroutine.running()`. If it could resume it, a `wait` would return early, and its timer would later wake the job from some other yield. `coroutine.resume` therefore refuses, as for a coroutine that isn't suspended.
+  - **Only a job can wait, not a coroutine it made.** Passing such a wait on to the scheduler would change what the script's `coroutine.resume` returns. A task that is done already gives its result anywhere.
+  - **`wait` is opt-in,** with `engine.Open(scheduler)`, and scripts can't start jobs: their number is the host's.
+  - **Errors go to somebody.** Those of `RunAsync` go to its task. Those of `Start` go to `HandlerError`, as an event handler's do (D-093), and with none set are thrown by the call that ran the job.
+  - **A running job that is stopped ends when it next waits,** so that a creature's script can remove the creature. A cancellation token can be cancelled on any thread, so it only has the next pump stop the job.
+  - **`ref`, `out` and `Span` parameters can't be combined with a task** (LUA004): the call that they belong to is over before the task is.
+- **Alternatives:** a clock of the scheduler's own, which a host can't pause; a `SynchronizationContext` that runs Lua, which hides when scripts run; returning the task to scripts as an object with an `await` function, which every script would have to call; letting `wait` block outside jobs.
+- **Evidence:** `SchedulerBenchmarks` and `ScriptBenchmarks`. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores:
+
+  | Work | Time | Allocated |
+  |---|---:|---:|
+  | a tick, 10,000 jobs wait and none is due | 5 ns | 0 B |
+  | a job resumed by its time, 2,500 of 10,000 due | 163 ns | 0 B |
+  | a job resumed that yielded | 72 ns | 0 B |
+  | a task made, awaited and completed | 131 ns | 208 B, all .NET's |
+  | a job started that ends at once | 74 ns | 64 B, the `LuaJob` |
+
+  `coroutine.resume` has one more check. It doesn't show: two runs of the `coroutines` script took 2.47 and 2.41 ms before, and 2.43 and 2.41 ms after.
+- **Costs:**
+  - A job whose task never completes stays until the host stops it.
+  - Stopping a job doesn't cancel the .NET task that it waits for.
+  - A host that blocks on `RunAsync`'s task on the pumping thread waits for ever, and code after its `await` isn't on that thread unless a `SynchronizationContext` sees to it.
+  - A method whose task isn't done has been called by the time a caller that is no job gets its error.
+- **Revisit if:** hosts want contracts with `Task` members, `IAsyncEnumerable`, or tasks cancelled with their job.
