@@ -181,8 +181,6 @@ internal sealed class ShapeReader
         }
     }
 
-    private static bool IsRequiredMember(ISymbol symbol) => symbol is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true };
-
     // Base classes' first. A member that overrides or hides another takes its place.
     private List<Candidate> Candidates(CancellationToken cancel)
     {
@@ -353,7 +351,7 @@ internal sealed class ShapeReader
 
         return new(
             LuaName(candidate.Mark, 0, symbol.Name, _naming), Display(symbol), Escape(symbol.Name), conversion, role,
-            !conversion.TakesNil && (parameter is null ? role == ShapeRole.Initializer : !parameter.HasExplicitDefaultValue),
+            !conversion.TakesNil && (parameter is null ? role == ShapeRole.Initializer || (role == ShapeRole.Assigned && conversion.IsUselessByDefault) : !parameter.HasExplicitDefaultValue),
             init is null ? null : new(FullName(init.ContainingType), init.MetadataName, init.ContainingType.IsValueType),
             candidate.Place);
     }

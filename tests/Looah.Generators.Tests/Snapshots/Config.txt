@@ -95,11 +95,11 @@ namespace Game
 
             static global::System.ReadOnlySpan<string> global::Looah.ILuaTableKeys.Keys => new string[] { "name", "title", "lvl", "audio", "held", "notes" };
 
-            public static global::Looah.LuaValue ToLua(global::Looah.LuaEngine engine, global::Game.Config value) => value._luaTable.ToLua();
+            public static global::Looah.LuaValue ToLua(global::Looah.LuaEngine engine, global::Game.Config value) => value._luaTable.ToLua(engine);
 
             public static bool TryFromLua(ref global::Looah.LuaReading reading, global::Looah.LuaValue value, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out global::Game.Config result)
             {
-                if (global::Looah.LuaTableAccess.TryFromLua(ref reading, value, out var table))
+                if (global::Looah.LuaTableAccess.TryFromLua<global::Game.Config>(ref reading, value, out var table))
                 {
                     result = new global::Game.Config(table);
                     return true;
@@ -147,11 +147,11 @@ namespace Game
 
             static global::System.ReadOnlySpan<string> global::Looah.ILuaTableKeys.Keys => new string[] { "volume", "parent" };
 
-            public static global::Looah.LuaValue ToLua(global::Looah.LuaEngine engine, global::Game.Audio value) => value._luaTable.ToLua();
+            public static global::Looah.LuaValue ToLua(global::Looah.LuaEngine engine, global::Game.Audio value) => value._luaTable.ToLua(engine);
 
             public static bool TryFromLua(ref global::Looah.LuaReading reading, global::Looah.LuaValue value, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out global::Game.Audio result)
             {
-                if (global::Looah.LuaTableAccess.TryFromLua(ref reading, value, out var table))
+                if (global::Looah.LuaTableAccess.TryFromLua<global::Game.Audio>(ref reading, value, out var table))
                 {
                     result = new global::Game.Audio(table);
                     return true;

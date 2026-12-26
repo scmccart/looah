@@ -71,6 +71,12 @@ internal sealed record Conversion(ConversionKind Kind, string Type, string Displ
     public bool IsChosen { get; init; }
 
     /// <summary>
+    /// Whether nothing can be done with the type's default value: a struct that is a view of a table. A table that lacks one
+    /// has to be refused at once, or the host finds out only at its first use, and not as a script's error.
+    /// </summary>
+    public bool IsUselessByDefault { get; init; }
+
+    /// <summary>
     /// Whether a script that reads the value, or an element of it, gets a copy of a collection: slow, and what it changes is
     /// lost.
     /// </summary>

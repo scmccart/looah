@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -74,6 +75,20 @@ internal abstract class CodeWriter
 
     /// <summary>Prints the type's own declaration. The caller closes the blocks left open.</summary>
     protected abstract void Type();
+
+    /// <summary>Opens the nested struct that converts <paramref name="type"/>, and prints what it says of itself.</summary>
+    protected void OpenMarshaler(string modifiers, string name, string type, string expected, IEnumerable<string> keys)
+    {
+        Open($"{modifiers} struct {name} : {RuntimeNames.Marshaler}<{type}>, {RuntimeNames.TableKeys}");
+        Line($"public static string Expected => {Literal(expected)};");
+        Line();
+        Line($"static global::System.ReadOnlySpan<string> {RuntimeNames.TableKeys}.Keys => new string[] {{ {string.Join(", ", keys.Select(Literal))} }};");
+        Line();
+    }
+
+    /// <summary>Opens a marshaler's method that converts from Lua.</summary>
+    protected void OpenTryFromLua(string type) =>
+        Open($"public static bool TryFromLua(ref {RuntimeNames.Reading} reading, {RuntimeNames.Value} value, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out {type} result)");
 
     protected static string Literal(string text) => SymbolDisplay.FormatLiteral(text, quote: true);
 

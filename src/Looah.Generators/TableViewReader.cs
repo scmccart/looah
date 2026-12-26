@@ -37,31 +37,24 @@ internal static class TableViewReader
         {
             cancel.ThrowIfCancellationRequested();
             var mark = Attribute(member, RuntimeNames.MemberAttribute);
-            var memberPlace = SourcePlace.Of(member, place);
-            if (member is not IPropertySymbol { IsPartialDefinition: true, PartialImplementationPart: null } property)
+            var property = member as IPropertySymbol is { IsPartialDefinition: true, PartialImplementationPart: null } partial ? partial : null;
+            if ((property is null && mark is null) || (property is not null && IsMissing(property.Type)))
             {
-                if (mark is not null)
-                {
-                    problems.Add(new(Diagnostics.Member, memberPlace, $"'{Display(member)}' can't be an entry of the table: only a partial property without a body can."));
-                }
-
-                continue;
+                continue; // not an entry, or one whose type is the compiler's error, which a body would repeat
             }
 
-            if (WhyNot(property, mark) is { } why)
+            var memberPlace = SourcePlace.Of(member, place);
+            var why = property is null ? "only a partial property without a body can." : WhyNot(property, mark);
+            if (why is not null)
             {
                 problems.Add(new(Diagnostics.Member, memberPlace, $"'{Display(member)}' can't be an entry of the table: {why}"));
-                if (property.IsIndexer || property.RefKind != RefKind.None)
-                {
-                    continue;
-                }
-
-                properties.Add(Model(property, LuaName(mark, 0, property.Name, naming), null, memberPlace, cancel));
-                continue;
             }
 
-            var conversion = conversions.Read(property.Type, property.GetAttributes(), memberPlace);
-            properties.Add(Model(property, LuaName(mark, 0, property.Name, naming), conversion, memberPlace, cancel));
+            if (property is { IsIndexer: false, RefKind: RefKind.None })
+            {
+                var conversion = why is null ? conversions.Read(property.Type, property.GetAttributes(), memberPlace) : null;
+                properties.Add(Model(property, LuaName(mark, 0, property.Name, naming), conversion, memberPlace, cancel));
+            }
         }
 
         return new(
@@ -80,41 +73,33 @@ internal static class TableViewReader
             return reason;
         }
 
-        if (type.IsRefLikeType || type.IsAbstract)
-        {
-            return $"'{type.Name}' can't be a view: it is {(type.IsAbstract ? "abstract" : "a ref struct")}.";
-        }
-
         if (new[] { RuntimeNames.TableAttribute, RuntimeNames.ObjectAttribute, RuntimeNames.BindingAttribute }.Any(a => Attribute(type, a) is not null))
         {
             return $"'{type.Name}' can't be both a [LuaTableView] and a [LuaTable], [LuaObject] or [LuaBinding].";
         }
 
-        if (Bases(type).Any())
-        {
-            return $"'{type.Name}' can't be a view: it has a base class.";
-        }
+        var members = type.GetMembers();
+        var why =
+            type.IsAbstract ? "it is abstract."
+            : type.IsRefLikeType ? "it is a ref struct."
+            : type.IsRecord ? "it is a record, whose ToString reads every property. A script's table could make that fail, or never end."
+            : Bases(type).Any() ? "it has a base class."
+            : type.DeclaringSyntaxReferences.Any(r => r.GetSyntax(cancel) is TypeDeclarationSyntax { ParameterList: not null })
+                ? "it has a primary constructor, and the generated one takes the engine and the table."
+            : type.InstanceConstructors.Any(IsGenerated)
+                ? "it has a constructor that takes an engine and a table, which is the generated one. Give yours another parameter and call that with 'this(engine, table)'."
 
-        if (type.DeclaringSyntaxReferences.Any(r => r.GetSyntax(cancel) is TypeDeclarationSyntax { ParameterList: not null }))
-        {
-            return $"'{type.Name}' can't be a view: it has a primary constructor, and the generated one takes the engine and the table.";
-        }
-
-        // Fields in two parts of a struct have no order, of which the compiler warns in the host's code.
-        if (type.IsValueType && type.GetMembers().Any(m => m is IFieldSymbol { IsStatic: false }))
-        {
-            return $"'{type.Name}' can't be a view: it is a struct with a field or automatic property of its own. Make it a class.";
-        }
-
-        if (type.GetMembers().FirstOrDefault(m => m is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true }) is { } required)
-        {
-            return $"'{type.Name}' can't be a view: '{required.Name}' is 'required', but a table is all it is made of.";
-        }
-
-        return new[] { RuntimeNames.NestedView,RuntimeNames.ViewField }.FirstOrDefault(n => type.Name == n || !type.GetMembers(n).IsEmpty) is { } taken
-            ? $"'{type.Name}' can't use the name '{taken}', which a generated member has."
+            // Fields in two parts of a struct have no order, of which the compiler warns in the host's code.
+            : type.IsValueType && members.Any(m => m is IFieldSymbol { IsStatic: false } or IEventSymbol { IsStatic: false, AddMethod.IsImplicitlyDeclared: true })
+                ? "it is a struct with a field, event or automatic property of its own. Make it a class."
+            : members.FirstOrDefault(IsRequiredMember) is { } required ? $"'{required.Name}' is 'required', but a table is all it is made of."
             : null;
+        return why is not null ? $"'{type.Name}' can't be a view: {why}" : WhyNotNamed(type, RuntimeNames.NestedView, RuntimeNames.ViewField);
     }
+
+    private static bool IsGenerated(IMethodSymbol constructor) =>
+        constructor.Parameters.Length == 2 && IsRuntimeType(constructor.Parameters[0].Type, RuntimeNames.EngineType)
+        && IsRuntimeType(constructor.Parameters[1].Type, RuntimeNames.TableType);
 
     private static string? WhyNot(IPropertySymbol property, AttributeData? mark) =>
         property.IsIndexer ? "it is an indexer."
@@ -122,7 +107,17 @@ internal static class TableViewReader
         : property.IsStatic ? "it is static."
         : property.SetMethod is { IsInitOnly: true } ? "'init' can't change the table later. Make it 'set', or leave it out."
         : mark is not null && property.SetMethod is not null && Named(mark, RuntimeNames.ReadOnly) is true ? "it is read-only, but has a setter. Leave that out."
+        : Attribute(property, RuntimeNames.IgnoreAttribute) is not null || Attribute(property, RuntimeNames.ExtraAttribute) is not null
+            ? "[LuaIgnore] and [LuaExtra] are for the members of a [LuaTable] type."
         : null;
+
+    private static bool IsMissing(ITypeSymbol type) => type switch
+    {
+        IErrorTypeSymbol => true,
+        IArrayTypeSymbol array => IsMissing(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.Any(IsMissing),
+        _ => false,
+    };
 
     private static ViewProperty Model(IPropertySymbol property, string name, Conversion? conversion, SourcePlace place, CancellationToken cancel)
     {

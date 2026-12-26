@@ -9,13 +9,8 @@ public sealed class GeneratedTableViewTests
 
     private LuaEngine Engine => _lua.Engine;
 
-    private LuaTable Table(string source)
-    {
-        Assert.True(Engine.Call(_lua.Compile("T = " + source + " return T")).TryGetTable(out var table));
-        return table;
-    }
-
-    private UnitView View(string source) => new(Engine, Table(source));
+    // A view of T, which scripts have too.
+    private UnitView View(string source) => new(Engine, Run<LuaTable>("T = " + source + " return T"));
 
     private T Run<T>(string source) => Engine.Invoke<T>(_lua.Compile(source));
 
@@ -150,6 +145,46 @@ public sealed class GeneratedTableViewTests
         Assert.Equal(5, Engine.Invoke<UnitView, int>(_lua.Compile("local u = ... return u == T and u.level"), first));
     }
 
+    // Its default would be useless, and the host would see that only when it reads an entry.
+    [Fact]
+    public void A_shape_needs_its_struct_views()
+    {
+        Engine.RegisterMarshaler<Camera, Camera.LuaShape>();
+        Assert.Equal("result #1 of main chunk test: 'target' is nil: a table was expected", Assert.Throws<LuaException>(() => Run<Camera>("return {}")).Message);
+        var camera = Run<Camera>("return { target = { level = 3 } }");
+        Assert.Equal((3, null, null), (camera.Target.Level, camera.Previous, camera.Mount));
+    }
+
+    [Fact]
+    public void A_view_stays_in_its_engine()
+    {
+        var other = new LuaEngine();
+        var unit = View("{}");
+        Assert.Throws<InvalidOperationException>(() => unit.Spare = new StatsView(other, other.CreateTable()));
+        Assert.Null(unit.Spare);
+    }
+
+    // 1,000 times the same 1,000 tables, each of which makes an object.
+    [Fact]
+    public void Views_that_are_objects_count_in_a_conversion()
+    {
+        var lua = new Lua(new() { MaxMemory = 16 << 20 });
+        lua.Engine.Globals[lua.Engine.CreateString("guild")] = lua.Engine.Binding<Guild.LuaBinding>().ToLua(new Guild());
+        const string source = "local t, l, o = { level = 1 }, {}, {} for i = 1, 1000 do l[i] = t end for i = 1, N do o[i] = l end print(guild:total_of(o))";
+        Assert.Equal("10000\n", lua.Run(source.Replace("N", "10", StringComparison.Ordinal)));
+        Assert.Contains("table too large to convert", Assert.Throws<LuaException>(() => lua.Run(source.Replace("N", "1000", StringComparison.Ordinal))).Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("for i = 1, 1e7 do guild.mounts:insert({ level = 1, name = ('x'):rep(1000) .. i }) end")]
+    [InlineData("local keep = {} for i = 1, 1e7 do guild.mounts = { { level = i } } keep[i] = guild.mounts end")]
+    public void Views_in_a_hosts_list_count(string source)
+    {
+        var lua = new Lua(new() { MaxMemory = 8 << 20 });
+        lua.Engine.Globals[lua.Engine.CreateString("guild")] = lua.Engine.Binding<Guild.LuaBinding>().ToLua(new Guild());
+        Assert.Equal("not enough memory", Assert.Throws<LuaException>(() => lua.Run(source)).Message);
+    }
+
     // A struct with a Lua value in it can't be marked where it is, so a limited engine refuses to add one (D-088).
     [Fact]
     public void Scripts_cant_hide_tables_in_a_hosts_list_of_views()
@@ -240,9 +275,25 @@ public partial class Party
     public Dictionary<string, UnitView> Others { get; set; } = [];
 }
 
+[LuaTable]
+public partial class Camera
+{
+    public UnitView Target { get; set; }
+
+    public UnitView? Previous { get; set; }
+
+    public MountView? Mount { get; set; }
+}
+
 [LuaObject]
 public partial class Guild
 {
+    [LuaMember]
+    public IList<MountView> Mounts { get; set; } = new List<MountView>();
+
+    [LuaMember]
+    public int TotalOf(List<List<MountView>> all) => all.Sum(l => l.Sum(m => m.Level));
+
     [LuaMember]
     public UnitView? Leader { get; set; }
 

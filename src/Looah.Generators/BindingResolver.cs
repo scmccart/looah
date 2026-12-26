@@ -27,20 +27,18 @@ internal static class BindingResolver
         var properties = new List<ViewProperty>();
         foreach (var property in model.Properties)
         {
-            var isTaken = names.TryGetValue(property.Name, out var first);
-            if (isTaken)
+            Conversion? conversion = null;
+            if (names.TryGetValue(property.Name, out var first))
             {
-                problems.Add(InOneTable(first!, property.Display, property.Name, property.Place));
+                problems.Add(InOneTable(first, property.Display, property.Name, property.Place));
             }
             else
             {
                 names.Add(property.Name, property.Display);
+                conversion = property.Conversion is { } known ? Convert(known, property.Place, bound, problems) : null;
             }
 
-            properties.Add(property with
-            {
-                Conversion = isTaken || property.Conversion is null ? null : Convert(property.Conversion, property.Place, bound, problems),
-            });
+            properties.Add(property with { Conversion = conversion });
         }
 
         return read with { Model = model with { Properties = properties.ToEquatable() }, Problems = problems.ToEquatable() };

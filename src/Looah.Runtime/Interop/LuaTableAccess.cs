@@ -23,12 +23,14 @@ public readonly record struct LuaTableAccess
         _table = table;
     }
 
-    /// <summary>Converts a table of any contents. For a view's marshaler.</summary>
+    /// <summary>Converts a table of any contents. For the marshaler of <typeparamref name="TView"/>.</summary>
     /// <returns>False if the value isn't a table: then the marshaler returns false too.</returns>
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out LuaTableAccess result)
+    public static bool TryFromLua<TView>(ref LuaReading reading, LuaValue value, out LuaTableAccess result)
     {
         result = default;
-        if (!value.TryGetTable(out var table) || !reading.Hold(value))
+
+        // A view that is an object is counted, as a script's table can have one entry very many times.
+        if (!value.TryGetTable(out var table) || !reading.Hold(value) || !(typeof(TView).IsValueType || reading.TryAdd(LuaReading.ObjectSize)))
         {
             return false;
         }
@@ -38,8 +40,11 @@ public readonly record struct LuaTableAccess
     }
 
     /// <summary>The table itself.</summary>
-    /// <exception cref="InvalidOperationException">The view is a <c>default</c> one.</exception>
-    public LuaValue ToLua() => new(_table ?? throw NoTable());
+    /// <param name="engine">The engine it is given to.</param>
+    /// <exception cref="InvalidOperationException">The view is a <c>default</c> one, or of another engine's table.</exception>
+    public LuaValue ToLua(LuaEngine engine) => _table is null ? throw NoTable()
+        : ReferenceEquals(engine, _engine) ? new(_table)
+        : throw new InvalidOperationException("The view is of a table of another engine.");
 
     /// <summary>Converts an entry.</summary>
     /// <typeparam name="TKeys">The view's keys.</typeparam>
@@ -63,7 +68,7 @@ public readonly record struct LuaTableAccess
         var reading = new LuaReading(engine);
         return TMarshaler.TryFromLua(ref reading, value, out var result)
             ? result
-            : throw Error<T, TMarshaler>(ref reading, value, engine.TableKeys<TKeys>()[key], view);
+            : throw Error<TKeys, T, TMarshaler>(ref reading, value, key, view);
     }
 
     /// <summary>Stores a value under a key; null removes the entry.</summary>
@@ -83,10 +88,11 @@ public readonly record struct LuaTableAccess
 
     // The table's contents are the script's doing, so this is a Lua error (D-089).
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static LuaException Error<T, TMarshaler>(ref LuaReading reading, LuaValue value, LuaString key, string view)
+    private static LuaException Error<TKeys, T, TMarshaler>(ref LuaReading reading, LuaValue value, int key, string view)
+        where TKeys : ILuaTableKeys
         where TMarshaler : ILuaMarshaler<T>
     {
-        reading.Fail<T, TMarshaler>(value, key, out _);
+        reading.Fail<T, TMarshaler>(value, reading.Engine.TableKeys<TKeys>()[key], out _);
         return new(reading.Failure!.Describe(view));
     }
 

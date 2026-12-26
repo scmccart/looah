@@ -395,7 +395,11 @@ public sealed class GeneratorTests
     [InlineData("[LuaTableView] public partial struct A { public static partial int B { get; } }", "LUA004 at B: 'A.B' can't be an entry of the table: it is static.")]
     [InlineData("[LuaTableView] public partial struct A { public partial int B { get; init; } }", "LUA004 at B: 'A.B' can't be an entry of the table: 'init' can't change the table later. Make it 'set', or leave it out.")]
     [InlineData("[LuaTableView] public partial class A { public required int B; }", "LUA010 at A: 'A' can't be a view: 'B' is 'required', but a table is all it is made of.")]
-    [InlineData("[LuaTableView] public partial struct A { public int B { get; set; } }", "LUA010 at A: 'A' can't be a view: it is a struct with a field or automatic property of its own. Make it a class.")]
+    [InlineData("[LuaTableView] public partial struct A { public int B { get; set; } }", "LUA010 at A: 'A' can't be a view: it is a struct with a field, event or automatic property of its own. Make it a class.")]
+    [InlineData("[LuaTableView] public partial struct A { public event System.Action? B; public void C() => B?.Invoke(); }", "LUA010 at A: 'A' can't be a view: it is a struct with a field, event or automatic property of its own. Make it a class.")]
+    [InlineData("[LuaTableView] public partial record struct A { }", "LUA010 at A: 'A' can't be a view: it is a record, whose ToString reads every property. A script's table could make that fail, or never end.")]
+    [InlineData("[LuaTableView] public partial class A { public A(LuaEngine e, LuaTable t) { } }", "LUA010 at A: 'A' can't be a view: it has a constructor that takes an engine and a table, which is the generated one. Give yours another parameter and call that with 'this(engine, table)'.")]
+    [InlineData("[LuaTableView] public partial struct A { [LuaIgnore] public partial int B { get; } }", "LUA004 at B: 'A.B' can't be an entry of the table: [LuaIgnore] and [LuaExtra] are for the members of a [LuaTable] type.")]
     [InlineData("[LuaTableView] public partial struct A { [LuaMember(ReadOnly = true)] public partial int B { get; set; } }", "LUA004 at B: 'A.B' can't be an entry of the table: it is read-only, but has a setter. Leave that out.")]
     [InlineData("[LuaTableView] public partial struct A { [LuaMember] public int B => 1; }", "LUA004 at B: 'A.B' can't be an entry of the table: only a partial property without a body can.")]
     [InlineData("[LuaTableView] public struct T { } [LuaTableView] public partial struct A { public partial T B { get; } }", "LUA010 at T: 'T' must be partial, so that the view of 'T' can be added to it.")]
@@ -405,6 +409,17 @@ public sealed class GeneratorTests
         Assert.Equal([expected], generation.Refused);
 
         // The rest is still generated, so that this is the only error the host sees.
+        Assert.DoesNotContain(generation.CompilerDiagnostics, d => d.Location.SourceTree?.FilePath.EndsWith(".g.cs", StringComparison.Ordinal) == true);
+    }
+
+    [Theory]
+    [InlineData("Missing")]
+    [InlineData("System.Collections.Generic.List<Missing[]>")]
+    public void A_type_that_isnt_there_is_no_error_in_generated_code(string type)
+    {
+        var generation = new Generation([Prelude + $"[LuaTableView] public partial struct A {{ public partial {type} B {{ get; }} public partial int C {{ get; }} }}"]);
+        Assert.Empty(generation.Refused);
+        Assert.NotEmpty(generation.CompilerDiagnostics);
         Assert.DoesNotContain(generation.CompilerDiagnostics, d => d.Location.SourceTree?.FilePath.EndsWith(".g.cs", StringComparison.Ordinal) == true);
     }
 
@@ -437,8 +452,10 @@ public sealed class GeneratorTests
     [InlineData("public class P { public int X { get; set; } public int Y { get; set; } } [LuaTable] public partial class A : P { private new string X = \"\"; public new void Y() { X = X + \"\"; } }")]
     [InlineData("[LuaTable] public abstract class P { [LuaMember(\"hp\")] public int Health { get; set; } } [LuaTable] public partial class A : P { }")]
     [InlineData("[LuaTableView] partial struct @class { public partial int @event { get; set; } public partial int engine { private get; set; } public partial int value { get; set; } public partial int table { get; } }")]
-    [InlineData("[LuaTableView] public partial record A { public virtual partial int B { get; set; } public partial int C { get; } public partial int C => 1; int _d; public A(int d) { _d = d; } public int D => _d; }")]
-    [InlineData("[LuaTableView] public partial record struct A { static int _a; [System.Obsolete] public readonly partial int B { get; } public partial int C { readonly get; set; } public static int D => _a++; }")]
+    [InlineData("[LuaTableView] public partial class A { public virtual partial int B { get; set; } public partial int C { get; } public partial int C => 1; int _d; public A(LuaEngine engine, LuaTable table, int d) : this(engine, table) { _d = d; } public int D => _d; }")]
+    [InlineData("[LuaTableView] public partial struct A { public partial int B { get; } } public partial struct A { public partial int C { get; } public event System.Action D { add { } remove { } } }")]
+    [InlineData("[LuaTableView] public partial struct V { } [LuaTable] public partial struct A { public V B; public V? C { get; init; } public V D { get; init; } }")]
+    [InlineData("[LuaTableView] public partial struct A { static int _a; [System.Obsolete] public readonly partial int B { get; } public partial int C { readonly get; set; } public static int D => _a++; }")]
     [InlineData("partial class O { [LuaTableView] private partial struct A { public partial A? B { get; set; } public partial System.Collections.Generic.Dictionary<string, A?> C { get; set; } } }")]
     [InlineData("[LuaTableView] public partial struct A { public partial Thing B { get; set; } public partial System.Collections.Generic.IList<Thing?> C { get; set; } } [LuaBinding(typeof(Thing))] public partial class T { }")]
     public void Unusual_code_is_bound(string source)

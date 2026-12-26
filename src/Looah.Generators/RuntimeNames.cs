@@ -25,6 +25,10 @@ internal static class RuntimeNames
     public const string MarshalerInterface = "ILuaMarshaler";
     public const string CallContextType = "LuaCallContext";
     public const string TableType = "LuaTable";
+    public const string EngineType = "LuaEngine";
+
+    /// <summary>The attributes that something is generated for a type with. Its members can be marked too.</summary>
+    public static readonly string[] TypeMarks = { ObjectAttribute, BindingAttribute, TableAttribute, TableViewAttribute };
 
     // Named arguments of the attributes.
     public const string Identity = "Identity";

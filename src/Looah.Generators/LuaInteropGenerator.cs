@@ -31,19 +31,20 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
             .Select(static (all, _) => all.OrderBy(b => b.Type, StringComparer.Ordinal).ThenBy(b => b.Binding, StringComparer.Ordinal).ToEquatable());
 
         // Almost always empty. Roslyn ignores the case of file names, and ends a generator that gives one twice.
-        var classes = objects.Collect().Combine(bindings.Collect());
-        var ambiguous = classes.Combine(shapes.Collect().Combine(views.Collect())).Select(static (all, _) => all.Left.Left.Concat(all.Left.Right).Concat(all.Right.Left).Concat(all.Right.Right)
-            .Where(r => r.Model is not null)
-            .Select(r => r.Model!.Type)
-            .GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
-            .Where(g => g.Count() > 1)
-            .SelectMany(g => g)
-            .OrderBy(t => t, StringComparer.Ordinal)
-            .ToEquatable());
-        Register(context, objects, bound, ambiguous);
-        Register(context, bindings, bound, ambiguous);
-        Register(context, shapes, bound, ambiguous);
-        Register(context, views, bound, ambiguous);
+        var all = new[] { objects, bindings, shapes, views };
+        var ambiguous = all
+            .Select(static kind => kind.Where(static r => r.Model is not null).Select(static (r, _) => r.Model!.Type).Collect())
+            .Aggregate(static (some, others) => some.Combine(others).Select(static (pair, _) => pair.Left.AddRange(pair.Right)))
+            .Select(static (types, _) => types
+                .GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1)
+                .SelectMany(g => g)
+                .OrderBy(t => t, StringComparer.Ordinal)
+                .ToEquatable());
+        foreach (var kind in all)
+        {
+            Register(context, kind, bound, ambiguous);
+        }
 
         var stray = context.SyntaxProvider.ForAttributeWithMetadataName(
             RuntimeNames.MemberAttribute, static (_, _) => true, static (c, _) => BindingReader.StrayMark(c));

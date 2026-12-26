@@ -63,8 +63,7 @@ internal sealed class BindingReader
     /// <summary>The error of a member marked in a class that isn't, or null.</summary>
     public static Problem? StrayMark(GeneratorAttributeSyntaxContext context) =>
         context.TargetSymbol.ContainingType is { } type
-        && Attribute(type, RuntimeNames.ObjectAttribute) is null && Attribute(type, RuntimeNames.BindingAttribute) is null
-        && Attribute(type, RuntimeNames.TableAttribute) is null && Attribute(type, RuntimeNames.TableViewAttribute) is null
+        && RuntimeNames.TypeMarks.All(m => Attribute(type, m) is null)
             ? new(Diagnostics.Member, SourcePlace.Of(context.TargetSymbol, SourcePlace.Of(context.TargetNode.GetLocation())),
                 $"'{Display(context.TargetSymbol)}' is marked, but '{type.Name}' isn't, so scripts can't reach it. Mark the type [LuaObject] or [LuaTable].")
             : null;
@@ -78,9 +77,9 @@ internal sealed class BindingReader
         }
 
         var added = isObject ? new[] { RuntimeNames.NestedBinding } : new[] { "Create", "GetProperty", "SetProperty" };
-        if (added.FirstOrDefault(n => type.Name == n || !type.GetMembers(n).IsEmpty) is { } taken)
+        if (WhyNotNamed(type, added) is { } taken)
         {
-            return $"'{type.Name}' can't use the name '{taken}', which a generated member has.";
+            return taken;
         }
 
         if (isObject)

@@ -105,16 +105,14 @@ internal sealed class ConversionReader
                 return null;
             }
 
-            return ShapeReader.IsRefused(shape, _compilation)
-                ? null
-                : Make(ConversionKind.Marshaler, shape, FullName(shape) + "." + RuntimeNames.NestedShape, value is null ? NullForm.None : NullForm.Value);
+            return ShapeReader.IsRefused(shape, _compilation) ? null : ByNested(shape, RuntimeNames.NestedShape);
         }
 
         if ((value ?? type) is INamedTypeSymbol overTable && Attribute(overTable, RuntimeNames.TableViewAttribute) is not null)
         {
             return TableViewReader.IsRefused(overTable, _compilation)
                 ? null
-                : Make(ConversionKind.Marshaler, overTable,FullName(overTable) + "." + RuntimeNames.NestedView, value is null ? NullForm.None : NullForm.Value);
+                : ByNested(overTable, RuntimeNames.NestedView) with { IsUselessByDefault = overTable.IsValueType };
         }
 
         if (IsBuiltIn(type) || (value is not null && IsBuiltIn(value) && value.ContainingNamespace?.Name != RuntimeNames.Namespace))
@@ -131,6 +129,10 @@ internal sealed class ConversionReader
         return IsViewInterface(type) && type.Name is "IList" or "IDictionary"
             ? ReadParts(ConversionKind.View, type, RuntimeNames.ViewMarshaler(type.MetadataName)!, ((INamedTypeSymbol)type).TypeArguments, place)
             : Make(ConversionKind.Unknown, type, "");
+
+        // By the marshaler generated in the type, or in the one that it is the nullable form of.
+        Conversion ByNested(INamedTypeSymbol marked, string marshaler) =>
+            Make(ConversionKind.Marshaler, marked, FullName(marked) + "." + marshaler, value is null ? NullForm.None : NullForm.Value);
     }
 
     private static bool IsViewInterface(ITypeSymbol type) =>

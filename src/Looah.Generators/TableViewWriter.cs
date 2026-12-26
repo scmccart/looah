@@ -32,32 +32,31 @@ internal sealed class TableViewWriter(TableViewModel model) : CodeWriter
     private void Property(ViewProperty property, string index)
     {
         Open(property.Declaration);
-        var arguments = property.Conversion is { } conversion ? $"<{View}, {conversion.DeclaredType}, {conversion.Marshaler}>" : null;
         if (property.Get is { } get)
         {
-            Line($"{get} => {(arguments is null ? "throw null!" : $"{Field}.Get{arguments}({index}, {Literal(model.Name.TrimStart('@'))})")};");
+            Line($"{get} => {Body("Get", Literal(model.Name.TrimStart('@')))};");
         }
 
         if (property.Set is { } set)
         {
-            Line($"{set} => {(arguments is null ? "throw null!" : $"{Field}.Set{arguments}({index}, value)")};");
+            Line($"{set} => {Body("Set", "value")};");
         }
 
         Close();
+
+        string Body(string method, string argument) => property.Conversion is { } conversion
+            ? $"{Field}.{method}<{View}, {conversion.DeclaredType}, {conversion.Marshaler}>({index}, {argument})"
+            : "throw null!";
     }
 
     private void Marshaler()
     {
         Line("/// <summary>Converts between the view and the Lua table it is of.</summary>");
-        Open($"public readonly struct {View} : {RuntimeNames.Marshaler}<{model.Type}>, {RuntimeNames.TableKeys}");
-        Line("public static string Expected => \"a table\";");
+        OpenMarshaler("public readonly", View, model.Type, "a table", model.Properties.Select(p => p.Name));
+        Line($"public static {RuntimeNames.Value} ToLua({RuntimeNames.Engine} engine, {model.Type} value) => value.{Field}.ToLua(engine);");
         Line();
-        Line($"static global::System.ReadOnlySpan<string> {RuntimeNames.TableKeys}.Keys => new string[] {{ {string.Join(", ", model.Properties.Select(p => Literal(p.Name)))} }};");
-        Line();
-        Line($"public static {RuntimeNames.Value} ToLua({RuntimeNames.Engine} engine, {model.Type} value) => value.{Field}.ToLua();");
-        Line();
-        Open($"public static bool TryFromLua(ref {RuntimeNames.Reading} reading, {RuntimeNames.Value} value, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out {model.Type} result)");
-        Open($"if ({RuntimeNames.TableAccess}.TryFromLua(ref reading, value, out var table))");
+        OpenTryFromLua(model.Type);
+        Open($"if ({RuntimeNames.TableAccess}.TryFromLua<{model.Type}>(ref reading, value, out var table))");
         Line($"result = new {model.Type}(table);");
         Line("return true;");
         Close();
