@@ -68,3 +68,7 @@ The system SHALL, when an engine is disposed, remove its handlers from the event
 #### Scenario: Reloaded mod
 - **WHEN** a script subscribed to an object that outlives the engine, and the engine is disposed
 - **THEN** the event has no handler of that engine, raising it runs no Lua code, and the engine can be collected
+
+#### Scenario: Too many to remove
+- **WHEN** a script added more functions to one object's events than can be removed in bounded time
+- **THEN** disposing the engine doesn't stall, those handlers stay on the event and do nothing, and those of other objects are removed

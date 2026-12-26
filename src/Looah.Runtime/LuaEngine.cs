@@ -73,6 +73,8 @@ public sealed partial class LuaEngine : IDisposable
 
         Growth.MeasureMemory(trace);
         Kept.MeasureMemory(trace, Memory.Max);
+        Handlers.MeasureMemory(trace);
+        Subscriptions.MeasureMemory(trace);
     }
 
     // An id tostring gave: about two slots of the store and a weak handle. Charged by the id, not as the store grows, and
@@ -137,9 +139,10 @@ public sealed partial class LuaEngine : IDisposable
     }
 
     /// <summary>
-    /// Disposes everything given to <see cref="Own"/>, once each, the last given first. Disposing again does nothing.
+    /// Takes the scripts' functions off the host's events, after which a delegate of one does nothing. Then disposes
+    /// everything given to <see cref="Own"/>, once each, the last given first. Disposing again does nothing.
     /// </summary>
-    /// <remarks>If several throw, the first exception is rethrown after every resource has been disposed.</remarks>
+    /// <remarks>If several throw, the first exception is rethrown after all of that is done.</remarks>
     public void Dispose()
     {
         if (_disposed)
@@ -148,7 +151,8 @@ public sealed partial class LuaEngine : IDisposable
         }
 
         _disposed = true;
-        Exception? first = null;
+        var first = Subscriptions.RemoveAll();
+        Handlers.DetachAll();
         for (var i = _owned.Count - 1; i >= 0; i--)
         {
             try

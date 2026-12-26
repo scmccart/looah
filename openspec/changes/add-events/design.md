@@ -32,7 +32,7 @@ A table with `__call` isn't taken: only a function has the identity that removin
 
 ### D3. Each subscription counts
 
-`for i = 1, 1e9 do p:add_damaged(f) end` grows the event's list with one known function. So each `add` makes a new delegate, and the engine counts it by a weak handle (`HostKept`), with its place in the list. If the host clears the event, .NET collects the delegates and they stop counting. No cap of its own: like all else, subscriptions are bounded by `MaxMemory`.
+`for i = 1, 1e9 do p:add_damaged(f) end` grows the event's list with one known function. So each `add` makes a new delegate, and the engine has one list of all its subscriptions, with a weak handle on the delegate and one on the object. Each counts, with its place in the event's list. If the host clears the event, .NET collects the delegates and they stop counting. No cap of its own: like all else, subscriptions are bounded by `MaxMemory`.
 
 ### D4. Errors
 
@@ -40,13 +40,17 @@ A handler runs in the middle of host code that raised an event and expects no Lu
 
 Without the option the exception escapes, as from any other call into Lua. Swallowing it silently would hide the errors of a host that never heard of the option.
 
-Only a `LuaException` goes there. Anything else, such as a bug in looah, always escapes (types-and-errors R6).
+Only a `LuaException` goes there, which is also what an exception of a host function in the handler becomes. Anything else, such as a bug in looah, always escapes (types-and-errors R6).
 
 ### D5. Dispose
 
-A mod is reloaded by disposing its engine, while the player it subscribed to lives on. Each handler notes where it was added: a weak reference to the object, and the event. `Dispose` removes it from each, then takes the function and the engine from every handler, so a delegate that the host keeps elsewhere does nothing and keeps no engine alive.
+A mod is reloaded by disposing its engine, while the player it subscribed to lives on. An entry of the engine's list (D3) also has a static function that takes the delegate off its event. `Dispose` calls each, then takes the function and the engine from every handler, so a delegate that the host keeps elsewhere does nothing and keeps no engine alive.
 
-The notes count with the subscription. Removing drops one, and a handler drops those of dead objects when it has as many again.
+The list drops the entries of dead delegates and objects when it is full or measured. Removing leaves the entry to that, as finding it would take a search.
+
+.NET copies an event's list to take a delegate off, so removing n of them costs n²/2, and a script may have millions. `Dispose` would then take hours, and no hook could interrupt it. So an object with more than 16,384 subscriptions keeps them, and they do nothing. The bound is on the total work, so many objects near that number share it.
+
+- **Alternative:** a cap on subscriptions. A removed one counts until .NET collects it, so a loop that adds and removes would reach the cap.
 
 ### D6. The sender
 

@@ -379,13 +379,14 @@ public sealed partial class LuaEngine
 
     // The script returned the wrong thing, so this is a Lua error (design D7).
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private LuaException ResultError<T>(LuaValue function, int index, LuaValue value)
-    {
-        var failure = LuaConvert<T>.Explain(this, value);
-        return failure is { IsInside: true }
+    private LuaException ResultError<T>(LuaValue function, int index, LuaValue value) =>
+        ResultError(function, index, value, LuaConvert<T>.Explain(this, value), LuaConvert<T>.Expected(this));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private LuaException ResultError(LuaValue function, int index, LuaValue value, ReadingFailure? failure, string expected) =>
+        failure is { IsInside: true }
             ? new($"result #{index + 1} of {FunctionName(function)}: {failure.Describe("")}")
-            : new($"result #{index + 1} of {FunctionName(function)} is {LuaConversion.Describe(value)} where {failure?.Expected ?? LuaConvert<T>.Expected(this)} was expected");
-    }
+            : new($"result #{index + 1} of {FunctionName(function)} is {LuaConversion.Describe(value)} where {failure?.Expected ?? expected} was expected");
 
     /// <summary>
     /// How a message names a function called from .NET, which no call instruction names: a global that holds it, as
