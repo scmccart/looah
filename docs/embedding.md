@@ -691,12 +691,14 @@ What to know when choosing a value:
   passing that one is an `OutOfMemoryException`, which no script can catch.
 - **Weak tables depend on the collector.** An entry with a weak key keeps its value until .NET has collected the key, and
   counts until then. Before refusing for such values, the engine runs a blocking collection, first of young objects and
-  then, if that didn't make room, of everything, at most once per eighth of `MaxMemory` allocated. `AllowCollect = false` turns that off, as it does for `collectgarbage`; a script that
-  fills a weak-keyed table with large values may then be refused memory that a collection would have freed.
+  then, if that didn't make room, of everything. The second comes at most once per sixteenth of `MaxMemory` allocated, or
+  per 16 refusals. `AllowCollect = false` turns both off, as it does for `collectgarbage`; a script that fills a
+  weak-keyed table with large values may then be refused memory that a collection would have freed.
 - **What scripts give to your objects counts too,** until your code lets go of it and .NET has collected it: Lua values,
   bound objects, and strings and copied collections of 256 bytes or more that a binding, `c.Argument<T>`,
-  `value.Convert<T>` or a table view converted. `player.Inventory = null` frees a table as clearing a global does. A bound
-  object counts as 64 bytes, whatever it holds. Here too the engine has .NET collect before it refuses, unless
+  `value.Convert<T>`, `Invoke` or a table view converted. `player.Inventory = null` frees a table as clearing a global
+  does; after letting go of much, call `engine.MeasureMemory()`, so that the engine may collect it when it needs room.
+  A bound object counts as 64 bytes, whatever it holds. Here too the engine has .NET collect before it refuses, unless
   `AllowCollect` is false: then a small limit can refuse a script that passes a new table at each call.
 - **Only a running script is refused.** What the host allocates between calls counts, but never fails. `engine.Load`
   is the exception: it rejects source that doesn't fit, with "not enough memory" as the message.

@@ -6,7 +6,8 @@
 
 ## What Changes
 
-- **What a conversion gives to the host counts** against the memory limit for as long as .NET has it: tables, functions and other Lua values, bound objects, and strings and copied collections from 256 bytes on. This covers properties, method arguments and table views, in generated bindings and in hand-written ones that use `Argument<T>` and `Convert<T>`.
+- **What a conversion gives to the host counts** against the memory limit for as long as .NET has it: tables, functions and other Lua values, bound objects, and strings and copied collections from 256 bytes on. This covers properties, method arguments and table views, in generated bindings and in hand-written ones that use `Argument<T>` and `Convert<T>`, and the results of `Invoke`.
+- **Values of weak keys** in a table that only the host holds count, also in a host's list.
 - **What the host drops stops counting.** Before a refusal that garbage could cause, the engine has .NET collect, first only what is young.
 - **`Load` near the limit** has .NET collect too, before it refuses source for lack of memory.
 
