@@ -211,8 +211,8 @@ internal sealed record ReadResult(
         Nothing with { Problems = new[] { new Problem(rule, place, message) }.ToEquatable() };
 }
 
-/// <summary>A class, and the class of the assembly that binds it.</summary>
-internal sealed record BoundType(string Type, string Binding);
+/// <summary>A class, the class of the assembly that binds it, and its name to scripts.</summary>
+internal sealed record BoundType(string Type, string Binding, string LuaName);
 
 /// <param name="Name">What scripts call it.</param>
 /// <param name="Display">What the host calls it, for messages.</param>

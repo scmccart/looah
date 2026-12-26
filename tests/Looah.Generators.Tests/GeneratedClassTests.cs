@@ -136,8 +136,8 @@ public sealed class GeneratedClassTests
     public void A_type_argument_picks_the_closed_method(string expression, string expected) => AssertGives(expected, expression);
 
     [Theory]
-    [InlineData("car:get(Unit)", "no overload of 'get' takes (userdata): expected (type Wheel), (type Engine2), (type int), (type int[]) or (string)")]
-    [InlineData("car:get(car:get(Wheel))", "no overload of 'get' takes (userdata): expected (type Wheel), (type Engine2), (type int), (type int[]) or (string)")]
+    [InlineData("car:get(Unit)", "no overload of 'get' takes (userdata): expected (type Wheel), (type Engine), (type int), (type int[]) or (string)")]
+    [InlineData("car:get(car:get(Wheel))", "no overload of 'get' takes (userdata): expected (type Wheel), (type Engine), (type int), (type int[]) or (string)")]
     [InlineData("car:only('int', 1)", "bad argument #1 to 'only' (type Wheel expected, got string)")]
     [InlineData("car:only(Engine, 1)", "bad argument #1 to 'only' (type Wheel expected, got userdata)")]
     [InlineData("car:only()", "bad argument #1 to 'only' (type Wheel expected, got no value)")]

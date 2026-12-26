@@ -1237,9 +1237,11 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Static members aren't inherited,** and an object and its class have names of their own. So a base class's constructor can't be mistaken for one of the derived class.
   - **Constructors are `new`,** under every naming policy, and overloads of each other. A marked static method `New` joins them. A constructor of an abstract class is refused, as is one that leaves `required` members unset.
   - **In a `[LuaBinding]` class** a marked static method takes the object first, as before. `[LuaMember(Static = true)]` puts it on the class object instead, where marked static properties and fields always are. `[LuaInclude("new")]` takes the bound class's constructors.
-  - **`[LuaEnum]` generates `<Enum>Lua.CreateTable(engine)`,** which makes a new table of numbers at each call. It is the host's to share or to give to one script. What can't be given is LUA011.
-  - **Generic methods are closed by `[LuaGeneric(typeof(...))]`,** or by `TypeArguments` of `[LuaInclude]`. The closed methods are overloads whose first arguments name the types, by class object or by name. A type is always named, even if there is one closing, so that adding a second breaks no script.
-  - **Interfaces with static abstract members can't be bound** (LUA002). Their bindings never compiled.
+  - **`[LuaEnum]` generates `<Enum>Lua.CreateTable(engine)`,** which makes a new table of numbers at each call. It is the host's to share or to give to one script. What can't be given is LUA011, as is a value that a double doesn't hold exactly.
+  - **Generic methods are closed by `[LuaGeneric(typeof(...))]`,** or by `TypeArguments` of `[LuaInclude]`. The closed methods are overloads whose first arguments name the types, by class object or by name. A type is always named, even if there is one closing, so that adding a second breaks no script. Two types of one name are refused, though their class objects differ, as the name would silently mean the first.
+  - **A closed method can have a sibling that C# prefers:** for `string`, an unmarked `Get<T>(string)` over a marked `Get<T>(T)`. That is LUA004, as scripts would reach what isn't marked.
+  - **Interfaces with static abstract members can't be bound** (LUA002), unless a derived interface implements them. Their bindings never compiled.
+  - **An obsolete member whose use is an error** is refused at its place, and no longer an error in generated code.
 - **Alternatives:** class tables (D-030), with the faults above; a read-only proxy table, whose `rawset` still works; one binding for both sides, which would let `player.new` and `Player.health` resolve; choosing a generic method by its value arguments, which says nothing for `Get<T>()`.
 - **Evidence:** `ClassObjectBenchmarks`, per use in a script's loop, loop included. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux:
 

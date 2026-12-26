@@ -118,11 +118,8 @@ internal static class Overloads
     {
         if (a.IsType && b.IsType)
         {
-            // Two of one name can be told apart by their class objects, if they have any.
-            return a.Conversion.Type == b.Conversion.Type
-                || (a.Conversion.Display == b.Conversion.Display && (a.Conversion.Kind != ConversionKind.Binding || b.Conversion.Kind != ConversionKind.Binding))
-                ? Relation.Same
-                : Relation.Apart;
+            // By what scripts call them. Class objects could tell two of one name apart, but the name would mean the first.
+            return a.Conversion.Display == b.Conversion.Display ? Relation.Same : Relation.Apart;
         }
 
         var (left, right) = (a.Takes, b.Takes);

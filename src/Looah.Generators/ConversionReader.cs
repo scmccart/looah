@@ -143,11 +143,12 @@ internal sealed class ConversionReader
     public static Conversion OfBound(ITypeSymbol type, string binding) => Make(ConversionKind.Binding, type, binding);
 
     /// <summary>
-    /// What names a type argument: its binding, which the resolver may find, or its name. It needs no conversion.
+    /// What names a type argument: its binding, which the resolver may find, or its name. It needs no conversion. Its
+    /// <see cref="Conversion.Display"/> is what scripts call it.
     /// </summary>
     public Conversion OfTypeArgument(ITypeSymbol type) =>
-        type is INamedTypeSymbol named && Attribute(named, RuntimeNames.ObjectAttribute) is not null && !BindingReader.IsRefused(named, _compilation)
-            ? OfBound(type, BindingReader.NestedBinding(type))
+        type is INamedTypeSymbol named && Attribute(named, RuntimeNames.ObjectAttribute) is { } mark && !BindingReader.IsRefused(named, _compilation)
+            ? OfBound(type, BindingReader.NestedBinding(type)) with { Display = BindingReader.TypeName(named, mark, 0) }
             : Make(ConversionKind.Unknown, type, "");
 
     private static bool IsViewInterface(ITypeSymbol type) =>

@@ -5,6 +5,11 @@ internal sealed class EnumWriter(EnumModel model) : CodeWriter
 {
     protected override void Type()
     {
+        if (model.Containers.Count > 0)
+        {
+            Line("#pragma warning disable CS0108 // a base class can have an enum of the same name");
+        }
+
         Line("/// <summary>Gives the enum to scripts.</summary>");
         Open(model.Declaration);
         Line("/// <summary>A new table of the enum's names and values, which are numbers.</summary>");

@@ -92,6 +92,18 @@ internal static class Symbols
     public static IEnumerable<ISymbol> RequiredMembers(INamedTypeSymbol type) =>
         Bases(type).Prepend(type).SelectMany(t => t.GetMembers()).Where(IsRequiredMember);
 
+    /// <summary>
+    /// A static abstract member of an interface that neither it nor its bases implement, or null. C# allows no such interface
+    /// as a type argument.
+    /// </summary>
+    public static ISymbol? UnimplementedStatic(ITypeSymbol type) => type.TypeKind != TypeKind.Interface
+        ? null
+        : type.AllInterfaces.Prepend(type).SelectMany(t => t.GetMembers()).OfType<IMethodSymbol>() // an accessor, for a property
+            .Where(m => m is { IsStatic: true, IsAbstract: true, ExplicitInterfaceImplementations.IsEmpty: true })
+            .Where(m => type.FindImplementationForInterfaceMember(m) is not { IsAbstract: false })
+            .Select(m => m.AssociatedSymbol ?? m)
+            .FirstOrDefault();
+
     /// <summary>Whether a constructor says that it sets the required members, so that who calls it needn't.</summary>
     public static bool SetsRequiredMembers(IMethodSymbol constructor) =>
         constructor.GetAttributes().Any(a => a.AttributeClass?.Name == "SetsRequiredMembersAttribute");

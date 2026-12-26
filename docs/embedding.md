@@ -436,9 +436,11 @@ Console.WriteLine(engine.Call(chunk.Function).AsString()); // 7 of 9, a wand
   it does others. `[LuaMember(Static = true)]` puts a static method of the binding on the class object, and a marked static
   property or field is always there.
 - **`[LuaEnum]` generates a class** named after the enum, here `ElementLua`. Each `CreateTable` gives a new table, which
-  scripts can change. `[LuaMember("name")]` renames a value and `[LuaIgnore]` leaves it out.
+  scripts can change. `[LuaMember("name")]` renames a value and `[LuaIgnore]` leaves it out. A value that Lua's numbers
+  don't hold exactly, such as `ulong.MaxValue`, must be left out.
 - **A generic method is bound for the types you list.** A script passes the type first: a class object, or the name as C#
-  writes it, such as `"int"`. For a class with a binding it is the binding's name. `[LuaInclude("Get", TypeArguments = new[] { typeof(int) })]`
+  writes it, such as `"int"`. For a class with a binding it is the binding's name, so two classes that one method lists
+  need different ones. `[LuaInclude("Get", TypeArguments = new[] { typeof(int) })]`
   does the same for a class you don't own.
 
 ### What scripts see

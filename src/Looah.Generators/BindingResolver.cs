@@ -200,7 +200,7 @@ internal static class BindingResolver
         // A type argument's class object, if the assembly has one binding for it. Otherwise its name has to do.
         Conversion NameOf(Conversion type) =>
             type.Kind == ConversionKind.Unknown && BindingsOf(type, bound) is { Count: 1 } bindings
-                ? type with { Kind = ConversionKind.Binding, Target = bindings[0].Binding }
+                ? type with { Kind = ConversionKind.Binding, Target = bindings[0].Binding, Display = bindings[0].LuaName }
                 : type;
 
         bool Clashes(MethodModel method, List<MethodModel> others)
