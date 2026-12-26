@@ -179,7 +179,7 @@ These change how far the numbers in the results files can be trusted.
 - **Revisit if:** overload walks show up in profiles (switch on the Lua type first), or users hit the hash-only-table-as-empty-list case (add `[LuaPreferred]`).
 
 ### D-030 Collections copy by default; views are opt-in userdata
-- **Copies built in M3** (D-087). Views and the analyzer come with `add-generated-views`, class tables, enums and events with `add-generated-method-shapes`.
+- **Copies built in M3** (D-087), and so are views and the warning (D-088). Class tables, enums and events with `add-generated-method-shapes`.
 - **Decided:** `List<T>`, `T[]` and `Dictionary<string, T>` cross as copied tables. `[LuaCollectionView]`, or an interface type (`IList<T>`, `IDictionary<string, T>`), makes a live userdata view: 1-based indexing, `#`, appending only at `#v + 1`, and `v:iter()` for a generic `for`. Views are generic over a generated `ILuaElement<T>`, so they need no reflection, and they are identity-cached. Static members, constructors and `[LuaEnum]` enums live on class tables (`Type.LuaClass`, with `__type`). Events become `add_<name>`/`remove_<name>`, and a per-function delegate cache makes removal work.
 - **Alternatives:** views by default (Lua code expects tables, and views let Lua mutate host state invisibly); proxy tables with `__index` (no `#` on tables in 5.1, and they cost the same as userdata).
 - **Evidence:** `CollectionTests`, `ClassTableTests` and `EventTests` in `RESULTS-coverage.md`.
@@ -1104,3 +1104,21 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - A key type a host converts itself is hashed by its own `GetHashCode`, which a script may be able to make collide. The guide says so.
   - An error in a member of a marked base class is reported again for each marked class derived from it.
 - **Revisit if:** hosts need tables of classes they don't own (a `[LuaTable(typeof(T))]`, as `[LuaBinding]` has).
+
+### D-088 Live views are bindings over a collection's interface, and what scripts add is budgeted
+- **Decided:** a member of type `IList<T>` or `IDictionary<TKey, TValue>`, or one marked `[LuaCollectionView]`, crosses as a userdata over the host's own collection. This builds D-030.
+  - **A view is an `LuaObjectBinding`** (D-085) of the interface, generic over the marshalers of D-087. The generator only names a marshaler. A list is one value whether it is declared `IList<T>` or `List<T>`.
+  - **Read-only views** come from `[LuaCollectionView(ReadOnly = true)]`, or the attribute on `IReadOnlyList<T>` or `IReadOnlyDictionary<TKey, TValue>`, which are still copied without it. One isn't accepted where a view that can be changed is expected.
+  - **Assigning nil to a list's element doesn't remove it.** It stores a null or is an error. `insert` and `remove` are methods.
+  - **A dictionary's entry `iter` hides the method,** and calling the view iterates whatever it holds.
+  - **A view is accepted where a copy is, and a table where a view is.** Otherwise, turning a member into a view would break scripts that pass it on.
+  - **What scripts add to a collection counts against `MaxMemory`** for as long as it is there: per collection, a weak reference, the elements added and their size, less in proportion when the collection has shrunk.
+  - **LUA009, a warning,** is reported for a bound property that copies a collection on each read, and can be suppressed for one member. Shapes are left out, against D-030's proposal: they have no view to turn to, and a position is one. So are parameters, for which a table is the natural argument.
+- **Alternatives:** a generated binding per collection type; `iter` as an ordinary member, which hides an entry of that name without a sign; a limit on the count of elements, which long strings evade; charging an added element for good, which in the end refuses a script that fills a queue the host drains.
+- **Evidence:** PENDING
+- **Costs:**
+  - An element whose size only its conversion told, such as a nested list, counts for the average when it is replaced.
+  - .NET hashes a number to itself, so a script can make the keys of a host's `Dictionary<int, T>` collide. `LuaMarshal.KeyComparer<TKey>()` prevents it, and the guide says when to use it. A dictionary the view makes from a table has it.
+  - Each `for` over a dictionary allocates its iterator.
+  - Lua values in a collection count only if it is a `List<T>`, an array or a `Dictionary<TKey, TValue>`, as a measurement runs none of the host's code.
+- **Revisit if:** hosts want sets or queues as views, or `pairs` over a view (LuaJIT has `__pairs` only in its 5.2 mode).

@@ -56,9 +56,28 @@ public sealed class GeneratorTests
 
         """;
 
+    private const string Bag = """
+        using System.Collections.Generic;
+        using System.Collections.ObjectModel;
+        using Looah;
+        namespace Game;
+
+        [LuaObject]
+        public partial class Bag
+        {
+            [LuaMember] public IList<Item> Items { get; set; } = new List<Item>();
+            [LuaMember, LuaCollectionView] public ObservableCollection<string?>? Notes { get; set; }
+            [LuaMember, LuaCollectionView(ReadOnly = true)] public string?[] Tags { get; set; } = new string?[0];
+            [LuaMember] public IDictionary<string, IList<double>> Prices { get; } = new Dictionary<string, IList<double>>();
+            [LuaMember] public IList<int> Pack([LuaCollectionView] IReadOnlyList<int> sizes, [LuaCollectionView] SortedDictionary<int, string?>? names) => new List<int>(sizes);
+        }
+
+        """;
+
     [Theory]
     [InlineData("Player", Player)]
     [InlineData("Level", Level)]
+    [InlineData("Bag", Bag)]
     public void Output_is_as_recorded(string name, string source)
     {
         var actual = new Generation([source, Item]).Text;
@@ -77,8 +96,8 @@ public sealed class GeneratorTests
     {
         var generation = new Generation(
             nullable == NullableContextOptions.Enable
-                ? [Player, Item, Level]
-                : [Player.Replace("?", "", StringComparison.Ordinal), Item, Level.Replace("?", "", StringComparison.Ordinal)],
+                ? [Player, Item, Level, Bag]
+                : [Player.Replace("?", "", StringComparison.Ordinal), Item, Level.Replace("?", "", StringComparison.Ordinal), Bag.Replace("?", "", StringComparison.Ordinal)],
             nullable);
         Assert.Empty(generation.Refused);
         Assert.Empty(generation.CompilerDiagnostics);
@@ -117,6 +136,37 @@ public sealed class GeneratorTests
         Assert.NotEmpty(generation.ModelReasons);
         Assert.All(generation.ModelReasons, r => Assert.True(r is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged, r.ToString()));
         Assert.Equal(before, generation.Text);
+    }
+
+    // A pragma applies to what is located in a syntax tree. The compiler does that after the generator, so that it works is
+    // seen in Samples.cs, which wouldn't build without its own.
+    [Fact]
+    public void A_warning_is_located_in_the_code_after_any_edit()
+    {
+        const string marked = "[Looah.LuaObject] public partial class A { [Looah.LuaMember] public int[]? B; }";
+        var generation = new Generation([marked, "class Other { }"]);
+        void AssertLocated()
+        {
+            Assert.StartsWith("LUA009 at B: ", Assert.Single(generation.Refused), StringComparison.Ordinal);
+            Assert.True(Assert.Single(generation.Result.Diagnostics).Location.IsInSource);
+        }
+
+        AssertLocated();
+        generation.Edit(1, "class Other { int x; }");
+        AssertLocated();
+        Assert.All(generation.ModelReasons, r => Assert.True(r is IncrementalStepRunReason.Cached or IncrementalStepRunReason.Unchanged, r.ToString()));
+        generation.Edit(0, "// a comment\n\n" + marked);
+        AssertLocated();
+    }
+
+    [Fact]
+    public void A_binding_of_a_collection_replaces_a_view_nobody_asked_for()
+    {
+        const string binding = "[LuaBinding(typeof(System.Collections.Generic.IList<int>))] public partial class Own { } ";
+        var generation = new Generation([Prelude + binding + "[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.IList<int> B = null!; }"]);
+        Assert.Contains("Engine.Binding<global::Own>().ToLua(self.B)", generation.Text, StringComparison.Ordinal);
+        generation = new Generation([Prelude + binding + "[LuaObject] public partial class A { [LuaMember, LuaCollectionView] public System.Collections.Generic.IList<int> B = null!; }"]);
+        Assert.Contains("LuaListViewMarshaler<", generation.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -256,7 +306,14 @@ public sealed class GeneratorTests
     [InlineData("[LuaObject] public partial class A { [LuaMetamethod(LuaMetamethod.ToString)] public static explicit operator string(A a) => \"\"; }", "LUA005 at string: 'A.explicit operator string(A)' must be an ordinary method, or an operator such as +, to be __tostring.")]
     [InlineData("file abstract class F : ILuaMarshaler<int> { public static string Expected => \"\"; public static LuaValue ToLua(LuaEngine e, int v) => default; public static bool TryFromLua(ref LuaReading g, LuaValue v, out int r) { r = 0; return false; } } [LuaObject] public partial class A { [LuaMember, LuaMarshal(typeof(F))] public int B; }", "LUA007 at B: 'F' is local to its file, where generated code can't reach it.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.List<Thing> B = new(); }", "LUA001 at B: 'Thing' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
-    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.IList<int> B = null!; }", "LUA001 at B: 'IList<int>' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.ICollection<int> B = null!; }", "LUA001 at B: 'ICollection<int>' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.IList<Thing> B = null!; }", "LUA001 at B: 'Thing' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.IDictionary<int[], int> B = null!; }", "LUA001 at B: 'IDictionary<int[], int>' has no Lua conversion: its keys must be strings, numbers, enums, bool or char.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember, LuaCollectionView] public System.Collections.Generic.HashSet<int> B = null!; }", "LUA001 at B: 'HashSet<int>' can't be a view: that takes a class or interface that is one IList<T> or IDictionary<TKey, TValue>, or a read-only one.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember, LuaCollectionView] public System.Collections.Immutable.ImmutableArray<int> B; }", "LUA001 at B: 'ImmutableArray<int>' can't be a view: that takes a class or interface that is one IList<T> or IDictionary<TKey, TValue>, or a read-only one.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember, LuaCollectionView(ReadOnly = true)] public System.Collections.Generic.IList<int> B = null!; }", "LUA001 at B: 'IList<int>' can't be a read-only view: that takes a class or interface that is one IReadOnlyList<T> or IReadOnlyDictionary<TKey, TValue>.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public int[] B = null!; }", "LUA009 at B: 'A.B' is copied each time a script reads it, and changes to the copy are lost. Mark it [LuaCollectionView] to give scripts the collection itself, or make it a method.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.IList<int[]> B = null!; }", "LUA009 at B: 'A.B' is a view, but its elements are collections, which are copied each time a script reads one, and changes to the copy are lost. Make the elements IList<T> or IDictionary<TKey, TValue>.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.Dictionary<int[], int> B = new(); }", "LUA001 at B: 'Dictionary<int[], int>' has no Lua conversion: its keys must be strings, numbers, enums, bool or char.")]
     [InlineData("[LuaTable] public class A { }", "LUA008 at A: 'A' must be partial, so that the conversion of 'A' can be added to it.")]
     [InlineData("[LuaTable] public partial class A<T> { }", "LUA008 at A: 'A' can't be converted: 'A' is generic.")]

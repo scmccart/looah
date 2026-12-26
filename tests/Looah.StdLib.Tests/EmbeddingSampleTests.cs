@@ -1,7 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using Level = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
+using Camp = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Camp;
+using Level =Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
 using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
 
 namespace Looah.StdLib.Tests;
@@ -411,9 +412,44 @@ public sealed partial class EmbeddingSampleTests
         Assert.Equal(["Cave 80 bat", "result #1 of main chunk wrong: 'spawns[1].y' is nil: a number was expected"], Console.Lines);
     }
 
+    [Fact]
+    public void Let_scripts_change_a_collection()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        var camp = new Camp();
+        engine.Globals[engine.CreateString("camp")] = engine.Binding<Camp.LuaBinding>().ToLua(camp);
+        var chunk = (LuaLoadResult.Loaded)engine.Load(
+            """
+            local notes, stock = camp.notes, camp.stock
+            notes[#notes + 1] = "rained"            -- or notes:insert("rained")
+            stock.rope = stock.rope + 1
+            stock.lamp = nil                        -- removes the entry
+            for i, note in notes:iter() do stock[note] = i end
+            """,
+            "=sample");
+        engine.Call(chunk.Function);
+        Console.WriteLine($"{string.Join(", ", camp.Notes)}; {string.Join(", ", camp.Stock)}"); // arrived, rained; [rope, 3], [arrived, 1], [rained, 2]
+
+        Assert.Equal(["arrived, rained; [rope, 3], [arrived, 1], [rained, 2]"], Console.Lines);
+    }
+
     // The classes of the guide's samples, at the indentation the samples are looked for with.
     public static partial class BindingSamples
     {
+        [LuaObject]
+        public partial class Camp
+        {
+            [LuaMember]
+            public IList<string> Notes { get; } = new List<string> { "arrived" };
+
+            [LuaMember, LuaCollectionView]
+            public Dictionary<string, int> Stock { get; } = new() { ["rope"] = 2, ["lamp"] = 1 };
+
+            [LuaMember, LuaCollectionView(ReadOnly = true)]
+            public List<string> Rules { get; } = ["no fires"];
+        }
+
         [LuaTable]
         public partial class Level
         {

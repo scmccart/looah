@@ -183,6 +183,19 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
     Console.WriteLine("table cycle " + engine.Eval("local t = { name = 'd' } t.inner = t return pcall(function() p.config = t end)"));
 }
 
+// Live views (add-collection-views): elements of value and reference types, a read-only one, a key looked up without a
+// string, a view copied, and a list made of a table.
+{
+    var engine = TestLua.Engine();
+    var player = new HarnessPlayer();
+    engine.Globals[engine.CreateString("p")] = engine.Binding<HarnessPlayer.LuaBinding>().ToLua(player);
+    Console.WriteLine("view list " + engine.Eval("local v = p.marks v[1] = 5 v:insert(6) local s = 0 for i, x in v:iter() do s = s + i * x end return s, #v, v:remove(), pcall(function() v[9] = 1 end)"));
+    Console.WriteLine("view dictionary " + engine.Eval("local d = p.stock d.rope = d.rope + 1 d.lamp = 'x' and 4 local s = 0 for k, x in d() do s = s + #k * x end d.rope = nil return s, #d, d.lamp"));
+    Console.WriteLine("view read-only " + engine.Eval("return p.names[1], pcall(function() p.names[1] = 'x' end)"));
+    Console.WriteLine("view exchanged " + engine.Eval("p.marks = { 1, 2, 3 } return p:total(p.marks), p:total({ 4 })"));
+    Console.WriteLine($"view host {string.Join(',', player.Marks)} {string.Join(',', player.Stock)}");
+}
+
 // Containment on a 256 KB thread: deep recursion completes, unbounded recursion and .NET nesting fail cleanly.
 string containment = "";
 var thread = new Thread(
@@ -247,6 +260,18 @@ internal partial class HarnessPlayer
 
     [LuaMember]
     public HarnessConfig? Config { get; set; }
+
+    [LuaMember]
+    public IList<int> Marks { get; set; } = new List<int> { 1 };
+
+    [LuaMember, LuaCollectionView]
+    public Dictionary<string, double> Stock { get; } = new() { ["rope"] = 1.5 };
+
+    [LuaMember, LuaCollectionView(ReadOnly = true)]
+    public string[] Names { get; } = ["ann"];
+
+    [LuaMember]
+    public int Total(int[] marks) => marks.Sum();
 
     [LuaMember]
     public void Heal(double amount) => Health += amount;

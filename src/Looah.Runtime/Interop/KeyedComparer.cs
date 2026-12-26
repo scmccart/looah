@@ -18,14 +18,17 @@ internal sealed class KeyedComparer<T> : IEqualityComparer<T>
     }
 
     /// <summary>
-    /// The comparer for a dictionary of <paramref name="count"/> keys a script chose. Null, for .NET's, if they are few, if
-    /// there are at most 65,536 of the type, for a string, whose hash .NET keys when it must, and for a type of the host's.
+    /// The comparer for a dictionary of any number of keys a script chose. Null, for .NET's, if there are at most 65,536 of
+    /// the type, for a string, whose hash .NET keys when it must, and for a type of the host's.
     /// </summary>
-    public static IEqualityComparer<T>? For(int count) =>
-        count > KeyedHash.MaxChain && Unsafe.SizeOf<T>() > 2
+    public static IEqualityComparer<T>? Any =>
+        Unsafe.SizeOf<T>() > 2
         && (typeof(T).IsPrimitive || typeof(T).IsEnum || typeof(T) == typeof(decimal) || typeof(T) == typeof(LuaValue) || typeof(T) == typeof(LuaString))
             ? Instance
             : null;
+
+    /// <summary>As <see cref="Any"/>, for a dictionary that only ever has <paramref name="count"/> keys. Null if they are few.</summary>
+    public static IEqualityComparer<T>? For(int count) => count > KeyedHash.MaxChain ? Any : null;
 
     public bool Equals(T? x, T? y) => EqualityComparer<T>.Default.Equals(x, y);
 

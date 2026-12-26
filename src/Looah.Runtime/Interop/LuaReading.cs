@@ -45,6 +45,9 @@ public ref struct LuaReading
 
     internal readonly ReadingFailure? Failure => _failure;
 
+    /// <summary>What it has made so far takes: strings, collections and objects.</summary>
+    internal readonly long Bytes => _bytes;
+
     /// <summary>
     /// The value as a table to convert the entries of. After true, call <see cref="Leave"/> when done. Read the table with
     /// <see cref="Read{T, TMarshaler}(LuaTable, LuaString, out T)"/>.

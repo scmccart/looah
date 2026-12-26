@@ -13,3 +13,4 @@ LUA005 | Looah.Interop | Error | Method doesn't fit its metamethod
 LUA006 | Looah.Interop | Error | Included member not found
 LUA007 | Looah.Interop | Error | Marshaler doesn't fit
 LUA008 | Looah.Interop | Error | Type can't be converted to a Lua table
+LUA009 | Looah.Interop | Warning | Property copies a collection each time it is read

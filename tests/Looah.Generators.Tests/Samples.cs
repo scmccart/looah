@@ -305,8 +305,10 @@ public partial class Shop
     [LuaMember]
     public List<Fish> Shoal { get; } = [new("a") { Name = "a" }];
 
+#pragma warning disable LUA009 // a copy, for the tests of one
     [LuaMember]
     public List<Item> Stock { get; set; } = [new("rope", 2)];
+#pragma warning restore LUA009
 
     [LuaMember]
     public Item? Featured { get; set; }
@@ -319,6 +321,58 @@ public partial class Shop
 
     [LuaMember]
     public Player[] Players(Player one, Player two) => [one, two];
+}
+
+/// <summary>Live views, by type and by attribute.</summary>
+[LuaObject]
+public partial class Camp
+{
+    [LuaMember]
+    public IList<string> Notes { get; set; } = new List<string> { "a", "b" };
+
+    [LuaMember, LuaCollectionView]
+    public List<Player> Guests { get; } = [];
+
+    [LuaMember, LuaCollectionView]
+    public System.Collections.ObjectModel.ObservableCollection<string?>? Log { get; set; } = ["x"];
+
+    [LuaMember, LuaCollectionView]
+    public int[] Slots { get; set; } = [1, 2, 3];
+
+    [LuaMember, LuaCollectionView(ReadOnly = true)]
+    public List<string> Rules { get; } = ["no fire"];
+
+    [LuaMember]
+    public IDictionary<string, double> Prices { get; set; } = new Dictionary<string, double> { ["rope"] = 2 };
+
+    [LuaMember, LuaCollectionView]
+    public IReadOnlyDictionary<Mood, string> Moods { get; } = new Dictionary<Mood, string> { [Mood.Angry] = "red" };
+
+    [LuaMember]
+    public IList<IList<int>> Grid { get; } = [new List<int> { 1, 2 }, new List<int> { 3 }];
+
+    [LuaMember]
+    public Stay Current { get; set; } = new();
+
+    [LuaMember]
+    public int CountCopy(List<string> notes, Dictionary<string, double>? prices) => notes.Count + (prices?.Count ?? 0);
+
+    [LuaMember]
+    public bool IsNotes(IList<string> notes) => ReferenceEquals(notes, Notes);
+
+    [LuaMember]
+    [return: LuaCollectionView]
+    public string[] Split([LuaCollectionView] IReadOnlyList<string> parts) => [.. parts, "end"];
+}
+
+/// <summary>A table with a live collection in it.</summary>
+[LuaTable]
+public partial class Stay
+{
+    public IList<int> Nights { get; set; } = [];
+
+    [LuaCollectionView]
+    public List<string> Extras { get; set; } = [];
 }
 
 public static partial class Outer

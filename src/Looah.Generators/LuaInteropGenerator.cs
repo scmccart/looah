@@ -56,7 +56,13 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
         IncrementalValueProvider<EquatableArray<BoundType>> bound, IncrementalValueProvider<EquatableArray<string>> ambiguous)
     {
         var resolved = read.Combine(bound).Select(static (pair, _) => BindingResolver.Resolve(pair.Left, pair.Right));
-        context.RegisterSourceOutput(resolved.SelectMany(static (r, _) => r.Problems), Report);
+        var problems = resolved.SelectMany(static (r, _) => r.Problems);
+        context.RegisterSourceOutput(problems.Where(static p => !p.IsWarning), Report);
+
+        // The one step that sees the compilation, and so runs after every edit, for each warning there is.
+        context.RegisterSourceOutput(
+            problems.Where(static p => p.IsWarning).Combine(context.CompilationProvider),
+            static (c, pair) => c.ReportDiagnostic(pair.Left.ToDiagnostic(pair.Right)));
 
         // Without the places members are declared at, so that an edit above them prints nothing again.
         var models = resolved

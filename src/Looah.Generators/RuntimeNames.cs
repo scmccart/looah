@@ -16,7 +16,8 @@ internal static class RuntimeNames
     public const string MetamethodAttribute = "Looah.LuaMetamethodAttribute";
     public const string MarshalAttribute = "Looah.LuaMarshalAttribute";
     public const string MarshalerAttribute = "Looah.LuaMarshalerAttribute";
-    public const string NamingAttribute = "Looah.LuaNamingAttribute";
+    public const string ViewAttribute = "Looah.LuaCollectionViewAttribute";
+    public const string NamingAttribute ="Looah.LuaNamingAttribute";
     public const string TableAttribute = "Looah.LuaTableAttribute";
     public const string IgnoreAttribute = "Looah.LuaIgnoreAttribute";
     public const string ExtraAttribute = "Looah.LuaExtraAttribute";
@@ -62,6 +63,16 @@ internal static class RuntimeNames
         "T[]" or "IReadOnlyList`1" => "global::Looah.LuaArrayMarshaler",
         "List`1" => "global::Looah.LuaListMarshaler",
         "Dictionary`2" or "IReadOnlyDictionary`2" => "global::Looah.LuaDictionaryMarshaler",
+        _ => null,
+    };
+
+    /// <summary>The marshaler of a live view through an interface of <c>System.Collections.Generic</c>, or null.</summary>
+    public static string? ViewMarshaler(string metadataName) => metadataName switch
+    {
+        "IList`1" => "global::Looah.LuaListViewMarshaler",
+        "IDictionary`2" => "global::Looah.LuaDictionaryViewMarshaler",
+        "IReadOnlyList`1" => "global::Looah.LuaReadOnlyListViewMarshaler",
+        "IReadOnlyDictionary`2" => "global::Looah.LuaReadOnlyDictionaryViewMarshaler",
         _ => null,
     };
 

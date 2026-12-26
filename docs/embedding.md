@@ -433,15 +433,75 @@ Members and parameters of a bound object can have these types with no registrati
 - **Arrays, `List<T>`, `IReadOnlyList<T>`, `Dictionary<K, V>` and `IReadOnlyDictionary<K, V>` are copied too.** A list has the
   entries 1 to n, so a table with only other keys isn't one. Nulls at its end are lost, as a table can't hold them. Keys are
   strings, numbers, enums, `bool` or `char`; if you write a marshaler for another key type, give the type a hash code that a
-  script can't make collide. A `[LuaBinding]` for a collection's type makes it live instead. To use a copy in a call, register its marshaler:
+  script can't make collide. To use a copy in a call, register its marshaler:
   `engine.RegisterMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>()`.
 - **A copy is a copy.** `player.items[1] = x` changes a table made for that one expression, and not the player's list. The
-  script has to take the list, change it and assign it back.
+  script has to take the list, change it and assign it back. The build warns of a property like that (LUA009); a
+  [view](#let-scripts-change-a-collection) is the usual answer.
 - **No Lua code runs.** Metamethods are ignored, so a table that inherits defaults through `__index` seems to lack them.
 - **What a table can cost is bounded.** Tables nested deeper than `MaxNesting`, which ends one that contains itself, or with
   more than `MaxConvertedEntries` entries in all, 10 million by default, are errors. So is a conversion that would make more
   than `MaxMemory`. A .NET object that contains itself is an
   `InvalidOperationException`.
+
+## Let scripts change a collection
+
+A member, parameter or result of type `IList<T>` or `IDictionary<K, V>` is a live view: scripts read and change the host's
+own collection. `[LuaCollectionView]` does the same for `List<T>`, arrays, `ObservableCollection<T>` and any other class that
+has one of those interfaces.
+
+```csharp
+[LuaObject]
+public partial class Camp
+{
+    [LuaMember]
+    public IList<string> Notes { get; } = new List<string> { "arrived" };
+
+    [LuaMember, LuaCollectionView]
+    public Dictionary<string, int> Stock { get; } = new() { ["rope"] = 2, ["lamp"] = 1 };
+
+    [LuaMember, LuaCollectionView(ReadOnly = true)]
+    public List<string> Rules { get; } = ["no fires"];
+}
+```
+
+```csharp
+var engine = new LuaEngine();
+var camp = new Camp();
+engine.Globals[engine.CreateString("camp")] = engine.Binding<Camp.LuaBinding>().ToLua(camp);
+var chunk = (LuaLoadResult.Loaded)engine.Load(
+    """
+    local notes, stock = camp.notes, camp.stock
+    notes[#notes + 1] = "rained"            -- or notes:insert("rained")
+    stock.rope = stock.rope + 1
+    stock.lamp = nil                        -- removes the entry
+    for i, note in notes:iter() do stock[note] = i end
+    """,
+    "=sample");
+engine.Call(chunk.Function);
+Console.WriteLine($"{string.Join(", ", camp.Notes)}; {string.Join(", ", camp.Stock)}"); // arrived, rained; [rope, 3], [arrived, 1], [rained, 2]
+```
+
+- **Lua's `pairs`, `ipairs` and `table` functions work only on tables.** Use `v:iter()` in a `for`, and `v:insert(x)`,
+  `v:insert(i, x)`, `v:remove()` and `v:remove(i)` on a list.
+- **A list can only grow at its end or by `insert`.** Assigning nil stores a null if the elements can be null, and is an
+  error if not; it doesn't remove.
+- **A dictionary's entry named `iter` hides the method.** `for k, x in d() do` always works. Entries can be changed and
+  removed during such a loop, but not added.
+- **A script can pass a view where a copy is taken,** and a table where a view is, if a new `List<T>`, array or
+  `Dictionary<K, V>` fits: `camp.notes = { "new" }` works if the property can be set. A method that changes a list it is
+  given then changes one the script never sees.
+- **What scripts add counts against `MaxMemory`** while it is in the collection. Values you take out to keep elsewhere no
+  longer do. Lua values in a collection count only if it is a `List<T>`, an array or a `Dictionary<K, V>`.
+- **Give a dictionary with number keys `LuaMarshal.KeyComparer<TKey>()`** if scripts can add to it. .NET hashes a number to
+  itself, so a script could choose keys that collide and make every lookup slow. String keys need nothing.
+- **Reading and assigning allocate nothing** beside what an element needs, and a `for` over a list doesn't either. One over
+  a dictionary allocates its iterator.
+- **To use a view in a call,** register its marshaler:
+  `engine.RegisterMarshaler<IList<int>, LuaListViewMarshaler<IList<int>, int, LuaValueMarshaler<int>>>()`. Views whose
+  elements differ, if only as `string` and `string?`, aren't accepted for each other.
+- **For other members or names,** write a `[LuaBinding(typeof(List<Item>))]`: it replaces the copies and views of the type,
+  but for those marked `[LuaCollectionView]`.
 
 ## Run coroutines
 

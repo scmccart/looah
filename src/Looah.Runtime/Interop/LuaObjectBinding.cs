@@ -221,7 +221,7 @@ public abstract class LuaObjectBinding
 
     // The engine calls this for each of its bindings. Not an ILuaMemoryHolder: the target of the methods' delegates, a
     // binding would be measured once for each of them.
-    internal void MeasureMemory(MemoryTrace trace)
+    internal virtual void MeasureMemory(MemoryTrace trace)
     {
         trace.Mark(Metatable);
         trace.Mark(Members);
@@ -550,6 +550,11 @@ public readonly ref struct LuaAssignment
     /// <exception cref="LuaException">"'spawn.items[3]' of Level can't be a string: a number was expected".</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public TValue Convert<TValue, TMarshaler>()
+        where TMarshaler : ILuaMarshaler<TValue> => Convert<TValue, TMarshaler>(out _);
+
+    /// <summary>The same, with the bytes the result takes as far as its conversion counted them.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal TValue Convert<TValue, TMarshaler>(out long size)
         where TMarshaler : ILuaMarshaler<TValue>
     {
         var reading = new LuaReading(_binding.Engine);
@@ -558,8 +563,14 @@ public readonly ref struct LuaAssignment
             Fail(reading.Failure, TMarshaler.Expected);
         }
 
+        size = reading.Bytes;
         return result;
     }
+
+    /// <summary>Raises the error of an assignment that is refused whatever the value.</summary>
+    [DoesNotReturn]
+    internal void Refuse(string reason) =>
+        LuaErrors.Run(_thread, $"{LuaObjectBinding.KeyText(_key)} of {_binding.TypeName} can't be assigned: {reason}");
 
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
     private void Fail(ReadingFailure? failure, string expected)

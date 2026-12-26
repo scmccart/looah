@@ -40,6 +40,13 @@ public static class LuaMarshal
             }
         }
     }
+
+    /// <summary>
+    /// A comparer for a dictionary to which scripts can add keys, as through a view of it. .NET hashes a number to itself, so
+    /// a script could choose numbers that collide and make every lookup slow; this one hashes numbers and enums with a secret.
+    /// For strings, which .NET protects itself, and other types it is the default comparer.
+    /// </summary>
+    public static IEqualityComparer<TKey> KeyComparer<TKey>() => KeyedComparer<TKey>.Any ?? (IEqualityComparer<TKey>)EqualityComparer<TKey>.Default;
 }
 
 /// <summary>
@@ -181,6 +188,11 @@ public readonly struct LuaArrayMarshaler<T, TMarshaler> : ILuaMarshaler<T[]>, IL
     /// <inheritdoc/>
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T[] result)
     {
+        if (value.IsUserdata)
+        {
+            return LuaSequence.TryCopyView<T, TMarshaler>(ref reading, value, out result);
+        }
+
         result = null;
         if (!LuaSequence.TryEnter<T>(ref reading, value, out var table, out var count))
         {
@@ -221,6 +233,16 @@ public readonly struct LuaListMarshaler<T, TMarshaler> : ILuaMarshaler<List<T>>
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out List<T> result)
     {
         result = null;
+        if (value.IsUserdata)
+        {
+            if (LuaSequence.TryCopyView<T, TMarshaler>(ref reading, value, out var viewed))
+            {
+                result = [.. viewed];
+            }
+
+            return result is not null;
+        }
+
         if (!LuaSequence.TryEnter<T>(ref reading, value, out var table, out var count))
         {
             return false;
@@ -292,6 +314,34 @@ internal static class LuaSequence
             ? reading.TryTake(count) && reading.TryCharge<T>(count)
             : reading.Refuse("table too sparse to be a list");
     }
+
+    /// <summary>Copies the collection a script has a view of, so that it can pass <c>player.items</c> where a copy is taken.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool TryCopyView<T, TMarshaler>(ref LuaReading reading, LuaValue value, [NotNullWhen(true)] out T[]? items)
+        where TMarshaler : ILuaMarshaler<T>
+    {
+        items = null;
+        if (reading.Engine.Binding<ListView<T, TMarshaler>>().TryFromLua(value, out var list))
+        {
+            if (!TryTake<T>(ref reading, list.Count))
+            {
+                return false;
+            }
+
+            items = [.. list];
+            return true;
+        }
+
+        if (!reading.Engine.Binding<ReadOnlyListView<T, TMarshaler>>().TryFromLua(value, out var fixedList) || !TryTake<T>(ref reading, fixedList.Count))
+        {
+            return false;
+        }
+
+        items = [.. fixedList];
+        return true;
+    }
+
+    private static bool TryTake<T>(ref LuaReading reading, int count) => reading.TryTake(count) && reading.TryCharge<T>(count);
 
     // Not inlined, so that the JIT's budget for inlining goes to the loop: twice as fast.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -375,7 +425,40 @@ public readonly struct LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValu
     }
 
     /// <inheritdoc/>
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out Dictionary<TKey, TValue> result)
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out Dictionary<TKey, TValue> result) =>
+        value.IsUserdata ? TryCopyView(ref reading, value, out result) : TryRead(ref reading, value, grows: false, out result);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool TryCopyView(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out Dictionary<TKey, TValue> result)
+    {
+        result = null;
+        var engine = reading.Engine;
+        var (entries, count) =
+            engine.Binding<DictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshaler>>().TryFromLua(value, out var writable) ? (writable, writable.Count)
+            : engine.Binding<ReadOnlyDictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshaler>>().TryFromLua(value, out var fixedEntries) ? (fixedEntries, fixedEntries.Count)
+            : ((IEnumerable<KeyValuePair<TKey, TValue>>?)null, 0);
+        if (entries is null || !TryTake(ref reading, count))
+        {
+            return false;
+        }
+
+        result = new Dictionary<TKey, TValue>(count, KeyedComparer<TKey>.For(count));
+        foreach (var (key, item) in entries)
+        {
+            result[key] = item;   // the host's comparer may tell more keys apart
+        }
+
+        return true;
+    }
+
+    private static bool TryTake(ref LuaReading reading, int count) =>
+        reading.TryTake(count) && reading.TryCharge<(TKey, TValue)>(count) && reading.TryCharge<byte>((long)count * EntryOverhead);
+
+    /// <param name="reading">The conversion.</param>
+    /// <param name="value">The table.</param>
+    /// <param name="grows">Whether scripts may add keys to the result later.</param>
+    /// <param name="result">The new dictionary.</param>
+    internal static bool TryRead(ref LuaReading reading, LuaValue value, bool grows, [MaybeNullWhen(false)] out Dictionary<TKey, TValue> result)
     {
         result = null;
         if (!reading.TryEnter(value, out var table) || !reading.TryVisit(table))
@@ -389,12 +472,12 @@ public readonly struct LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValu
             count++;
         }
 
-        if (!reading.TryTake(count) || !reading.TryCharge<(TKey, TValue)>(count) || !reading.TryCharge<byte>((long)count * EntryOverhead))
+        if (!TryTake(ref reading, count))
         {
             return false;
         }
 
-        var items = new Dictionary<TKey, TValue>(count, KeyedComparer<TKey>.For(count));
+        var items = new Dictionary<TKey, TValue>(count, grows ? KeyedComparer<TKey>.Any : KeyedComparer<TKey>.For(count));
         foreach (var (key, item) in table)
         {
             if (!TKeyMarshaler.TryFromLua(ref reading, key, out var k))
