@@ -148,19 +148,49 @@ internal sealed class ListView<T, TMarshaler> : ListViewBase<IList<T>, T, TMarsh
             return;
         }
 
-        var growth = Engine.Growth.Prepare(self, ListKind<T>.Instance, count, 0, item, made);
-        var old = growth is null ? 0 : ViewElement<T>.SizeOf(self[index]);
-        self[index] = item;
-        growth?.Replaced(ViewElement<T>.SizeOf(item, made), old, count);
+        if (Engine.Growth.Prepare(self, ListKind<T>.Instance, count, 0, item, made) is not { } growth)
+        {
+            self[index] = item;
+            return;
+        }
+
+        // Noted first, as a list that tells others it changed may call a script, or throw after it has changed.
+        var taken = growth.Replaced(ViewElement<T>.SizeOf(item, made), ViewElement<T>.SizeOf(self[index]), count);
+        try
+        {
+            self[index] = item;
+        }
+        catch
+        {
+            growth.Restore(taken);
+            throw;
+        }
     }
 
     private void Add(IList<T> list, int index, T item, in Made made)
     {
         // The conversion may have called the host, and so changed it.
         var count = list.Count;
-        var growth = Engine.Growth.Prepare(list, ListKind<T>.Instance, count, ListKind<T>.GrowthOf(list), item, made);
-        var storage = growth is null ? 0 : ListKind<T>.StorageOf(list);
+        var grows = ListKind<T>.GrowthOf(list);
+        if (Engine.Growth.Prepare(list, ListKind<T>.Instance, count, grows, item, made) is not { } growth)
+        {
+            Put(list, index, count, item);
+            return;
+        }
+
+        var size = ViewElement<T>.SizeOf(item, made);
+        growth.Added(size, 0, grows, count + 1);
         try
+        {
+            Put(list, index, count, item);
+        }
+        catch when (list.Count <= count)
+        {
+            growth.Removed(size, 0, count);
+            throw;
+        }
+
+        static void Put(IList<T> list, int index, int count, T item)
         {
             if (index == count)
             {
@@ -169,14 +199,6 @@ internal sealed class ListView<T, TMarshaler> : ListViewBase<IList<T>, T, TMarsh
             else
             {
                 list.Insert(index, item);
-            }
-        }
-        finally
-        {
-            // A list that tells others it changed may throw after it has.
-            if (growth is not null && list.Count is var now && now > count)
-            {
-                growth.Added(ViewElement<T>.SizeOf(item, made), ListKind<T>.StorageOf(list) - storage, now);
             }
         }
     }
@@ -225,10 +247,19 @@ internal sealed class ListView<T, TMarshaler> : ListViewBase<IList<T>, T, TMarsh
         var index = (int)position - 1;
         var item = list[index];
         var removed = ToLua(item);
-        var growth = Engine.Growth.Known(list);
-        var (count, storage) = growth is null ? default : (list.Count, ListKind<T>.StorageOf(list));
-        list.RemoveAt(index);
-        growth?.Removed(ViewElement<T>.SizeOf(item), ListKind<T>.StorageOf(list) - storage, count);
+        var count = list.Count;
+        try
+        {
+            list.RemoveAt(index);
+        }
+        finally
+        {
+            if (Engine.Growth.Known(list) is { } growth && list.Count is var left && left < count)
+            {
+                growth.Removed(ViewElement<T>.SizeOf(item), 0, left);
+            }
+        }
+
         return c.Return(removed);
     }
 }
@@ -389,52 +420,89 @@ internal sealed class DictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshale
         }
 
         var reading = new LuaReading(Engine);
+        reading.BeginMade(holds: !ViewElement<TKey>.IsLua);
         if (!TKeyMarshaler.TryFromLua(ref reading, key, out var k))
         {
             value.Refuse($"each key must be {TKeyMarshaler.Expected}");
         }
 
-        if (!value.Value.IsNil)
+        if (value.Value.IsNil)
         {
-            var item = value.Convert<TValue, TValueMarshaler>(ViewElement<TValue>.IsNoted, out var made);
-            if (self.TryGetValue(k, out var old))
-            {
-                var growth = Engine.Growth.Prepare(self, DictionaryKind<TKey, TValue>.Instance, self.Count, 0, item, made);
-                self[k] = item;
-                growth?.Replaced(ViewElement<TValue>.SizeOf(item, made), ViewElement<TValue>.SizeOf(old), self.Count);
-            }
-            else
-            {
-                Add(self, k, item, made);
-            }
+            Remove(self, k);
+            return;
         }
-        else if (self.TryGetValue(k, out var gone))
+
+        var item = value.Convert<TValue, TValueMarshaler>(ViewElement<TValue>.IsNoted, out var made);
+        if (!self.TryGetValue(k, out var old))
         {
-            var growth = Engine.Growth.Known(self);
-            var (count, storage) = growth is null ? default : (self.Count, DictionaryKind<TKey, TValue>.StorageOf(self));
-            if (self.Remove(k))
+            Add(self, k, reading.EndMade(default, apart: false), item, made);
+            return;
+        }
+
+        var count = self.Count;
+        if (Engine.Growth.Prepare(self, DictionaryKind<TKey, TValue>.Instance, count, 0, item, made) is not { } growth)
+        {
+            self[k] = item;
+            return;
+        }
+
+        var taken = growth.Replaced(ViewElement<TValue>.SizeOf(item, made), ViewElement<TValue>.SizeOf(old), count);
+        try
+        {
+            self[k] = item;
+        }
+        catch
+        {
+            growth.Restore(taken);
+            throw;
+        }
+    }
+
+    private void Remove(IDictionary<TKey, TValue> self, TKey key)
+    {
+        if (!self.TryGetValue(key, out var gone))
+        {
+            return;
+        }
+
+        var count = self.Count;
+        try
+        {
+            self.Remove(key);
+        }
+        finally
+        {
+            if (Engine.Growth.Known(self) is { } growth && self.Count is var left && left < count)
             {
-                growth?.Removed(ViewElement<TValue>.SizeOf(gone) + ViewElement<TKey>.SizeOf(k), DictionaryKind<TKey, TValue>.StorageOf(self) - storage, count);
+                growth.Removed(ViewElement<TValue>.SizeOf(gone), ViewElement<TKey>.SizeOf(key) ?? 0, left);
             }
         }
     }
 
-    private void Add(IDictionary<TKey, TValue> self, TKey key, TValue item, in Made made)
+    private void Add(IDictionary<TKey, TValue> self, TKey key, in Made keyMade, TValue item, in Made made)
     {
+        Engine.Growth.RefuseUnmarked(self, DictionaryKind<TKey, TValue>.Instance, key, keyMade);
         var count = self.Count;
-        var keySize = ViewElement<TKey>.SizeOf(key, default);
-        var growth = Engine.Growth.Prepare(self, DictionaryKind<TKey, TValue>.Instance, count, DictionaryKind<TKey, TValue>.GrowthOf(self), item, made, keySize);
-        var storage = growth is null ? 0 : DictionaryKind<TKey, TValue>.StorageOf(self);
+        var grows = DictionaryKind<TKey, TValue>.GrowthOf(self);
+
+        // At least 1 if it isn't a plain value, so that there is an entry by which a measurement finds a Lua value.
+        var keySize = ViewElement<TKey>.IsNoted ? Math.Max(1, ViewElement<TKey>.IsObject ? keyMade.Bytes : ViewElement<TKey>.SizeOf(key, keyMade)) : 0;
+        if (Engine.Growth.Prepare(self, DictionaryKind<TKey, TValue>.Instance, count, grows, item, made, keySize) is not { } growth)
+        {
+            self[key] = item;
+            return;
+        }
+
+        var size = ViewElement<TValue>.SizeOf(item, made);
+        growth.Added(size, keySize, grows, count + 1);
         try
         {
             self[key] = item;
         }
-        finally
+        catch when (self.Count <= count)
         {
-            if (growth is not null && self.Count is var now && now > count)
-            {
-                growth.Added(keySize + ViewElement<TValue>.SizeOf(item, made), DictionaryKind<TKey, TValue>.StorageOf(self) - storage, now);
-            }
+            growth.Removed(size, keySize, count);
+            throw;
         }
     }
 
@@ -451,10 +519,9 @@ internal sealed class DictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshale
         var text = Decode(key, buffer);
         if (value.Value.IsNil)
         {
-            var count = lookup.Dictionary.Count;
             if (lookup.Remove(text, out var known, out var gone))
             {
-                Engine.Growth.Known(self)?.Removed(ViewElement<TValue>.SizeOf(gone) + MemoryBudget.TextBytes(known.Length), 0, count);
+                Engine.Growth.Known(self)?.Removed(ViewElement<TValue>.SizeOf(gone), MemoryBudget.TextBytes(known.Length), lookup.Dictionary.Count);
             }
 
             return true;
@@ -466,7 +533,7 @@ internal sealed class DictionaryView<TKey, TValue, TKeyMarshaler, TValueMarshale
         if (Unsafe.IsNullRef(ref place))
         {
             var name = new string(text);
-            Add(self, Unsafe.As<string, TKey>(ref name), item, made);   // TryLookup accepts only string keys
+            Add(self, Unsafe.As<string, TKey>(ref name), default, item, made);   // TryLookup accepts only string keys
             return true;
         }
 

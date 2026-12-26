@@ -12,8 +12,8 @@ internal readonly record struct Made(long Bytes, List<LuaValue>? Held);
 /// </summary>
 /// <remarks>
 /// There is an entry, with a weak reference, for each collection scripts added to, for each that a view's marshaler made of a
-/// table, as a script can keep that by its view, and for each object that a conversion made to be an element. What isn't
-/// known counts for too much rather than too little: a script picks what it replaces.
+/// table, as a script can keep that by its view, and for each object that a conversion made to be put into a collection. What
+/// isn't known counts for too much rather than too little: a script picks what it replaces.
 /// </remarks>
 internal sealed class HostGrowth(LuaEngine engine)
 {
@@ -49,7 +49,7 @@ internal sealed class HostGrowth(LuaEngine engine)
 
     /// <summary>
     /// Charges an element about to be put into a collection, and what the collection grows by. Call it before changing
-    /// anything, as it may raise an error, and <see cref="Entry.Added"/> or <see cref="Entry.Replaced"/> of the result after.
+    /// anything, as it may raise an error, and then note the change in the result.
     /// </summary>
     /// <param name="collection">The collection.</param>
     /// <param name="kind">Its kind.</param>
@@ -57,8 +57,8 @@ internal sealed class HostGrowth(LuaEngine engine)
     /// <param name="grows">The storage it is about to allocate.</param>
     /// <param name="item">The element.</param>
     /// <param name="made">What its conversion made.</param>
-    /// <param name="key">What the key takes, if there is a new one.</param>
-    /// <returns>Null if there is nothing to note after.</returns>
+    /// <param name="key">What the key takes, if there is a new one that isn't a plain value.</param>
+    /// <returns>Null if there is nothing to note.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Entry? Prepare<T>(object collection, HostKind kind, int count, long grows, T item, in Made made, long key = 0) =>
         !RuntimeHelpers.IsReferenceOrContainsReferences<T>() && grows + key == 0 ? null : PrepareEntry(collection, kind, count, grows, item, made, key);
@@ -67,7 +67,7 @@ internal sealed class HostGrowth(LuaEngine engine)
     {
         if (ViewElement<T>.IsObject && made.Bytes > 0)
         {
-            Track(item!, null, 0, made);
+            Track(item!, null, 1, made);
         }
 
         if ((ViewElement<T>.IsObject || !RuntimeHelpers.IsReferenceOrContainsReferences<T>()) && grows + key == 0)
@@ -75,17 +75,30 @@ internal sealed class HostGrowth(LuaEngine engine)
             return null;
         }
 
-        // A measurement couldn't find them there.
+        RefuseUnmarked(collection, kind, item, made);
+        var size = ViewElement<T>.SizeOf(item, made) + grows + key;
+        var entry = Known(collection);
+        if (entry is null)
+        {
+            entry = Add(collection, size);
+        }
+        else
+        {
+            entry.Use(collection, kind, count);
+            engine.Memory.Charge(size);
+        }
+
+        entry.Kind ??= kind;
+        return entry;
+    }
+
+    /// <summary>Raises an error if <paramref name="item"/> has Lua values that a measurement couldn't find in the collection.</summary>
+    public void RefuseUnmarked<T>(object collection, HostKind kind, T item, in Made made)
+    {
         if ((ViewElement<T>.IsLua ? !kind.IsNets(collection) && IsCollected(item) : ViewElement<T>.IsRecord && made.Held is not null) && engine.Memory.Max < long.MaxValue)
         {
             LuaErrors.Run(engine.Current, "a Lua object can't be kept in this collection, where it isn't counted against the memory limit");
         }
-
-        var entry = Known(collection) ?? Add(collection);
-        entry.Kind ??= kind;
-        entry.Settle(count);
-        engine.Memory.Charge(ViewElement<T>.SizeOf(item, made) + grows + key);
-        return entry;
     }
 
     private static bool IsCollected<T>(T item) => item is LuaValue value ? value.AsObject() is not null : item is not null;
@@ -93,23 +106,17 @@ internal sealed class HostGrowth(LuaEngine engine)
     /// <summary>Counts an object a conversion made, for as long as it lives.</summary>
     public void Track(object made, HostKind? kind, int count, in Made content)
     {
-        var entry = Known(made);
-        if (entry is null)
-        {
-            engine.Memory.Charge(content.Bytes);
-            entry = Add(made);
-        }
-
-        // At most, and not in all: a marshaler may give one object many times, as an empty array is.
+        var entry = Known(made) ?? Add(made, content.Bytes);
         entry.Kind ??= kind;
         var storage = kind?.Storage(made) ?? 0;
         var text = kind?.Text(made, null) ?? long.MaxValue;
         entry.Made(count, text < long.MaxValue ? text : Math.Max(0, content.Bytes - storage), storage, content.Held);
     }
 
-    private Entry Add(object collection)
+    // In one charge with what the entry will count: a measurement would forget that if it were charged before.
+    private Entry Add(object collection, long size)
     {
-        engine.Memory.Charge(EntrySize);
+        engine.Memory.Charge(EntrySize + size);
         if (_used >= _pruneAt)
         {
             Prune();
@@ -151,18 +158,37 @@ internal sealed class HostGrowth(LuaEngine engine)
         _pruneAt = Math.Max(MinPrune, _used * 2);
     }
 
-    /// <summary>Reports the sizes, as weakly held: .NET may not have collected yet what the host has dropped.</summary>
+    /// <summary>
+    /// Reports the sizes, as weakly held: .NET may not have collected yet what the host has dropped. What it has collected is
+    /// forgotten first.
+    /// </summary>
     public void MeasureMemory(MemoryTrace trace)
     {
         trace.AddScan(_used);
         trace.Growth = this;
+        var size = 0L;
+        var dead = false;
         foreach (var first in _entries.Values)
         {
             for (var entry = first; entry is not null; entry = entry.Next)
             {
-                trace.AddWeaklyHeld(default, EntrySize + (entry.Collection.TryGetTarget(out var collection) ? entry.Measure(collection, trace) : 0));
+                if (entry.Collection.TryGetTarget(out var collection))
+                {
+                    size += EntrySize + entry.Measure(collection, trace);
+                }
+                else
+                {
+                    dead = true;
+                }
             }
         }
+
+        if (dead)
+        {
+            Prune();
+        }
+
+        trace.AddWeaklyHeld(default, size);
     }
 
     /// <summary>Marks the Lua values in the collections, once all else is marked.</summary>
@@ -174,21 +200,34 @@ internal sealed class HostGrowth(LuaEngine engine)
             {
                 if (entry.Collection.TryGetTarget(out var collection))
                 {
-                    trace.MarkAll(CollectionsMarshal.AsSpan(entry.Held));
+                    trace.AddScan(entry.Held.Length);
+                    foreach (var held in entry.Held)
+                    {
+                        if (held.TryGetTarget(out var value))
+                        {
+                            trace.Mark(new LuaValue(value));
+                        }
+                    }
+
                     entry.Kind?.Mark(collection, engine, trace);
                 }
             }
         }
     }
 
-    /// <summary>What scripts put into one collection, or what an element made for them takes.</summary>
+    /// <summary>What scripts put into one collection, or what an object made for them takes.</summary>
+    /// <remarks>
+    /// Of the elements only their number is known, and the least and the most that one of the scripts' took. While the host
+    /// changes nothing, they take no more than <see cref="Contents"/>, less the least for each of <c>_elements</c> that isn't
+    /// really a script's. So to take the least off for an element of unknown size never takes off too much. And they never
+    /// take more than the most for each, which ends the excess that adds up. Two things can be missed: what a known size of a
+    /// host's element takes off, once each, and what a host's collection does while it is being changed.
+    /// </remarks>
     internal sealed class Entry(object collection)
     {
-        // The elements that scripts are taken to have put there, never more than there are, and the least that one of them
-        // takes. So what they all take is at least that many times the least, and taking the least off for an element of
-        // unknown size never takes off too much.
-        private int _elements;
+        private int _elements;   // never more than there are
         private long _least = long.MaxValue;
+        private long _most;
         private long _storage;
 
         public WeakReference<object> Collection { get; } = new(collection);
@@ -200,76 +239,112 @@ internal sealed class HostGrowth(LuaEngine engine)
         /// <summary>What the elements take beside the collection's own storage.</summary>
         public long Contents { get; private set; }
 
-        /// <summary>Lua values that were in the table the object was made of.</summary>
-        public List<LuaValue>? Held { get; private set; }
+        /// <summary>
+        /// Lua values that were in the table the object was made of. Weakly: the object has those it needs, and one of them may
+        /// lead to the object.
+        /// </summary>
+        public WeakReference<LuaObject>[] Held { get; private set; } = [];
 
         /// <summary>All it counts for (tests).</summary>
         internal long Total => Contents + _storage;
 
         public bool IsOf(object other) => Collection.TryGetTarget(out var target) && ReferenceEquals(target, other);
 
-        /// <summary>Notes what a conversion made.</summary>
+        /// <summary>Notes what a conversion made. At most, and not in all: a marshaler may give one object many times, as an empty array is.</summary>
         public void Made(int count, long contents, long storage, List<LuaValue>? held)
         {
-            Contents = Math.Max(Contents, contents);
+            Contents = _most = Math.Max(Contents, contents);
             _storage = Math.Max(_storage, storage);
-            Held ??= held;
             _elements = count;
             _least = 0;
+            if (held is not null)
+            {
+                Held = [.. held.Select(v => new WeakReference<LuaObject>(v.AsObject()!))];
+            }
         }
 
-        /// <summary>Notes an element added.</summary>
-        /// <param name="size">What it takes.</param>
-        /// <param name="grown">What the collection's storage grew by.</param>
-        /// <param name="count">How many elements there are now.</param>
-        public void Added(long size, long grown, int count)
+        /// <summary>Notes an element about to be added.</summary>
+        /// <param name="size">What it takes, without its key.</param>
+        /// <param name="key">What its key takes.</param>
+        /// <param name="grows">What the collection's storage grows by.</param>
+        /// <param name="count">How many elements there will be.</param>
+        public void Added(long size, long key, long grows, int count)
         {
-            _elements = Math.Min(_elements + 1, count);
-            _storage += grown;
-            Contents += size;
-            _least = Math.Min(_least, size);
+            _storage += grows;
+            Put(size, size + key, count);
+            Cap();
         }
 
-        /// <summary>Notes an element replaced by one that takes <paramref name="size"/>.</summary>
+        /// <summary>Notes an element about to be replaced by one that takes <paramref name="size"/>.</summary>
         /// <param name="size">What the new one takes.</param>
-        /// <param name="old">What the old one took, or null if that can't be told.</param>
+        /// <param name="old">What the old one takes, or null if that can't be told.</param>
         /// <param name="count">How many elements there are.</param>
-        public void Replaced(long size, long? old, int count)
+        /// <returns>What was taken off for the old one, for <see cref="Restore"/> if it stays.</returns>
+        public long Replaced(long size, long? old, int count)
         {
-            Contents = Math.Max(0, Contents + size - (old ?? Least(count)));
-            _elements = Math.Min(_elements + 1, count);
-            _least = Math.Min(_least, size);
+            var taken = Math.Min(Contents, _elements < count ? 0 : old ?? Least);
+            Contents -= taken;
+            Put(size, size, count);
+            Cap();
+            return taken;
+        }
+
+        /// <summary>Counts an element again that was not replaced after all, or may not have been.</summary>
+        public void Restore(long taken)
+        {
+            Contents += taken;
+            _most = Math.Max(_most, taken);
+            Cap();
         }
 
         /// <summary>Notes an element removed.</summary>
-        /// <param name="old">What it took, or null if that can't be told.</param>
-        /// <param name="grown">What the collection's storage grew by, which is less than nothing.</param>
-        /// <param name="count">How many elements there were.</param>
-        public void Removed(long? old, long grown, int count)
+        /// <param name="size">What it took without its key, or null if that can't be told.</param>
+        /// <param name="key">What its key took.</param>
+        /// <param name="count">How many elements are left.</param>
+        public void Removed(long? size, long key, int count)
         {
-            Contents = Math.Max(0, Contents - (old ?? Least(count)));
-            _storage = Math.Max(0, _storage + grown);
-            _elements = Math.Min(_elements, count - 1);
-            Settle(count - 1);
+            // Nothing while it could be one of the host's, which isn't counted.
+            if (_elements > count)
+            {
+                Contents = Math.Max(0, Contents - (size ?? Least) - key);
+            }
+
+            Settle(count);
         }
 
-        // Nothing while the element could be one of the host's, which isn't counted.
-        private long Least(int count) => _elements < count || _least == long.MaxValue ? 0 : _least;
+        private long Least => _least == long.MaxValue ? 0 : _least;
 
-        /// <summary>Takes off what the host has removed, now that there are <paramref name="count"/>: which can't be told.</summary>
+        private void Put(long size, long all, int count)
+        {
+            Contents += all;
+            _elements = Math.Min(_elements + 1, count);
+            _least = Math.Min(_least, size);
+            _most = Math.Max(_most, all);
+        }
+
+        private void Cap() => Contents = Math.Min(Contents, _elements * _most);
+
+        /// <summary>Takes off what the host has removed, now that there are <paramref name="count"/>.</summary>
         public void Settle(int count)
         {
+            _elements = Math.Min(_elements, count);
             if (count == 0)
             {
-                Contents = 0;
-                Held = null;
-                _elements = 0;
                 _least = long.MaxValue;
+                _most = 0;
+                Held = [];
             }
-            else if (count < _elements)
+
+            Cap();
+        }
+
+        /// <summary>Settles before a script changes the collection, when a host's own can be looked at.</summary>
+        public void Use(object collection, HostKind kind, int count)
+        {
+            Settle(count);
+            if (!kind.IsNets(collection))
             {
-                Contents = (long)(Contents * ((double)count / _elements));
-                _elements = count;
+                _storage = Math.Min(_storage, kind.Storage(collection));
             }
         }
 
@@ -283,7 +358,7 @@ internal sealed class HostGrowth(LuaEngine engine)
                 Contents = Math.Min(Contents, kind.Text(collection, trace));
             }
 
-            return Contents + _storage;
+            return Total;
         }
     }
 }
@@ -311,7 +386,8 @@ internal sealed class ListKind<T> : HostKind
 {
     public static readonly ListKind<T> Instance = new();
 
-    public override bool IsNets(object collection) => collection is List<T> or T[];
+    // Not a class derived from List<T>, which may implement the interface its own way.
+    public override bool IsNets(object collection) => collection.GetType() == typeof(List<T>) || collection is T[];
 
     public override int Count(object collection) => ((ICollection<T>)collection).Count;
 
@@ -381,7 +457,7 @@ internal sealed class DictionaryKind<TKey, TValue> : HostKind
 
     private static long EntrySize => Unsafe.SizeOf<(TKey, TValue)>() + EntryOverhead;
 
-    public override bool IsNets(object collection) => collection is Dictionary<TKey, TValue>;
+    public override bool IsNets(object collection) => collection.GetType() == typeof(Dictionary<TKey, TValue>);
 
     public override int Count(object collection) => ((ICollection<KeyValuePair<TKey, TValue>>)collection).Count;
 
@@ -390,9 +466,12 @@ internal sealed class DictionaryKind<TKey, TValue> : HostKind
     public static long StorageOf(ICollection<KeyValuePair<TKey, TValue>> dictionary) =>
         EntrySize * (dictionary is Dictionary<TKey, TValue> own ? own.Capacity : 2L * dictionary.Count);
 
-    /// <summary>What adding an entry will allocate, about: a <see cref="Dictionary{TKey, TValue}"/> grows to a prime number.</summary>
+    /// <summary>
+    /// What adding an entry will allocate, at most: a <see cref="Dictionary{TKey, TValue}"/> grows to the next prime number of
+    /// a list, from twice its size. A measurement sees what it was.
+    /// </summary>
     public static long GrowthOf(ICollection<KeyValuePair<TKey, TValue>> dictionary) =>
-        EntrySize * (dictionary is not Dictionary<TKey, TValue> own ? 2L : own.Count < own.Capacity ? 0 : Math.Max(3L, own.Capacity));
+        EntrySize * (dictionary is not Dictionary<TKey, TValue> own ? 2L : own.Count < own.Capacity ? 0 : 4L + (own.Capacity * 3L / 2));
 
     public override long Text(object collection, MemoryTrace? trace)
     {

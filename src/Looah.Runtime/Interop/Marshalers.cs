@@ -65,7 +65,7 @@ public readonly struct LuaValueMarshaler<T> : ILuaMarshaler<T>
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result) =>
-        LuaConvert<T>.TryFromLua(ref reading, value, out result) && (!ViewElement<T>.IsLua || reading.Hold(value));
+        LuaConvert<T>.TryFromLua(ref reading, value, out result) && (typeof(T) == typeof(string) ? reading.TryAdd(ViewElement<T>.SizeOf(result) ?? 0) : !ViewElement<T>.IsLua || reading.Hold(value));
 }
 
 /// <summary>Converts a string, which it counts by its length: a table can have one long string many times.</summary>
@@ -321,7 +321,7 @@ internal static class LuaSequence
         where TMarshaler : ILuaMarshaler<T>
     {
         if (!Views.TryRead<T, TMarshaler>(reading.Engine, value, out items, out var count) || !TryTake<T>(ref reading, count)
-            || (!ViewElement<T>.IsSized && !TryShare(ref reading, items)))
+            || (!ViewElement<T>.IsSized && !TryShare(ref reading, items, count)))
         {
             return false;
         }
@@ -341,16 +341,17 @@ internal static class LuaSequence
     }
 
     /// <summary>Counts what scripts are known to have put into a collection whose elements don't tell their size.</summary>
-    public static bool TryShare(ref LuaReading reading, object items)
+    public static bool TryShare(ref LuaReading reading, object items, int count)
     {
         if (reading.Engine.Growth.Known(items) is not { } entry)
         {
             return true;
         }
 
-        foreach (var value in entry.Held ?? [])
+        entry.Settle(count);
+        foreach (var held in entry.Held)
         {
-            if (!reading.Hold(value))
+            if (held.TryGetTarget(out var value) && !reading.Hold(new LuaValue(value)))
             {
                 return false;
             }
@@ -452,7 +453,7 @@ public readonly struct LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValu
     {
         result = null;
         if (!Views.TryRead<TKey, TValue, TKeyMarshaler, TValueMarshaler>(reading.Engine, value, out var entries, out var count)
-            || !TryTake(ref reading, count) || (!ViewElement<TValue>.IsSized && !LuaSequence.TryShare(ref reading, entries)))
+            || !TryTake(ref reading, count) || ((!ViewElement<TKey>.IsSized || !ViewElement<TValue>.IsSized) && !LuaSequence.TryShare(ref reading, entries, count)))
         {
             return false;
         }

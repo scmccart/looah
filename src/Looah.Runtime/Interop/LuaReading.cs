@@ -26,6 +26,9 @@ public ref struct LuaReading
     // What an entry of a table takes at most: a node of a key, a value and a link, in an array that is at least half full.
     private const int EntrySize = 80;
 
+    // A weak reference to a Lua value, with its handle and its place in an array.
+    private const int HeldSize = 64;
+
     private int _depth;
     private long _entries;
     private long _bytes;
@@ -89,7 +92,7 @@ public ref struct LuaReading
         }
 
         (_held ??= []).Add(value);
-        return TryAdd(2 * MemoryBudget.ValueSize);
+        return TryAdd(HeldSize);
     }
 
     /// <summary>
@@ -138,12 +141,15 @@ public ref struct LuaReading
     public bool Try<T, TMarshaler>(LuaValue value, [MaybeNullWhen(false)] out T result)
         where TMarshaler : ILuaMarshaler<T>
     {
-        var (depth, failure) = (_depth, _failure);
+        var (depth, failure, made, held) = (_depth, _failure, _bytes - _apart, _held?.Count ?? 0);
         if (TMarshaler.TryFromLua(ref this, value, out result))
         {
             return true;
         }
 
+        // It counts for this conversion, but isn't in what comes of it.
+        _apart = _bytes - made;
+        _held?.RemoveRange(held, _held.Count - held);
         (_depth, _failure) = (depth, failure);
         return false;
     }
