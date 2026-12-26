@@ -206,7 +206,7 @@ internal sealed class ReadingFailure
         {
             if (i == Path.Count - 1 - Shown && i > Shown)
             {
-                text.Append("...");
+                text.Append("..");   // and the dot before a name
                 i = Shown - 1;
             }
 

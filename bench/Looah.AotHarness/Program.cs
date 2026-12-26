@@ -166,6 +166,21 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
     Console.WriteLine("bound derived " + engine.Eval("m:heal(3) m.mana = 4 return m.health, m.mana, m.friend == p, p.mana, pcall(function() m.friend = 1 end)"));
 }
 
+// Generated table conversions (add-generated-tables): a shape with collections of value and reference types, a member of a
+// binding, a failure's place, and a table that contains itself.
+{
+    var engine = TestLua.Engine();
+    engine.RegisterMarshaler<HarnessConfig, HarnessConfig.LuaShape>();
+    var config = engine.Invoke<HarnessConfig>(engine.Compile(
+        "return { name = 'c', sizes = { 1, 2 }, items = { { id = 1 }, { id = 2, tags = { 'a', 'b' } } }, moods = { [200] = 0.5 } }"));
+    Console.WriteLine($"table {config.Name} {config.Level} {config.Sizes.Sum()} {config.Items[1].Id} {string.Join(',', config.Items[1].Tags!)} {config.Moods![HarnessSmall.B]:R}");
+    var function = engine.Compile("local c = ... return c.name .. c.level .. #c.items .. c.items[2].tags[2] .. c.moods[200]");
+    Console.WriteLine("table back " + engine.Invoke<HarnessConfig, string>(function, config));
+    engine.Globals[engine.CreateString("p")] = engine.Binding<HarnessPlayer.LuaBinding>().ToLua(new HarnessPlayer());
+    Console.WriteLine("table member " + engine.Eval("p.config = { name = 'd' } p.config.name = 'e' return p.config.name, pcall(function() p.config = { name = 'd', items = { { id = 'x' } } } end)"));
+    Console.WriteLine("table cycle " + engine.Eval("local t = { name = 'd' } t.inner = t return pcall(function() p.config = t end)"));
+}
+
 // Containment on a 256 KB thread: deep recursion completes, unbounded recursion and .NET nesting fail cleanly.
 string containment = "";
 var thread = new Thread(
@@ -229,8 +244,30 @@ internal partial class HarnessPlayer
     public double Health { get; set; }
 
     [LuaMember]
+    public HarnessConfig? Config { get; set; }
+
+    [LuaMember]
     public void Heal(double amount) => Health += amount;
 }
+
+[LuaTable]
+internal partial class HarnessConfig
+{
+    public required string Name { get; init; }
+
+    public int Level { get; set; } = 3;
+
+    public double[] Sizes { get; set; } = [];
+
+    public List<HarnessItem> Items { get; set; } = [];
+
+    public Dictionary<HarnessSmall, double>? Moods { get; set; }
+
+    public HarnessConfig? Inner { get; set; }
+}
+
+[LuaTable]
+internal readonly partial record struct HarnessItem(int Id, IReadOnlyList<string>? Tags = null);
 
 [LuaObject("Mage")]
 internal sealed partial class HarnessMage : HarnessPlayer
