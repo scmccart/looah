@@ -71,6 +71,14 @@ internal static class Symbols
         return null;
     }
 
+    /// <summary>Why nothing with these names can be added to a type, or null if it can.</summary>
+    public static string? WhyNotNamed(INamedTypeSymbol type, params string[] added) =>
+        added.FirstOrDefault(n => type.Name == n || !type.GetMembers(n).IsEmpty) is { } taken
+            ? $"'{type.Name}' can't use the name '{taken}', which a generated member has."
+            : null;
+
+    public static bool IsRequiredMember(ISymbol symbol) => symbol is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true };
+
     /// <summary>Whether a type marked twice, on two parts of it, is being read for the second mark: the compiler's error.</summary>
     public static bool IsSecondMark(INamedTypeSymbol type, string name, AttributeData attribute) =>
         Attribute(type, name)?.ApplicationSyntaxReference is { } first

@@ -7,9 +7,9 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Looah.Generators;
 
 /// <summary>
-/// Generates bindings and conversions of .NET types for Lua. Only wiring: <see cref="BindingReader"/> and
-/// <see cref="ShapeReader"/> make a model of each marked type, <see cref="BindingResolver"/> decides, and
-/// <see cref="CodeWriter"/> prints (pure-core R5, R6).
+/// Generates bindings and conversions of .NET types for Lua, and views of Lua tables. Only wiring:
+/// <see cref="BindingReader"/>, <see cref="ShapeReader"/> and <see cref="TableViewReader"/> make a model of each marked type,
+/// <see cref="BindingResolver"/> decides, and <see cref="CodeWriter"/> prints (pure-core R5, R6).
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class LuaInteropGenerator : IIncrementalGenerator
@@ -23,6 +23,7 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
         var objects = Read(context, RuntimeNames.ObjectAttribute, static (c, cancel) => BindingReader.Read(c, isObject: true, cancel));
         var bindings = Read(context, RuntimeNames.BindingAttribute, static (c, cancel) => BindingReader.Read(c, isObject: false, cancel));
         var shapes = Read(context, RuntimeNames.TableAttribute, ShapeReader.Read);
+        var views = Read(context, RuntimeNames.TableViewAttribute, TableViewReader.Read);
         var bound = bindings
             .Where(static r => r.Offered is not null)
             .Select(static (r, _) => r.Offered!)
@@ -30,17 +31,20 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
             .Select(static (all, _) => all.OrderBy(b => b.Type, StringComparer.Ordinal).ThenBy(b => b.Binding, StringComparer.Ordinal).ToEquatable());
 
         // Almost always empty. Roslyn ignores the case of file names, and ends a generator that gives one twice.
-        var ambiguous = objects.Collect().Combine(bindings.Collect()).Combine(shapes.Collect()).Select(static (all, _) => all.Left.Left.Concat(all.Left.Right).Concat(all.Right)
-            .Where(r => r.Model is not null)
-            .Select(r => r.Model!.Type)
-            .GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
-            .Where(g => g.Count() > 1)
-            .SelectMany(g => g)
-            .OrderBy(t => t, StringComparer.Ordinal)
-            .ToEquatable());
-        Register(context, objects, bound, ambiguous);
-        Register(context, bindings, bound, ambiguous);
-        Register(context, shapes, bound, ambiguous);
+        var all = new[] { objects, bindings, shapes, views };
+        var ambiguous = all
+            .Select(static kind => kind.Where(static r => r.Model is not null).Select(static (r, _) => r.Model!.Type).Collect())
+            .Aggregate(static (some, others) => some.Combine(others).Select(static (pair, _) => pair.Left.AddRange(pair.Right)))
+            .Select(static (types, _) => types
+                .GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1)
+                .SelectMany(g => g)
+                .OrderBy(t => t, StringComparer.Ordinal)
+                .ToEquatable());
+        foreach (var kind in all)
+        {
+            Register(context, kind, bound, ambiguous);
+        }
 
         var stray = context.SyntaxProvider.ForAttributeWithMetadataName(
             RuntimeNames.MemberAttribute, static (_, _) => true, static (c, _) => BindingReader.StrayMark(c));

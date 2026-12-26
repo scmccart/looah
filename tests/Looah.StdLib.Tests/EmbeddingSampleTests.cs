@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Camp = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Camp;
 using Level = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
 using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
+using UnitView = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.UnitView;
 
 namespace Looah.StdLib.Tests;
 
@@ -413,6 +414,21 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void Use_a_table_in_place()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        var script = (LuaLoadResult.Loaded)engine.Load("unit = { name = 'Ada', level = 7, at = { x = 1, y = 2 } } return unit", "=unit");
+        var unit = new UnitView(engine, engine.Invoke<LuaTable>(script.Function));
+        unit.Level++;
+        unit.At.X = 5;
+        var check = (LuaLoadResult.Loaded)engine.Load("return unit.level + unit.at.x", "=check");
+        Console.WriteLine($"{unit.Name} {unit.Title ?? "no title"} {engine.Invoke<double>(check.Function)}"); // Ada no title 13
+
+        Assert.Equal(["Ada no title 13"], Console.Lines);
+    }
+
+    [Fact]
     public void Let_scripts_change_a_collection()
     {
         var Console = new Output();
@@ -461,6 +477,22 @@ public sealed partial class EmbeddingSampleTests
 
         [LuaTable(UnknownKeys = LuaUnknownKeys.Refuse)] // a misspelt key is an error
         public readonly partial record struct Spawn(string Kind, double X, double Y, int Count = 1);
+
+        [LuaTableView]
+        public readonly partial struct UnitView
+        {
+            public partial string Name { get; }
+            public partial int Level { get; set; }
+            public partial string? Title { get; set; } // null if the table lacks it
+            public partial Position At { get; }
+        }
+
+        [LuaTableView]
+        public sealed partial class Position
+        {
+            public partial double X { get; set; }
+            public partial double Y { get; set; }
+        }
 
         [LuaObject]
         public partial class Player

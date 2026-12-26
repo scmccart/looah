@@ -15,11 +15,7 @@ internal sealed class ShapeWriter(ShapeModel model) : CodeWriter
     {
         Open(model.Declaration);
         Line("/// <summary>Converts the type to and from a Lua table.</summary>");
-        Open($"public {(model.HidesBase ? "new " : "")}readonly struct {Shape} : {RuntimeNames.Marshaler}<{model.Type}>, {RuntimeNames.TableKeys}");
-        Line($"public static string Expected => {Literal("a " + model.Name)};");
-        Line();
-        Line($"static global::System.ReadOnlySpan<string> {RuntimeNames.TableKeys}.Keys => new string[] {{ {string.Join(", ", model.Members.Select(m => Literal(m.Name)))} }};");
-        Line();
+        OpenMarshaler($"public {(model.HidesBase ? "new " : "")}readonly", Shape, model.Type, "a " + model.Name, model.Members.Select(m => m.Name));
         Write();
         Line();
         Read();
@@ -53,8 +49,7 @@ internal sealed class ShapeWriter(ShapeModel model) : CodeWriter
 
     private void Read()
     {
-        Line($"public static bool TryFromLua(ref {RuntimeNames.Reading} reading, {RuntimeNames.Value} value, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out {model.Type} result)");
-        Open();
+        OpenTryFromLua(model.Type);
         Line("result = default;");
         if (model.IsRefused)
         {

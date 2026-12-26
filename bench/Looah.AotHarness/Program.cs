@@ -196,6 +196,27 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
     Console.WriteLine($"view host {string.Join(',', player.Marks)} {string.Join(',', player.Stock)}");
 }
 
+// Typed views of a Lua table (add-table-views): numbers, strings, null, a nested struct and class, and a wrong entry.
+{
+    var engine = TestLua.Engine();
+    var unit = new HarnessUnit(engine, engine.Invoke<LuaTable>(engine.Compile("unit = { name = 'a', level = 1, at = { x = 1.5 }, mount = { level = 2 } } return unit")));
+    unit.Level += 2;
+    unit.Title = unit.Name + "b";
+    unit.Mount!.Level = 5;
+    Console.WriteLine($"table view {unit.Name} {unit.Level} {unit.At.X:R} {unit.Rank?.ToString() ?? "none"} " + engine.Eval("return unit.level, unit.title, unit.mount.level"));
+    unit.Mount = null;
+    engine.Eval("unit.level = 'x'");
+    try
+    {
+        Console.WriteLine($"table view FAILED: {unit.Level}");
+        failed++;
+    }
+    catch (LuaException e)
+    {
+        Console.WriteLine($"table view error {e.Message}, {unit.Mount is null}");
+    }
+}
+
 // Containment on a 256 KB thread: deep recursion completes, unbounded recursion and .NET nesting fail cleanly.
 string containment = "";
 var thread = new Thread(
@@ -297,6 +318,34 @@ internal partial class HarnessConfig
 internal readonly partial record struct HarnessItem(int Id, IReadOnlyList<string>? Tags = null)
 {
     public int Count { get; init; } = 1;
+}
+
+[LuaTableView]
+internal readonly partial struct HarnessUnit
+{
+    public partial string Name { get; }
+
+    public partial int Level { get; set; }
+
+    public partial string? Title { get; set; }
+
+    public partial int? Rank { get; }
+
+    public partial HarnessPosition At { get; }
+
+    public partial HarnessMount? Mount { get; set; }
+}
+
+[LuaTableView]
+internal readonly partial struct HarnessPosition
+{
+    public partial double X { get; set; }
+}
+
+[LuaTableView]
+internal sealed partial class HarnessMount
+{
+    public partial int Level { get; set; }
 }
 
 [LuaObject("Mage")]

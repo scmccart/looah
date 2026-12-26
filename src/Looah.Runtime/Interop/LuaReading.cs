@@ -21,7 +21,7 @@ public ref struct LuaReading
     private const int SlotsPerEntry = 8;
 
     // What the object made of a table is taken to be, beside its arrays and strings.
-    private const int ObjectSize = 64;
+    internal const int ObjectSize = 64;
 
     // What an entry of a table takes at most: a node of a key, a value and a link, in an array that is at least half full.
     private const int EntrySize = 80;

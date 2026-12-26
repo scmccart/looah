@@ -74,10 +74,37 @@ public sealed class GeneratorTests
 
         """;
 
+    private const string Config = """
+        using System.Collections.Generic;
+        using Looah;
+        namespace Game;
+
+        [LuaTableView]
+        public readonly partial struct Config
+        {
+            /// <summary>Documented here.</summary>
+            public partial string Name { get; set; }
+            public partial string? Title { get; internal set; }
+            [LuaMember("lvl")] internal partial int? Level { get; }
+            public partial Audio Audio { get; }
+            public partial Item? Held { set; }
+            public partial List<string?> Notes { get; set; }
+        }
+
+        [LuaTableView]
+        public sealed partial class Audio
+        {
+            public partial double Volume { get; set; }
+            public partial Config? Parent { get; set; }
+        }
+
+        """;
+
     [Theory]
     [InlineData("Player", Player)]
     [InlineData("Level", Level)]
     [InlineData("Bag", Bag)]
+    [InlineData("Config", Config)]
     public void Output_is_as_recorded(string name, string source)
     {
         var actual = new Generation([source, Item]).Text;
@@ -94,10 +121,9 @@ public sealed class GeneratorTests
     [InlineData(NullableContextOptions.Disable)]
     public void Output_compiles_under_the_hosts_settings(NullableContextOptions nullable)
     {
+        string[] sources = [Player, Item, Level, Bag, Config];
         var generation = new Generation(
-            nullable == NullableContextOptions.Enable
-                ? [Player, Item, Level, Bag]
-                : [Player.Replace("?", "", StringComparison.Ordinal), Item, Level.Replace("?", "", StringComparison.Ordinal), Bag.Replace("?", "", StringComparison.Ordinal)],
+            nullable == NullableContextOptions.Enable ? sources : [.. sources.Select(s => s.Replace("?", "", StringComparison.Ordinal))],
             nullable);
         Assert.Empty(generation.Refused);
         Assert.Empty(generation.CompilerDiagnostics);
@@ -106,7 +132,7 @@ public sealed class GeneratorTests
     [Fact]
     public void Output_uses_no_banned_type_and_no_reflection()
     {
-        var text = new Generation([Player, Item, Level]).Text;
+        var text = new Generation([Player, Item, Level, Config]).Text;
         foreach (var banned in new[] { "ConditionalWeakTable", "DependentHandle", "System.Reflection", "typeof(", "dynamic", "static readonly" })
         {
             Assert.DoesNotContain(banned, text, StringComparison.Ordinal);
@@ -127,10 +153,11 @@ public sealed class GeneratorTests
     [InlineData("another file", 2, "class Other { int x; }")]
     [InlineData("above the class", 0, "// a comment\n\n" + Player)]
     [InlineData("above the table", 3, "// a comment\n\n" + Level)]
+    [InlineData("above the view", 4, "// a comment\n\n" + Config)]
     public void An_unrelated_edit_prints_nothing_again(string what, int file, string source)
     {
         _ = what;
-        var generation = new Generation([Player, Item, "class Other { }", Level]);
+        var generation = new Generation([Player, Item, "class Other { }", Level, Config]);
         var before = generation.Text;
         generation.Edit(file, source);
         Assert.NotEmpty(generation.ModelReasons);
@@ -354,12 +381,45 @@ public sealed class GeneratorTests
     [InlineData("public class P { [LuaMember] int b = 1; public int C => b; } [LuaTable] public partial class A : P { }", "LUA004 at b: 'P.b' is marked, but 'P' isn't, so scripts can't reach it. Mark the type [LuaObject] or [LuaTable].")]
     [InlineData("[LuaTable] public partial class P { [LuaMember] int b = 1; } [LuaTable] public partial class A : P { }", "LUA004 at b: 'P.b' can't be in the table of 'A', which has no access to it. Make it protected.")]
     [InlineData("[LuaTable] public class T { } [LuaTable] public partial class A { public T B { get; set; } = new(); public System.Collections.Generic.List<T>? C; }", "LUA008 at T: 'T' must be partial, so that the conversion of 'T' can be added to it.")]
+    [InlineData("[LuaTableView] public struct A { }", "LUA010 at A: 'A' must be partial, so that the view of 'A' can be added to it.")]
+    [InlineData("[LuaTableView] public partial struct A<T> { }", "LUA010 at A: 'A' can't be a view: 'A' is generic.")]
+    [InlineData("[LuaTableView] public ref partial struct A { }", "LUA010 at A: 'A' can't be a view: it is a ref struct.")]
+    [InlineData("[LuaTableView] public abstract partial class A { }", "LUA010 at A: 'A' can't be a view: it is abstract.")]
+    [InlineData("[LuaTableView] public partial class A : Thing { }", "LUA010 at A: 'A' can't be a view: it has a base class.")]
+    [InlineData("[LuaTableView] public partial struct A(int b) { public int B => b; }", "LUA010 at A: 'A' can't be a view: it has a primary constructor, and the generated one takes the engine and the table.")]
+    [InlineData("[LuaTableView, LuaTable] public partial class A { }", "LUA010 at A: 'A' can't be both a [LuaTableView] and a [LuaTable], [LuaObject] or [LuaBinding].")]
+    [InlineData("[LuaTableView] public partial class A { public int LuaView; }", "LUA010 at A: 'A' can't use the name 'LuaView', which a generated member has.")]
+    [InlineData("[LuaTableView] public partial struct A { public partial Thing B { get; set; } }", "LUA001 at B: 'Thing' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
+    [InlineData("[LuaTableView] public partial struct A { [LuaMarshal(typeof(Wrong))] public partial string B { get; set; } }", "LUA007 at B: 'Wrong' isn't an ILuaMarshaler<string>, nor a binding of that class.")]
+    [InlineData("[LuaTableView] public partial struct A { public partial int B { get; } [LuaMember(\"b\")] public partial int C { get; } }", "LUA003 at C: 'A.B' and 'A.C' are both 'b' in the table. Give one another name.")]
+    [InlineData("[LuaTableView] public partial struct A { public static partial int B { get; } }", "LUA004 at B: 'A.B' can't be an entry of the table: it is static.")]
+    [InlineData("[LuaTableView] public partial struct A { public partial int B { get; init; } }", "LUA004 at B: 'A.B' can't be an entry of the table: 'init' can't change the table later. Make it 'set', or leave it out.")]
+    [InlineData("[LuaTableView] public partial class A { public required int B; }", "LUA010 at A: 'A' can't be a view: 'B' is 'required', but a table is all it is made of.")]
+    [InlineData("[LuaTableView] public partial struct A { public int B { get; set; } }", "LUA010 at A: 'A' can't be a view: it is a struct with a field, event or automatic property of its own. Make it a class.")]
+    [InlineData("[LuaTableView] public partial struct A { public event System.Action? B; public void C() => B?.Invoke(); }", "LUA010 at A: 'A' can't be a view: it is a struct with a field, event or automatic property of its own. Make it a class.")]
+    [InlineData("[LuaTableView] public partial record struct A { }", "LUA010 at A: 'A' can't be a view: it is a record, whose ToString reads every property. A script's table could make that fail, or never end.")]
+    [InlineData("[LuaTableView] public partial class A { public A(LuaEngine e, LuaTable t) { } }", "LUA010 at A: 'A' can't be a view: it has a constructor that takes an engine and a table, which is the generated one. Give yours another parameter and call that with 'this(engine, table)'.")]
+    [InlineData("[LuaTableView] public partial struct A { [LuaIgnore] public partial int B { get; } }", "LUA004 at B: 'A.B' can't be an entry of the table: [LuaIgnore] and [LuaExtra] are for the members of a [LuaTable] type.")]
+    [InlineData("[LuaTableView] public partial struct A { [LuaMember(ReadOnly = true)] public partial int B { get; set; } }", "LUA004 at B: 'A.B' can't be an entry of the table: it is read-only, but has a setter. Leave that out.")]
+    [InlineData("[LuaTableView] public partial struct A { [LuaMember] public int B => 1; }", "LUA004 at B: 'A.B' can't be an entry of the table: only a partial property without a body can.")]
+    [InlineData("[LuaTableView] public struct T { } [LuaTableView] public partial struct A { public partial T B { get; } }", "LUA010 at T: 'T' must be partial, so that the view of 'T' can be added to it.")]
     public void What_cant_be_bound_is_an_error_at_its_place(string source, string expected)
     {
         var generation = new Generation([Prelude + source]);
         Assert.Equal([expected], generation.Refused);
 
         // The rest is still generated, so that this is the only error the host sees.
+        Assert.DoesNotContain(generation.CompilerDiagnostics, d => d.Location.SourceTree?.FilePath.EndsWith(".g.cs", StringComparison.Ordinal) == true);
+    }
+
+    [Theory]
+    [InlineData("Missing")]
+    [InlineData("System.Collections.Generic.List<Missing[]>")]
+    public void A_type_that_isnt_there_is_no_error_in_generated_code(string type)
+    {
+        var generation = new Generation([Prelude + $"[LuaTableView] public partial struct A {{ public partial {type} B {{ get; }} public partial int C {{ get; }} }}"]);
+        Assert.Empty(generation.Refused);
+        Assert.NotEmpty(generation.CompilerDiagnostics);
         Assert.DoesNotContain(generation.CompilerDiagnostics, d => d.Location.SourceTree?.FilePath.EndsWith(".g.cs", StringComparison.Ordinal) == true);
     }
 
@@ -391,6 +451,13 @@ public sealed class GeneratorTests
     [InlineData("[LuaTable] partial class A { [System.Diagnostics.CodeAnalysis.SetsRequiredMembers] public A(string name) { Name = name; } public required string Name { get; init; } internal required int B { get; set; } }")]
     [InlineData("public class P { public int X { get; set; } public int Y { get; set; } } [LuaTable] public partial class A : P { private new string X = \"\"; public new void Y() { X = X + \"\"; } }")]
     [InlineData("[LuaTable] public abstract class P { [LuaMember(\"hp\")] public int Health { get; set; } } [LuaTable] public partial class A : P { }")]
+    [InlineData("[LuaTableView] partial struct @class { public partial int @event { get; set; } public partial int engine { private get; set; } public partial int value { get; set; } public partial int table { get; } }")]
+    [InlineData("[LuaTableView] public partial class A { public virtual partial int B { get; set; } public partial int C { get; } public partial int C => 1; int _d; public A(LuaEngine engine, LuaTable table, int d) : this(engine, table) { _d = d; } public int D => _d; }")]
+    [InlineData("[LuaTableView] public partial struct A { public partial int B { get; } } public partial struct A { public partial int C { get; } public event System.Action D { add { } remove { } } }")]
+    [InlineData("[LuaTableView] public partial struct V { } [LuaTable] public partial struct A { public V B; public V? C { get; init; } public V D { get; init; } }")]
+    [InlineData("[LuaTableView] public partial struct A { static int _a; [System.Obsolete] public readonly partial int B { get; } public partial int C { readonly get; set; } public static int D => _a++; }")]
+    [InlineData("partial class O { [LuaTableView] private partial struct A { public partial A? B { get; set; } public partial System.Collections.Generic.Dictionary<string, A?> C { get; set; } } }")]
+    [InlineData("[LuaTableView] public partial struct A { public partial Thing B { get; set; } public partial System.Collections.Generic.IList<Thing?> C { get; set; } } [LuaBinding(typeof(Thing))] public partial class T { }")]
     public void Unusual_code_is_bound(string source)
     {
         var generation = new Generation([Prelude + source]);
@@ -405,6 +472,9 @@ public sealed class GeneratorTests
     [InlineData("[LuaObject] public partial class B { } [LuaObject] public partial class B { }")]
     [InlineData("public class T : Thing { } [LuaBinding(typeof(Thing), Extends = typeof(D))] public partial class B { } [LuaBinding(typeof(T), Extends = typeof(B))] public partial class D { }")]
     [InlineData("[LuaObject] public partial class B { [field: LuaMember] public int X { get; set; } }")]
+    [InlineData("[LuaTableView] public interface B { int X { get; } }")]
+    [InlineData("[LuaTableView] public partial struct B { public partial int this[int i] { get; } public partial ref int X { get; } }")]
+    [InlineData("[LuaTableView] public partial struct B { public partial int X { get; set; } public partial int }")]
     public void A_misplaced_attribute_leaves_the_other_classes_bound(string source) =>
         Assert.Contains("class A : ", new Generation([Prelude + "[LuaObject] public partial class A { } " + source]).Text, StringComparison.Ordinal);
 
