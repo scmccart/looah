@@ -87,7 +87,7 @@ internal static class BindingResolver
         }
 
         // A host that binds a collection's type wants it live, and in its own way.
-        var bindings = bound.Where(b => b.Type == conversion.Type && !conversion.IsChosen).ToList();
+        var bindings = BindingsOf(conversion, bound);
         if (bindings.Count == 1)
         {
             return conversion with { Kind = ConversionKind.Binding, Target = bindings[0].Binding, Takes = conversion.TakesBound };
@@ -110,6 +110,10 @@ internal static class BindingResolver
             : $"'{conversion.Display}' has several bindings in this assembly. Pick one with [LuaMarshal]."));
         return null;
     }
+
+    // The assembly's bindings of a type, unless the host chose how it converts.
+    private static List<BoundType> BindingsOf(Conversion type, EquatableArray<BoundType> bound) =>
+        bound.Where(b => b.Type == type.Type && !type.IsChosen).ToList();
 
     private static ReadResult Resolve(ReadResult read, BindingModel model, EquatableArray<BoundType> bound)
     {
@@ -195,7 +199,7 @@ internal static class BindingResolver
 
         // A type argument's class object, if the assembly has one binding for it. Otherwise its name has to do.
         Conversion NameOf(Conversion type) =>
-            type.Kind == ConversionKind.Unknown && bound.Where(b => b.Type == type.Type).ToList() is { Count: 1 } bindings
+            type.Kind == ConversionKind.Unknown && BindingsOf(type, bound) is { Count: 1 } bindings
                 ? type with { Kind = ConversionKind.Binding, Target = bindings[0].Binding }
                 : type;
 
@@ -240,23 +244,21 @@ internal static class BindingResolver
             return resolved.ToEquatable();
         }
 
-        var properties = ResolveProperties(model.Properties, TakeMember);
-        var members = ResolveAll(model.Methods, TakeMember);
+        MemberSet ResolveSet(MemberSet members, Func<string, string, SourcePlace, bool> take) =>
+            new(ResolveProperties(members.Properties, take), ResolveAll(members.Methods, take));
+
+        var ofObjects = ResolveSet(model.OfObjects, TakeMember);
 
         // The class object has names of its own, and inherits none (D-092).
         names.Clear();
-        var staticProperties = ResolveProperties(model.StaticProperties, Take);
-        var staticMethods = ResolveAll(model.StaticMethods, Take);
+        var ofClass = ResolveSet(model.OfClass, Take);
 
         // So do events: a member may be called '__add'.
         names.Clear();
         var metamethods = ResolveAll(model.Metamethods, Take);
         return read with
         {
-            Model = model with
-            {
-                Properties = properties, Methods = members, Metamethods = metamethods, StaticProperties = staticProperties, StaticMethods = staticMethods,
-            },
+            Model = model with { OfObjects = ofObjects, OfClass = ofClass, Metamethods = metamethods },
             Problems = problems.ToEquatable(),
         };
     }

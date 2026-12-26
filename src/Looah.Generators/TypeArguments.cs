@@ -60,7 +60,7 @@ internal static class TypeArguments
     private static bool HasPublicConstructor(ITypeSymbol type) =>
         type is INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } named
         && named.InstanceConstructors.Any(c => c.Parameters.IsEmpty && c.DeclaredAccessibility == Accessibility.Public
-            && (SetsRequiredMembers(c) || !Bases(named).Prepend(named).SelectMany(t => t.GetMembers()).Any(IsRequiredMember)));
+            && (SetsRequiredMembers(c) || !RequiredMembers(named).Any()));
 
     // A constraint such as IComparable<T>, for the types T is.
     private static ITypeSymbol Substitute(Compilation compilation, ITypeSymbol constraint, IReadOnlyList<ITypeSymbol> types) => constraint switch

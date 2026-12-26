@@ -30,22 +30,11 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         Constructor(name);
         Line();
         Line($"public static {name} Create({RuntimeNames.Engine} engine) => new {name}(engine);");
-        Properties(model.Properties, "Property", model.BoundType + " self, ", "self, ");
-        Properties(model.StaticProperties, "StaticProperty", "", "");
-        for (var i = 0; i < model.Methods.Count; i++)
-        {
-            Methods(model.Methods[i], "LuaMethod" + Number(i));
-        }
-
-        for (var i = 0; i < model.StaticMethods.Count; i++)
-        {
-            Methods(model.StaticMethods[i], "LuaStaticMethod" + Number(i));
-        }
-
-        for (var i = 0; i < model.Metamethods.Count; i++)
-        {
-            Methods(model.Metamethods[i], "LuaMetamethod" + Number(i));
-        }
+        Properties(model.OfObjects.Properties, "Property", model.BoundType + " self, ", "self, ");
+        Properties(model.OfClass.Properties, "StaticProperty", "", "");
+        Methods(model.OfObjects.Methods, "Method");
+        Methods(model.OfClass.Methods, "StaticMethod");
+        Methods(model.Metamethods, "Metamethod");
     }
 
     private void Constructor(string name)
@@ -53,10 +42,10 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         Line($"private {name}({RuntimeNames.Engine} engine)");
         Line($"    : base(engine, {Literal(model.LuaName)}{(model.Identity ? "" : ", identity: false")}{(model.Extends is null ? "" : $", extends: engine.Binding<{model.Extends}>()")})");
         Open();
-        DefineProperties(model.Properties, "Property");
-        DefineMethods(model.Methods, "Method");
-        DefineProperties(model.StaticProperties, "StaticProperty");
-        DefineMethods(model.StaticMethods, "StaticMethod");
+        DefineProperties(model.OfObjects.Properties, "Property");
+        DefineMethods(model.OfObjects.Methods, "Method");
+        DefineProperties(model.OfClass.Properties, "StaticProperty");
+        DefineMethods(model.OfClass.Methods, "StaticMethod");
         DefineMethods(model.Metamethods, "Metamethod");
         Close();
     }
@@ -123,8 +112,16 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         }
     }
 
+    private void Methods(EquatableArray<MethodGroup> groups, string kind)
+    {
+        for (var i = 0; i < groups.Count; i++)
+        {
+            Method(groups[i], $"Lua{kind}{Number(i)}");
+        }
+    }
+
     // The function of one method, or of its overloads.
-    private void Methods(MethodGroup group, string name)
+    private void Method(MethodGroup group, string name)
     {
         Line();
         var method = group.Overloads[0];
@@ -192,7 +189,13 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         {
             var argument = arguments[i];
             var n = Number(i + method.First);
-            Line(argument.IsType ? TypeArgument(argument, n, "") + ";" :$"{Declaration(argument)} a{n} = {(argument.Nil is { } nil ? $"c[{n}].IsNil ? {nil} : " : "")}{Read(argument, n)};");
+            if (argument.IsType)
+            {
+                Line(TypeArgument(argument, n, "") + ";");
+                continue;
+            }
+
+            Line($"{Declaration(argument)} a{n} = {(argument.Nil is { } nil ? $"c[{n}].IsNil ? {nil} : " : "")}{Read(argument, n)};");
         }
     }
 

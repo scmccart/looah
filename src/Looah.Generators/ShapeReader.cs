@@ -277,7 +277,7 @@ internal sealed class ShapeReader
     private void CheckRequired(List<Candidate> candidates)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var member in Bases(_type).Prepend(_type).SelectMany(t => t.GetMembers()).Where(m => IsRequiredMember(m) && seen.Add(m.Name)))
+        foreach (var member in RequiredMembers(_type).Where(m => seen.Add(m.Name)))
         {
             if (candidates.FirstOrDefault(c => c.Symbol.Name == member.Name) is not { IsSet: true })
             {

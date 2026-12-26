@@ -167,7 +167,7 @@ public ref partial struct LuaCallContext
     {
         if (!IsTypeArgument(index, name))
         {
-            TypeError(index, "type " + Encoding.UTF8.GetString(name));
+            TypeError(index, "type " + LuaString.Utf8.GetString(name));
         }
     }
 

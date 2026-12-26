@@ -84,7 +84,13 @@ internal static class Symbols
             ? $"'{type.Name}' can't use the name '{taken}', which a generated member has."
             : null;
 
+    public static bool IsConstructor(ISymbol member) => member is IMethodSymbol { MethodKind: MethodKind.Constructor };
+
     public static bool IsRequiredMember(ISymbol symbol) => symbol is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true };
+
+    /// <summary>The members, its own first and then inherited ones, that C# wants set in every new object of a type.</summary>
+    public static IEnumerable<ISymbol> RequiredMembers(INamedTypeSymbol type) =>
+        Bases(type).Prepend(type).SelectMany(t => t.GetMembers()).Where(IsRequiredMember);
 
     /// <summary>Whether a constructor says that it sets the required members, so that who calls it needn't.</summary>
     public static bool SetsRequiredMembers(IMethodSymbol constructor) =>
@@ -174,9 +180,11 @@ internal static class Symbols
 
     /// <summary>The types a named argument lists, or null if it isn't given.</summary>
     public static ITypeSymbol?[]? NamedTypes(AttributeData attribute, string name) =>
-        attribute.NamedArguments.FirstOrDefault(a => a.Key == name).Value is { Kind: TypedConstantKind.Array, IsNull: false } types
-            ? types.Values.Select(v => v.Value as ITypeSymbol).ToArray()
-            : null;
+        Types(attribute.NamedArguments.FirstOrDefault(a => a.Key == name).Value);
+
+    /// <summary>The types an argument lists, or null if it is missing or no list.</summary>
+    public static ITypeSymbol?[]? Types(TypedConstant list) =>
+        list is { Kind: TypedConstantKind.Array, IsNull: false } ? list.Values.Select(v => v.Value as ITypeSymbol).ToArray() : null;
 
     public static NamingPolicy NamingOf(IAssemblySymbol assembly) =>
         Attribute(assembly, RuntimeNames.NamingAttribute) is { } attribute && Argument(attribute, 0) is int naming ? (NamingPolicy)naming : NamingPolicy.SnakeCase;

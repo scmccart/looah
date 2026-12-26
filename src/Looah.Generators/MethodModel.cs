@@ -2,9 +2,12 @@ using System.Linq;
 
 namespace Looah.Generators;
 
-/// <summary>What Lua values a type takes. Those of two families differ, but for the first and the last.</summary>
+/// <summary>What Lua values a type takes. Those of two families differ, but for the first two and the last.</summary>
 internal enum LuaFamily
 {
+    /// <summary>Those that name one type. Tried before all else, as nothing says which strings and objects do.</summary>
+    Type = -1,
+
     /// <summary>Unknown: a host's marshaler decides.</summary>
     Host,
     Boolean,
@@ -82,8 +85,7 @@ internal sealed record ParameterModel(Conversion Conversion, Passing Passing, st
     /// <summary>Whether its argument names a type.</summary>
     public bool IsType => Passing == Passing.TypeArgument;
 
-    /// <summary>A type is tried before all else, as nothing says which strings and objects name one.</summary>
-    public LuaForm Takes => IsList ? new(LuaFamily.Table, 1) : IsType ? new(LuaFamily.Host, -1) : Conversion.Takes;
+    public LuaForm Takes => IsList ? new(LuaFamily.Table, 1) : IsType ? new(LuaFamily.Type, 0) : Conversion.Takes;
 
     /// <summary>The expression for nil, or null if nil is converted as other values are.</summary>
     public string? Nil =>

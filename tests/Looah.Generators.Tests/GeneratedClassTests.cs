@@ -24,10 +24,9 @@ public sealed class GeneratedClassTests
         lua.Set("hero", engine.Binding<HeroUnit.LuaBinding>().ToLua(new HeroUnit()));
     }
 
-    private void AssertGives(string expected, string expression) => Assert.Equal(expected + "\n", _lua.Run($"print({expression})"));
+    private void AssertGives(string expected, string expression) => _lua.AssertGives(expected, expression);
 
-    private void AssertFails(string expected, string code) =>
-        Assert.Equal("test:1: " + expected + "\n", _lua.Run($"print(select(2, pcall(function() {code} end)))"));
+    private void AssertFails(string expected, string code) => _lua.AssertFails(expected, code);
 
     [Fact]
     public void Static_members_are_on_the_class_object()

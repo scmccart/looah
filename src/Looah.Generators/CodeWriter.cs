@@ -20,19 +20,20 @@ internal abstract class CodeWriter
     {
         BindingModel binding => binding with
         {
-            Properties = binding.Properties.Select(p => p with { Place = NoPlace }).ToEquatable(),
-            Methods = binding.Methods.Select(WithoutPlaces).ToEquatable(),
-            Metamethods = binding.Metamethods.Select(WithoutPlaces).ToEquatable(),
-            StaticProperties = binding.StaticProperties.Select(p => p with { Place = NoPlace }).ToEquatable(),
-            StaticMethods = binding.StaticMethods.Select(WithoutPlaces).ToEquatable(),
+            OfObjects = WithoutPlaces(binding.OfObjects),
+            OfClass = WithoutPlaces(binding.OfClass),
+            Metamethods = WithoutPlaces(binding.Metamethods),
         },
         ShapeModel shape => shape with { Members = shape.Members.Select(m => m with { Place = NoPlace }).ToEquatable() },
         TableViewModel view => view with { Properties = view.Properties.Select(p => p with { Place = NoPlace }).ToEquatable() },
         _ => model,
     };
 
-    private static MethodGroup WithoutPlaces(MethodGroup group) =>
-        group with { Overloads = group.Overloads.Select(m => m with { Place = NoPlace }).ToEquatable() };
+    private static MemberSet WithoutPlaces(MemberSet members) =>
+        new(members.Properties.Select(p => p with { Place = NoPlace }).ToEquatable(), WithoutPlaces(members.Methods));
+
+    private static EquatableArray<MethodGroup> WithoutPlaces(EquatableArray<MethodGroup> groups) =>
+        groups.Select(g => g with { Overloads = g.Overloads.Select(m => m with { Place = NoPlace }).ToEquatable() }).ToEquatable();
 
     /// <summary>The name of a type's file, with a number if it is one of the <paramref name="ambiguous"/> types.</summary>
     public static string FileName(TypeModel model, EquatableArray<string> ambiguous)

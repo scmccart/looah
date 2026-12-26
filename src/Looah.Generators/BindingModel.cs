@@ -156,6 +156,9 @@ internal abstract record TypeModel(string Namespace, EquatableArray<string> Cont
 /// <param name="LuaName">The type's name to scripts.</param>
 /// <param name="Identity">Whether an object keeps one userdata.</param>
 /// <param name="Extends">The binding of a base class, or null.</param>
+/// <param name="OfObjects">The members of the objects.</param>
+/// <param name="OfClass">Those of the class object, with its constructors.</param>
+/// <param name="Metamethods">The objects' metamethods, by event.</param>
 internal sealed record BindingModel(
     string Namespace,
     EquatableArray<string> Containers,
@@ -166,19 +169,16 @@ internal sealed record BindingModel(
     string LuaName,
     bool Identity,
     string? Extends,
-    EquatableArray<PropertyModel> Properties,
-    EquatableArray<MethodGroup> Methods,
+    MemberSet OfObjects,
+    MemberSet OfClass,
     EquatableArray<MethodGroup> Metamethods) : TypeModel(Namespace, Containers, Declaration, Type)
 {
-    /// <summary>The properties of the class object.</summary>
-    public EquatableArray<PropertyModel> StaticProperties { get; init; }
-
-    /// <summary>The functions of the class object, and its constructors.</summary>
-    public EquatableArray<MethodGroup> StaticMethods { get; init; }
-
     /// <summary>The binding's full name.</summary>
     public string Binding => IsObject ? Type + "." + RuntimeNames.NestedBinding : Type;
 }
+
+/// <summary>What scripts reach by name on one thing.</summary>
+internal sealed record MemberSet(EquatableArray<PropertyModel> Properties, EquatableArray<MethodGroup> Methods);
 
 /// <summary>An enum to generate a class for, which makes its table.</summary>
 /// <param name="Namespace">Its namespace, or empty.</param>
