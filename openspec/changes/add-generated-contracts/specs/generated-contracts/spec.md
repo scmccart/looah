@@ -47,6 +47,17 @@ The system SHALL run the interface's default implementation of a member for whic
 - **WHEN** a member without a body is called and the table has nil for it
 - **THEN** the caller gets a `LuaException` that names the member and the interface
 
+### Requirement: What can't be in a contract is a build error
+The system SHALL report an interface that can't be a contract (LUA013), and each member that a table can't implement (LUA004, LUA001, LUA003), at its place. A member with a body SHALL be left to it if it is marked `[LuaIgnore]`, or if it is of another assembly's interface.
+
+#### Scenario: Event
+- **WHEN** a marked interface has an event with a body
+- **THEN** the build fails with LUA004 at the event, which names `[LuaIgnore]`
+
+#### Scenario: Ignored
+- **WHEN** that event is marked `[LuaIgnore]`
+- **THEN** the interface builds, and using the event runs its body
+
 ### Requirement: Errors reach the caller
 The system SHALL throw a `LuaException` from the interface's member if the function raises an error or its result doesn't convert.
 
