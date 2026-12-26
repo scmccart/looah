@@ -177,6 +177,20 @@ public sealed class GeneratedEventTests : IDisposable
         Assert.Equal(2, _errors.Count);
     }
 
+    // D-025: an error thrown again at each level would nest .NET's own work for it, which overflows the stack.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_error_passes_many_handlers_on_a_small_stack(bool reports)
+    {
+        var lua = Create(new() { HandlerError = reports ? e => _errors.Add(e.Message) : null });
+        lua.Run("b:add_fallen(b.fall)");
+        var thrown = TestThread.Run(() => Record.Exception(_beacon.Fall), maxStackSize: 256 * 1024);
+        Assert.Equal(reports, thrown is null);
+        Assert.Equal(reports ? 1 : 0, _errors.Count);
+        Assert.InRange(_beacon.Falls, 20, 250);
+    }
+
     [Fact]
     public void An_error_in_a_nested_handler_is_the_outer_ones()
     {

@@ -61,21 +61,12 @@ public sealed partial class LuaEngine
     internal int HandlerCalls { get; set; }
 
     /// <summary>
-    /// Gives an error of a handler to the host's option, or returns false if it must go on to the code that called the delegate.
+    /// Whether the errors of a handler called now go to the host's option, and not on to the code that called the delegate.
     /// </summary>
     /// <remarks>
-    /// It goes on if that code was called by another handler of this engine, which then fails. Host functions can be handlers,
+    /// They go on if that code was called by another handler of this engine, which then fails. Host functions can be handlers,
     /// and raise events: with two handlers at each level, stopping an error there would let 2^n calls run at n levels, without
     /// an instruction for a count hook to count (engine R4).
     /// </remarks>
-    internal bool ReportHandlerError(LuaException error)
-    {
-        if (Options.HandlerError is not { } report || HandlerCalls > 0)
-        {
-            return false;
-        }
-
-        report(error);
-        return true;
-    }
+    internal bool ReportsHandlerErrors => HandlerCalls == 0 && Options.HandlerError is not null;
 }

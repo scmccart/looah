@@ -38,16 +38,14 @@ public sealed class HandlerTests
         {
             if (Engine is { } engine)
             {
+                var reports = Reports;
                 try
                 {
                     Run(amount);
                 }
-                catch (LuaException error) when (engine.Options.HandlerError is not null)
+                catch (LuaException error) when (reports)
                 {
-                    if (!Report(engine, error))
-                    {
-                        throw;
-                    }
+                    Report(engine, error);
                 }
             }
         }
@@ -61,16 +59,14 @@ public sealed class HandlerTests
         {
             if (Engine is { } engine)
             {
+                var reports = Reports;
                 try
                 {
                     return Run<double, LuaValueMarshaler<double>>(x);
                 }
-                catch (LuaException error) when (engine.Options.HandlerError is not null)
+                catch (LuaException error) when (reports)
                 {
-                    if (!Report(engine, error))
-                    {
-                        throw;
-                    }
+                    Report(engine, error);
                 }
             }
 

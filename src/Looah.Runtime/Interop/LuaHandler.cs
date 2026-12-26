@@ -43,17 +43,24 @@ public abstract class LuaHandler
     }
 
     /// <summary>
-    /// Gives an error to <see cref="LuaEngineOptions.HandlerError"/>. If this returns false, as it does inside another handler
-    /// of the engine, the generated method lets the error go on to the caller.
+    /// Whether an error of a call that starts now goes to <see cref="Report"/>. It doesn't inside another handler of the
+    /// engine, or if the host has no <see cref="LuaEngineOptions.HandlerError"/>.
     /// </summary>
+    /// <remarks>
+    /// The generated method asks before the call, for the filter of its <c>catch</c>. To catch an error and throw it again
+    /// would nest .NET's own work for it at each level, which overflows the stack (D-025).
+    /// </remarks>
+    protected bool Reports => Engine is { ReportsHandlerErrors: true };
+
+    /// <summary>Gives an error to <see cref="LuaEngineOptions.HandlerError"/>.</summary>
     /// <param name="engine">The engine, which the function may have disposed since.</param>
     /// <param name="error">The error.</param>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Generated code calls it as base.Report.")]
-    protected bool Report(LuaEngine engine, LuaException error)
+    protected void Report(LuaEngine engine, LuaException error)
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(error);
-        return engine.ReportHandlerError(error);
+        engine.Options.HandlerError?.Invoke(error);
     }
 
     // Counts as an instruction, as a call that Lua makes does: one of a script's may raise an event with many handlers.

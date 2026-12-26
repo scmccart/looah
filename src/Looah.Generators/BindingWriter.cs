@@ -53,15 +53,14 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         Line();
         Open($"private {handler.Result?.DeclaredType ?? "void"} Invoke({parameters})");
         Open($"if (base.Engine is {{ }} {Engine})");
+        Line("var reports = base.Reports;");
         Open("try");
         Line(handler.Result is { } result
             ? $"return base.Run<{result.DeclaredType}, {result.Marshaler}>([{values}]);"
             : $"base.Run([{values}]);");
         Close();
-        Open($"catch ({RuntimeNames.Exception} error) when ({Engine}.Options.HandlerError is not null)");
-        Open($"if (!base.Report({Engine}, error))");
-        Line("throw;");
-        Close();
+        Open($"catch ({RuntimeNames.Exception} error) when (reports)");
+        Line($"base.Report({Engine}, error);");
         Close();
         Close();
         if (handler.Result is not null)

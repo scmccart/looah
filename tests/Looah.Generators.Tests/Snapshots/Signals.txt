@@ -136,16 +136,14 @@ namespace Game
                 {
                     if (base.Engine is { } engine)
                     {
+                        var reports = base.Reports;
                         try
                         {
                             base.Run([global::Looah.LuaConvert<int>.ToLua(engine, a0)]);
                         }
-                        catch (global::Looah.LuaException error) when (engine.Options.HandlerError is not null)
+                        catch (global::Looah.LuaException error) when (reports)
                         {
-                            if (!base.Report(engine, error))
-                            {
-                                throw;
-                            }
+                            base.Report(engine, error);
                         }
                     }
                 }
@@ -159,16 +157,14 @@ namespace Game
                 {
                     if (base.Engine is { } engine)
                     {
+                        var reports = base.Reports;
                         try
                         {
                             base.Run([a0 is global::Game.Signals self ? engine.Binding<global::Game.Signals.LuaBinding>().ToLua(self) : default, engine.Binding<global::Game.Signals.LuaBinding>().ToLua(a1)]);
                         }
-                        catch (global::Looah.LuaException error) when (engine.Options.HandlerError is not null)
+                        catch (global::Looah.LuaException error) when (reports)
                         {
-                            if (!base.Report(engine, error))
-                            {
-                                throw;
-                            }
+                            base.Report(engine, error);
                         }
                     }
                 }
@@ -182,16 +178,14 @@ namespace Game
                 {
                     if (base.Engine is { } engine)
                     {
+                        var reports = base.Reports;
                         try
                         {
                             base.Run([a0 is global::Game.Signals self ? engine.Binding<global::Game.Signals.LuaBinding>().ToLua(self) : default]);
                         }
-                        catch (global::Looah.LuaException error) when (engine.Options.HandlerError is not null)
+                        catch (global::Looah.LuaException error) when (reports)
                         {
-                            if (!base.Report(engine, error))
-                            {
-                                throw;
-                            }
+                            base.Report(engine, error);
                         }
                     }
                 }
@@ -205,16 +199,14 @@ namespace Game
                 {
                     if (base.Engine is { } engine)
                     {
+                        var reports = base.Reports;
                         try
                         {
                             return base.Run<global::Game.Item?, global::Looah.LuaOptionalMarshaler<global::Game.Item, global::Looah.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>([global::Looah.LuaMarshal.ToLua<global::System.Collections.Generic.IReadOnlyList<global::Game.Item>, global::Looah.LuaArrayMarshaler<global::Game.Item, global::Looah.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>(engine, a0), global::Looah.LuaConvert<string>.ToLua(engine, a1)]);
                         }
-                        catch (global::Looah.LuaException error) when (engine.Options.HandlerError is not null)
+                        catch (global::Looah.LuaException error) when (reports)
                         {
-                            if (!base.Report(engine, error))
-                            {
-                                throw;
-                            }
+                            base.Report(engine, error);
                         }
                     }
 
@@ -230,16 +222,14 @@ namespace Game
                 {
                     if (base.Engine is { } engine)
                     {
+                        var reports = base.Reports;
                         try
                         {
                             return base.Run<bool, global::Looah.LuaValueMarshaler<bool>>([global::Looah.LuaConvert<double>.ToLua(engine, a0)]);
                         }
-                        catch (global::Looah.LuaException error) when (engine.Options.HandlerError is not null)
+                        catch (global::Looah.LuaException error) when (reports)
                         {
-                            if (!base.Report(engine, error))
-                            {
-                                throw;
-                            }
+                            base.Report(engine, error);
                         }
                     }
 
@@ -255,16 +245,14 @@ namespace Game
                 {
                     if (base.Engine is { } engine)
                     {
+                        var reports = base.Reports;
                         try
                         {
                             base.Run([]);
                         }
-                        catch (global::Looah.LuaException error) when (engine.Options.HandlerError is not null)
+                        catch (global::Looah.LuaException error) when (reports)
                         {
-                            if (!base.Report(engine, error))
-                            {
-                                throw;
-                            }
+                            base.Report(engine, error);
                         }
                     }
                 }
