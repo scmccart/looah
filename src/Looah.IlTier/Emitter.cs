@@ -23,8 +23,8 @@ internal sealed class Emitter
 {
     private static readonly int ValueSize = Unsafe.SizeOf<LuaValue>();
 
-    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods)]
-    private static readonly Type Ops = typeof(CompiledOps);
+    private static readonly Dictionary<string, MethodInfo> Ops =
+        typeof(CompiledOps).GetMethods(BindingFlags.Public | BindingFlags.Static).ToDictionary(m => m.Name);
 
     private readonly LuaProto _proto;
     private readonly DynamicMethod _method;
@@ -34,6 +34,9 @@ internal sealed class Emitter
     private readonly LocalBuilder _closure;
     private readonly Label[] _labels;
     private readonly Label _exit;
+
+    // Where a saved frame can go on (add-il-tier D2): the start, the targets of jumps back, and what follows an instruction
+    // that can leave. There a block starts in any case, so an entry costs a place in the switch.
     private readonly bool[] _entries;
 
     // The slow paths, put after the function's code so that the fast paths follow each other.
@@ -55,7 +58,7 @@ internal sealed class Emitter
         }
 
         _exit = _il.DefineLabel();
-        _entries = FindEntries(proto.Code);
+        _entries = new bool[proto.Code.Length];
     }
 
     /// <summary>
@@ -77,44 +80,6 @@ internal sealed class Emitter
         return function;
     }
 
-    // Where a saved frame can go on (add-il-tier D2): the start, the targets of jumps back, and what follows an instruction
-    // that can leave. There a block starts in any case, so an entry costs a place in the switch.
-    private static bool[] FindEntries(uint[] code)
-    {
-        var entries = new bool[code.Length];
-        entries[0] = true;
-        for (var pc = 0; pc < code.Length; pc++)
-        {
-            var i = code[pc];
-            switch (Instruction.GetOp(i))
-            {
-                case OpCode.GetGlobal or OpCode.SetGlobal or OpCode.GetTable or OpCode.SetTable or OpCode.Self
-                    or OpCode.Add or OpCode.Sub or OpCode.Mul or OpCode.Div or OpCode.Mod or OpCode.Pow or OpCode.Unm
-                    or OpCode.Len or OpCode.Concat or OpCode.Call or OpCode.TailCall:
-                    entries[pc + 1] = true;
-                    break;
-                case OpCode.Eq or OpCode.Lt or OpCode.Le:
-                    entries[pc + 1] = true;
-                    entries[pc + 2] = true;
-                    break;
-                case OpCode.TForLoop:
-                    entries[Interpreter.TakeJump(code, pc + 1)] = true;
-                    entries[pc + 2] = true;
-                    break;
-                case OpCode.Jmp or OpCode.ForLoop when Instruction.GetSBx(i) < 0:
-                    entries[pc + 1 + Instruction.GetSBx(i)] = true;
-                    break;
-            }
-
-            if (Instruction.HasDataWord(i))
-            {
-                pc++;
-            }
-        }
-
-        return entries;
-    }
-
     private void Emit()
     {
         var code = _proto.Code;
@@ -130,7 +95,12 @@ internal sealed class Emitter
             _il.Emit(IL.Stloc, _closure);
         }
 
-        EmitEntries();
+        // A call enters at 0. The other entries are known once the code is emitted.
+        var elsewhere = _il.DefineLabel();
+        _il.Emit(IL.Ldarg_1);
+        Call(nameof(CompiledOps.Pc));
+        _il.Emit(IL.Brtrue, elsewhere);
+        _entries[0] = true;
         for (var pc = 0; pc < code.Length; pc++)
         {
             _il.MarkLabel(_labels[pc]);
@@ -151,19 +121,8 @@ internal sealed class Emitter
         // With the result on the IL stack.
         _il.MarkLabel(_exit);
         _il.Emit(IL.Ret);
-    }
 
-    private void EmitEntries()
-    {
-        if (!_entries.AsSpan(1).Contains(true))
-        {
-            return;
-        }
-
-        // A call enters at 0, so that is tested first.
-        _il.Emit(IL.Ldarg_1);
-        Call(nameof(CompiledOps.Pc));
-        _il.Emit(IL.Brfalse, _labels[0]);
+        _il.MarkLabel(elsewhere);
         _il.Emit(IL.Ldarg_1);
         Call(nameof(CompiledOps.Pc));
         var bad = _il.DefineLabel();
@@ -278,11 +237,11 @@ internal sealed class Emitter
                 break;
 
             case OpCode.Mod:
-                Arithmetic(pc, a, b, c, IL.Call, nameof(CompiledOps.Mod));
+                Arithmetic(pc, a, b, c, null, nameof(CompiledOps.Mod));
                 break;
 
             case OpCode.Pow:
-                Arithmetic(pc, a, b, c, IL.Call, nameof(CompiledOps.Pow));
+                Arithmetic(pc, a, b, c, null, nameof(CompiledOps.Pow));
                 break;
 
             case OpCode.Unm:
@@ -318,15 +277,26 @@ internal sealed class Emitter
                     Close(a - 1);
                 }
 
-                _il.Emit(IL.Br, _labels[pc + 1 + Instruction.GetSBx(i)]);
+                Jump(IL.Br, pc, i);
                 break;
 
             case OpCode.Eq when IsPlainConstant(b) != IsPlainConstant(c):
-                RK(IsPlainConstant(b) ? c : b);
-                RK(IsPlainConstant(b) ? b : c);
-                Call(nameof(CompiledOps.EqualConstant));
+            {
+                var (value, constant) = IsPlainConstant(b) ? (c, b) : (b, c);
+                RK(value);
+                if (_proto.Constants[Instruction.ConstantIndex(constant)].IsNil)
+                {
+                    Call(nameof(CompiledOps.IsNil));
+                }
+                else
+                {
+                    RK(constant);
+                    Call(nameof(CompiledOps.EqualConstant));
+                }
+
                 _il.Emit(a != 0 ? IL.Brfalse : IL.Brtrue, _labels[pc + 2]);
                 break;
+            }
 
             // Skips the jump after it when the result isn't A. The unordered forms make a comparison with NaN false.
             case OpCode.Eq:
@@ -357,66 +327,43 @@ internal sealed class Emitter
                 break;
 
             case OpCode.Call:
-                _il.Emit(IL.Ldarg_1);
-                Int(a);
-                Int(b);
-                Int(c);
-                Int(pc + 1);
-                Call(nameof(CompiledOps.Call));
-                LeaveUnlessReturned();
+                CallWithThread(nameof(CompiledOps.Call), a, b, c, pc + 1);
+                LeaveUnlessReturned(pc + 1);
                 break;
 
             case OpCode.TailCall:
-                _il.Emit(IL.Ldarg_1);
-                Int(a);
-                Int(b);
-                Int(pc + 1);
-                Call(nameof(CompiledOps.TailCall));
-                LeaveUnlessReturned();
+                CallWithThread(nameof(CompiledOps.TailCall), a, b, pc + 1);
+                LeaveUnlessReturned(pc + 1);
                 break;
 
             case OpCode.Return:
-                _il.Emit(IL.Ldarg_1);
-                Int(a);
-                Int(b);
-                Call(nameof(CompiledOps.Return));
+                CallWithThread(nameof(CompiledOps.Return), a, b);
                 _il.Emit(IL.Ret);
                 break;
 
             case OpCode.ForPrep:
-                _il.Emit(IL.Ldarg_1);
-                Int(a);
-                Int(pc + 1);
-                Call(nameof(CompiledOps.ForPrep));
-                _il.Emit(IL.Br, _labels[pc + 1 + Instruction.GetSBx(i)]);
+                CallWithThread(nameof(CompiledOps.ForPrep), a, pc + 1);
+                Jump(IL.Br, pc, i);
                 break;
 
             case OpCode.ForLoop:
                 Register(a);
                 Call(nameof(CompiledOps.ForLoop));
-                _il.Emit(IL.Brtrue, _labels[pc + 1 + Instruction.GetSBx(i)]);
+                Jump(IL.Brtrue, pc, i);
                 break;
 
             case OpCode.TForLoop:
             {
                 var body = Interpreter.TakeJump(_proto.Code, pc + 1);
-                _il.Emit(IL.Ldarg_1);
-                Int((int)i);
-                Int(pc + 1);
-                Int(body);
-                Call(nameof(CompiledOps.ForIn));
-                LeaveIfLarger();
+                CallWithThread(nameof(CompiledOps.ForIn), (int)i, pc + 1, body);
+                LeaveIfLarger(body, pc + 2);
                 _il.Emit(IL.Brtrue, _labels[body]);
                 _il.Emit(IL.Br, _labels[pc + 2]);
                 break;
             }
 
             case OpCode.SetList:
-                _il.Emit(IL.Ldarg_1);
-                Int(a);
-                Int(b);
-                Int(c != 0 ? c : (int)_proto.Code[pc + 1]);
-                Call(nameof(CompiledOps.SetList));
+                CallWithThread(nameof(CompiledOps.SetList), a, b, c != 0 ? c : (int)_proto.Code[pc + 1]);
                 break;
 
             case OpCode.Close:
@@ -433,11 +380,7 @@ internal sealed class Emitter
                 break;
 
             case OpCode.VarArg:
-                _il.Emit(IL.Ldarg_1);
-                Int(a);
-                Int(b);
-                Int(pc + 1);
-                Call(nameof(CompiledOps.VarArg));
+                CallWithThread(nameof(CompiledOps.VarArg), a, b, pc + 1);
                 Reload();
                 break;
 
@@ -461,11 +404,8 @@ internal sealed class Emitter
         var op = Instruction.GetOp(i);
         if (op is OpCode.Eq or OpCode.Lt or OpCode.Le)
         {
-            _il.Emit(IL.Ldarg_1);
-            Int((int)i);
-            Int(pc + 1);
-            Call(nameof(CompiledOps.CompareSlow));
-            LeaveIfLarger();
+            CallWithThread(nameof(CompiledOps.CompareSlow), (int)i, pc + 1);
+            LeaveIfLarger(pc + 1, pc + 2);
             _il.Emit(Instruction.GetA(i) != 0 ? IL.Brfalse : IL.Brtrue, _labels[pc + 2]);
         }
         else
@@ -494,25 +434,33 @@ internal sealed class Emitter
     // Calls a helper that takes the instruction, and leaves if it says so.
     private void Leaving(int pc, uint i, string helper)
     {
-        _il.Emit(IL.Ldarg_1);
-        Int((int)i);
-        Int(pc + 1);
-        Call(helper);
-        LeaveUnlessReturned();
+        CallWithThread(helper, (int)i, pc + 1);
+        LeaveUnlessReturned(pc + 1);
     }
 
-    // The CompiledResult on the IL stack ends this function unless it is Returned, which is 0.
-    private void LeaveUnlessReturned()
+    // The jump of an instruction with an sBx. The interpreter enters at the target of one that goes back.
+    private void Jump(System.Reflection.Emit.OpCode op, int pc, uint i)
     {
+        var target = pc + 1 + Instruction.GetSBx(i);
+        _entries[target] |= target <= pc;
+        _il.Emit(op, _labels[target]);
+    }
+
+    // The CompiledResult on the IL stack ends this function unless it is Returned, which is 0. The frame goes on at next.
+    private void LeaveUnlessReturned(int next)
+    {
+        _entries[next] = true;
         _il.Emit(IL.Dup);
         _il.Emit(IL.Brtrue, _exit);
         _il.Emit(IL.Pop);
         Reload();
     }
 
-    // The same for a helper that returns 0 or 1 for a test's result, which stays on the IL stack.
-    private void LeaveIfLarger()
+    // The same for a helper that returns 0 or 1 for a test's result, which stays on the IL stack. The frame goes on at
+    // either place.
+    private void LeaveIfLarger(int next, int other)
     {
+        _entries[next] = _entries[other] = true;
         _il.Emit(IL.Dup);
         Int(1);
         _il.Emit(IL.Bgt, _exit);
@@ -547,7 +495,8 @@ internal sealed class Emitter
         _il.Emit(IL.Brfalse, Slow(pc));
     }
 
-    private void Arithmetic(int pc, int a, int b, int c, System.Reflection.Emit.OpCode instruction, string? helper = null)
+    // Emits the instruction, or a call of the helper, on the operands' numbers.
+    private void Arithmetic(int pc, int a, int b, int c, System.Reflection.Emit.OpCode? instruction, string helper = "")
     {
         if (!TestNumbers(pc, b, c))
         {
@@ -557,9 +506,9 @@ internal sealed class Emitter
         Register(a);
         Number(b);
         Number(c);
-        if (helper is null)
+        if (instruction is { } operation)
         {
-            _il.Emit(instruction);
+            _il.Emit(operation);
         }
         else
         {
@@ -668,6 +617,17 @@ internal sealed class Emitter
 
     private void Int(int value) => _il.Emit(IL.Ldc_I4, value);
 
-    private void Call(string helper) =>
-        _il.Emit(IL.Call, Ops.GetMethod(helper) ?? throw new MissingMethodException(nameof(CompiledOps), helper));
+    private void Call(string helper) => _il.Emit(IL.Call, Ops[helper]);
+
+    // Calls a helper that takes the thread and then integers.
+    private void CallWithThread(string helper, params ReadOnlySpan<int> arguments)
+    {
+        _il.Emit(IL.Ldarg_1);
+        foreach (var argument in arguments)
+        {
+            Int(argument);
+        }
+
+        Call(helper);
+    }
 }

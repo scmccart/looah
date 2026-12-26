@@ -12,7 +12,7 @@ The system SHALL compile Lua functions at run time only in an engine whose optio
 - **THEN** the function is compiled, and later calls run the compiled code
 
 ### Requirement: Compiled code behaves as the interpreter does
-The system SHALL give the same results, output, error messages, line numbers and tracebacks whether a function is compiled, interpreted or changes from one to the other while it runs.
+The system SHALL give the same results, output, error messages, line numbers and tracebacks whether a function is compiled, interpreted or changes from one to the other while it runs. The only exception is the line that a traceback of "not enough memory" gives for the running function, which isn't exact in either.
 
 #### Scenario: Conformance
 - **WHEN** the conformance corpus and the official Lua 5.1 suite run with every function compiled at its first call

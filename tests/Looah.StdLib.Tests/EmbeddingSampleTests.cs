@@ -74,6 +74,24 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void Compile_hot_functions()
+    {
+        var Console = new Output();
+        var options = new LuaEngineOptions();
+        if (RuntimeFeature.IsDynamicCodeSupported && LuaIlCompiler.IsEnabled)
+        {
+            options = options with { Compiler = new LuaIlCompiler() };
+        }
+
+        var engine = new LuaEngine(options);
+        var sum = (LuaLoadResult.Loaded)engine.Load("local s = 0 for i = 1, 1e6 do s = s + i end return s", "=sum");
+        Console.WriteLine(engine.Call(sum.Function).AsNumber()); // 500000500000
+
+        Assert.Equal(["500000500000"], Console.Lines);
+        Assert.NotNull(options.Compiler);
+    }
+
+    [Fact]
     public void Open_the_standard_library()
     {
         var Console = new Output();

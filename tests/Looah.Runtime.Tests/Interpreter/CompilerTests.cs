@@ -302,6 +302,7 @@ public class CompilerTests
         "t:m(i, x) ",
         "t[i], t[x], x = x, i, #t ",
         "t = { i, x, y = function() return i end } ",
+        "if i < x then x = i end do return end do return end do return end do return end ",
     ];
 
     // The longest function made of a statement that is compiled.
@@ -318,8 +319,8 @@ public class CompilerTests
         }
     }
 
-    // The compiled methods with the largest .NET frames, as deep as they get, with .NET calls between them (D6): on
-    // 256 KB, which is less than any host gives.
+    // The compiled methods with the largest .NET frames, as deep as they get, with .NET calls between them (D6) that use
+    // the levels of nesting the front end takes unasked (StackGuard): on 256 KB, which is less than any host gives.
     [Theory]
     [MemberData(nameof(Statements))]
     public void The_longest_functions_fit_the_smallest_stack(string statement)
@@ -331,6 +332,7 @@ public class CompilerTests
                 var engine = Engine(compiler);
                 engine.Define("nest", static (ref LuaCallContext c) =>
                 {
+                    c.Engine.Load("return " + Repeat("(", 14) + "1" + Repeat(")", 14), "=nested");
                     c.Call(c[0], [], []);
                     return 0;
                 });
@@ -354,10 +356,10 @@ public class CompilerTests
     {
         var compiler = Compiler();
         var engine = Engine(compiler);
-        var stack = new List<nint>();
+        var stack = new List<nuint>();
         engine.Define("here", (ref LuaCallContext _) =>
         {
-            stack.Add(StackPointer());
+            stack.Add(CompiledOps.StackPointer());
             return 0;
         });
 
@@ -366,13 +368,21 @@ public class CompilerTests
         engine.Globals[engine.CreateString("n")] = 0;
         engine.Call(f);
         Assert.True(Proto(f).Code.Length > 300, $"only {Proto(f).Code.Length} instructions");
-        Assert.InRange(stack[1] - stack[2], 100, 2_500);
+        Assert.InRange((long)(stack[1] - stack[2]), 100, 2_500);
     }
 
-    private static unsafe nint StackPointer()
+    [Fact]
+    public void A_disposed_engine_compiles_nothing_more()
     {
-        byte here = 0;
-        return (nint)(&here);
+        var engine = Engine(Compiler());
+        var room = engine.CompiledRoom!;
+        var proto = Proto(engine.Compile("return 1"));
+        Assert.True(room.TryEnqueue(proto, out var start) && start);
+        Assert.True(room.TryEnqueue(proto, out start) && !start);
+        Assert.True(room.TryNext(out _));
+        engine.Dispose();
+        Assert.False(room.TryNext(out _));
+        Assert.False(room.TryEnqueue(proto, out start) || start);
     }
 
     [Fact]

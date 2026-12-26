@@ -92,9 +92,20 @@ internal sealed class CompiledRoom(long limit)
 
     private readonly Queue<LuaProto> _waiting = new();
     private bool _busy;
+    private bool _closed;
+
+    /// <summary>Drops the functions that wait, and takes no more: the engine was disposed.</summary>
+    public void Close()
+    {
+        lock (_waiting)
+        {
+            _closed = true;
+            _waiting.Clear();
+        }
+    }
 
     /// <summary>
-    /// Adds a function for another thread to compile. Returns false if the queue is full. If
+    /// Adds a function for another thread to compile. Returns false if the queue is full or closed. If
     /// <paramref name="start"/>, no thread is at work, and the caller must start one that calls <see cref="TryNext"/> until
     /// it returns false.
     /// </summary>
@@ -103,7 +114,7 @@ internal sealed class CompiledRoom(long limit)
         lock (_waiting)
         {
             start = false;
-            if (_waiting.Count >= MaxWaiting)
+            if (_closed || _waiting.Count >= MaxWaiting)
             {
                 return false;
             }

@@ -42,7 +42,7 @@ internal sealed class LuaProto
     {
         // This object, the front end's, and both copies of the code and the lines, with their arrays' headers. The front
         // end keeps its own copy of a string constant, however long.
-        var size = 464 +(16L * Code.Length) + (56L * Constants.Length) + (16L * Protos.Length) + (32L * Upvalues.Length) + (24L * Source.Locals.Length)
+        var size = 464 + (16L * Code.Length) + (56L * Constants.Length) + (16L * Protos.Length) + (32L * Upvalues.Length) + (24L * Source.Locals.Length)
             + ConstantStringBytes();
 
         // A chunk's names are interned, so one used by several functions is counted for each.

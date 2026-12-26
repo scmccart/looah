@@ -135,7 +135,7 @@ internal static class Interpreter
                 var engine = thread.Engine;
                 if (engine.Interpreting++ == 0)
                 {
-                    engine.StackStart = StackPointer();
+                    engine.StackStart = CompiledOps.StackPointer();
                 }
 
                 try
@@ -172,14 +172,6 @@ internal static class Interpreter
                 pending = e;
             }
         }
-    }
-
-    // An address in the caller's part of the .NET stack, or close below it.
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static unsafe nuint StackPointer()
-    {
-        byte here = 0;
-        return (nuint)(&here);
     }
 
     /// <summary>
@@ -1551,7 +1543,7 @@ internal static class Interpreter
         ref Instruction.IsConstant(x) ? ref k[x & Instruction.MaxRKConstant] : ref Unsafe.Add(ref regs, x);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int RegisterOf(int rk) => Instruction.IsConstant(rk) ? -1 : rk;
+    internal static int RegisterOf(int rk) => Instruction.IsConstant(rk) ? -1 : rk;
 
     // LuaJIT's bit operators (add-luajit-3-syntax D10). Outside the loop, because their code in it made scripts that
     // don't use them up to 7% slower (D-098). They run no metamethod, so the frame and the stack stay where they are.
@@ -1712,7 +1704,8 @@ internal static class Interpreter
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static CompiledCode? Compile(LuaThread th, LuaProto proto)
     {
-        if (proto.Compiled is null)
+        // Deep on the .NET stack the code couldn't start, and the JIT, which may run on this thread, needs room as well.
+        if (proto.Compiled is null && CompiledOps.HasStack(th.Engine))
         {
             th.Engine.Options.Compiler!.Request(th.Engine, proto);
         }
@@ -1740,9 +1733,6 @@ internal static class Interpreter
         depth = th.Depth;
         ci = ref th.Frames[depth];
         cl = Unsafe.As<LuaClosure>(ci.Function);
-        k = cl.Proto.Constants;
-        code = cl.Proto.Code;
-        @base = ci.Base;
         pc = ci.Pc;
         if (THooks.Tiered)
         {
@@ -1758,6 +1748,10 @@ internal static class Interpreter
                 goto Enter;
             }
         }
+
+        k = cl.Proto.Constants;
+        code = cl.Proto.Code;
+        @base = ci.Base;
 
     Reload:
         ci = ref th.Frames[depth];

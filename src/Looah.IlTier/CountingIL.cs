@@ -51,6 +51,10 @@ internal sealed class CountingIL(ILGenerator il)
     {
         il.Emit(op);
         Count(op == IL.Ldarg_0 || op == IL.Ldarg_1);
+        if (op.FlowControl == FlowControl.Return)
+        {
+            _blocks.Add(il.ILOffset);
+        }
     }
 
     public void Emit(OpCode op, LocalBuilder local)
@@ -82,10 +86,7 @@ internal sealed class CountingIL(ILGenerator il)
         il.Emit(op, target);
         Count();
         _targets.Add(target);
-        if (op.FlowControl == FlowControl.Cond_Branch)
-        {
-            _blocks.Add(il.ILOffset);
-        }
+        _blocks.Add(il.ILOffset);   // what follows any branch is a block, even if nothing gets there
     }
 
     public void Emit(OpCode op, Label[] targets)

@@ -4,8 +4,10 @@ namespace Looah;
 public sealed record LuaIlCompilerOptions
 {
     /// <summary>
-    /// The calls after which a function is compiled, 1,000 by default; 0 or 1 is at the first. A function longer than 100
-    /// instructions needs more, in proportion. Its loops count too (<see cref="LoopThreshold"/>).
+    /// About how many calls it takes until a function is compiled, 1,000 by default; 0 or 1 is at the first. A function
+    /// longer than 100 instructions needs more, in proportion. Its loops count too: a call counts as
+    /// <see cref="LoopThreshold"/> / <see cref="CallThreshold"/> iterations, rounded down and at least one. So more than
+    /// <see cref="LoopThreshold"/> has no effect. Returning to the function from one it called can count as an iteration.
     /// </summary>
     public int CallThreshold { get; init; } = 1_000;
 

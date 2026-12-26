@@ -7,9 +7,9 @@ paths:
 
 Read `docs/architecture/engine.md` before non-trivial changes. Its decision table links to the measurements behind each design.
 
-- Every tier runs the shared `CallInfo` frame and returns `Returned`, `Yielded` or `TailCall` (`engine R1`).
+- Every tier runs the shared `CallInfo` frame and returns a `CompiledResult`; compiled code goes back to the loop instead of nesting one (`engine R1`).
 - An operation's semantics live once, in a helper all tiers use (`engine R2`).
-- Lua-to-Lua calls don't recurse in .NET; re-entries count against the nesting limit (`engine R3`).
+- Lua-to-Lua calls don't recurse in .NET, except compiled code within 64 KB of stack; re-entries count against the nesting limit (`engine R3`).
 - Scripts are untrusted: anything they can grow has a cap or belongs to the engine (`engine R4`, `engine R9`).
 - No steady-state allocation on the hot path (`engine R5`), and benchmarks before and after a change to it (`engine R14`).
 - Dynamic code only in `Looah.IlTier`; the runtime never references it (`engine R6`).

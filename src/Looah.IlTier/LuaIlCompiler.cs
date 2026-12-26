@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 namespace Looah;
 
@@ -45,11 +46,13 @@ public sealed class LuaIlCompiler : LuaRuntimeCompiler
     }
 
     /// <summary>
-    /// Whether the app allows the compiler: the feature switch <c>Looah.IlTier</c>, on by default. Test it together with
-    /// <see cref="System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported"/>.
+    /// Whether the compiler is worth having here: the feature switch <c>Looah.IlTier</c> is on, as it is by default, and .NET
+    /// compiles code made at run time rather than interpret it, which would be slower than looah's interpreter. Test it
+    /// together with <see cref="RuntimeFeature.IsDynamicCodeSupported"/>.
     /// </summary>
     [FeatureSwitchDefinition("Looah.IlTier")]
-    public static bool IsEnabled => !AppContext.TryGetSwitch("Looah.IlTier", out var enabled) || enabled;
+    public static bool IsEnabled =>
+        RuntimeFeature.IsDynamicCodeCompiled && (!AppContext.TryGetSwitch("Looah.IlTier", out var enabled) || enabled);
 
     /// <summary>How many functions this has compiled, for all the engines that share it.</summary>
     public int CompiledFunctions => Volatile.Read(ref _compiled);
@@ -80,7 +83,8 @@ public sealed class LuaIlCompiler : LuaRuntimeCompiler
 
         proto.Heat = Math.Max(HeatOf(length), 1_000);
         var room = engine.CompiledRoom!;
-        if (proto.Queued || !room.TryTake(SizeOf(length)))
+        var size = SizeOf(length);
+        if (proto.Queued || !room.TryTake(size))
         {
             return;
         }
@@ -95,7 +99,7 @@ public sealed class LuaIlCompiler : LuaRuntimeCompiler
         if (!room.TryEnqueue(proto, out var start))
         {
             proto.Queued = false;
-            room.Release(SizeOf(length));
+            room.Release(size);
             return;
         }
 
@@ -121,21 +125,20 @@ public sealed class LuaIlCompiler : LuaRuntimeCompiler
         var size = SizeOf(proto.Code.Length);
         try
         {
-            if (Emitter.Compile(proto, out var entries) is not { } function)
+            if (Emitter.Compile(proto, out var entries) is { } function)
             {
-                room.Release(size);
+                Volatile.Write(ref proto.Compiled, new CompiledCode(function, entries, room, size));
+                Interlocked.Increment(ref _compiled);
                 return;
             }
-
-            Volatile.Write(ref proto.Compiled, new CompiledCode(function, entries, room, size));
-            Interlocked.Increment(ref _compiled);
         }
         catch (Exception e) when (!_options.ThrowOnFailure)
         {
             // Not worth the host's process, which it would end on a pool thread: the interpreter runs the function as well.
             Failure = e;
-            room.Release(size);
         }
+
+        room.Release(size);
     }
 
     private static long SizeOf(int length) => 1024 + ((long)length * BytesPerInstruction);

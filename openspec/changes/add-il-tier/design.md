@@ -9,27 +9,28 @@ The spike's compiled code ran an interpreter loop nested in it for a callee that
 ### D1. Compiled code returns to the loop instead of nesting one
 
 ```csharp
-internal delegate CompiledResult CompiledFunction(LuaEngine engine, LuaThread thread);
-internal enum CompiledResult { Returned, TailCall, Left }
+internal delegate CompiledResult CompiledFunction(LuaThread thread);
+internal enum CompiledResult { Returned, TailCall, Switched, Stopped }
 ```
 
 A compiled function runs the frame on top, from its `ci.Pc`.
 
 - `Returned`: the frame is popped and its results are in place. Only a frame of kind `Call` returns this.
 - `TailCall`: another function has replaced it in its frame.
-- `Left`: the state is saved, and the loop continues with whatever frame is on top.
+- `Switched`: the state is saved, and the loop continues with whatever frame is on top.
+- `Stopped`: as `Switched`, but the loop must be left too, since its boundary frame returned, the thread yielded or raised, or `engine.Interrupted` is set.
 
-Compiled code calls a compiled callee directly. For everything else it pushes the frame, as the interpreter does, and returns `Left`. Each compiled caller passes `Left` on, so the loop runs the callee with no compiled code below it on the .NET stack. When the callee returns, the loop enters the caller's compiled code again.
+Compiled code calls a compiled callee directly. For everything else it pushes the frame, as the interpreter does, and returns `Switched`. Each compiled caller passes that on, so the loop runs the callee with no compiled code below it on the .NET stack. When the callee returns, the loop enters the caller's compiled code again.
 
 So there is one loop per entry into the engine, as today. Yields, raised errors, collections, metamethod frames, `pcall` and continuations need nothing of their own in compiled code, which has no `try`.
 
-`Left` stands for the spike's `Yielded` too: the loop looks at `engine.Interrupted`, as it does after a host call.
+`Stopped` stands for the spike's `Yielded` too: `Run` looks at why, as it does after a host call.
 
 *Alternative:* the spike's nested loop. It needs its own handling of every reason to leave, and each nested loop counts toward `MaxNesting`, so a script could fail compiled and not interpreted.
 
 ### D2. Points of entry
 
-The compiled function starts with a `switch` over the pcs where it can be entered: 0, the instruction after each call, and each target of a backward jump. At any other pc, such as after a metamethod's frame returned, the interpreter runs on and enters the compiled code at the next loop iteration or call.
+The compiled function starts with a `switch` over the pcs where it can be entered: 0, each target of a backward jump, and what follows every instruction that can leave (calls, and all that can run a metamethod). A basic block starts there in any case, so an entry costs a place in the `switch`. At any other pc the interpreter runs on to the next entry.
 
 This also moves a running loop into compiled code, which D-033 had ruled out as too complex. With entry points it costs nothing more.
 
@@ -46,23 +47,26 @@ A thread with a hook runs `HooksOn`. `SetHook` already makes the loop leave at t
 
 ### D4. One counter per function
 
-`LuaProto.Heat` counts down. A call takes 1 and an iteration takes 1 from a budget scaled so that the thresholds of D-033 hold (1,000 calls or 10,000 iterations). At zero the compiler is asked. While it works, or after it refused, the counter starts again, so the common path tests one field.
+`LuaProto.Heat` counts down from the threshold for iterations. An iteration takes 1, and so does returning into the function. A call takes the ratio of the two thresholds of D-033 (1,000 calls or 10,000 iterations, so 10). At zero the compiler is asked. While it works, or after it refused, the counter starts again, so the common path tests one field.
 
 A long function needs more calls, in proportion to its length. Otherwise a script could make the compiler work for milliseconds with a function that returns at once.
 
 ### D5. What is compiled, and its limits
 
-- **Length:** functions over a fixed number of instructions stay interpreted. The .NET JIT stops optimizing very large methods, and gives them very large stack frames. The limit is measured in this change.
+- **Length:** the .NET JIT stops optimizing a method past fixed counts of IL bytes, IL instructions, basic blocks and uses of locals. Its code is then slow, with a stack frame of 8 bytes and more for each Lua instruction (3 to 13 KB, against 2 KB at most). `CountingIL` counts the same things as it emits, and such a function stays interpreted. Depending on what a function does, that is from about 400 instructions on. None over 2,000 is tried, since compiling takes milliseconds.
+- **JIT time:** `CreateDelegate` doesn't run the JIT, which would then hold up the first call on the engine's thread. `RuntimeHelpers.PrepareDelegate` runs it on the compiling thread.
 - **Memory:** compiled code isn't charged to the script's `MaxMemory`. If it were, a script could run out of memory in one tier and not in the other. The compiler has its own limit per engine, on an estimate of the native code's size. An object with a finalizer, kept by the function, gives the room back.
 - **Queue:** in the background, one function at a time per engine and a short queue. A request that doesn't fit is dropped, and the function asks again later.
 
 ### D6. Depth of compiled calls
 
-Each direct call uses .NET stack. The engine counts compiled frames that are active, over all of its nested loops, and at a fixed number a call returns `Left` instead. The .NET stack then unwinds and the loop goes on from the frame on top, with the whole allowance again if nothing is nested.
+Each direct call uses .NET stack. The engine remembers the stack's address at its outermost loop. Compiled code starts, from a call or from the loop, only within 64 KB of it, over all of the engine's nested loops. Further on, a call returns `Switched`: the .NET stack unwinds, and the loop goes on from the frame on top with the whole allowance again. In a loop nested deeper than that, functions are interpreted.
 
-So compiled code uses a bounded amount of .NET stack for the whole engine, whatever the recursion. `MaxCallDepth` and `MaxNesting` give their errors where the interpreter gives them.
+.NET makes sure of 128 KB before each nested loop, so compiled code and what it calls always fit. `MaxCallDepth` and `MaxNesting` give their errors where the interpreter gives them.
 
-*Alternative:* the spike's probe of the stack every eighth call. It costs more, depends on the host's stack, and lets compiled frames use up what nested calls need.
+*Alternatives:*
+- A limit on the number of compiled frames, 128. A test with the largest functions overflowed 256 KB with 18 of them, since the JIT decides how large a frame is, and calls through .NET functions weren't counted.
+- The spike's probe of the stack every eighth call. It costs more, depends on the host's stack, and lets compiled frames use up what nested calls need.
 
 ### D7. Instructions
 
@@ -77,7 +81,7 @@ A register is reached through a `ref` to the frame's base, taken again after any
 ### D8. Host API
 
 ```csharp
-if (RuntimeFeature.IsDynamicCodeSupported && LuaIlCompiler.IsSupported)
+if (RuntimeFeature.IsDynamicCodeSupported && LuaIlCompiler.IsEnabled)
 {
     options = options with { Compiler = new LuaIlCompiler() };
 }

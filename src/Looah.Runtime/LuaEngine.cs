@@ -157,7 +157,8 @@ public sealed partial class LuaEngine : IDisposable
         }
 
         _disposed = true;
-        Handlers.DetachAll();   // first, as the accessors that take them off may raise events
+        CompiledRoom?.Close();
+        Handlers.DetachAll();  // first, as the accessors that take them off may raise events
         var first = Subscriptions.RemoveAll();
         for (var i = _owned.Count - 1; i >= 0; i--)
         {

@@ -31,17 +31,22 @@ internal static class CompiledOps
     /// How far from <see cref="LuaEngine.StackStart"/> compiled code still starts, in bytes of .NET stack, over all of
     /// the engine's nested loops (D6). A deeper call goes through the loop, with its compiled frames off the stack; in
     /// loops nested deeper, functions are interpreted. It is measured since the JIT decides how large a frame is, and is
-    /// half of the 128 KB that .NET makes sure of when a loop is nested (<see cref="LuaEngine.EnterNested"/>).
+    /// half of the 128 KB, or 64 KB in a 32-bit process, that .NET makes sure of when a loop is nested
+    /// (<see cref="LuaEngine.EnterNested"/>).
     /// </summary>
-    public const int MaxStack = 64 * 1024;
+    public static nuint MaxStack => (nuint)nuint.Size * 8 * 1024;
 
     /// <summary>Whether compiled code may start here on the .NET stack.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static unsafe bool HasStack(LuaEngine engine)
+    public static bool HasStack(LuaEngine engine) =>
+        engine.StackStart - StackPointer() < MaxStack;   // unsigned, so false on another .NET thread's stack too
+
+    /// <summary>An address in the caller's part of the .NET stack, or close below it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static unsafe nuint StackPointer()
     {
-        // Unsigned, so that it is false on another .NET thread's stack too, whichever way that lies.
         byte here = 0;
-        return engine.StackStart - (nuint)(&here) < MaxStack;
+        return (nuint)(&here);
     }
 
     private const MethodImplOptions Slow = MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization;
@@ -97,8 +102,6 @@ internal static class CompiledOps
         ref Instruction.IsConstant(x)
             ? ref Unsafe.As<LuaClosure>(ci.Function).Proto.Constants[Instruction.ConstantIndex(x)]
             : ref th.Stack[ci.Base + x];
-
-    private static int RegisterOf(int rk) => Instruction.IsConstant(rk) ? -1 : rk;
 
     // ---- Loads and variables ----
 
@@ -291,7 +294,8 @@ internal static class CompiledOps
         var op = Instruction.GetOp(i);
         var b = Instruction.GetB(i);
         var c = op == OpCode.Unm ? b : Instruction.GetC(i);   // -x is an operation on x and x (§2.8)
-        if (!LuaOps.Arith(th, op, RK(th, ref ci, b), RegisterOf(b), RK(th, ref ci, c), RegisterOf(c), frames: true, out var value))
+        var (rb, rc) = (Interpreter.RegisterOf(b), Interpreter.RegisterOf(c));
+        if (!LuaOps.Arith(th, op, RK(th, ref ci, b), rb, RK(th, ref ci, c), rc, frames: true, out var value))
         {
             return CompiledResult.Switched;
         }
@@ -361,7 +365,11 @@ internal static class CompiledOps
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsTruthy(ref LuaValue value) => value.IsTruthy;
 
-    /// <summary>EQ with a constant, which has no metamethod.</summary>
+    /// <summary>EQ with nil.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsNil(ref LuaValue value) => value.IsNil;
+
+    /// <summary>EQ with another constant that isn't a number. None has a metamethod.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool EqualConstant(ref LuaValue value, ref LuaValue constant) => LuaValue.RawEquals(value, constant);
 

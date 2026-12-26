@@ -69,6 +69,7 @@ What the build and tests check today, and what relies on review. When a rule gai
 | engine R5; pure-core R5–R8; host-ports R1, for generated libraries | `GeneratedModuleTests`: scripts reach only marked members, two engines share one module object without seeing each other's changes, opening it again gives a new table, disposing an engine takes its handlers off the module, and warm calls allocate nothing. `GeneratorTests`: a class that can't be a library, and members whose value can change, are refused at their place. `Looah.AotHarness` opens two modules under NativeAOT |
 | engine R4, R5; pure-core R5–R8; types-and-errors R5, for generated contracts | `ContractTests`: members are found through metatables, what the script does wrong is the caller's error, a contract stays in its engine, calls and metamethods count toward the host's count hook, and warm uses allocate nothing. `GeneratedContractTests`: a body in the interface runs for what a table lacks, and what the body uses is the table's; tables the host keeps as contracts count against the memory limit. `GeneratorTests`: what can't be in a contract is refused at its place, with no second error. `Looah.AotHarness` uses a contract under NativeAOT |
 | engine R4, R5, R9; host-ports R1; pure-core R5–R8, for jobs and async methods | `SchedulerTests`: Lua runs only on the thread that pumps, whichever completes the tasks; scripts can't resume a job, have no `wait` unless the host opens it, and can't pump; what a job holds counts against the memory limit, and a stopped one is let go at once; jobs share the host's instruction budget; disposing the engine stops them; warm ticks allocate nothing. `GeneratedAsyncTests` and `GeneratorTests`: methods with tasks of every kind, and refusal of parameters that a task could outlive. `Looah.AotHarness` runs jobs under NativeAOT |
+| engine R1–R6, R13; testing R1, R2, for the runtime compiler | `Tier.All` runs the corpus and the official suite with every function compiled at its first call, and soon after; CI's `tiers` job runs the tests of the runtime, the library and the generators both ways too (`LOOAH_TIER`). `CompilerTests`: thresholds, loops entered midway, yields, metamethods, hooks and caught errors from compiled code, equal recursion depth and instruction budgets, the largest compiled functions recursing on 256 KB, room for code given back, and code the JIT optimizes. `LayerTests`: who sees the runtime's internals. CI's `aot` job publishes the guarded compiler without warnings |
 
 Suppressing one of these in code needs a comment that names the rule and an entry under "Exceptions in force" in the [README](README.md).
 
@@ -76,7 +77,7 @@ Suppressing one of these in code needs a comment that names the rule and an entr
 
 | Rule | Check | When |
 | --- | --- | --- |
-| engine R1, R2, R13; testing R1, R2 | each new tier joins `Tier.All`, which runs the conformance corpus and the official Lua 5.1 suite on it | M4, each tier as it lands |
+| engine R1, R2, R13; testing R1, R2 | each new tier joins `Tier.All`, which runs the conformance corpus and the official Lua 5.1 suite on it | M4, with the build-time tier; the IL tier has |
 
 ## Review only
 
