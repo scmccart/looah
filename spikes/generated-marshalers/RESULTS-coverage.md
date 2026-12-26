@@ -2,7 +2,7 @@
 
 Spike `spike-interop-type-coverage` (`openspec/changes/archive/2026-12-21-spike-interop-type-coverage`). It extends the
 generated-marshalers spike (`RESULTS.md`) from plain properties and same-arity methods to the method and
-type shapes real .NET APIs use. Code lives beside the original spike:
+type shapes real .NET APIs use. The code was beside the original spike's, in history at 9bf284a:
 
 - `src/Generators/` gains overload ranking, parameter modes, generic closure, class tables, events and
   delegates, collection views, identity and `__gc` (`Analysis.cs`, `Emitter.cs`, `Models.cs`).
