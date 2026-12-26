@@ -58,12 +58,8 @@ public sealed partial class LuaEngine
             keys[i] = CreateString(names[i]);
         }
 
-        if (index >= _tableKeys.Length)
-        {
-            Array.Resize(ref _tableKeys, Math.Max(index + 1, _tableKeys.Length * 2));
-        }
-
-        return _tableKeys[index] = keys;
+        SetSlot(ref _tableKeys, index, keys);
+        return keys;
     }
 
     /// <summary>This engine's <typeparamref name="TBinding"/>, made the first time.</summary>
@@ -103,12 +99,7 @@ public sealed partial class LuaEngine
             throw new InvalidOperationException($"{typeof(TBinding).Name}.Create returned a binding for another engine.");
         }
 
-        if (index >= _bindings.Length)
-        {
-            Array.Resize(ref _bindings, Math.Max(index + 1, _bindings.Length * 2));
-        }
-
-        _bindings[index] = binding;
+        SetSlot(ref _bindings, index, binding);
         return binding;
     }
 }

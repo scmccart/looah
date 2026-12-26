@@ -34,6 +34,28 @@ public sealed class GeneratedTableTests
         Assert.Null(hero.Rest);
     }
 
+    // C# can't skip an init member in an initializer, whether its default comes from there, a constructor or a base class.
+    [Fact]
+    public void Init_members_keep_defaults_too()
+    {
+        _engine.RegisterMarshaler<Fish, Fish.LuaShape>();
+        _engine.RegisterMarshaler<Step, Step.LuaShape>();
+        var fish = Run<Fish>("return { name = 'f' }");
+        Assert.Equal(("f", 3, 5, "cod"), (fish.Name, fish.Health, fish.Speed, fish.Kind));
+        fish = Run<Fish>("return { name = 'f', hp = 1, speed = 2, kind = '[eel]', knots = 'ignored' }");
+        Assert.Equal(("f", 1, 2, "eel"), (fish.Name, fish.Health, fish.Speed, fish.Kind));
+        Assert.Equal(new Step(7) { Times = 2 }, Run<Step>("return {}"));
+        Assert.Equal(new Step(1) { Times = 4 }, Run<Step>("return { length = 1, times = 4 }"));
+    }
+
+    [Fact]
+    public void A_collection_the_host_binds_is_live()
+    {
+        Assert.Equal(1, Run<int>("return shop.shoal.count"));
+        Shop.Shoal.Add(Shop.Shoal[0]);
+        Assert.Equal(2, Run<int>("return shop.shoal.count"));
+    }
+
     [Fact]
     public void Every_kind_of_member_is_read()
     {

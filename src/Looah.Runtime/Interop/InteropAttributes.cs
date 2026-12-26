@@ -170,7 +170,8 @@ public sealed class LuaNamingAttribute(LuaNaming naming) : Attribute
 /// </summary>
 /// <remarks>
 /// A member whose key a table lacks keeps the value it has in a new object. One that is <c>required</c>, or a parameter of
-/// the constructor without a default, must be there unless it can be null.
+/// the constructor without a default, must be there unless it can be null. An abstract class gets no conversion: mark it for
+/// the attributes of its members, which the classes derived from it have in their tables.
 /// </remarks>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
 public sealed class LuaTableAttribute : Attribute
@@ -217,7 +218,8 @@ public interface ILuaMarshaler<T>
     /// <summary>Converts a Lua value, or returns false if it has no <typeparamref name="T"/> form.</summary>
     /// <param name="reading">
     /// The conversion this one is part of, which has the engine. Pass it on, and read a table through it: it bounds what a
-    /// script's table can cost, and notes where a failure is.
+    /// script's table can cost, and notes where a failure is. To try one marshaler and then another, use
+    /// <see cref="LuaReading.Try{T, TMarshaler}"/>.
     /// </param>
     /// <param name="value">The value.</param>
     /// <param name="result">The result.</param>

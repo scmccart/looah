@@ -23,6 +23,9 @@ public ref struct LuaReading
     // What the object made of a table is taken to be, beside its arrays and strings.
     private const int ObjectSize = 64;
 
+    // What an entry of a table takes at most: a node of a key, a value and a link, in an array that is at least half full.
+    private const int EntrySize = 80;
+
     private int _depth;
     private long _entries;
     private long _bytes;
@@ -77,16 +80,25 @@ public ref struct LuaReading
         where TMarshaler : ILuaMarshaler<T>
     {
         var value = table.RawGet(key);
-        return (TryTake(1) && TMarshaler.TryFromLua(ref this, value, out result)) || Fail(TMarshaler.Expected, value, key, out result);
+        return (TryTake(1) && TMarshaler.TryFromLua(ref this, value, out result)) || Fail<T, TMarshaler>(value, key, out result);
     }
 
-    /// <summary>As <see cref="Read{T, TMarshaler}(LuaTable, LuaString, out T)"/>, for the entry at an index.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool Read<T, TMarshaler>(LuaTable table, int index, [MaybeNullWhen(false)] out T result)
+    /// <summary>
+    /// Converts a value with one marshaler of several that could: after false, another can be tried. A marshaler called
+    /// without this leaves its failure behind, for the message of the whole conversion.
+    /// </summary>
+    /// <remarks>What the attempt cost still counts, or a script could have it repeated without end.</remarks>
+    public bool Try<T, TMarshaler>(LuaValue value, [MaybeNullWhen(false)] out T result)
         where TMarshaler : ILuaMarshaler<T>
     {
-        var value = table.RawGet(index);
-        return TMarshaler.TryFromLua(ref this, value, out result) || Fail(TMarshaler.Expected, value, index, out result);
+        var (depth, failure) = (_depth, _failure);
+        if (TMarshaler.TryFromLua(ref this, value, out result))
+        {
+            return true;
+        }
+
+        (_depth, _failure) = (depth, failure);
+        return false;
     }
 
     /// <summary>Fails if a table has a key that isn't one of <paramref name="keys"/>, and names it.</summary>
@@ -135,6 +147,12 @@ public ref struct LuaReading
 
             if (!IsOneOf(key, keys))
             {
+                // The table charges itself to the script, but this conversion could make many.
+                if (!TryAdd(EntrySize + (others is null ? MemoryBudget.TableSize : 0)))
+                {
+                    return false;
+                }
+
                 (others ??= Engine.CreateTable()).RawSet(key, value);
             }
         }
@@ -158,12 +176,15 @@ public ref struct LuaReading
         return false;
     }
 
+    /// <summary>Fails for the value at <paramref name="key"/>, or for what is in it if that failed already.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool Fail<T>(string expected, LuaValue value, LuaValue key, [MaybeNullWhen(false)] out T result)
+    internal bool Fail<T, TMarshaler>(LuaValue value, LuaValue key, [MaybeNullWhen(false)] out T result)
+        where TMarshaler : ILuaMarshaler<T>
     {
         result = default;
-        Fail(expected, value);
-        return FailAt(key);
+        Fail(TMarshaler.Expected, value);
+        _failure!.Path.Add(key);
+        return false;
     }
 
     /// <summary>
@@ -187,19 +208,13 @@ public ref struct LuaReading
         return false;
     }
 
-    /// <summary>Puts a failure of something nested at <paramref name="key"/>.</summary>
-    /// <returns>False, for the marshaler to return.</returns>
-    internal readonly bool FailAt(LuaValue key)
-    {
-        _failure!.Path.Add(key);
-        return false;
-    }
-
     /// <summary>
     /// Counts a traversal of a table by the slots it visits: a table can have a million empty ones, and be converted many
     /// times over.
     /// </summary>
-    internal bool TryVisit(LuaTable table) => TryTake(table.Capacity / SlotsPerEntry);
+    internal bool TryVisit(LuaTable table) => TryVisit(table.Capacity);
+
+    internal bool TryVisit(int slots) => TryTake(slots / SlotsPerEntry);
 
     /// <summary>
     /// Charges an array of <paramref name="count"/> about to be allocated to the script, though the host is who will hold it.
@@ -210,9 +225,10 @@ public ref struct LuaReading
     {
         var bytes = MemoryBudget.ArrayHeader + (count * Unsafe.SizeOf<T>());
         Engine.Memory.Charge(bytes);
-        _bytes += bytes;
-        return _bytes <= Engine.Memory.Max || Refuse(TooLarge);
+        return TryAdd(bytes);
     }
+
+    private bool TryAdd(long bytes) => (_bytes += bytes) <= Engine.Memory.Max || Refuse(TooLarge);
 }
 
 /// <summary>Why a conversion failed, and where: the keys that lead to it, from the inside out.</summary>
@@ -246,7 +262,7 @@ internal sealed class ReadingFailure
             }
 
             var key = Path[i];
-            if (key.IsString && key.StringUnchecked.Length <= 80)
+            if (LuaObjectBinding.IsQuotable(key))
             {
                 text.Append(text.Length > 0 ? "." : "").Append(key.StringUnchecked);
             }
@@ -260,12 +276,12 @@ internal sealed class ReadingFailure
     }
 
     /// <summary>The failure of a value called <paramref name="start"/>, or, for "", of one a message has named already.</summary>
-    public string Describe(string start, string verb = "is")
+    public string Describe(string start)
     {
         var place = PathFrom(start);
         var where = place.Length > 0 ? $"'{place}' " : "";
         return Reason is not null
             ? place.Length > 0 ? $"{Reason} (in '{place}')" : Reason
-            : $"{where}{verb} {LuaConversion.Describe(Value)}: {Expected} was expected";
+            : $"{where}is {LuaConversion.Describe(Value)}: {Expected} was expected";
     }
 }

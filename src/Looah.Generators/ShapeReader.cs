@@ -37,13 +37,15 @@ internal sealed class ShapeReader
         var type = (INamedTypeSymbol)context.TargetSymbol;
         var place = SourcePlace.Of(((TypeDeclarationSyntax)context.TargetNode).Identifier.GetLocation());
         var attribute = context.Attributes[0];
-        if (IsSecondMark(type, RuntimeNames.TableAttribute, attribute))
+
+        // An abstract class is marked so that its members can be: the classes derived from it have them in their tables.
+        if (IsSecondMark(type, RuntimeNames.TableAttribute, attribute) || IsOnlyBase(type))
         {
-            return new(null, null, default, default);
+            return ReadResult.Nothing;
         }
 
         return WhyNot(type, cancel) is { } reason
-            ? new(null, null, default, new[] { new Problem(Diagnostics.Table, place, reason) }.ToEquatable())
+            ? ReadResult.Refused(Diagnostics.Table, place, reason)
             : new ShapeReader(context.SemanticModel.Compilation, type, place).Read(attribute, cancel);
     }
 
@@ -51,10 +53,12 @@ internal sealed class ShapeReader
     public static bool IsRefused(INamedTypeSymbol marked, Compilation compilation) =>
         SymbolEqualityComparer.Default.Equals(marked.ContainingAssembly, compilation.Assembly) && WhyNot(marked.OriginalDefinition, default) is not null;
 
+    /// <summary>Whether a marked type gets no conversion because no object of it can be made.</summary>
+    public static bool IsOnlyBase(INamedTypeSymbol marked) => marked is { IsAbstract: true, IsStatic: false };
+
     private static string? WhyNot(INamedTypeSymbol type, CancellationToken cancel) =>
         WhyNotExtend(type, "conversion", "converted", cancel)
-        ?? (type.IsAbstract ? $"'{type.Name}' is abstract, so no object of it can be made from a table."
-            : type.IsRefLikeType ? $"'{type.Name}' is a ref struct, which can't be converted."
+        ?? (type.IsRefLikeType ? $"'{type.Name}' is a ref struct, which can't be converted."
             : Attribute(type, RuntimeNames.ObjectAttribute) is not null || Attribute(type, RuntimeNames.BindingAttribute) is not null
                 ? $"'{type.Name}' can't be both a [LuaTable], which is copied, and an object."
             : type.Name == RuntimeNames.NestedShape || !type.GetMembers(RuntimeNames.NestedShape).IsEmpty
@@ -65,27 +69,32 @@ internal sealed class ShapeReader
     {
         var candidates = Candidates(cancel);
         var constructor = Constructor(candidates);
+        var setsRequired = constructor?.GetAttributes().Any(a => a.AttributeClass?.Name == "SetsRequiredMembersAttribute") is true;
+        if (constructor is not null && !setsRequired)
+        {
+            CheckRequired(candidates);
+        }
+
         var parameters = constructor?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
         var matched = parameters.Select(p => Match(p, candidates)).ToList();
-        var extra = Extra(candidates, matched);
-        var indexes = new Dictionary<ISymbol, int>(SymbolEqualityComparer.Default);
+        var extra = Extra(candidates);
+        var indexes = new Dictionary<Candidate, int>();
         foreach (var candidate in candidates)
         {
             cancel.ThrowIfCancellationRequested();
             var parameter = matched.IndexOf(candidate);
-            if (!ReferenceEquals(candidate, extra) && ReadMember(candidate, parameter < 0 ? null : parameters[parameter]) is { } member)
+            if (ReadMember(candidate, parameter < 0 ? null : parameters[parameter], setsRequired) is { } member)
             {
-                indexes.Add(candidate.Symbol, _members.Count);
+                indexes.Add(candidate, _members.Count);
                 _members.Add(member);
             }
         }
 
-        var arguments = new List<string>();
+        var arguments = new List<ShapeArgument>();
         for (var i = 0; i < parameters.Length; i++)
         {
-            arguments.Add(matched[i] is { } candidate && indexes.TryGetValue(candidate.Symbol, out var index)
-                ? Value(_members[index], index, parameters[i])
-                : parameters[i].HasExplicitDefaultValue ? Literal(parameters[i]) : "default");
+            int? index = matched[i] is { } candidate && indexes.TryGetValue(candidate, out var found) ? found : null;
+            arguments.Add(Argument(parameters[i], index));
             if (matched[i] is null && !parameters[i].HasExplicitDefaultValue)
             {
                 Report(Diagnostics.Table, SourcePlace.Of(parameters[i], _place),
@@ -99,11 +108,11 @@ internal sealed class ShapeReader
             Report(Diagnostics.Member, extra.Place, $"'{Display(extra.Symbol)}' can't get the other keys: '{_type.Name}' refuses them.");
         }
 
-        var hidesBase = Bases().Any(b => Attribute(b, RuntimeNames.TableAttribute) is not null && !IsRefused(b, _compilation));
+        var hidesBase = Bases(_type).Any(b => Attribute(b, RuntimeNames.TableAttribute) is not null && !IsOnlyBase(b) && !IsRefused(b, _compilation));
         return new(
             new ShapeModel(
                 NamespaceOf(_type), ContainersOf(_type), Declaration(_type), FullName(_type), _type.Name, hidesBase,
-                _members.ToEquatable(), arguments.ToEquatable(), refuses, extra is null ? null : Escape(extra.Symbol.Name), _refusedElsewhere || _problems.Count > 0),
+                _members.ToEquatable(), arguments.ToEquatable(), refuses, extra is null ? null : Escape(extra.Symbol.Name), _refusedElsewhere),
             null, default, _problems.ToEquatable());
     }
 
@@ -115,6 +124,15 @@ internal sealed class ShapeReader
             Symbol = symbol;
             Type = type;
             Place = place;
+            Mark = Of(RuntimeNames.MemberAttribute);
+            Marshal = Of(RuntimeNames.MarshalAttribute);
+            IsIgnored = Of(RuntimeNames.IgnoreAttribute) is not null;
+            IsExtra = Of(RuntimeNames.ExtraAttribute) is not null;
+            IsReadOnly = Mark is { } mark && Named(mark, RuntimeNames.ReadOnly) is true;
+            IsRequired = IsRequiredMember(symbol);
+            Setter = symbol is IPropertySymbol set ? Accessor(set, p => p.SetMethod) : null;
+            CanRead = symbol is not IPropertySymbol get || Accessor(get, p => p.GetMethod) is not null;
+            CanInitialize = symbol is IFieldSymbol field ? !field.IsReadOnly : Setter is not null;
         }
 
         public ISymbol Symbol { get; }
@@ -123,21 +141,29 @@ internal sealed class ShapeReader
 
         public SourcePlace Place { get; }
 
-        /// <summary>Whether <c>[LuaMember]</c> asks for it. If not, one that can't be both read and set is left out.</summary>
-        public AttributeData? Mark => Of(RuntimeNames.MemberAttribute);
+        /// <summary>Its <c>[LuaMember]</c>, which asks for it. If not, one that can't be both read and set is left out.</summary>
+        public AttributeData? Mark { get; }
 
-        public bool IsIgnored => Of(RuntimeNames.IgnoreAttribute) is not null;
+        public AttributeData? Marshal { get; }
 
-        public bool IsExtra => Of(RuntimeNames.ExtraAttribute) is not null;
+        public bool IsIgnored { get; }
 
-        public bool CanRead => Symbol is not IPropertySymbol property || Accessor(property, p => p.GetMethod) is not null;
+        public bool IsExtra { get; }
 
-        public bool IsRequired => Symbol is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true };
+        public bool IsReadOnly { get; }
+
+        public bool IsRequired { get; }
+
+        public bool CanRead { get; }
 
         /// <summary>Whether it can be set, if only in an object initializer.</summary>
-        public bool CanInitialize => Symbol is IPropertySymbol property ? Accessor(property, p => p.SetMethod) is not null : !((IFieldSymbol)Symbol).IsReadOnly;
+        public bool CanInitialize { get; }
 
-        public bool IsInitOnly => Symbol is IPropertySymbol property && Accessor(property, p => p.SetMethod) is { IsInitOnly: true };
+        /// <summary>What sets a property, or null.</summary>
+        public IMethodSymbol? Setter { get; }
+
+        /// <summary>Whether an object made from a table gets it.</summary>
+        public bool IsSet => CanRead && CanInitialize && !IsIgnored && !IsExtra && !IsReadOnly;
 
         // An override has the marks of what it overrides, unless it has its own.
         private AttributeData? Of(string name)
@@ -154,23 +180,25 @@ internal sealed class ShapeReader
         }
     }
 
-    private IEnumerable<INamedTypeSymbol> Bases()
-    {
-        for (var type = _type.BaseType; type is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) }; type = type.BaseType)
-        {
-            yield return type;
-        }
-    }
+    private static bool IsRequiredMember(ISymbol symbol) => symbol is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true };
 
     // Base classes' first. A member that overrides or hides another takes its place.
     private List<Candidate> Candidates(CancellationToken cancel)
     {
         var found = new List<Candidate>();
-        foreach (var type in Bases().Reverse().Append(_type))
+        foreach (var type in Bases(_type).Reverse().Append(_type))
         {
             cancel.ThrowIfCancellationRequested();
             foreach (var member in type.GetMembers())
             {
+                // Whatever it is, the generated code would get it by that name, if it can be reached.
+                var isAccessible = _compilation.IsSymbolAccessibleWithin(member, _type);
+                var hidden = isAccessible ? found.FindIndex(c => c.Symbol.Name == member.Name) : -1;
+                if (hidden >= 0)
+                {
+                    found.RemoveAt(hidden);
+                }
+
                 var valueType = member switch
                 {
                     { IsStatic: true } => null,
@@ -195,7 +223,7 @@ internal sealed class ShapeReader
                     continue;
                 }
 
-                if (!_compilation.IsSymbolAccessibleWithin(member, _type))
+                if (!isAccessible)
                 {
                     // In a class that isn't marked itself, the mark is an error already (BindingReader.StrayMark).
                     if (Attribute(type, RuntimeNames.TableAttribute) is not null)
@@ -206,16 +234,17 @@ internal sealed class ShapeReader
                     continue;
                 }
 
-                var candidate = new Candidate(member, valueType, place);
-                var hidden = found.FindIndex(c => c.Symbol.Name == member.Name);
-                if (hidden < 0)
+                if (IsObsoleteError(member))
                 {
-                    found.Add(candidate);
+                    if (marked)
+                    {
+                        Report(Diagnostics.Member, place, $"'{Display(member)}' can't be in a table: using it is an error, as it is obsolete.");
+                    }
+
+                    continue;
                 }
-                else
-                {
-                    found[hidden] = candidate;
-                }
+
+                found.Insert(hidden >= 0 ? hidden : found.Count, new Candidate(member, valueType, place));
             }
         }
 
@@ -226,50 +255,49 @@ internal sealed class ShapeReader
     private IMethodSymbol? Constructor(List<Candidate> candidates)
     {
         var all = _type.InstanceConstructors
-            .Where(c => !(_type.IsRecord && c.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, _type)))
+            .Where(c => !(_type.IsRecord && c.Parameters.Length == 1 && SymbolEqualityComparer.Default.Equals(c.Parameters[0].Type, _type)) && !IsObsoleteError(c))
             .ToList();
         var empty = all.FirstOrDefault(c => c.Parameters.IsEmpty);
         var others = all.Where(c => !c.Parameters.IsEmpty).ToList();
         if (empty is not null && !(empty.IsImplicitlyDeclared && _type.IsValueType && others.Count == 1
             && others[0].Parameters.All(p => p.HasExplicitDefaultValue || Match(p, candidates) is not null)))
         {
-            return CheckRequired(empty, candidates);
+            return empty;
         }
 
         if (others.Count == 1 && others[0].Parameters.All(p => p.RefKind is RefKind.None or RefKind.In))
         {
-            return CheckRequired(others[0], candidates);
+            return others[0];
         }
 
         Report(Diagnostics.Table, _place, $"'{_type.Name}' can't be made from a table: it needs a constructor without parameters, or only one constructor, which takes none by reference.");
         return null;
     }
 
-    private IMethodSymbol CheckRequired(IMethodSymbol constructor, List<Candidate> candidates)
+    // C# makes nothing without all of its required members. A type can have some that aren't public, if it isn't either.
+    private void CheckRequired(List<Candidate> candidates)
     {
-        if (!constructor.GetAttributes().Any(a => a.AttributeClass?.Name == "SetsRequiredMembersAttribute"))
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var member in Bases(_type).Prepend(_type).SelectMany(t => t.GetMembers()).Where(m => IsRequiredMember(m) && seen.Add(m.Name)))
         {
-            foreach (var candidate in candidates.Where(c => c.IsRequired && (c.IsIgnored || c.IsExtra || !c.CanRead || IsReadOnly(c))))
+            if (candidates.FirstOrDefault(c => c.Symbol.Name == member.Name) is not { IsSet: true })
             {
-                Report(Diagnostics.Table, candidate.Place, $"'{_type.Name}' can't be made from a table: '{Display(candidate.Symbol)}' is required, but isn't read from it.");
+                Report(Diagnostics.Table, SourcePlace.Of(member, _place),
+                    $"'{_type.Name}' can't be made from a table: '{Display(member)}' is required, but isn't read from it. Only a public member is, or one marked [LuaMember], whose accessors are as accessible as itself.");
             }
         }
-
-        return constructor;
     }
-
-    private static bool IsReadOnly(Candidate candidate) => candidate.Mark is { } mark && Named(mark, RuntimeNames.ReadOnly) is true;
 
     private static Candidate? Match(IParameterSymbol parameter, List<Candidate> candidates) => candidates.FirstOrDefault(c =>
         string.Equals(c.Symbol.Name.TrimStart('_'), parameter.Name, StringComparison.OrdinalIgnoreCase)
-        && SymbolEqualityComparer.Default.Equals(c.Type, parameter.Type) && c is { IsIgnored: false, IsExtra: false, CanRead: true } && !IsReadOnly(c));
+        && SymbolEqualityComparer.Default.Equals(c.Type, parameter.Type) && c is { IsIgnored: false, IsExtra: false, CanRead: true, IsReadOnly: false });
 
-    private Candidate? Extra(List<Candidate> candidates, List<Candidate?> matched)
+    private Candidate? Extra(List<Candidate> candidates)
     {
         Candidate? extra = null;
         foreach (var candidate in candidates.Where(c => c.IsExtra))
         {
-            if (!IsRuntimeType(candidate.Type, RuntimeNames.TableType) || !candidate.CanRead || !candidate.CanInitialize || candidate.IsInitOnly)
+            if (!IsRuntimeType(candidate.Type, RuntimeNames.TableType) || !candidate.CanRead || !candidate.CanInitialize || candidate.Setter is { IsInitOnly: true })
             {
                 Report(Diagnostics.Member, candidate.Place, $"'{Display(candidate.Symbol)}' must be a LuaTable that can be read and set, to get the other keys.");
             }
@@ -284,7 +312,7 @@ internal sealed class ShapeReader
         return extra;
     }
 
-    private ShapeMember? ReadMember(Candidate candidate, IParameterSymbol? parameter)
+    private ShapeMember? ReadMember(Candidate candidate, IParameterSymbol? parameter, bool setsRequired)
     {
         var symbol = candidate.Symbol;
         if (candidate.IsIgnored || candidate.IsExtra)
@@ -292,11 +320,11 @@ internal sealed class ShapeReader
             return null;
         }
 
-        var role = parameter is not null ? ShapeRole.Argument
-            : IsReadOnly(candidate) || !candidate.CanInitialize ? ShapeRole.None
-            : candidate.IsRequired || candidate.IsInitOnly ? ShapeRole.Initializer
+        var role = parameter is not null ? (candidate.IsRequired && !setsRequired ? ShapeRole.RequiredArgument : ShapeRole.Argument)
+            : !candidate.IsSet ? ShapeRole.None
+            : candidate.IsRequired ? ShapeRole.Initializer
             : ShapeRole.Assigned;
-        if (candidate.Mark is null && (role == ShapeRole.None || !candidate.CanRead))
+        if (candidate.Mark is null && role == ShapeRole.None)
         {
             return null;
         }
@@ -307,33 +335,33 @@ internal sealed class ShapeReader
             return null;
         }
 
-        if (role == ShapeRole.Initializer && !candidate.IsRequired
-            && symbol.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is PropertyDeclarationSyntax { Initializer: not null }))
+        var init = role == ShapeRole.Assigned && candidate.Setter is { IsInitOnly: true } setter ? setter : null;
+        if (init is { ContainingType.IsGenericType: true })
         {
             Report(Diagnostics.Member, candidate.Place,
-                $"'{Display(symbol)}' would lose its initial value when a table lacks it, as 'init' can't be skipped. Make it 'set' or 'required', or leave it out with [LuaIgnore].");
+                $"'{Display(symbol)}' would lose its initial value when a table lacks it, as 'init' can't be skipped in a generic class. Make it 'set' or 'required', or leave it out with [LuaIgnore].");
             return null;
         }
 
-        var attributes = symbol.GetAttributes().AsEnumerable();
+        var attributes = candidate.Marshal is { } marshal ? new[] { marshal } : Enumerable.Empty<AttributeData>();
         if (_conversions.Read(parameter?.Type ?? candidate.Type, parameter is null ? attributes : attributes.Concat(parameter.GetAttributes()), candidate.Place) is not { } conversion)
         {
             _refusedElsewhere = true;
             return null;
         }
 
-        var isRequired = !conversion.TakesNil && (role == ShapeRole.Argument ? !parameter!.HasExplicitDefaultValue : role == ShapeRole.Initializer && candidate.IsRequired);
-        return new(LuaName(candidate.Mark, 0, symbol.Name, _naming), Display(symbol), Escape(symbol.Name), conversion, role, isRequired, candidate.Place);
+        return new(
+            LuaName(candidate.Mark, 0, symbol.Name, _naming), Display(symbol), Escape(symbol.Name), conversion, role,
+            !conversion.TakesNil && (parameter is null ? role == ShapeRole.Initializer : !parameter.HasExplicitDefaultValue),
+            init is null ? null : new(FullName(init.ContainingType), init.MetadataName, init.ContainingType.IsValueType),
+            candidate.Place);
     }
 
-    // An argument, given the member's value: null if the table lacks it.
-    private static string Value(ShapeMember member, int index, IParameterSymbol parameter)
-    {
-        var value = "m" + index.ToString(CultureInfo.InvariantCulture);
-        return parameter is { HasExplicitDefaultValue: true } && !(parameter.ExplicitDefaultValue is null && member.Conversion.TakesNil)
-            ? $"{value} ?? {Literal(parameter)}"
-            : value;
-    }
+    // What a parameter is given: a member's value, and its default if the table lacks that.
+    private ShapeArgument Argument(IParameterSymbol parameter, int? member) =>
+        new(member, parameter.HasExplicitDefaultValue && !(member is { } index && parameter.ExplicitDefaultValue is null && _members[index].Conversion.TakesNil)
+            ? Literal(parameter)
+            : null);
 
     // A parameter's default. The cast makes an enum of a number.
     private static string Literal(IParameterSymbol parameter)

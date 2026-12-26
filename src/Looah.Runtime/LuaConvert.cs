@@ -25,6 +25,10 @@ public abstract class LuaConverter<T>
 
     /// <summary>Why a value that didn't convert didn't, or null.</summary>
     internal virtual ReadingFailure? Explain(LuaEngine engine, LuaValue value) => null;
+
+    /// <summary>Converts a value that is part of a larger conversion.</summary>
+    internal virtual bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result) =>
+        TryFromLua(reading.Engine, value, out result);
 }
 
 /// <summary>
@@ -189,15 +193,22 @@ public static class LuaConvert<T>
     internal static string ExpectedText =>
         BuiltIn ? s_expected ??= LuaConversion.ExpectedFor(typeof(T), EnumKind, EnumIsNullable) : "a " + typeof(T).Name;
 
-    /// <summary>Why a value that didn't convert didn't, if there is more to say than <see cref="Expected"/>.</summary>
+    /// <summary>Why a value that didn't convert didn't, if its converter can say more than <see cref="Expected"/>.</summary>
     internal static ReadingFailure? Explain(LuaEngine engine, LuaValue value) =>
-        BuiltIn || engine.Converter<T>()?.Explain(engine, value) is not { IsInside: true } failure ? null : failure;
+        BuiltIn ? null : engine.Converter<T>()?.Explain(engine, value);
+
+    /// <summary>
+    /// As <see cref="TryFromLua(LuaEngine, LuaValue, out T)"/>, as part of a larger conversion, whose limits go on for a
+    /// type registered with a marshaler.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result) =>
+        typeof(T).IsPrimitive || BuiltIn // the first folds away everywhere
+            ? TryFromLua(reading.Engine, value, out result)
+            : Registered(reading.Engine).TryFromLua(ref reading, value, out result);
 
     /// <summary>What a value must be to convert, for messages: "a number", "a whole number that fits int", "a string or nil".</summary>
-    internal static string Expected(LuaEngine engine)
-    {
-        return BuiltIn ? ExpectedText : Registered(engine).Expected;
-    }
+    internal static string Expected(LuaEngine engine) => BuiltIn ? ExpectedText : Registered(engine).Expected;
 
     /// <summary>Whether <typeparamref name="T"/> is built in (not counting enums).</summary>
     private static bool IsBuiltInType() =>

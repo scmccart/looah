@@ -24,13 +24,18 @@ public sealed partial class LuaEngine
             throw new ArgumentException($"{typeof(T).Name} converts without registration; its conversion can't be replaced.", nameof(converter));
         }
 
-        var index = LuaConverterSlot<T>.Index;
-        if (index >= _converters.Length)
+        SetSlot(ref _converters, LuaConverterSlot<T>.Index, converter);
+    }
+
+    /// <summary>Stores what an engine has for a type at the type's index, making room for it.</summary>
+    private static void SetSlot<T>(ref T[] slots, int index, T value)
+    {
+        if (index >= slots.Length)
         {
-            Array.Resize(ref _converters, Math.Max(index + 1, _converters.Length * 2));
+            Array.Resize(ref slots, Math.Max(index + 1, slots.Length * 2));
         }
 
-        _converters[index] = converter;
+        slots[index] = value;
     }
 
     /// <summary>
@@ -373,9 +378,13 @@ public sealed partial class LuaEngine
 
     // The script returned the wrong thing, so this is a Lua error (design D7).
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private LuaException ResultError<T>(LuaValue function, int index, LuaValue value) => LuaConvert<T>.Explain(this, value) is { } failure
-        ? new($"result #{index + 1} of {FunctionName(function)}: {failure.Describe("")}")
-        : new($"result #{index + 1} of {FunctionName(function)} is {LuaConversion.Describe(value)} where {LuaConvert<T>.Expected(this)} was expected");
+    private LuaException ResultError<T>(LuaValue function, int index, LuaValue value)
+    {
+        var failure = LuaConvert<T>.Explain(this, value);
+        return failure is { IsInside: true }
+            ? new($"result #{index + 1} of {FunctionName(function)}: {failure.Describe("")}")
+            : new($"result #{index + 1} of {FunctionName(function)} is {LuaConversion.Describe(value)} where {failure?.Expected ?? LuaConvert<T>.Expected(this)} was expected");
+    }
 
     /// <summary>
     /// How a message names a function called from .NET, which no call instruction names: a global that holds it, as

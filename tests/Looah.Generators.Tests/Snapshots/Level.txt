@@ -112,10 +112,15 @@ namespace Game
                 }
 
                 reading.Leave();
-                result = new global::Game.Level() { Name = m0, Gravity = m2 };
+                result = new global::Game.Level() { Name = m0 };
                 if (m1 is { } v1)
                 {
                     result.Width = v1;
+                }
+
+                if (m2 is { } v2)
+                {
+                    Set2(result, v2);
                 }
 
                 if (m3 is { } v3)
@@ -136,6 +141,9 @@ namespace Game
                 result.Rest = others;
                 return true;
             }
+
+            [global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = "set_Gravity")]
+            private static extern void Set2(global::Game.Level self, double? value);
         }
     }
 }

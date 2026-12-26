@@ -63,36 +63,25 @@ internal sealed class ShapeWriter(ShapeModel model) : CodeWriter
             return;
         }
 
-        Open($"if (!reading.TryEnter(value, out {RuntimeNames.Table}? table))");
-        Line("return false;");
-        Close();
-        Line();
+        Require($"reading.TryEnter(value, out {RuntimeNames.Table}? table)");
         Line($"var keys = reading.Engine.TableKeys<{Shape}>();");
         foreach (var (member, i) in _members.Where(m => m.Member.Role != ShapeRole.None))
         {
-            Open($"if (!reading.Read<{member.Read.DeclaredType}, {member.Read.Marshaler}>(table, keys[{i}], out var m{i}))");
-            Line("return false;");
-            Close();
-            Line();
+            Require($"reading.Read<{member.Read.DeclaredType}, {member.Read.Marshaler}>(table, keys[{i}], out var m{i})");
         }
 
         if (model.RefusesOthers || model.Extra is not null)
         {
-            Open(model.RefusesOthers ? "if (!reading.RefuseOthers(table, keys))" : $"if (!reading.TakeOthers(table, keys, out {RuntimeNames.Table}? others))");
-            Line("return false;");
-            Close();
-            Line();
+            Require(model.RefusesOthers ? "reading.RefuseOthers(table, keys)" : $"reading.TakeOthers(table, keys, out {RuntimeNames.Table}? others)");
         }
 
         Line("reading.Leave();");
-        var initialized = _members.Where(m => m.Member.Role == ShapeRole.Initializer)
-            .Select(m => $"{m.Member.Member} = m{m.Index}{(m.Member.Read.Null == NullForm.Value && m.Member.Conversion.Null != NullForm.Value ? $" ?? default({m.Member.Conversion.Type})" : "")}")
-            .ToList();
-        Line($"result = new {model.Type}({string.Join(", ", model.Arguments)}){(initialized.Count == 0 ? "" : $" {{ {string.Join(", ", initialized)} }}")};");
+        var initialized = model.Initialized.Select(m => $"{m.Member} = {Text(m.Value)}").ToList();
+        Line($"result = new {model.Type}({string.Join(", ", model.Arguments.Select(Text))}){(initialized.Count == 0 ? "" : $" {{ {string.Join(", ", initialized)} }}")};");
         foreach (var (member, i) in _members.Where(m => m.Member.Role == ShapeRole.Assigned))
         {
             Open($"if (m{i} is {{ }} v{i})");
-            Line($"result.{member.Member} = v{i};");
+            Line(member.Init is { } init ? $"Set{i}({(init.IsStruct ? "ref " : "")}result, v{i});" : $"result.{member.Member} = v{i};");
             Close();
             Line();
         }
@@ -104,5 +93,29 @@ internal sealed class ShapeWriter(ShapeModel model) : CodeWriter
 
         Line("return true;");
         Close();
+        foreach (var (member, i) in _members)
+        {
+            if (member is { Role: ShapeRole.Assigned, Init: { } init })
+            {
+                Line();
+                Line($"[global::System.Runtime.CompilerServices.UnsafeAccessor(global::System.Runtime.CompilerServices.UnsafeAccessorKind.Method, Name = {Literal(init.Method)})]");
+                Line($"private static extern void Set{i}({(init.IsStruct ? "ref " : "")}{init.Owner} self, {member.Conversion.DeclaredType} value);");
+            }
+        }
     }
+
+    private void Require(string call)
+    {
+        Open($"if (!{call})");
+        Line("return false;");
+        Close();
+        Line();
+    }
+
+    private static string Text(ShapeArgument value) => value switch
+    {
+        { Member: null } => value.Fallback ?? "default",
+        { Fallback: null } => "m" + Number(value.Member.Value),
+        _ => $"m{Number(value.Member.Value)} ?? {value.Fallback}",
+    };
 }

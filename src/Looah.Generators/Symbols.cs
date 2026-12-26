@@ -121,6 +121,19 @@ internal static class Symbols
         return null;
     }
 
+    /// <summary>A type's base classes, the nearest first, without <see cref="object"/> and <see cref="ValueType"/>.</summary>
+    public static IEnumerable<INamedTypeSymbol> Bases(INamedTypeSymbol type)
+    {
+        for (var current = type.BaseType; current is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) }; current = current.BaseType)
+        {
+            yield return current;
+        }
+    }
+
+    /// <summary>Whether to use it is an error, which no pragma can suppress.</summary>
+    public static bool IsObsoleteError(ISymbol symbol) => symbol.GetAttributes().Any(a =>
+        a.AttributeClass is { Name: "ObsoleteAttribute", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } && Argument(a, 1) is true);
+
     public static bool IsRuntimeType(ITypeSymbol type, string name) =>
         type.Name == name && type.ContainingType is null
         && type.ContainingNamespace is { Name: RuntimeNames.Namespace, ContainingNamespace.IsGlobalNamespace: true };

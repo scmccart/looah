@@ -1,8 +1,7 @@
-using System.Diagnostics.CodeAnalysis;
-
 namespace Looah.StdLib.Tests;
 
-internal sealed class Crate
+[LuaTable]
+internal sealed partial class Crate
 {
     public int Count { get; set; } = 1;
 
@@ -15,52 +14,7 @@ internal sealed class Crate
     public List<Crate> Items { get; set; } = [];
 }
 
-/// <summary>A shape as the generator is to write it.</summary>
-internal readonly struct CrateShape : ILuaMarshaler<Crate>, ILuaTableKeys
-{
-    public static string Expected => "a Crate";
-
-    public static ReadOnlySpan<string> Keys => new[] { "count", "label", "inner", "other", "items" };
-
-    public static LuaValue ToLua(LuaEngine engine, Crate value)
-    {
-        var keys = engine.TableKeys<CrateShape>();
-        var table = LuaMarshal.CreateTable(engine, 0, keys.Length);
-        table[keys[0]] = value.Count;
-        table[keys[1]] = LuaMarshal.ToLua<string, LuaStringMarshaler>(engine, value.Label);
-        table[keys[2]] = LuaMarshal.ToLua<Crate, CrateShape>(engine, value.Inner);
-        table[keys[3]] = LuaMarshal.ToLua<Crate, CrateShape>(engine, value.Other);
-        table[keys[4]] = LuaMarshal.ToLua<List<Crate>, LuaListMarshaler<Crate, CrateShape>>(engine, value.Items);
-        return new LuaValue(table);
-    }
-
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out Crate result)
-    {
-        result = null;
-        if (!reading.TryEnter(value, out var table))
-        {
-            return false;
-        }
-
-        var keys = reading.Engine.TableKeys<CrateShape>();
-        if (!reading.Read<int?, LuaValueMarshaler<int?>>(table, keys[0], out var count)
-            || !reading.Read<string?, LuaOptionalMarshaler<string, LuaStringMarshaler>>(table, keys[1], out var label)
-            || !reading.Read<Crate?, LuaOptionalMarshaler<Crate, CrateShape>>(table, keys[2], out var inner)
-            || !reading.Read<Crate?, LuaOptionalMarshaler<Crate, CrateShape>>(table, keys[3], out var other)
-            || !reading.Read<List<Crate>?, LuaOptionalMarshaler<List<Crate>, LuaListMarshaler<Crate, CrateShape>>>(table, keys[4], out var items))
-        {
-            return false;
-        }
-
-        reading.Leave();
-        result = new Crate { Label = label, Inner = inner, Other = other };
-        result.Count = count ?? result.Count;
-        result.Items = items ?? result.Items;
-        return true;
-    }
-}
-
-/// <summary>How tables convert, with marshalers put together by hand (table-conversions, script-containment; D-087).</summary>
+/// <summary>How tables convert, and what bounds it (table-conversions, script-containment; D-087).</summary>
 public sealed class TableConversionTests
 {
     private static Lua WithCrates(LuaEngineOptions? options = null)
@@ -72,7 +26,7 @@ public sealed class TableConversionTests
 
     private static void Register(LuaEngine engine)
     {
-        engine.RegisterMarshaler<Crate, CrateShape>();
+        engine.RegisterMarshaler<Crate, Crate.LuaShape>();
         engine.RegisterMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>();
         engine.RegisterMarshaler<IReadOnlyList<int>, LuaArrayMarshaler<int, LuaValueMarshaler<int>>>();
         engine.RegisterMarshaler<List<string>, LuaListMarshaler<string, LuaStringMarshaler>>();
@@ -99,6 +53,17 @@ public sealed class TableConversionTests
         Assert.Equal(new() { ["a"] = 1, ["b"] = 2 }, Run<Dictionary<string, int>>("return { a = 1, b = 2 }"));
         Assert.Equal("y", Run<IReadOnlyDictionary<int, string>>("return { 'x', [-5] = 'y' }")[-5]);
         Assert.Empty(Run<Dictionary<string, int>>("return {}"));
+    }
+
+    // The first border is before the nils, where '#' stops too.
+    [Fact]
+    public void Nils_in_a_list_end_it_only_at_its_end()
+    {
+        Assert.Equal([1, null, 3], Run<List<int?>>("return { 1, nil, 3, nil }"));
+        Assert.Equal([null, 5], Run<List<int?>>("return { nil, 5, nil }"));
+        Assert.Contains("[2] is nil", Error<int[]>("return { 1, nil, 3, nil }").Replace("'", "", StringComparison.Ordinal), StringComparison.Ordinal);
+        var lua = WithCrates();
+        Assert.Equal([1, null, 3], lua.Engine.Invoke<List<int?>, List<int?>>(lua.Compile("return ..."), [1, null, 3, null]));
     }
 
     [Fact]
@@ -149,6 +114,108 @@ public sealed class TableConversionTests
     {
         Assert.Equal("result #1 of main chunk test: each key must be a string, not the number 1", Error<Dictionary<string, int>>("return { 'x' }"));
         Assert.Equal("result #1 of main chunk test: 'a' is true: a whole number that fits int was expected", Error<Dictionary<string, int>>("return { a = true }"));
+    }
+
+    [Fact]
+    public void Keys_that_become_one_are_refused()
+    {
+        var lua = WithCrates();
+        lua.Engine.RegisterMarshaler<Dictionary<float, int>, LuaDictionaryMarshaler<float, int, LuaValueMarshaler<float>, LuaValueMarshaler<int>>>();
+        lua.Engine.RegisterMarshaler<Dictionary<ulong, int>, LuaDictionaryMarshaler<ulong, int, LuaValueMarshaler<ulong>, LuaValueMarshaler<int>>>();
+        var error = Assert.Throws<LuaException>(() => Run<Dictionary<float, int>>(lua, "return { [0.1] = 1, [0.1 + 1e-12] = 2 }"));
+        Assert.Contains("two keys are the same as a number", error.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => LuaConvert<Dictionary<ulong, int>>.ToLua(lua.Engine, new() { [1ul << 53] = 1, [(1ul << 53) + 1] = 2 }));
+        Assert.False(LuaConvert<Dictionary<ulong, int>>.ToLua(lua.Engine, new() { [1] = 1, [2] = 2 }).IsNil);
+    }
+
+    // One marshaler that failed inside a table must not leave its depth or its reason to the next.
+    [Fact]
+    public void A_marshaler_can_try_several()
+    {
+        var lua = WithCrates();
+        lua.Engine.RegisterMarshaler<List<object>, LuaListMarshaler<object, CrateOrList>>();
+        var items = Run<List<object>>(lua, "local t = {} for i = 1, 1000 do t[i] = { i } end t[1001] = {} return t");
+        Assert.Equal(1001, items.Count);
+        Assert.Equal([1000], Assert.IsType<int[]>(items[999]));
+        Assert.IsType<Crate>(items[1000]);
+        var error = Assert.Throws<LuaException>(() => Run<List<object>>(lua, "return { {}, { 1 }, { 'x' } }"));
+        Assert.EndsWith("'[3]' is a table: a crate or a list was expected", error.Message, StringComparison.Ordinal);
+    }
+
+    private readonly struct CrateOrList : ILuaMarshaler<object>
+    {
+        public static string Expected => "a crate or a list";
+
+        public static LuaValue ToLua(LuaEngine engine, object value) => default;
+
+        public static bool TryFromLua(ref LuaReading reading, LuaValue value, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out object result)
+        {
+            result = reading.Try<Strict, Strict>(value, out _) ? new Crate()
+                : reading.Try<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>(value, out var items) ? items
+                : null;
+            return result is not null;
+        }
+    }
+
+    [Fact]
+    public void A_marshalers_own_words_are_in_every_message()
+    {
+        var lua = WithCrates();
+        lua.Engine.RegisterMarshaler<Version, Versions>();
+        lua.Engine.Globals[lua.Engine.CreateString("use")] = lua.Engine.CreateFunction("use", static (ref c) => c.Return(c.Argument<Version>(0).Major));
+        Assert.Equal("result #1 of main chunk test is the number 1 where a version such as 1.2 was expected", Assert.Throws<LuaException>(() => Run<Version>(lua, "return 1")).Message);
+        Assert.Contains("(version such as 1.2 expected, got number)", Assert.Throws<LuaException>(() => lua.Run("use(1)")).Message, StringComparison.Ordinal);
+    }
+
+    private readonly struct Versions : ILuaMarshaler<Version>
+    {
+        public static string Expected => "a version";
+
+        public static LuaValue ToLua(LuaEngine engine, Version value) => default;
+
+        public static bool TryFromLua(ref LuaReading reading, LuaValue value, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out Version result)
+        {
+            result = null;
+            return reading.Fail("a version such as 1.2", value);
+        }
+    }
+
+    // Each of the 100 tables has the next one twice, and the marshaler finds its children's through the engine.
+    [Fact]
+    public void A_registered_marshaler_goes_on_with_the_limits()
+    {
+        var lua = WithCrates();
+        lua.Engine.RegisterMarshaler<Pair, Pair>();
+        const string source = "local t = {} for i = 1, 100 do t = { t, t } end return t";
+        Assert.Contains("table too large to convert", Assert.Throws<LuaException>(() => Run<Pair>(lua, source)).Message, StringComparison.Ordinal);
+    }
+
+    private sealed class Pair : ILuaMarshaler<Pair>
+    {
+        public static string Expected => "a pair";
+
+        public static LuaValue ToLua(LuaEngine engine, Pair value) => default;
+
+        public static bool TryFromLua(ref LuaReading reading, LuaValue value, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out Pair result)
+        {
+            result = null;
+            if (!reading.TryEnter(value, out var table))
+            {
+                return false;
+            }
+
+            for (var i = 1; i <= table.Length; i++)
+            {
+                if (!LuaValueMarshaler<Pair>.TryFromLua(ref reading, table[i], out _))
+                {
+                    return false;
+                }
+            }
+
+            reading.Leave();
+            result = new Pair();
+            return true;
+        }
     }
 
     [Fact]
@@ -228,6 +295,37 @@ public sealed class TableConversionTests
         Assert.Contains("table too large to convert", Assert.Throws<LuaException>(() => Run<Crate>(limited, many)).Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Copies_of_the_other_keys_count_against_the_memory_limit()
+    {
+        const string many = "local u, t = {}, {} for i = 1, 1000 do u['k' .. i] = i end for i = 1, 300 do t[i] = u end return t";
+        var free = WithCrates();
+        free.Engine.RegisterMarshaler<List<LuaTable?>, LuaListMarshaler<LuaTable?, Others>>();
+        Assert.Equal(1000, Run<List<LuaTable?>>(free, many)[299]!.Count());
+        var limited = WithCrates(new LuaEngineOptions { MaxMemory = 16 << 20 });
+        limited.Engine.RegisterMarshaler<List<LuaTable?>, LuaListMarshaler<LuaTable?, Others>>();
+        Assert.Contains("table too large to convert", Assert.Throws<LuaException>(() => Run<List<LuaTable?>>(limited, many)).Message, StringComparison.Ordinal);
+    }
+
+    private readonly struct Others : ILuaMarshaler<LuaTable?>
+    {
+        public static string Expected => "a table";
+
+        public static LuaValue ToLua(LuaEngine engine, LuaTable? value) => default;
+
+        public static bool TryFromLua(ref LuaReading reading, LuaValue value, out LuaTable? result)
+        {
+            result = null;
+            if (!reading.TryEnter(value, out var table) || !reading.TakeOthers(table, [], out result))
+            {
+                return false;
+            }
+
+            reading.Leave();
+            return true;
+        }
+    }
+
     // Its million slots are empty, so no entry counts them.
     [Theory]
     [InlineData("items")]
@@ -283,6 +381,23 @@ public sealed class TableConversionTests
         Assert.InRange(longs.Keys.Select(longs.Comparer.GetHashCode).Distinct().Count(), 990, 1000);
         var doubles = Run<Dictionary<double, int>>(lua, source);
         Assert.InRange(doubles.Keys.Select(doubles.Comparer.GetHashCode).Distinct().Count(), 990, 1000);
+    }
+
+    // Lua's own values hash as they do in tables, where the hash is fixed too (D-082).
+    [Fact]
+    public void Lua_values_as_keys_are_hashed_with_the_secret()
+    {
+        var lua = WithCrates();
+        lua.Engine.RegisterMarshaler<Dictionary<LuaValue, int>, LuaDictionaryMarshaler<LuaValue, int, LuaValueMarshaler<LuaValue>, LuaValueMarshaler<int>>>();
+        lua.Engine.RegisterMarshaler<Dictionary<LuaString, int>, LuaDictionaryMarshaler<LuaString, int, LuaValueMarshaler<LuaString>, LuaValueMarshaler<int>>>();
+        const string source = "local t = {} for i = 1, 100 do t['k' .. i] = i end return t";
+        var values = Run<Dictionary<LuaValue, int>>(lua, source);
+        var strings = Run<Dictionary<LuaString, int>>(lua, source);
+        var key = lua.Engine.CreateString("k100");
+        Assert.Equal((100, 100), (values[key], strings[key]));
+        Assert.Equal(strings.Comparer.GetHashCode(key), values.Comparer.GetHashCode(key));
+        Assert.NotEqual(EqualityComparer<LuaString>.Default, strings.Comparer);
+        Assert.NotEqual(EqualityComparer<LuaValue>.Default, values.Comparer);
     }
 
     [Fact]

@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace Looah;
 
 /// <summary>
-/// Compares a dictionary's keys as .NET does, but hashes numbers and enums in a way a script can't predict (D-082). .NET's
+/// Compares a dictionary's keys as .NET does, but hashes numbers, enums and Lua's own values in a way a script can't predict (D-082). .NET's
 /// own hash of them is their value or its halves combined, so a script could choose keys that all collide, and filling the
 /// dictionary would take time in proportion to the square of their number.
 /// </summary>
@@ -22,17 +22,30 @@ internal sealed class KeyedComparer<T> : IEqualityComparer<T>
     /// there are at most 65,536 of the type, for a string, whose hash .NET keys when it must, and for a type of the host's.
     /// </summary>
     public static IEqualityComparer<T>? For(int count) =>
-        count > KeyedHash.MaxChain && Unsafe.SizeOf<T>() > 2 && (typeof(T).IsPrimitive || typeof(T).IsEnum || typeof(T) == typeof(decimal)) ? Instance : null;
+        count > KeyedHash.MaxChain && Unsafe.SizeOf<T>() > 2
+        && (typeof(T).IsPrimitive || typeof(T).IsEnum || typeof(T) == typeof(decimal) || typeof(T) == typeof(LuaValue) || typeof(T) == typeof(LuaString))
+            ? Instance
+            : null;
 
     public bool Equals(T? x, T? y) => EqualityComparer<T>.Default.Equals(x, y);
 
     public int GetHashCode(T key)
     {
-        // Equal keys must hash alike: 0 and -0, every NaN, and 1.0m and 1.00m.
+        // Their own hash is the tables' fixed one.
+        if (typeof(T) == typeof(LuaValue))
+        {
+            return KeyedHash.Of(Unsafe.As<T, LuaValue>(ref key));
+        }
+
+        if (typeof(T) == typeof(LuaString))
+        {
+            return Unsafe.As<T, LuaString>(ref key).GetKeyedHash();
+        }
+
+        // Equal keys must hash alike: 0 and -0 and every NaN, as LuaValue sees to, and 1.0m and 1.00m.
         if (typeof(T) == typeof(double) || typeof(T) == typeof(float))
         {
-            var number = typeof(T) == typeof(double) ? Unsafe.As<T, double>(ref key) : Unsafe.As<T, float>(ref key);
-            return KeyedHash.Of(new LuaValue(double.IsNaN(number) ? double.NaN : number));
+            return KeyedHash.Of(new LuaValue(typeof(T) == typeof(double) ? Unsafe.As<T, double>(ref key) : Unsafe.As<T, float>(ref key)));
         }
 
         if (typeof(T) == typeof(decimal))

@@ -255,9 +255,56 @@ public partial class Hero : Stats
     public string? Tag => _tag;
 }
 
+/// <summary>Marked for its members: it has no conversion of its own.</summary>
+[LuaTable]
+public abstract class Creature
+{
+    [LuaMember("hp")]
+    public int Health { get; init; } = 3;
+
+    [LuaMarshal(typeof(BracketMarshaler))]
+    public virtual string Kind { get; set; } = "";
+}
+
+[LuaTable]
+public partial class Fish : Creature
+{
+    public Fish(string name)
+    {
+        Name = name;
+        Speed = 5;
+    }
+
+    public required string Name { get; set; }
+
+    public int Speed { get; init; }
+
+    public override string Kind { get; set; } = "cod";
+
+    [Obsolete("Use Speed.", error: true)]
+    public int Knots { get; set; }
+}
+
+[LuaTable]
+public partial record struct Step(int Length)
+{
+    public Step()
+        : this(7)
+    {
+    }
+
+    public int Times { get; init; } = 2;
+}
+
+[LuaBinding(typeof(List<Fish>)), LuaInclude("Count")]
+public partial class ShoalBinding;
+
 [LuaObject]
 public partial class Shop
 {
+    [LuaMember]
+    public List<Fish> Shoal { get; } = [new("a") { Name = "a" }];
+
     [LuaMember]
     public List<Item> Stock { get; set; } = [new("rope", 2)];
 

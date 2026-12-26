@@ -50,21 +50,28 @@ internal static class BindingResolver
 
     private static Conversion? Convert(Conversion conversion, SourcePlace place, EquatableArray<BoundType> bound, List<Problem> problems, string otherwise = "")
     {
-        if (conversion.Kind == ConversionKind.Collection)
-        {
-            var parts = conversion.Parts.Select(p => Convert(p, place, bound, problems, otherwise)).ToList();
-            return parts.Contains(null) ? null : conversion with { Parts = parts.Select(p => p!).ToEquatable() };
-        }
-
-        if (conversion.Kind != ConversionKind.Unknown)
+        if (conversion.Kind is not (ConversionKind.Collection or ConversionKind.Unknown))
         {
             return conversion;
         }
 
+        // A host that binds a collection's type wants it live, not copied.
         var bindings = bound.Where(b => b.Type == conversion.Type).ToList();
         if (bindings.Count == 1)
         {
             return conversion with { Kind = ConversionKind.Binding, Target = bindings[0].Binding };
+        }
+
+        if (conversion.Kind == ConversionKind.Collection && bindings.Count == 0)
+        {
+            if (conversion.Parts.Count == 2 && !conversion.Parts[0].IsKey)
+            {
+                problems.Add(new(Diagnostics.NoConversion, place, $"'{conversion.Display}' has no Lua conversion: its keys must be strings, numbers, enums, bool or char."));
+                return null;
+            }
+
+            var parts = conversion.Parts.Select(p => Convert(p, place, bound, problems, otherwise)).ToList();
+            return parts.Contains(null) ? null : conversion with { Parts = parts.Select(p => p!).ToEquatable() };
         }
 
         problems.Add(new(Diagnostics.NoConversion, place, bindings.Count == 0

@@ -150,7 +150,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     /// <summary>The node array: another one after each rehash (tests).</summary>
     internal Array NodeStorage => _nodes;
 
-    /// <summary>The slots of the array part (tests).</summary>
+    /// <summary>The slots of the array part.</summary>
     internal int ArraySize => _array.Length;
 
     // Array slots for each node a rehash leaves free once keys were removed. At most 2.5 bytes per 16-byte slot, as the
@@ -212,6 +212,26 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             // A shaped table has no integer keys outside its array part.
             return _nodes.Length == 0 && Weak is null ? j : UnboundSearch(j);
         }
+    }
+
+    /// <summary>The values of the keys 1 to <see cref="ArraySize"/>, until the table changes.</summary>
+    internal ReadOnlySpan<LuaValue> ArrayPart => _array;
+
+    /// <summary>
+    /// The last index up to<see cref="ArraySize"/> with a value, or <paramref name="border"/> if none is after it: the
+    /// border a table with nils between its values has isn't always the last (<c>{ 1, nil, 3, nil }</c>).
+    /// </summary>
+    internal int LastIndexAfter(int border)
+    {
+        for (var i = _array.Length; i > border; i--)
+        {
+            if (!_array[i - 1].IsNil)
+            {
+                return i;
+            }
+        }
+
+        return border;
     }
 
     /// <summary>Raw get: the value stored under <paramref name="key"/>, or nil. A nil or NaN key reads as nil.</summary>

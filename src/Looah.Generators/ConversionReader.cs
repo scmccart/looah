@@ -76,6 +76,12 @@ internal sealed class ConversionReader
 
         if ((value ?? type) is INamedTypeSymbol shape && Attribute(shape, RuntimeNames.TableAttribute) is not null)
         {
+            if (ShapeReader.IsOnlyBase(shape))
+            {
+                Report(Diagnostics.NoConversion, place, $"'{shape.Name}' is abstract, so no object of it can be made from a table. Convert it with [LuaMarshal] or [assembly: LuaMarshaler].");
+                return null;
+            }
+
             return ShapeReader.IsRefused(shape, _compilation)
                 ? null
                 : Make(ConversionKind.Marshaler, shape, FullName(shape) + "." + RuntimeNames.NestedShape, value is null ? NullForm.None : NullForm.Value);
@@ -83,7 +89,8 @@ internal sealed class ConversionReader
 
         if (IsBuiltIn(type) || (value is not null && IsBuiltIn(value) && value.ContainingNamespace?.Name != RuntimeNames.Namespace))
         {
-            return Make(ConversionKind.BuiltIn, type, "");
+            // Of the runtime's own types only a string would do as a key, and that has a .NET one.
+            return Make(ConversionKind.BuiltIn, type, "") with { IsKey = !IsRuntimeType(type, type.Name) };
         }
 
         return CollectionOf(type, out var parts) is { } collection
@@ -102,13 +109,6 @@ internal sealed class ConversionReader
             }
 
             conversions.Add(conversion);
-        }
-
-        // Of the runtime's own types only a string would do as a key, and that has a .NET one.
-        if (parts.Length == 2 && !(conversions[0].Kind == ConversionKind.Marshaler || (IsBuiltIn(parts[0]) && !IsRuntimeType(parts[0], parts[0].Name))))
-        {
-            Report(Diagnostics.NoConversion, place, $"'{Display(type)}' has no Lua conversion: its keys must be strings, numbers, enums, bool or char.");
-            return null;
         }
 
         return Make(ConversionKind.Collection, type, marshaler) with { Parts = conversions.ToEquatable() };
@@ -138,7 +138,7 @@ internal sealed class ConversionReader
             return null;
         }
 
-        return Make(ConversionKind.Marshaler, type, FullName(marshaler), nullForm);
+        return Make(ConversionKind.Marshaler, type, FullName(marshaler), nullForm) with { IsKey = true };
     }
 
     private static bool Marshals(INamedTypeSymbol marshaler, ITypeSymbol type) => marshaler.AllInterfaces.Any(i =>

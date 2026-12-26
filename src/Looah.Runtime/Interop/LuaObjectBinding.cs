@@ -228,10 +228,13 @@ public abstract class LuaObjectBinding
         Identities?.MeasureMemory(trace);
     }
 
-    // A key in a message. A script chose it, so only a short one is quoted (engine R4).
+    // Whether a message quotes a key. A script chose it, so only a short one is (engine R4).
+    internal static bool IsQuotable(LuaValue key) => key.IsString && key.StringUnchecked.Length <= 80;
+
+    // A key in a message.
     internal static string KeyText(LuaValue key) =>
         key.IsNumber ? $"[{key}]"
-        : key.IsString && key.StringUnchecked.Length <= 80 ? $"'{key.StringUnchecked}'"
+        : IsQuotable(key) ? $"'{key.StringUnchecked}'"
         : $"a {key.TypeName} key";
 }
 
@@ -566,7 +569,7 @@ public readonly ref struct LuaAssignment
             TypeError(failure?.Expected ?? expected);
         }
 
-        var key = _key.IsString && _key.StringUnchecked.Length <= 80 ? _key.StringUnchecked.ToString() : LuaObjectBinding.KeyText(_key);
+        var key = LuaObjectBinding.IsQuotable(_key) ?_key.StringUnchecked.ToString() : LuaObjectBinding.KeyText(_key);
         LuaErrors.Run(_thread, failure.Reason is null
             ? $"'{failure.PathFrom(key)}' of {_binding.TypeName} can't be {LuaConversion.Describe(failure.Value)}: {failure.Expected} was expected"
             : $"{LuaObjectBinding.KeyText(_key)} of {_binding.TypeName} can't be assigned: {failure.Describe(failure.Path.Count > 0 ? key : "")}");

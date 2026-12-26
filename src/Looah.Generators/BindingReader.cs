@@ -43,18 +43,18 @@ internal sealed class BindingReader
         var attribute = context.Attributes[0];
         if (IsSecondMark(type, isObject ? RuntimeNames.ObjectAttribute : RuntimeNames.BindingAttribute, attribute))
         {
-            return new(null, null, default, default);
+            return ReadResult.Nothing;
         }
 
         if ((isObject ? type : Argument(attribute, 0)) is not INamedTypeSymbol { TypeKind: not TypeKind.Error } bound)
         {
             // typeof(int[]) and the like. An unknown name is the compiler's error too, but it does no harm to say so twice.
-            return Refused(place, $"'{type.Name}' must name the class it binds: [LuaBinding(typeof(...))].");
+            return ReadResult.Refused(Diagnostics.Class, place, $"'{type.Name}' must name the class it binds: [LuaBinding(typeof(...))].");
         }
 
         if (WhyNot(type, bound, isObject, cancel) is { } reason)
         {
-            return Refused(place, reason);
+            return ReadResult.Refused(Diagnostics.Class, place, reason);
         }
 
         return new BindingReader(context.SemanticModel.Compilation, type, bound, isObject, place).Read(attribute, cancel);
@@ -68,9 +68,6 @@ internal sealed class BindingReader
             ? new(Diagnostics.Member, SourcePlace.Of(context.TargetSymbol, SourcePlace.Of(context.TargetNode.GetLocation())),
                 $"'{Display(context.TargetSymbol)}' is marked, but '{type.Name}' isn't, so scripts can't reach it. Mark the type [LuaObject] or [LuaTable].")
             : null;
-
-    private static ReadResult Refused(SourcePlace place, string message) =>
-        new(null, null, default, new[] { new Problem(Diagnostics.Class, place, message) }.ToEquatable());
 
     // Why a class of this assembly can't be bound, or null if it can.
     private static string? WhyNot(INamedTypeSymbol type, INamedTypeSymbol bound, bool isObject, CancellationToken cancel)
@@ -154,13 +151,7 @@ internal sealed class BindingReader
             return Named(attribute, RuntimeNames.Extends) as INamedTypeSymbol;
         }
 
-        var type = marked.BaseType;
-        while (type is not null && Attribute(type, RuntimeNames.ObjectAttribute) is null)
-        {
-            type = type.BaseType;
-        }
-
-        return type;
+        return Bases(marked).FirstOrDefault(t => Attribute(t, RuntimeNames.ObjectAttribute) is not null);
     }
 
     private string? BaseBinding() => BaseOf(_class) is { } type && !IsRefused(type, _compilation) ? NestedBinding(type) : null;

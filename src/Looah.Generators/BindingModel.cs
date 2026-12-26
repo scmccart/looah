@@ -1,4 +1,5 @@
 using System.Linq;
+using Microsoft.CodeAnalysis;
 
 namespace Looah.Generators;
 
@@ -56,6 +57,9 @@ internal sealed record Conversion(ConversionKind Kind, string Type, string Displ
 {
     /// <summary>How what is in a collection crosses: its elements, or its keys and values.</summary>
     public EquatableArray<Conversion> Parts { get; init; }
+
+    /// <summary>Whether it can be a dictionary's key: not if each conversion makes another object of it.</summary>
+    public bool IsKey { get; init; }
 
     /// <summary>The type a variable for the converted value has.</summary>
     public string DeclaredType => Null == NullForm.None ? Type : Type + "?";
@@ -169,7 +173,13 @@ internal sealed record BindingModel(
 /// <param name="Inherited">The members of the bindings it extends.</param>
 /// <param name="Problems">What is refused.</param>
 internal sealed record ReadResult(
-    TypeModel? Model, BoundType? Offered, EquatableArray<InheritedMember> Inherited, EquatableArray<Problem> Problems);
+    TypeModel? Model, BoundType? Offered, EquatableArray<InheritedMember> Inherited, EquatableArray<Problem> Problems)
+{
+    public static readonly ReadResult Nothing = new(null, null, default, default);
+
+    public static ReadResult Refused(DiagnosticDescriptor rule, SourcePlace place, string message) =>
+        Nothing with { Problems = new[] { new Problem(rule, place, message) }.ToEquatable() };
+}
 
 /// <summary>A class, and the class of the assembly that binds it.</summary>
 internal sealed record BoundType(string Type, string Binding);

@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Level = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
-using Player =Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
+using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
 
 namespace Looah.StdLib.Tests;
 

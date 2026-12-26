@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Looah;
 
@@ -39,17 +40,12 @@ public static class LuaMarshal
             }
         }
     }
-
-    /// <summary>Why a value didn't convert, by converting it again: only a failure pays for its message.</summary>
-    internal static ReadingFailure? Explain<T, TMarshaler>(LuaEngine engine, LuaValue value)
-        where TMarshaler : ILuaMarshaler<T>
-    {
-        var reading = new LuaReading(engine);
-        return TMarshaler.TryFromLua(ref reading, value, out _) ? null : reading.Failure;
-    }
 }
 
-/// <summary>Converts a built-in type as <see cref="LuaConvert{T}"/> does. For a string, use <see cref="LuaStringMarshaler"/>.</summary>
+/// <summary>
+/// Converts a built-in type, or one registered with the engine, as <see cref="LuaConvert{T}"/> does. For a string, use
+/// <see cref="LuaStringMarshaler"/>.
+/// </summary>
 public readonly struct LuaValueMarshaler<T> : ILuaMarshaler<T>
 {
     /// <inheritdoc/>
@@ -62,7 +58,7 @@ public readonly struct LuaValueMarshaler<T> : ILuaMarshaler<T>
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result) =>
-        LuaConvert<T>.TryFromLua(reading.Engine, value, out result);
+        LuaConvert<T>.TryFromLua(ref reading, value, out result);
 }
 
 /// <summary>Converts a string, which it counts by its length: a table can have one long string many times.</summary>
@@ -186,7 +182,7 @@ public readonly struct LuaArrayMarshaler<T, TMarshaler> : ILuaMarshaler<T[]>, IL
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T[] result)
     {
         result = null;
-        if (!LuaSequence.TryEnter(ref reading, value, out var table, out var count) || !reading.TryCharge<T>(count))
+        if (!LuaSequence.TryEnter<T>(ref reading, value, out var table, out var count))
         {
             return false;
         }
@@ -219,20 +215,20 @@ public readonly struct LuaListMarshaler<T, TMarshaler> : ILuaMarshaler<List<T>>
 
     /// <inheritdoc/>
     public static LuaValue ToLua(LuaEngine engine, List<T> value) =>
-        LuaSequence.ToLua<T, TMarshaler>(engine, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(value));
+        LuaSequence.ToLua<T, TMarshaler>(engine, CollectionsMarshal.AsSpan(value));
 
     /// <inheritdoc/>
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out List<T> result)
     {
         result = null;
-        if (!LuaSequence.TryEnter(ref reading, value, out var table, out var count) || !reading.TryCharge<T>(count))
+        if (!LuaSequence.TryEnter<T>(ref reading, value, out var table, out var count))
         {
             return false;
         }
 
         var items = new List<T>(count);
-        System.Runtime.InteropServices.CollectionsMarshal.SetCount(items, count);
-        if (!LuaSequence.TryFill<T, TMarshaler>(ref reading, table, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(items)))
+        CollectionsMarshal.SetCount(items, count);
+        if (!LuaSequence.TryFill<T, TMarshaler>(ref reading, table, CollectionsMarshal.AsSpan(items)))
         {
             return false;
         }
@@ -260,7 +256,8 @@ internal static class LuaSequence
         return new LuaValue(table);
     }
 
-    public static bool TryEnter(ref LuaReading reading, LuaValue value, [NotNullWhen(true)] out LuaTable? table, out int count)
+    /// <summary>Starts to read a list, and counts and charges the storage for its items, which the caller allocates.</summary>
+    public static bool TryEnter<T>(ref LuaReading reading, LuaValue value, [NotNullWhen(true)] out LuaTable? table, out int count)
     {
         count = 0;
         if (!reading.TryEnter(value, out table))
@@ -269,28 +266,45 @@ internal static class LuaSequence
         }
 
         count = table.Length;
+        if (count < table.ArraySize)
+        {
+            // A list with nils in it goes on after them. The search visits the slots that would hold more.
+            if (!reading.TryVisit(table.ArraySize - count))
+            {
+                return false;
+            }
+
+            count = table.LastIndexAfter(count);
+        }
+
         if (count == 0)
         {
             // A table of other keys is a mistake, and not an empty list.
             LuaValue key = default;
-            return reading.TryVisit(table) && (!table.Next(ref key, out _) || reading.Refuse("table without an entry [1] is not a list"));
+            if (!reading.TryVisit(table) || table.Next(ref key, out _))
+            {
+                return reading.Refuse("table without an entry [1] is not a list");
+            }
         }
 
         // A border can be far past the entries (t[2^30] = 1), and storage of that length is not to be allocated.
-        return count <= table.Capacity ? reading.TryTake(count) : reading.Refuse("table too sparse to be a list");
+        return count <= table.Capacity
+            ? reading.TryTake(count) && reading.TryCharge<T>(count)
+            : reading.Refuse("table too sparse to be a list");
     }
 
     public static bool TryFill<T, TMarshaler>(ref LuaReading reading, LuaTable table, Span<T> items)
         where TMarshaler : ILuaMarshaler<T>
     {
+        // Most lists are in the array part alone. If a host's marshaler changes the table, this is what it was.
+        var values = table.ArrayPart;
         for (var i = 0; i < items.Length; i++)
         {
-            if (!reading.Read<T, TMarshaler>(table, i + 1, out var item))
+            var value = i < values.Length ? values[i] : table.RawGet(i + 1);
+            if (!TMarshaler.TryFromLua(ref reading, value, out items[i]!))
             {
-                return false;
+                return reading.Fail<T, TMarshaler>(value, i + 1, out _);
             }
-
-            items[i] = item;
         }
 
         reading.Leave();
@@ -298,7 +312,10 @@ internal static class LuaSequence
     }
 }
 
-/// <summary>Copies a dictionary to and from a table.</summary>
+/// <summary>
+/// Copies a dictionary to and from a table. Its keys are ones that convert to a string, a number or a boolean. If a host
+/// has a marshaler for a key type of its own, the type's hash code has to be one a script can't make collide.
+/// </summary>
 public readonly struct LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValueMarshaler>
     : ILuaMarshaler<Dictionary<TKey, TValue>>, ILuaMarshaler<IReadOnlyDictionary<TKey, TValue>>
     where TKey : notnull
@@ -308,33 +325,51 @@ public readonly struct LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValu
     // What an entry of a Dictionary takes beside its key and value, with its bucket.
     private const int EntryOverhead = 12;
 
+    // Whether two keys can be one Lua number: the integers beyond 2^53, and what a decimal rounds to.
+    private static readonly bool CanRound = typeof(TKey).IsValueType && Unsafe.SizeOf<TKey>() >= sizeof(long)
+        && typeof(TKey) != typeof(double) && typeof(TKey) != typeof(LuaValue);
+
     /// <inheritdoc/>
     public static string Expected => "a table";
 
     /// <inheritdoc/>
+    /// <exception cref="InvalidOperationException">Two keys become the same Lua value, as large integers can.</exception>
     public static LuaValue ToLua(LuaEngine engine, Dictionary<TKey, TValue> value)
     {
         ArgumentNullException.ThrowIfNull(value);
         var table = LuaMarshal.CreateTable(engine, 0, value.Count);
         foreach (var (key, item) in value)
         {
-            table[TKeyMarshaler.ToLua(engine, key)] = LuaMarshal.ToLua<TValue, TValueMarshaler>(engine, item);
+            Add(engine, table, key, item);
         }
 
         return new LuaValue(table);
     }
 
     /// <inheritdoc/>
+    /// <exception cref="InvalidOperationException">Two keys become the same Lua value, as large integers can.</exception>
     public static LuaValue ToLua(LuaEngine engine, IReadOnlyDictionary<TKey, TValue> value)
     {
         ArgumentNullException.ThrowIfNull(value);
         var table = LuaMarshal.CreateTable(engine, 0, value.Count);
         foreach (var (key, item) in value)
         {
-            table[TKeyMarshaler.ToLua(engine, key)] = LuaMarshal.ToLua<TValue, TValueMarshaler>(engine, item);
+            Add(engine, table, key, item);
         }
 
         return new LuaValue(table);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Add(LuaEngine engine, LuaTable table, TKey key, TValue item)
+    {
+        var luaKey = TKeyMarshaler.ToLua(engine, key);
+        if (CanRound && !table.RawGet(luaKey).IsNil)
+        {
+            throw new InvalidOperationException($"The dictionary has two keys that are the same to Lua: {luaKey}. Convert them to strings.");
+        }
+
+        table[luaKey] = LuaMarshal.ToLua<TValue, TValueMarshaler>(engine, item);
     }
 
     /// <inheritdoc/>
@@ -367,11 +402,13 @@ public readonly struct LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValu
 
             if (!TValueMarshaler.TryFromLua(ref reading, item, out var v))
             {
-                reading.Fail(TValueMarshaler.Expected, item);
-                return reading.FailAt(key);
+                return reading.Fail<TValue, TValueMarshaler>(item, key, out _);
             }
 
-            items[k] = v;
+            if (!items.TryAdd(k, v))
+            {
+                return reading.Refuse($"two keys are the same as {TKeyMarshaler.Expected}: {LuaObjectBinding.KeyText(key)}");
+            }
         }
 
         reading.Leave();
@@ -409,5 +446,13 @@ internal sealed class MarshalerConverter<T, TMarshaler> : LuaConverter<T>
         return TMarshaler.TryFromLua(ref reading, value, out result);
     }
 
-    internal override ReadingFailure? Explain(LuaEngine engine, LuaValue value) => LuaMarshal.Explain<T, TMarshaler>(engine, value);
+    internal override bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result) =>
+        TMarshaler.TryFromLua(ref reading, value, out result);
+
+    // By converting it again: only a failure pays for its message.
+    internal override ReadingFailure? Explain(LuaEngine engine, LuaValue value)
+    {
+        var reading = new LuaReading(engine);
+        return TMarshaler.TryFromLua(ref reading, value, out _) ? null : reading.Failure;
+    }
 }

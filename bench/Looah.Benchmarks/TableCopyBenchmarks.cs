@@ -115,11 +115,7 @@ public class TableCopyBenchmarks
     }
 
     [Benchmark]
-    public BenchConfig ConfigFromLuaGenerated()
-    {
-        var reading = new LuaReading(_engine);
-        return BenchConfig.LuaShape.TryFromLua(ref reading, _configTable, out var config) ? config : throw new InvalidOperationException();
-    }
+    public BenchConfig ConfigFromLuaGenerated() => FromLua<BenchConfig, BenchConfig.LuaShape>(_configTable);
 
     [Benchmark]
     public BenchConfig ConfigFromLuaByHand()
