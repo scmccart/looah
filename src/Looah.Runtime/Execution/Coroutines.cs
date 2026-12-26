@@ -32,6 +32,12 @@ internal static class Coroutines
             return Refused(co, message, out error);
         }
 
+        // A script can get at a job's thread. If it resumed the job, what the job waits for would wake it somewhere else.
+        if (co.Job is { IsRunning: false })
+        {
+            return Refused(co, "cannot resume scheduled coroutine", out error);
+        }
+
         // Where the arguments go: above the function before the first resume, or where the yielded values were.
         var at = co.Yielding ? co.ResultBase : 1;
         if ((long)at + arguments.Length + Interpreter.MinStack > engine.Options.MaxStackSlots)
@@ -157,6 +163,16 @@ internal static class Coroutines
     {
         co.ClearSlots(co.ResultBase, co.Top);
         co.Top = co.ResultBase;
+    }
+
+    /// <summary>Ends a coroutine that isn't running, and lets go of all it holds. Nothing in it runs.</summary>
+    public static void Kill(LuaThread co)
+    {
+        co.Leaving = LeaveReason.None;
+        co.DropFrames(-1, 0);
+        co.Top = co.ResultBase = 0;
+        co.Fault = null;
+        co.State = LuaThreadStatus.Dead;
     }
 
     // A resume that didn't run the coroutine, which stays as it was. Its message has no position, as PUC-Rio's.

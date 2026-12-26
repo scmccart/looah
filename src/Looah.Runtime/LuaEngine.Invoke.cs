@@ -361,6 +361,14 @@ public sealed partial class LuaEngine
     private T Result<T>(ref Invocation call, int index, LuaValue function)
     {
         var value = index < call.Count ? call.Thread.Stack[call.Func + index] : default;
+        return ConvertResult<T>(function, index, value);
+    }
+
+    /// <summary>What a function returned as its result <paramref name="index"/>, for .NET.</summary>
+    /// <exception cref="LuaException">It doesn't convert.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal T ConvertResult<T>(LuaValue function, int index, LuaValue value)
+    {
         if (!LuaConvert<T>.TryFromLua(this, value, out var result))
         {
             throw ResultError<T>(function, index, value);

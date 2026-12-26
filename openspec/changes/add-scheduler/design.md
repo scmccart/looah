@@ -22,7 +22,7 @@ An internal field of `LuaThread` points to its job, so finding it neither needs 
 
 A script can get a job's thread with `coroutine.running()`, and resume it from elsewhere while it waits. `wait` would then return early, and the timer would wake the job at some later yield. So only the scheduler resumes a job: `coroutine.resume` gives "cannot resume a scheduled coroutine", as for one that is running.
 
-Each wake-up carries the number of the sleep it is for. One for a job that was stopped, or whose thread runs another job now, does nothing.
+What waits in a queue is the job, not its thread. A wake-up for a job that was stopped does nothing, also if another job has its thread by now.
 
 ### D3. Waiting needs a job
 
@@ -48,7 +48,9 @@ The result is converted on the host's thread, before the task is completed. Code
 
 ### D7. Stopping
 
-`Start` returns a `LuaJob` with `IsDone` and `Stop()`. A stopped job never runs again: its frames are dropped, and as in Lua 5.1 nothing in it runs for that. The task of a stopped `RunAsync` is cancelled. A job can't be stopped while it runs, which is an `InvalidOperationException`.
+`Start` returns a `LuaJob` with `IsDone` and `Stop()`. A stopped job never runs again: its frames are dropped, and as in Lua 5.1 nothing in it runs for that. A job can be stopped by a function it calls, as when a creature's script removes the creature. It then goes on until it next waits, and ends there.
+
+`RunAsync` takes a `CancellationToken` for the same. A token can be cancelled on any thread, so that only has the next pump stop the job. The task of a stopped job is cancelled.
 
 Disposing the engine stops all jobs. A .NET task they waited for goes on, and its result is dropped.
 

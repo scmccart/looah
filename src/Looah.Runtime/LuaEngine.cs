@@ -211,7 +211,8 @@ public sealed partial class LuaEngine : IDisposable
     private const int SpareThreadLimit = 64;
     private readonly Stack<LuaThread> _spareThreads = new();
 
-    private LuaThread RentThread(LuaFunction function)
+    /// <summary>A coroutine that is reused once it ends (<see cref="ReturnThread"/>), unless it became visible.</summary>
+    internal LuaThread RentThread(LuaFunction function)
     {
         if (_spareThreads.TryPop(out var thread))
         {
@@ -223,7 +224,7 @@ public sealed partial class LuaEngine : IDisposable
         return new LuaThread(this, function, Current);
     }
 
-    /// <summary>Keeps a dead coroutine's thread for reuse, if nothing outside its wrap function can hold it.</summary>
+    /// <summary>Keeps a dead coroutine's thread for reuse, if nothing outside its wrap function or job can hold it.</summary>
     internal void ReturnThread(LuaThread thread)
     {
         if (thread.Visible || thread.State != LuaThreadStatus.Dead || _spareThreads.Count >= SpareThreadLimit || !thread.Recycle())
@@ -562,7 +563,7 @@ public sealed partial class LuaEngine : IDisposable
 
     // An exception filter, so it runs before anything unwinds, while every frame the error passed is in place. Only the
     // outermost entry makes the traceback: an error caught inside the engine never pays for one (design D3).
-    private static bool AttachTraceback(LuaThread thread, int depth, LuaException e)
+    internal static bool AttachTraceback(LuaThread thread, int depth, LuaException e)
     {
         e.Left ??= thread.Engine;
         if (depth < 0)
