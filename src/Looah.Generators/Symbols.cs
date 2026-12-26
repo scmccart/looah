@@ -51,7 +51,13 @@ internal static class Symbols
             return $"'{type.Name}' is static, so there are no objects of it to give to scripts.";
         }
 
-        for (var outer = type; outer is not null; outer = outer.ContainingType)
+        return WhyNotNest(type, type.Name, added, done, cancel);
+    }
+
+    /// <summary>Why nothing can be added in a type of this assembly for the one named, or null if it can.</summary>
+    public static string? WhyNotNest(INamedTypeSymbol? within, string name, string added, string done, CancellationToken cancel)
+    {
+        for (var outer = within; outer is not null; outer = outer.ContainingType)
         {
             if (outer.IsFileLocal)
             {
@@ -60,12 +66,12 @@ internal static class Symbols
 
             if (outer.IsGenericType)
             {
-                return $"'{type.Name}' can't be {done}: '{outer.Name}' is generic.";
+                return $"'{name}' can't be {done}: '{outer.Name}' is generic.";
             }
 
             if (!outer.DeclaringSyntaxReferences.Any(r => r.GetSyntax(cancel) is TypeDeclarationSyntax t && t.Modifiers.Any(SyntaxKind.PartialKeyword)))
             {
-                return $"'{outer.Name}' must be partial, so that the {added} of '{type.Name}' can be added to it.";
+                return $"'{outer.Name}' must be partial, so that the {added} of '{name}' can be added to it.";
             }
         }
 
@@ -78,7 +84,29 @@ internal static class Symbols
             ? $"'{type.Name}' can't use the name '{taken}', which a generated member has."
             : null;
 
+    public static bool IsConstructor(ISymbol member) => member is IMethodSymbol { MethodKind: MethodKind.Constructor };
+
     public static bool IsRequiredMember(ISymbol symbol) => symbol is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true };
+
+    /// <summary>The members, its own first and then inherited ones, that C# wants set in every new object of a type.</summary>
+    public static IEnumerable<ISymbol> RequiredMembers(INamedTypeSymbol type) =>
+        Bases(type).Prepend(type).SelectMany(t => t.GetMembers()).Where(IsRequiredMember);
+
+    /// <summary>
+    /// A static abstract member of an interface that neither it nor its bases implement, or null. C# allows no such interface
+    /// as a type argument.
+    /// </summary>
+    public static ISymbol? UnimplementedStatic(ITypeSymbol type) => type.TypeKind != TypeKind.Interface
+        ? null
+        : type.AllInterfaces.Prepend(type).SelectMany(t => t.GetMembers()).OfType<IMethodSymbol>() // an accessor, for a property
+            .Where(m => m is { IsStatic: true, IsAbstract: true, ExplicitInterfaceImplementations.IsEmpty: true })
+            .Where(m => type.FindImplementationForInterfaceMember(m) is not { IsAbstract: false })
+            .Select(m => m.AssociatedSymbol ?? m)
+            .FirstOrDefault();
+
+    /// <summary>Whether a constructor says that it sets the required members, so that who calls it needn't.</summary>
+    public static bool SetsRequiredMembers(IMethodSymbol constructor) =>
+        constructor.GetAttributes().Any(a => a.AttributeClass?.Name == "SetsRequiredMembersAttribute");
 
     /// <summary>Whether a type marked twice, on two parts of it, is being read for the second mark: the compiler's error.</summary>
     public static bool IsSecondMark(INamedTypeSymbol type, string name, AttributeData attribute) =>
@@ -164,9 +192,11 @@ internal static class Symbols
 
     /// <summary>The types a named argument lists, or null if it isn't given.</summary>
     public static ITypeSymbol?[]? NamedTypes(AttributeData attribute, string name) =>
-        attribute.NamedArguments.FirstOrDefault(a => a.Key == name).Value is { Kind: TypedConstantKind.Array, IsNull: false } types
-            ? types.Values.Select(v => v.Value as ITypeSymbol).ToArray()
-            : null;
+        Types(attribute.NamedArguments.FirstOrDefault(a => a.Key == name).Value);
+
+    /// <summary>The types an argument lists, or null if it is missing or no list.</summary>
+    public static ITypeSymbol?[]? Types(TypedConstant list) =>
+        list is { Kind: TypedConstantKind.Array, IsNull: false } ? list.Values.Select(v => v.Value as ITypeSymbol).ToArray() : null;
 
     public static NamingPolicy NamingOf(IAssemblySymbol assembly) =>
         Attribute(assembly, RuntimeNames.NamingAttribute) is { } attribute && Argument(attribute, 0) is int naming ? (NamingPolicy)naming : NamingPolicy.SnakeCase;

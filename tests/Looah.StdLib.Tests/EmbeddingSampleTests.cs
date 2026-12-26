@@ -2,10 +2,13 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Camp = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Camp;
+using Caster = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Caster;
+using ElementLua = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.ElementLua;
 using Level = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
 using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
 using Shop = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Shop;
-using UnitView = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.UnitView;
+using Spell = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Spell;
+using UnitView =Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.UnitView;
 
 namespace Looah.StdLib.Tests;
 
@@ -415,6 +418,26 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void Give_scripts_a_class()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        engine.Globals[engine.CreateString("Spell")] = engine.Binding<Spell.LuaBinding>().ClassObject;
+        engine.Globals[engine.CreateString("Element")] = ElementLua.CreateTable(engine);
+        engine.Globals[engine.CreateString("caster")] = engine.Binding<Caster.LuaBinding>().ToLua(new Caster());
+        var chunk = (LuaLoadResult.Loaded)engine.Load(
+            """
+            local dark = Spell.new(Element.dark_matter, 3)
+            local both = Spell.combine(dark, caster:get(Spell))
+            return both.power .. " of " .. Spell.max_power .. ", " .. caster:get("string")
+            """,
+            "=sample");
+        Console.WriteLine(engine.Call(chunk.Function).AsString()); // 7 of 9, a wand
+
+        Assert.Equal(["7 of 9, a wand"], Console.Lines);
+    }
+
+    [Fact]
     public void Exchange_tables()
     {
         var Console = new Output();
@@ -555,6 +578,43 @@ public sealed partial class EmbeddingSampleTests
 
             [LuaMember]
             public void Sort(Span<double> prices) => prices.Sort(); // the script's table is sorted
+        }
+
+        [LuaEnum]
+        public enum Element
+        {
+            Fire,
+            DarkMatter,
+        }
+
+        [LuaObject]
+        public partial class Spell
+        {
+            [LuaMember]
+            public const int MaxPower = 9;
+
+            [LuaMember]
+            public Spell(Element element, int power = 1) => (Element, Power) = (element, power);
+
+            [LuaMember]
+            public Element Element { get; }
+
+            [LuaMember]
+            public int Power { get; }
+
+            [LuaMember]
+            public static Spell Combine(Spell a, Spell b) => new(a.Element, Math.Min(a.Power + b.Power, MaxPower));
+        }
+
+        [LuaObject]
+        public partial class Caster
+        {
+            private readonly object[] _slots = [new Spell(Element.Fire, 4), "a wand"];
+
+            [LuaMember]
+            [LuaGeneric(typeof(Spell))]
+            [LuaGeneric(typeof(string))]
+            public T? Get<T>() => _slots.OfType<T>().FirstOrDefault();
         }
 
         [LuaBinding(typeof(Version))]

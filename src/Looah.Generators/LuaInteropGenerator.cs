@@ -7,8 +7,8 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace Looah.Generators;
 
 /// <summary>
-/// Generates bindings and conversions of .NET types for Lua, and views of Lua tables. Only wiring:
-/// <see cref="BindingReader"/>, <see cref="ShapeReader"/> and <see cref="TableViewReader"/> make a model of each marked type,
+/// Generates bindings and conversions of .NET types for Lua, and views of Lua tables. Only wiring: <see cref="BindingReader"/>,
+/// <see cref="ShapeReader"/>, <see cref="TableViewReader"/> and <see cref="EnumReader"/> make a model of each marked type,
 /// <see cref="BindingResolver"/> decides, and <see cref="CodeWriter"/> prints (pure-core R5, R6).
 /// </summary>
 [Generator(LanguageNames.CSharp)]
@@ -24,6 +24,8 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
         var bindings = Read(context, RuntimeNames.BindingAttribute, static (c, cancel) => BindingReader.Read(c, isObject: false, cancel));
         var shapes = Read(context, RuntimeNames.TableAttribute, ShapeReader.Read);
         var views = Read(context, RuntimeNames.TableViewAttribute, TableViewReader.Read);
+        var enums = context.SyntaxProvider.ForAttributeWithMetadataName(
+            RuntimeNames.EnumAttribute, static (node, _) => node is EnumDeclarationSyntax, EnumReader.Read);
         var bound = bindings
             .Where(static r => r.Offered is not null)
             .Select(static (r, _) => r.Offered!)
@@ -31,7 +33,7 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
             .Select(static (all, _) => all.OrderBy(b => b.Type, StringComparer.Ordinal).ThenBy(b => b.Binding, StringComparer.Ordinal).ToEquatable());
 
         // Almost always empty. Roslyn ignores the case of file names, and ends a generator that gives one twice.
-        var all = new[] { objects, bindings, shapes, views };
+        var all = new[] { objects, bindings, shapes, views, enums };
         var ambiguous = all
             .Select(static kind => kind.Where(static r => r.Model is not null).Select(static (r, _) => r.Model!.Type).Collect())
             .Aggregate(static (some, others) => some.Combine(others).Select(static (pair, _) => pair.Left.AddRange(pair.Right)))

@@ -49,4 +49,11 @@ internal sealed class Lua
         Engine.Call(Compile(source));
         return Encoding.UTF8.GetString(_output.ToArray().AsSpan((int)before));
     }
+
+    /// <summary>Asserts what an expression, or several, prints as.</summary>
+    public void AssertGives(string expected, string expression) => Assert.Equal(expected + "\n", Run($"print({expression})"));
+
+    /// <summary>Asserts the error of a line of code, without its position.</summary>
+    public void AssertFails(string expected, string code) =>
+        Assert.Equal("test:1: " + expected + "\n", Run($"print(select(2, pcall(function() {code} end)))"));
 }

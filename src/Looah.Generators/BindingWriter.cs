@@ -30,16 +30,11 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         Constructor(name);
         Line();
         Line($"public static {name} Create({RuntimeNames.Engine} engine) => new {name}(engine);");
-        Properties();
-        for (var i = 0; i < model.Methods.Count; i++)
-        {
-            Methods(model.Methods[i], "LuaMethod" + Number(i));
-        }
-
-        for (var i = 0; i < model.Metamethods.Count; i++)
-        {
-            Methods(model.Metamethods[i], "LuaMetamethod" + Number(i));
-        }
+        Properties(model.OfObjects.Properties, "Property", model.BoundType + " self, ", "self, ");
+        Properties(model.OfClass.Properties, "StaticProperty", "", "");
+        Methods(model.OfObjects.Methods, "Method");
+        Methods(model.OfClass.Methods, "StaticMethod");
+        Methods(model.Metamethods, "Metamethod");
     }
 
     private void Constructor(string name)
@@ -47,62 +42,69 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         Line($"private {name}({RuntimeNames.Engine} engine)");
         Line($"    : base(engine, {Literal(model.LuaName)}{(model.Identity ? "" : ", identity: false")}{(model.Extends is null ? "" : $", extends: engine.Binding<{model.Extends}>()")})");
         Open();
-        for (var i = 0; i < model.Properties.Count; i++)
-        {
-            var property = model.Properties[i];
-            Line($"base.DefineProperty({Literal(property.Name)}, {Number(i)}{(property.Get is null ? ", canRead: false" : "")}{(property.Set is null ? "" : ", canWrite: true")});");
-        }
-
-        for (var i = 0; i < model.Methods.Count; i++)
-        {
-            Line($"base.DefineMethod({Literal(model.Methods[i].Name)}, LuaMethod{Number(i)});");
-        }
-
-        for (var i = 0; i < model.Metamethods.Count; i++)
-        {
-            Line($"base.DefineMetamethod({Literal(model.Metamethods[i].Name)}, LuaMetamethod{Number(i)});");
-        }
-
+        DefineProperties(model.OfObjects.Properties, "Property");
+        DefineMethods(model.OfObjects.Methods, "Method");
+        DefineProperties(model.OfClass.Properties, "StaticProperty");
+        DefineMethods(model.OfClass.Methods, "StaticMethod");
+        DefineMethods(model.Metamethods, "Metamethod");
         Close();
     }
 
-    private void Properties()
+    private void DefineProperties(EquatableArray<PropertyModel> properties, string kind)
     {
-        if (model.Properties.Any(p => p.Get is not null))
+        for (var i = 0; i < properties.Count; i++)
+        {
+            var property = properties[i];
+            Line($"base.Define{kind}({Literal(property.Name)}, {Number(i)}{(property.Get is null ? ", canRead: false" : "")}{(property.Set is null ? "" : ", canWrite: true")});");
+        }
+    }
+
+    private void DefineMethods(EquatableArray<MethodGroup> methods, string kind)
+    {
+        for (var i = 0; i < methods.Count; i++)
+        {
+            Line($"base.Define{kind}({Literal(methods[i].Name)}, Lua{kind}{Number(i)});");
+        }
+    }
+
+    // The accessors of the objects' properties, which are given one, or of the class object's.
+    private void Properties(EquatableArray<PropertyModel> properties, string kind, string parameter, string argument)
+    {
+        if (properties.Any(p => p.Get is not null))
         {
             Line();
-            Line($"protected override {RuntimeNames.Value} GetProperty({model.BoundType} self, int id) => id switch");
+            Line($"protected override {RuntimeNames.Value} Get{kind}({parameter}int id) => id switch");
             Open();
-            for (var i = 0; i < model.Properties.Count; i++)
+            for (var i = 0; i < properties.Count; i++)
             {
-                if (model.Properties[i].Get is { } get)
+                if (properties[i].Get is { } get)
                 {
-                    Line($"{Number(i)} => {ToLua(model.Properties[i].Conversion, get)},");
+                    Line($"{Number(i)} => {ToLua(properties[i].Conversion, get)},");
                 }
             }
 
-            Line("_ => base.GetProperty(self, id),");
+            Line($"_ => base.Get{kind}({argument}id),");
             Close(";");
         }
 
-        if (model.Properties.Any(p => p.Set is not null))
+        if (properties.Any(p => p.Set is not null))
         {
             Line();
-            Open($"protected override void SetProperty({model.BoundType} self, int id, {RuntimeNames.Assignment} value)");
+            Open($"protected override void Set{kind}({parameter}int id, {RuntimeNames.Assignment} value)");
             Open("switch (id)");
-            for (var i = 0; i < model.Properties.Count; i++)
+            for (var i = 0; i < properties.Count; i++)
             {
-                if (model.Properties[i].Set is { } set)
+                if (properties[i].Set is { } set)
                 {
                     Open($"case {Number(i)}:");
-                    Line(set.Before + Assigned(model.Properties[i].Conversion) + set.After + ";");
+                    Line(set.Before + Assigned(properties[i].Conversion) + set.After + ";");
                     Line("break;");
                     Close();
                 }
             }
 
             Open("default:");
-            Line("base.SetProperty(self, id, value);");
+            Line($"base.Set{kind}({argument}id, value);");
             Line("break;");
             Close();
             Close();
@@ -110,8 +112,16 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         }
     }
 
+    private void Methods(EquatableArray<MethodGroup> groups, string kind)
+    {
+        for (var i = 0; i < groups.Count; i++)
+        {
+            Method(groups[i], $"Lua{kind}{Number(i)}");
+        }
+    }
+
     // The function of one method, or of its overloads.
-    private void Methods(MethodGroup group, string name)
+    private void Method(MethodGroup group, string name)
     {
         Line();
         var method = group.Overloads[0];
@@ -179,6 +189,12 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         {
             var argument = arguments[i];
             var n = Number(i + method.First);
+            if (argument.IsType)
+            {
+                Line(TypeArgument(argument, n, "") + ";");
+                continue;
+            }
+
             Line($"{Declaration(argument)} a{n} = {(argument.Nil is { } nil ? $"c[{n}].IsNil ? {nil} : " : "")}{Read(argument, n)};");
         }
     }
@@ -238,6 +254,11 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         {
             var parameter = method.Parameters[i];
             var name = parameter.IsArgument ? "a" + Number(next++) : "o" + Number(i);
+            if (parameter.IsType)
+            {
+                continue; // it is part of the target
+            }
+
             arguments.Add(Pass(parameter, name));
             if (parameter.Passing == Passing.Span)
             {
@@ -314,9 +335,15 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
     }
 
     // Whether argument n converts. If the parameter says what nil is, its variable has that value already.
-    private string TryArgument(ParameterModel argument, string n) => argument.Nil is null
-        ? Read(argument, n, "var " + Converted(argument, n))
+    private string TryArgument(ParameterModel argument, string n) =>
+        argument.IsType ? TypeArgument(argument, n, "Is")
+        : argument.Nil is null ? Read(argument, n, "var " + Converted(argument, n))
         : $"(c[{n}].IsNil || {Read(argument, n, Converted(argument, n))})";
+
+    // Whether argument n names the type, with the verb "Is", or an error if it doesn't.
+    private string TypeArgument(ParameterModel argument, string n, string verb) => argument.Conversion.Kind == ConversionKind.Binding
+        ? $"{Binding(argument.Conversion)}.{verb}TypeArgument(ref c, {n})"
+        : $"c.{verb}TypeArgument({n}, {Literal(argument.Conversion.Display)}u8)";
 
     // The value a script assigns.
     private string Assigned(Conversion conversion) => conversion.Kind switch

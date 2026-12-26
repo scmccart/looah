@@ -32,6 +32,7 @@ public enum CompiledResult { Returned, Yielded, TailCall }
 | Weak tables | a separate store on weak handles; a weak key's value is held until the key dies, as in Lua 5.1, then dropped by a sweep that does bounded work per write. Never `DependentHandle` | D-024, D-081 |
 | .NET functions | `ref LuaCallContext`, with explicit continuations to yield | D-026 |
 | .NET objects | a binding per type and engine, called by the shared index helpers with no frame; one userdata per object, through a map of weak handles; generated from attributes | D-085, D-086 |
+| .NET classes | a class object per binding: a userdata, whose members are a second binding, for static members and constructors. Scripts can't change or forge one | D-092 |
 | .NET data | copied to and from tables by marshaler structs that compose as type arguments; one conversion's depth, entries and memory are bounded | D-087 |
 | .NET collections, live | bindings over `IList<T>` and `IDictionary<K, V>` whose elements cross by those marshalers; what scripts add is budgeted while it is there | D-088 |
 | Values given to the host | what a conversion hands over is remembered by weak handles, and budgeted for as long as .NET has it | D-090 |

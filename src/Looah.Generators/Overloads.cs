@@ -89,6 +89,7 @@ internal static class Overloads
 
     private static string Describe(ParameterModel parameter) => parameter.Takes switch
     {
+        { Family: LuaFamily.Type } => "type " + parameter.Conversion.Display,
         { Family: LuaFamily.Boolean } => "boolean",
         { Family: LuaFamily.Number, Level: < NumberLevel.Fraction } => "integer",
         { Family: LuaFamily.Number } => "number",
@@ -115,10 +116,16 @@ internal static class Overloads
 
     private static Relation Relate(ParameterModel a, ParameterModel b)
     {
+        if (a.IsType && b.IsType)
+        {
+            // By what scripts call them. Class objects could tell two of one name apart, but the name would mean the first.
+            return a.Conversion.Display == b.Conversion.Display ? Relation.Same : Relation.Apart;
+        }
+
         var (left, right) = (a.Takes, b.Takes);
         if (left.Family != right.Family)
         {
-            return left.Family is LuaFamily.Host or LuaFamily.Any || right.Family is LuaFamily.Host or LuaFamily.Any ? Relation.Narrower : Relation.Apart;
+            return Overlaps(left.Family) || Overlaps(right.Family) ? Relation.Narrower : Relation.Apart;
         }
 
         if (left.Family == LuaFamily.Object && left.Level != LuaForm.AnyObject && right.Level != LuaForm.AnyObject)
@@ -129,6 +136,9 @@ internal static class Overloads
 
         return left.Level == right.Level ? Relation.Same : Relation.Narrower;
     }
+
+    // Whether a family has values of others.
+    private static bool Overlaps(LuaFamily family) => family is LuaFamily.Type or LuaFamily.Host or LuaFamily.Any;
 
     private enum Relation
     {

@@ -20,7 +20,9 @@ internal static class RuntimeNames
     public const string NamingAttribute = "Looah.LuaNamingAttribute";
     public const string TableAttribute = "Looah.LuaTableAttribute";
     public const string TableViewAttribute = "Looah.LuaTableViewAttribute";
-    public const string IgnoreAttribute= "Looah.LuaIgnoreAttribute";
+    public const string EnumAttribute = "Looah.LuaEnumAttribute";
+    public const string GenericAttribute = "Looah.LuaGenericAttribute";
+    public const string IgnoreAttribute = "Looah.LuaIgnoreAttribute";
     public const string ExtraAttribute = "Looah.LuaExtraAttribute";
     public const string MarshalerInterface = "ILuaMarshaler";
     public const string CallContextType = "LuaCallContext";
@@ -28,7 +30,7 @@ internal static class RuntimeNames
     public const string EngineType = "LuaEngine";
 
     /// <summary>The attributes that something is generated for a type with. Its members can be marked too.</summary>
-    public static readonly string[] TypeMarks = { ObjectAttribute, BindingAttribute, TableAttribute, TableViewAttribute };
+    public static readonly string[] TypeMarks = { ObjectAttribute, BindingAttribute, TableAttribute, TableViewAttribute, EnumAttribute };
 
     // Named arguments of the attributes.
     public const string Identity = "Identity";
@@ -36,6 +38,14 @@ internal static class RuntimeNames
     public const string ReadOnly = "ReadOnly";
     public const string UnknownKeys = "UnknownKeys";
     public const string Parameters = "Parameters";
+    public const string TypeArguments = "TypeArguments";
+    public const string Static = "Static";
+
+    /// <summary>What scripts call a constructor, and what <c>[LuaInclude]</c> does.</summary>
+    public const string Constructor = "new";
+
+    /// <summary>What the name of the class generated for an enum ends in.</summary>
+    public const string EnumSuffix = "Lua";
 
     /// <summary>The nested class generated for a class the host owns.</summary>
     public const string NestedBinding = "LuaBinding";

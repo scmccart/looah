@@ -87,7 +87,7 @@ internal static class BindingResolver
         }
 
         // A host that binds a collection's type wants it live, and in its own way.
-        var bindings = bound.Where(b => b.Type == conversion.Type && !conversion.IsChosen).ToList();
+        var bindings = BindingsOf(conversion, bound);
         if (bindings.Count == 1)
         {
             return conversion with { Kind = ConversionKind.Binding, Target = bindings[0].Binding, Takes = conversion.TakesBound };
@@ -110,6 +110,10 @@ internal static class BindingResolver
             : $"'{conversion.Display}' has several bindings in this assembly. Pick one with [LuaMarshal]."));
         return null;
     }
+
+    // The assembly's bindings of a type, unless the host chose how it converts.
+    private static List<BoundType> BindingsOf(Conversion type, EquatableArray<BoundType> bound) =>
+        bound.Where(b => b.Type == type.Type && !type.IsChosen).ToList();
 
     private static ReadResult Resolve(ReadResult read, BindingModel model, EquatableArray<BoundType> bound)
     {
@@ -176,7 +180,7 @@ internal static class BindingResolver
         MethodModel? ResolveMethod(MethodModel method)
         {
             var parameters = method.Parameters
-                .Select(p => Convert(p.Conversion, method.Place, bound, problems) is { } conversion ? p with { Conversion = conversion } : null)
+                .Select(p => (p.IsType ? NameOf(p.Conversion) : Convert(p.Conversion, method.Place, bound, problems)) is { } conversion ? p with { Conversion = conversion } : null)
                 .ToList();
             var result = method.Result is null ? null : Convert(method.Result, method.Place, bound, problems);
 
@@ -192,6 +196,12 @@ internal static class BindingResolver
                 ? null
                 : method with { Parameters = parameters.Select(p => p!).ToEquatable(), Result = result };
         }
+
+        // A type argument's class object, if the assembly has one binding for it. Otherwise its name has to do.
+        Conversion NameOf(Conversion type) =>
+            type.Kind == ConversionKind.Unknown && BindingsOf(type, bound) is { Count: 1 } bindings
+                ? type with { Kind = ConversionKind.Binding, Target = bindings[0].Binding, Display = bindings[0].LuaName }
+                : type;
 
         bool Clashes(MethodModel method, List<MethodModel> others)
         {
@@ -214,29 +224,41 @@ internal static class BindingResolver
             return false;
         }
 
-        var properties = new List<PropertyModel>();
-        foreach (var property in model.Properties)
+        EquatableArray<PropertyModel> ResolveProperties(EquatableArray<PropertyModel> properties, Func<string, string, SourcePlace, bool> take)
         {
-            if (TakeMember(property.Name, property.Display, property.Place) && Convert(property.Conversion, property.Place, bound, problems) is { } conversion)
+            var resolved = new List<PropertyModel>();
+            foreach (var property in properties)
             {
-                properties.Add(property with { Conversion = conversion });
-                if (property.Get is not null && conversion.Copies)
+                if (take(property.Name, property.Display, property.Place) && Convert(property.Conversion, property.Place, bound, problems) is { } conversion)
                 {
-                    problems.Add(new(Diagnostics.Copy, property.Place, conversion.Kind == ConversionKind.View
-                        ? $"'{property.Display}' is a view, but its elements are collections, which are copied each time a script reads one, and changes to the copy are lost. Make the elements IList<T> or IDictionary<TKey, TValue>, which scripts can change, or read them with a method."
-                        : $"'{property.Display}' is copied each time a script reads it, and changes to the copy are lost. Mark it [LuaCollectionView] to give scripts the collection itself, or make it a method."));
+                    resolved.Add(property with { Conversion = conversion });
+                    if (property.Get is not null && conversion.Copies)
+                    {
+                        problems.Add(new(Diagnostics.Copy, property.Place, conversion.Kind == ConversionKind.View
+                            ? $"'{property.Display}' is a view, but its elements are collections, which are copied each time a script reads one, and changes to the copy are lost. Make the elements IList<T> or IDictionary<TKey, TValue>, which scripts can change, or read them with a method."
+                            : $"'{property.Display}' is copied each time a script reads it, and changes to the copy are lost. Mark it [LuaCollectionView] to give scripts the collection itself, or make it a method."));
+                    }
                 }
             }
+
+            return resolved.ToEquatable();
         }
 
-        var members = ResolveAll(model.Methods, TakeMember);
+        MemberSet ResolveSet(MemberSet members, Func<string, string, SourcePlace, bool> take) =>
+            new(ResolveProperties(members.Properties, take), ResolveAll(members.Methods, take));
 
-        // Events have their own names: a member may be called '__add'.
+        var ofObjects = ResolveSet(model.OfObjects, TakeMember);
+
+        // The class object has names of its own, and inherits none (D-092).
+        names.Clear();
+        var ofClass = ResolveSet(model.OfClass, Take);
+
+        // So do events: a member may be called '__add'.
         names.Clear();
         var metamethods = ResolveAll(model.Metamethods, Take);
         return read with
         {
-            Model = model with { Properties = properties.ToEquatable(), Methods = members, Metamethods = metamethods },
+            Model = model with { OfObjects = ofObjects, OfClass = ofClass, Metamethods = metamethods },
             Problems = problems.ToEquatable(),
         };
     }

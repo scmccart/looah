@@ -174,14 +174,14 @@ These change how far the numbers in the results files can be trusted.
 - **Revisit if:** the M1 VM shortens the index path (cached `__index`, typed accessors) enough that key matching shows up; then rerun `DispatchBenchmarks` with a full job.
 
 ### D-029 Overloads ranked at generation time; ambiguity is a build error
-- **Built in M3** (D-091), but for generic methods, which come with class tables. D-091 changes some of it: all overloads have one order, trailing nils don't count as arguments, and arguments are converted rather than tested first.
+- **Built in M3** (D-091), and generic methods with class objects (D-092). D-091 changes some of it: all overloads have one order, trailing nils don't count as arguments, and arguments are converted rather than tested first.
 - **Decided:** generated stubs pick an overload by argument count (an arity range, widened by optional parameters and `params`), then by refined tag tests in a fixed specificity order: `int` < `long` < `float`/`double`; `char` < `string`; table shape < collection < `LuaTable`; fixed arity before `params`. A failed shape or collection conversion falls through to the next candidate. Two overloads that accept the same tags at some argument count are `LUA003`. Generic methods are closed by `[LuaGeneric(typeof(...))]` and selected by a leading type argument (`LUA102` without one). `ref`/`out` come back as extra results, `params ReadOnlySpan<T>` and span parameters use pooled buffers (with copy-back for `Span<T>`), `params T[]` allocates, and `nil` or a missing argument gets the optional default.
 - **Alternatives:** trying each overload's full conversion in order, as the reflection baseline does (slower, order-dependent); runtime scoring of candidates, as reflective binders do (slower, allocates, reports nothing at build time). Also D1's `float`-before-`double` and `string`-before-`char` orders, which would make the second overload of each pair unreachable.
 - **Evidence:** `spikes/generated-marshalers/RESULTS-coverage.md`. `OverloadTests`, `ParameterShapeTests`, `SpanTests`, `GenericTests` and `GeneratorTests.Coverage_diagnostics_*`; the first marshalers spike's `View_overloads_dispatch_on_arity_and_argument_type` and `Non_partial_type_is_LUA002_and_ambiguous_overloads_LUA003`. Dispatch over 12 overloads costs 31 ns against 2 ns for one hand-written stub, with 0 B allocated (asserted).
 - **Revisit if:** overload walks show up in profiles (switch on the Lua type first), or users hit the hash-only-table-as-empty-list case (add `[LuaPreferred]`).
 
 ### D-030 Collections copy by default; views are opt-in userdata
-- **Copies built in M3** (D-087), and so are views and the warning (D-088). Class tables, enums and events follow in changes of their own.
+- **Copies built in M3** (D-087), and so are views and the warning (D-088). Class tables became class objects, which are userdata (D-092). Events follow in a change of their own.
 - **Decided:** `List<T>`, `T[]` and `Dictionary<string, T>` cross as copied tables. `[LuaCollectionView]`, or an interface type (`IList<T>`, `IDictionary<string, T>`), makes a live userdata view: 1-based indexing, `#`, appending only at `#v + 1`, and `v:iter()` for a generic `for`. Views are generic over a generated `ILuaElement<T>`, so they need no reflection, and they are identity-cached. Static members, constructors and `[LuaEnum]` enums live on class tables (`Type.LuaClass`, with `__type`). Events become `add_<name>`/`remove_<name>`, and a per-function delegate cache makes removal work.
 - **Alternatives:** views by default (Lua code expects tables, and views let Lua mutate host state invisibly); proxy tables with `__index` (no `#` on tables in 5.1, and they cost the same as userdata).
 - **Evidence:** `CollectionTests`, `ClassTableTests` and `EventTests` in `RESULTS-coverage.md`.
@@ -1230,3 +1230,35 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - An overload that converts a list and then fails on a later argument has done that work for nothing. Tables are converted last to make that rare.
   - A rented buffer isn't returned if a later argument of the same overload doesn't fit. The collector takes it.
 - **Revisit if:** a host needs an overload that ambiguity forbids and can't rename it (add `[LuaPreferred]`), or a long walk over overloads shows up in a profile.
+
+### D-092 A class object is a userdata with static members and constructors; enums are plain tables
+- **Decided:** a binding has a class object, `ClassObject`, which the host puts where scripts find it. This builds the rest of D-030 but for events, and the generic methods of D-029, with these changes and additions:
+  - **It is a userdata, not a table with `__type`.** Mods share it, and with a table one mod could replace `Player.new` for all others, or pass a table of its own off as a type. Its members are a second binding, private to the first and made when first asked for. `getmetatable(Player)` gives `"class Player"`.
+  - **Static members aren't inherited,** and an object and its class have names of their own. So a base class's constructor can't be mistaken for one of the derived class.
+  - **Constructors are `new`,** under every naming policy, and overloads of each other. A marked static method `New` joins them. A constructor of an abstract class is refused, as is one that leaves `required` members unset.
+  - **In a `[LuaBinding]` class** a marked static method takes the object first, as before. `[LuaMember(Static = true)]` puts it on the class object instead, where marked static properties and fields always are. `[LuaInclude("new")]` takes the bound class's constructors.
+  - **`[LuaEnum]` generates `<Enum>Lua.CreateTable(engine)`,** which makes a new table of numbers at each call. It is the host's to share or to give to one script. What can't be given is LUA011, as is a value that a double doesn't hold exactly.
+  - **Generic methods are closed by `[LuaGeneric(typeof(...))]`,** or by `TypeArguments` of `[LuaInclude]`. The closed methods are overloads whose first arguments name the types, by class object or by name. A type is always named, even if there is one closing, so that adding a second breaks no script. Two types of one name are refused, though their class objects differ, as the name would silently mean the first.
+  - **A closed method can have a sibling that C# prefers:** for `string`, an unmarked `Get<T>(string)` over a marked `Get<T>(T)`. That is LUA004, as scripts would reach what isn't marked.
+  - **Interfaces with static abstract members can't be bound** (LUA002), unless a derived interface implements them. Their bindings never compiled.
+  - **An obsolete member whose use is an error** is refused at its place, and no longer an error in generated code.
+- **Alternatives:** class tables (D-030), with the faults above; a read-only proxy table, whose `rawset` still works; one binding for both sides, which would let `player.new` and `Player.health` resolve; choosing a generic method by its value arguments, which says nothing for `Get<T>()`.
+- **Evidence:** `ClassObjectBenchmarks`, per use in a script's loop, loop included. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux:
+
+  | Use | Time | Allocated |
+  |---|---:|---:|
+  | a static method, `C.one(i)` | 36.7 ns | 0 |
+  | the same function in a table | 27.3 ns | 0 |
+  | an object's method, `o:own(i)` | 40.2 ns | 0 |
+  | a static property, and an object's | 17.2 and 17.8 ns | 0 |
+  | a constructor, without and with an argument | 147 and 149 ns | 94 and 96 B |
+  | a generic method with one closing | 44.4 ns | 0 |
+  | one of three closings, by class object and by name | 46.2 and 49.3 ns | 0 |
+
+  What existed costs the same within the spread (`MemberDispatchBenchmarks`): 1,000 generated calls take 39.0 µs before and after, reads 21.7 µs both times, and writes 17.7 µs both times.
+- **Costs:**
+  - `pairs(Player)` doesn't work, and a script can't add its own functions to a class.
+  - A static method costs 9 ns more than a function in a table. A script can keep it in a local.
+  - A script can change an enum's table if the host shares it between scripts.
+  - Roslyn has no public check of generic constraints, so the generator does its own. What it misses is the compiler's error in generated code.
+- **Revisit if:** hosts want scripts to extend classes, or list their members.

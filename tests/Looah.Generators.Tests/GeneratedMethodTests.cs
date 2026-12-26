@@ -18,10 +18,9 @@ public sealed class GeneratedMethodTests
         _lua.Set("u", new LuaValue(_lua.Engine.CreateUserdata(new object())));
     }
 
-    private void AssertGives(string expected, string expression) => Assert.Equal(expected + "\n", _lua.Run($"print({expression})"));
+    private void AssertGives(string expected, string expression) => _lua.AssertGives(expected, expression);
 
-    private void AssertFails(string expected, string call) =>
-        Assert.Equal("test:1: " + expected + "\n", _lua.Run($"print(select(2, pcall(function() {call} end)))"));
+    private void AssertFails(string expected, string call) => _lua.AssertFails(expected, call);
 
     [Theory]
     [InlineData("1", "int")]

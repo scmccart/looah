@@ -69,7 +69,7 @@ internal sealed class ShapeReader
     {
         var candidates = Candidates(cancel);
         var constructor = Constructor(candidates);
-        var setsRequired = constructor?.GetAttributes().Any(a => a.AttributeClass?.Name == "SetsRequiredMembersAttribute") is true;
+        var setsRequired = constructor is not null && SetsRequiredMembers(constructor);
         if (constructor is not null && !setsRequired)
         {
             CheckRequired(candidates);
@@ -277,7 +277,7 @@ internal sealed class ShapeReader
     private void CheckRequired(List<Candidate> candidates)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var member in Bases(_type).Prepend(_type).SelectMany(t => t.GetMembers()).Where(m => IsRequiredMember(m) && seen.Add(m.Name)))
+        foreach (var member in RequiredMembers(_type).Where(m => seen.Add(m.Name)))
         {
             if (candidates.FirstOrDefault(c => c.Symbol.Name == member.Name) is not { IsSet: true })
             {

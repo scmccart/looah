@@ -2,9 +2,12 @@ using System.Linq;
 
 namespace Looah.Generators;
 
-/// <summary>What Lua values a type takes. Those of two families differ, but for the first and the last.</summary>
+/// <summary>What Lua values a type takes. Those of two families differ, but for the first two and the last.</summary>
 internal enum LuaFamily
 {
+    /// <summary>Those that name one type. Tried before all else, as nothing says which strings and objects do.</summary>
+    Type = -1,
+
     /// <summary>Unknown: a host's marshaler decides.</summary>
     Host,
     Boolean,
@@ -57,6 +60,9 @@ internal enum Passing
 
     /// <summary>A read-only span of <c>byte</c>, of a <c>LuaString</c>.</summary>
     Bytes,
+
+    /// <summary>Not at all: the argument names a type argument of a generic method.</summary>
+    TypeArgument,
 }
 
 /// <param name="Conversion">How its value crosses, or that of an item of a span or a <c>params</c> parameter.</param>
@@ -74,9 +80,12 @@ internal sealed record ParameterModel(Conversion Conversion, Passing Passing, st
     public bool IsList => Passing is Passing.Span or Passing.ReadOnlySpan;
 
     /// <summary>Whether a call can leave it out.</summary>
-    public bool IsOptional => Default is not null || IsRest || (!IsList && (Conversion.TakesNil || Conversion.TakesAll));
+    public bool IsOptional => Default is not null || IsRest || (!IsList && !IsType && (Conversion.TakesNil || Conversion.TakesAll));
 
-    public LuaForm Takes => IsList ? new(LuaFamily.Table, 1) : Conversion.Takes;
+    /// <summary>Whether its argument names a type.</summary>
+    public bool IsType => Passing == Passing.TypeArgument;
+
+    public LuaForm Takes => IsList ? new(LuaFamily.Table, 1) : IsType ? new(LuaFamily.Type, 0) : Conversion.Takes;
 
     /// <summary>The expression for nil, or null if nil is converted as other values are.</summary>
     public string? Nil =>
@@ -86,7 +95,8 @@ internal sealed record ParameterModel(Conversion Conversion, Passing Passing, st
     /// What converting its argument costs, to try the cheap ones first (D-091): nothing to allocate, a string, or a table.
     /// </summary>
     public int Cost =>
-        IsRest || IsList || Conversion.Kind is not (ConversionKind.BuiltIn or ConversionKind.Binding) ? 2
+        IsType ? 0
+        : IsRest || IsList || Conversion.Kind is not (ConversionKind.BuiltIn or ConversionKind.Binding) ? 2
         : Conversion.Type == "string" ? 1
         : 0;
 }
@@ -101,7 +111,7 @@ internal sealed record MethodGroup(string Name, bool IsCounted, EquatableArray<M
 
 /// <param name="Name">What scripts call it, or a metamethod's event.</param>
 /// <param name="Display">What the host calls it, for messages.</param>
-/// <param name="Target">What to call: <c>self.Heal</c>, a static method's full name, or an operator.</param>
+/// <param name="Target">What to call: <c>self.Heal</c>, a static method's full name, <c>new Player</c>, or an operator.</param>
 /// <param name="Self">How it gets the object.</param>
 /// <param name="Parameters">Its parameters, without the object's.</param>
 /// <param name="Result">How the result crosses, or null for void.</param>
@@ -135,6 +145,9 @@ internal enum SelfForm
 
     /// <summary>The object is a static method's first argument.</summary>
     FirstArgument,
+
+    /// <summary>There is none: a constructor or static method, which scripts call on the class object.</summary>
+    Static,
 
     /// <summary>All of Lua's arguments are parameters, as in a metamethod, either operand of which can be the object.</summary>
     None,
