@@ -1,3 +1,4 @@
+using System.Runtime.ConstrainedExecution;
 using System.Runtime.InteropServices;
 
 namespace Looah;
@@ -20,8 +21,13 @@ namespace Looah;
 /// <para>Not linear probing: keys whose hashes are only near each other, which a script can pick out by an ordinary
 /// table's order, would make one long run. Once a chain is too long the store uses <see cref="KeyedHash"/> (D-082).
 /// Insertion order doesn't depend on the hash, so it stays the same in every process.</para>
+/// <para>A dead userdata whose <c>__gc</c> is to run comes back with all it leads to, which can be a weak table that died
+/// with it (D-097). .NET runs a critical finalizer after the ordinary ones of the same collection, so this one can tell
+/// whether that may have happened, and then waits for the next collection that finds the store dead. It waits only once: a
+/// script that goes on dropping such userdata would otherwise keep every dead store. Then the engine's thread frees the
+/// handles, since only it can be using a store that did come back (<see cref="EndRelease"/>).</para>
 /// </remarks>
-internal sealed class WeakStore
+internal sealed class WeakStore : CriticalFinalizerObject
 {
     private const int MinCapacity = 4;
 
@@ -37,11 +43,27 @@ internal sealed class WeakStore
     private Entry[] _entries = new Entry[MinCapacity];
     private int[] _buckets = new int[MinCapacity];
     private int _used;
+    private int _finalized;   // FinalizerQueue.Finalized when last looked at
     private bool _registered;
+    private volatile State _state;
+
+    private enum State : byte
+    {
+        /// <summary>In use, as far as anyone knows.</summary>
+        Normal,
+
+        /// <summary>Found dead once, while a userdata may have brought it back.</summary>
+        Deferred,
+
+        /// <summary>Emptied after it was found dead twice. It has no finalizer registered.</summary>
+        Released,
+    }
 
     public WeakStore(bool weakKeys, bool weakValues, WeakSweeper sweeper)
     {
         _sweeper = sweeper;
+        sweeper.Prepare();
+        _finalized = Finalized;
         WeakKeys = weakKeys;
         WeakValues = weakValues;
     }
@@ -52,8 +74,13 @@ internal sealed class WeakStore
     /// </summary>
     public long MeasureMemory(MemoryTrace trace)
     {
+        if (_state == State.Deferred)
+        {
+            Revive();   // something leads to it
+        }
+
         // The slots go with dead entries too, at the next rehash.
-        trace.AddWeaklyHeld(default, (long)(_entries.Length - MinCapacity) * EntrySize);
+        trace.AddWeaklyHeld(default, Math.Max(0L, _entries.Length - MinCapacity) * EntrySize);
         trace.AddScan(3 * _entries.Length);
         long size = MemoryBudget.WeakStoreSize + (_registered ? WeakSweeper.StoreSize : 0);
         var deferred = false;
@@ -110,7 +137,74 @@ internal sealed class WeakStore
         return count;
     }
 
-    ~WeakStore() => FreeAll(_entries);
+    ~WeakStore()
+    {
+        var finalized = Finalized;
+        if (finalized != _finalized)
+        {
+            _finalized = finalized;
+            if (_state == State.Normal)
+            {
+                _state = State.Deferred;
+                GC.ReRegisterForFinalize(this);
+                return;
+            }
+
+            if (_sweeper.TryReleaseLater(this))
+            {
+                return;
+            }
+        }
+
+        FreeHandles();
+    }
+
+    private int Finalized => _sweeper.Memory?.Finalizers.Finalized ?? 0;
+
+    /// <summary>The one that was to be released before this, while it waits for <see cref="EndRelease"/>.</summary>
+    public WeakStore? NextReleased { get; set; }
+
+    /// <summary>Frees every handle, from a finalizer: nothing can use the store any more.</summary>
+    public void FreeHandles() => FreeAll(_entries);
+
+    /// <summary>
+    /// Empties a store that was found dead twice, on the engine's thread. One that was used or measured in between has come
+    /// back, and stays as it is.
+    /// </summary>
+    public void EndRelease()
+    {
+        if (_state != State.Deferred)
+        {
+            GC.ReRegisterForFinalize(this);
+            return;
+        }
+
+        _sweeper.Work += _entries.Length;
+        FreeAll(_entries);
+        _entries = [];
+        _buckets = [];
+        _used = 0;
+        _registered = false;
+        IsKeyed = false;
+        _state = State.Released;
+    }
+
+    // A script uses a store that was found dead, or could: a userdata has brought it back.
+    private void Revive()
+    {
+        if (_state == State.Released)
+        {
+            _entries = new Entry[MinCapacity];
+            _buckets = new int[MinCapacity];
+            GC.ReRegisterForFinalize(this);
+        }
+
+        _state = State.Normal;
+        if (_registered)
+        {
+            _sweeper.Register(this);   // whose handle on it went when it was found dead
+        }
+    }
 
     /// <summary>Whether object keys are held weakly.</summary>
     public bool WeakKeys { get; }
@@ -154,6 +248,11 @@ internal sealed class WeakStore
         if (key.IsNil)
         {
             return default;
+        }
+
+        if (_state != State.Normal)
+        {
+            Revive();
         }
 
         var i = Find(key, HashOf(key));
@@ -227,6 +326,11 @@ internal sealed class WeakStore
     {
         try
         {
+            if (_state != State.Normal)
+            {
+                Revive();   // before a rehash measures memory, which could empty it
+            }
+
             _sweeper.BeforeWrite();
             SetCore(key, value);
         }
@@ -241,6 +345,11 @@ internal sealed class WeakStore
     {
         try
         {
+            if (_state != State.Normal)
+            {
+                Revive();
+            }
+
             return NextCore(ref key, out value);
         }
         finally
@@ -292,7 +401,7 @@ internal sealed class WeakStore
         Link(_used);
         if (WeakKeys && IsObject(key))
         {
-            entry.KeyHandle = Allocate(key.AsObject()!);
+            entry.KeyHandle = Allocate(key.AsObject()!, isKey: true);
         }
         else
         {
@@ -323,7 +432,7 @@ internal sealed class WeakStore
             ref var e = ref _entries[i];
             var v = ValueOf(ref e);
             var k = KeyOf(ref e);
-            if (v.IsNil || k.IsNil)
+            if (v.IsNil || k.IsNil || (e.WeakKey && k.AsObject() is LuaUserdata { Finalizer.IsGone: true }))
             {
                 continue;   // removed or collected
             }
@@ -358,16 +467,19 @@ internal sealed class WeakStore
         return e.WeakValue ? new LuaValue(Target(e.ValueHandle)) : e.Value;
     }
 
-    // A short handle: it gives nothing from the moment .NET finds the object dead. One that tracked resurrection would
+    // A short handle: it gives nothing from the moment .NET finds the object dead. One that tracks resurrection would
     // still give a table that only another's finalizer keeps, after its own finalizer freed its handles, or while it does.
-    // §2.10.2 keeps a userdata with a __gc in the tables it is a key of until its finalizer has run. There are none yet,
-    // and whoever adds them must keep such a key alive by other means.
-    private static WeakGCHandle<LuaObject> Allocate(LuaObject target)
+    //
+    // But §2.10.2 keeps a userdata with a __gc in the tables it is a key of until that has run, so such a key has a handle
+    // that tracks resurrection (D-097). Reading one is safe. When the userdata first dies, a store it leads to isn't freed
+    // (the finalizer above). When it dies again, that store isn't freed before the userdata is marked as gone, after which
+    // no traversal gives it out. All other uses of a handle's target only compare it, or have the key from a script.
+    private static WeakGCHandle<LuaObject> Allocate(LuaObject target, bool isKey = false)
     {
 #if DEBUG
         Interlocked.Increment(ref LiveHandles);
 #endif
-        return new WeakGCHandle<LuaObject>(target);
+        return new WeakGCHandle<LuaObject>(target, trackResurrection: isKey && target is LuaUserdata { Finalizer: not null });
     }
 
     private static void Free(ref WeakGCHandle<LuaObject> handle)

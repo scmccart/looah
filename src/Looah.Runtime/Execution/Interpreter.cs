@@ -123,7 +123,7 @@ internal static class Interpreter
 
                 if (entry != RunEntry.Frame && !Start(thread, stopDepth, ref entry))
                 {
-                    if (thread.Raised)
+                    if (thread.Leaving is LeaveReason.Error or LeaveReason.Collect && Interrupted(thread, stopDepth, ref entry))
                     {
                         continue;
                     }
@@ -151,7 +151,7 @@ internal static class Interpreter
                     engine.Interpreting--;
                 }
 
-                if (engine.Interrupted && Interrupted(thread, stopDepth))
+                if (engine.Interrupted && Interrupted(thread, stopDepth, ref entry))
                 {
                     continue;
                 }
@@ -224,9 +224,10 @@ internal static class Interpreter
 
     // Execute left early, at a .NET function's return (or finished with something asked for). A yield leaves every
     // loop up to its resume; a raised error is unwound by this loop; a collection runs now that the loop's locals are
-    // off the stack (D-065). Returns true if the loop continues, where it left off or where the error is caught.
+    // off the stack (D-065), and after it the finalizers, whose errors unwind from here (D-097). Returns true if the loop
+    // continues: where it left off, at the function that asked for the collection, or where the error is caught.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool Interrupted(LuaThread thread, int stopDepth)
+    private static bool Interrupted(LuaThread thread, int stopDepth, ref RunEntry entry)
     {
         if (thread.Yielding)
         {
@@ -240,9 +241,21 @@ internal static class Interpreter
 
         var engine = thread.Engine;
         engine.Interrupted = false;
-        if (engine.CollectRequested)
+        var waits = thread.Leaving == LeaveReason.Collect;   // the function on top, for the collection (CollectThen)
+        if (waits)
+        {
+            thread.Leaving = LeaveReason.None;
+            entry = RunEntry.Continue;
+        }
+
+        if (waits || engine.CollectRequested)
         {
             engine.CollectNow();
+            engine.RunFinalizers(raise: waits && thread.PendingRaise);
+        }
+        else if (engine.FinalizersRequested)
+        {
+            engine.RunFinalizers();
         }
 
         return thread.Depth > stopDepth;
@@ -291,13 +304,13 @@ internal static class Interpreter
     }
 
     // The error Raise left for the loop to unwind. The loop starts again after it and chooses its form then, so of the
-    // reasons to leave it only a collection is still to come.
+    // reasons to leave it only a collection and finalizers are still to come.
     private static LuaValue TakeRaised(LuaThread thread)
     {
         var error = thread.RaisedError;
         thread.RaisedError = default;
         thread.Leaving = LeaveReason.None;
-        thread.Engine.Interrupted = thread.Engine.CollectRequested;
+        thread.Engine.Interrupted = thread.Engine.HasRequests;
         return error;
     }
 
@@ -914,13 +927,17 @@ internal static class Interpreter
         {
             if (thread.Pending != PendingKind.Call)
             {
-                if (thread.Pending == PendingKind.Yield)
+                switch (thread.Pending)
                 {
-                    Suspend(thread);
-                }
-                else
-                {
-                    Raise(thread);
+                    case PendingKind.Yield:
+                        Suspend(thread);
+                        break;
+                    case PendingKind.Collect:
+                        LeaveToCollect(thread);
+                        break;
+                    default:
+                        Raise(thread);
+                        break;
                 }
 
                 return false;
@@ -1002,6 +1019,19 @@ internal static class Interpreter
         waiting.Pc = thread.PendingFunc;
         thread.ResultBase = thread.PendingFunc;
         thread.Leaving = LeaveReason.Yield;
+        thread.Engine.Interrupted = true;
+    }
+
+    // The host function on top asked for a collection (LuaCallContext.CollectThen). Its frame waits while the innermost loop
+    // leaves the .NET stack, collects, and enters again at the continuation, which gets no values.
+    private static void LeaveToCollect(LuaThread thread)
+    {
+        ref var waiting = ref thread.Frames[thread.Depth];
+        waiting.Continuation = thread.PendingThen;
+        waiting.Pc = thread.Top;
+        thread.Pending = PendingKind.None;
+        thread.PendingThen = null;
+        thread.Leaving = LeaveReason.Collect;
         thread.Engine.Interrupted = true;
     }
 

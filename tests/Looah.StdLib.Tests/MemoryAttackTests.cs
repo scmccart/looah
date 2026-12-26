@@ -265,11 +265,16 @@ public sealed class MemoryAttackHeapTests
         return (held, new WeakReference(lua.Engine));
     }
 
-    // Twice, as the first collection runs the finalizers of weak tables.
+    // Three times: the first collection runs the finalizers of userdata, and the second those of weak tables, which wait for
+    // a collection without any of the former.
     private static long Heap()
     {
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
+        for (var i = 0; i < 2; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+
         return GC.GetTotalMemory(forceFullCollection: true);
     }
 }

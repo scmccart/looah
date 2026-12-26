@@ -503,6 +503,9 @@ public sealed class LuaThread : LuaObject
     /// <summary>Whether the pending call is protected, and whether its handler is in the slot below its function.</summary>
     internal bool PendingProtected, PendingHandler;
 
+    /// <summary>Whether the pending collection's errors go to the function that asked for it (<see cref="LuaCallContext.CollectThen"/>).</summary>
+    internal bool PendingRaise;
+
     /// <summary>
     /// What a running .NET function has asked for and the interpreter hasn't started. A yield's values are the
     /// <see cref="PendingArgs"/> values from <see cref="PendingFunc"/>; an error's is <see cref="RaisedError"/>.

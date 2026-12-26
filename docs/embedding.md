@@ -9,8 +9,8 @@ opens them, each over a port it supplies (see [Give scripts files, a clock or th
 
 ## Open the standard library
 
-All of Lua 5.1's standard library is here, but for what needs native code or precompiled chunks, `debug.debug`, and
-finalizers (`__gc`). It comes in parts, so a host opens only what its scripts should have.
+All of Lua 5.1's standard library is here, but for what needs native code or precompiled chunks, and `debug.debug`. It
+comes in parts, so a host opens only what its scripts should have.
 
 `LuaLibraries.Safe` is every library that reaches nothing outside the engine:
 
@@ -977,6 +977,48 @@ Console.WriteLine(intro.Result); // 3
 - **Set an [instruction budget](#debugging-and-hooks) before you start jobs.** A job has the hook that the main thread had
   when it started. To renew the budget, set the same function and count again on the main thread: all jobs share it.
 
+## Run finalizers
+
+A userdata whose metatable has a `__gc` gets that function called once .NET has found it to be garbage. Scripts make such
+userdata with `newproxy(true)`, and a host with `engine.CreateUserdata(value, metatable)`. The functions wait until the
+engine may run them, on the thread that uses it. So call `RunFinalizers` now and then, such as once a frame:
+
+```csharp
+var engine = new LuaEngine(new LuaEngineOptions { HandlerError = e => Console.WriteLine("script: " + e.Message) });
+engine.Open(LuaLibraries.Safe);
+var chunk = (LuaLoadResult.Loaded)engine.Load(
+    """
+    local guard = newproxy(true)
+    getmetatable(guard).__gc = function() closed = true end
+    """,
+    "=sample");
+engine.Call(chunk.Function);
+engine.RunFinalizers();   // once a frame: runs those of what .NET has collected by itself, and costs nothing if there is none
+engine.Collect();         // has .NET collect now, and runs them too: for a loading screen
+Console.WriteLine(engine.Globals[engine.CreateString("closed")].AsBoolean()); // True
+```
+
+- **A scheduler's `Tick` and `RunPending` do it too,** after the jobs. So do `collectgarbage()` and
+  `collectgarbage("step")` in a script. A script that makes more such userdata, or much of anything, while some wait has
+  them run as it goes.
+- **An error goes to `HandlerError`,** and the next one runs. With none set, the call that ran it throws, or the script
+  that was running gets the error, and the rest wait. An error during `collectgarbage` is always raised in the script that
+  called it.
+- **When .NET collects isn't fixed,** so neither is when a `__gc` runs, or whether it ever does. A host that replays its
+  scripts, and needs the same run each time, should set the global `newproxy` to nil.
+- **An [instruction budget](#debugging-and-hooks) covers them,** unlike in Lua 5.1, where no hook runs in a `__gc`. They
+  can't yield.
+- **`Dispose` runs none.** Release what the host must have back in .NET, with `engine.Own(resource)`.
+- **The `__gc` must be in the metatable when the userdata gets it,** as from Lua 5.2 on, but for `newproxy`. If yours comes
+  later, call `engine.KeepForFinalizer(userdata)`. The objects of a [binding](#expose-a-net-object) have none.
+- **If your object has a .NET finalizer,** or holds a `SafeHandle`, that has run by the time its `__gc` gets it, as both die
+  in the same collection. Keep such an object in a collection of your own, and take it out in the `__gc`.
+- **Userdata that wait don't count against `MaxMemory`,** as other garbage doesn't. What is added to them while they wait
+  does. A script could also pass data from one dead userdata to the next, so an engine that runs finalizers has .NET make a
+  full, blocking collection now and then, `AllowCollect` or not: at most once for each that .NET has made by itself, and
+  for each half of `MaxMemory` allocated. A second follows if dead userdata held much. If they turn out to pass on more
+  than the limit, they are dropped, and "not enough memory" is raised like an error in a `__gc`.
+
 ## Handle errors
 
 A Lua error reaches the host as a `LuaException`. Its `Value` is the error object (any Lua value, not only a string),
@@ -1046,7 +1088,8 @@ Three more limits bound what one library call or conversion can do, since a host
 `MaxMemory` bounds what an engine's scripts can keep, 256 MB by default: tables, strings, functions, coroutines, loaded
 code and the libraries' buffers. An allocation that would pass it raises "not enough memory", which a script can catch.
 Only what scripts can still reach counts, so a script may allocate and drop any amount. The refusal comes at the same
-allocation in every run, whatever .NET's collector does, unless the script uses weak tables or gives values to the host.
+allocation in every run, whatever .NET's collector does, unless the script uses weak tables or [finalizers](#run-finalizers),
+or gives values to the host.
 
 ```csharp
 var engine = new LuaEngine(new LuaEngineOptions { MaxMemory = 8 << 20 }); // 8 MB
@@ -1179,11 +1222,11 @@ refuses every write, removal and rename with "Read-only file system".
 `io.stdout` and `io.write` go to the engine's `Output`, as `print` does. Files are bytes, with no line-ending translation
 on any platform. Failures are `nil, message, code`, with glibc's texts and error numbers on every platform.
 
-Handles have no finalizer. A file a script never closes stays open until the engine is disposed: one replaced by
-`io.output(...)`, or one an unfinished `io.lines` loop holds. Dispose the engine when the script is done; the open-file
-limit bounds what one engine can hold. Disposing flushes and closes them and drops any stream failure (a full disk, a file
-too large), as 5.1 drops `fclose`'s result when it collects a file, so a script can't make the host's `Dispose`
-throw. After `Dispose`, `io.open` gives "Bad file descriptor".
+A file a script drops without closing it, such as one an unfinished `io.lines` loop held, is closed by its
+[finalizer](#run-finalizers), or when the engine is disposed. At the open-file limit, a function that opens a file first has
+.NET collect, unless `AllowCollect` is false. Dispose the engine when the script is done. That flushes and closes all of them
+and drops any stream failure (a full disk, a file too large), as 5.1 drops `fclose`'s result when it collects a file, so a
+script can't make the host's `Dispose` throw. After `Dispose`, `io.open` gives "Bad file descriptor".
 
 ### os
 

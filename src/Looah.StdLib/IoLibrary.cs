@@ -30,14 +30,21 @@ internal sealed partial class IoLibrary : LuaLibrary
 
         var io = engine.CreateTable(0, 16);
         void Set(string name, LuaHostFunction body) => io[engine.CreateString(name)] = engine.CreateFunction(name, body);
+
+        // A function that may open a file. When no more may be open, a collection first closes those the script dropped.
+        // Some open one only if they are given a name.
+        void SetOpener(string name, LuaContinuation body, bool always = false) =>
+            Set(name, (ref LuaCallContext c) => state.IsFull && (always || c[0].IsString || c[0].IsNumber) && engine.Options.AllowCollect
+                ? c.CollectThen(body)
+                : body(ref c, true, 0));
         Set("close", (ref LuaCallContext c) => Close(ref c, state));
         Set("flush", (ref LuaCallContext c) => Flush(ref c, DefaultFile(ref c, state, output: true)));
-        Set("input", (ref LuaCallContext c) => SetDefault(ref c, state, output: false));
-        Set("lines", (ref LuaCallContext c) => Lines(ref c, state));
-        Set("open", (ref LuaCallContext c) => Open(ref c, state));
-        Set("output", (ref LuaCallContext c) => SetDefault(ref c, state, output: true));
+        SetOpener("input", (ref LuaCallContext c, bool _, int _) => SetDefault(ref c, state, output: false));
+        SetOpener("lines", (ref LuaCallContext c, bool _, int _) => Lines(ref c, state));
+        SetOpener("open", (ref LuaCallContext c, bool _, int _) => Open(ref c, state));
+        SetOpener("output", (ref LuaCallContext c, bool _, int _) => SetDefault(ref c, state, output: true));
         Set("read", (ref LuaCallContext c) => Read(ref c, state, DefaultFile(ref c, state, output: false), 0));
-        Set("tmpfile", (ref LuaCallContext c) => TemporaryFile(ref c, state));
+        SetOpener("tmpfile", (ref LuaCallContext c, bool _, int _) => TemporaryFile(ref c, state), always: true);
         Set("type", (ref LuaCallContext c) => Type(ref c, state));
         Set("write", (ref LuaCallContext c) => Write(ref c, state, DefaultFile(ref c, state, output: true), 0));
         io[engine.CreateString("stdin")] = state.Stdin;

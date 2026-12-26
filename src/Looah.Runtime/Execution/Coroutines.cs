@@ -153,9 +153,9 @@ internal static class Coroutines
             co.Resumer = null;
             co.State = co.Yielding ? LuaThreadStatus.Suspended : LuaThreadStatus.Dead;
 
-            // A yield set it to leave every loop up to here; what's left is a collection asked for meanwhile, or a hook
-            // change, before or during the resume, which the resumer's loop must see (Interpreter.Run).
-            engine.Interrupted = engine.CollectRequested || interrupted || engine.HookEpoch != hookEpoch;
+            // A yield set it to leave every loop up to here; what's left is a collection or finalizers asked for meanwhile, or
+            // a hook change, before or during the resume, which the resumer's loop must see (Interpreter.Run).
+            engine.Interrupted = engine.HasRequests || interrupted || engine.HookEpoch != hookEpoch;
         }
 
         return error;

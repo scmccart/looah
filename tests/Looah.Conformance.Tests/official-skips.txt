@@ -24,12 +24,6 @@ closure.lua:26-29 808aaba7d9e607a22bf2f0ce0cf068e58f1880975cece7e72db564c351c1d6
 gc.lua:107 9e90124243f7bc6e9802b6635f63552c555ed51cf45652d37d20dfe389959068 gc Expects the memory count to fall after a small collection; looah's is the whole process's managed heap, which other engines grow meanwhile (D-065).
 gc.lua:111-112 03dd4aa14fab5bb428e46075fd960da1cf4228b382deef531957801bd2ec6157 gc Counts the steps of an incremental collection; collectgarbage("step") always collects fully (D-065).
 gc.lua:118-129 797a24c833ba37349909bc2d93f2c2ea151739bdc40f0cb87b27671628ff7ef2 gc Waits for the memory count to fall below 1 MB, which the process's managed heap may never do (D-065).
-gc.lua:228 ec35ed667eb166511df643d21802055b42c4e479b34976ed060aa539f9a62c2c gc Counts the runs of userdata's __gc (D-031).
-gc.lua:248 f1d6c3b555541052a533e9fc28a24fd93cb2f44e7ca7be51c64bcdbe85e9b750 gc Checks a variable that a userdata's __gc sets (D-031).
-gc.lua:255 f8321b3992e447abf39f8269d8ab1658091777ac952573193b9d0b968de13ee9 gc Expects collectgarbage to raise the error of a userdata's __gc (D-031).
-files.lua:43-45 1771f7fea4e387850e63d5a41a5484262f643868af763a60590ffa405d55f21e gc Drops an open file for __gc to flush and close (D-031); skipped, it stays the default output, and line 64 closes it.
-files.lua:50-57 6e84f2f11d4aef6effd2517674c700c88f4b9fdf6d66e453931e8c011b7499ba gc Opens 1,800 files for __gc to close (D-031); LuaIoOptions.MaxOpenFiles stops it.
-files.lua:62 81d22b9eb5a180946d3fe4bab1d68a61e8bdf886bc4aab3d3c95641036a6520a gc Appends to the file lines 43 to 45 leave to __gc; skipped, line 63 writes at its end through the handle that is still open.
 
 db.lua:237 2c1774b54e4e9a5c1d8625c855412578e24169ecba42b6457e3984ad3c7270ac limit Writes a temporary of a running function; looah keeps them read-only, since the interpreter relies on their types (D-075).
 db.lua:243 87435e4cbd068bdb807c4cbaf2fe3f864ed0b147a2dd458aea64afcdf1e20b64 limit Expects the result of the write that line 237 makes (D-075).

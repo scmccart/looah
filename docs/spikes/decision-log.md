@@ -116,7 +116,7 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** `__mode` switches a table to a separate store built on `DependentHandle`: an ephemeron for weak keys, a weak handle for weak values. Strings and scalars are never weak. Hot paths never see weak tables. Because .NET collects the whole Lua heap, cycles through .NET objects need no special handling. The M1 VM must clear thread-stack slots above the live frames (on return or at a safepoint before collection), or objects referenced only from those slots stay alive.
 - **Alternatives:** `ConditionalWeakTable` (no `next` traversal order, no weak values); `WeakReference` slots (no ephemeron semantics, so a value that refers to its key leaks it).
 - **Evidence:** `WeakTableTests` (k, v, kv, ephemeron, a Lua↔.NET cycle collected; stale slots shown to keep a key alive) and the `WeakTables` costs (lookups 1.4–2.2×, inserts about 5× a strong table) in `RESULTS-tables.md`.
-- **Revisit if:** `__gc` finalizers arrive (resurrection order), or weak tables turn out to be hot in real mods.
+- **Revisit if:** weak tables turn out to be hot in real mods. (Finalizers and weak tables: D-097.)
 - **M1 answer on the cost of clearing (add-interpreter, 2026-12-22):** the interpreter clears on return, tail call and unwind (D-060). Measured by building without the two clears in `Return` and `TAILCALL` (default job, Ryzen 7 8745HS, .NET 10.0.16): `fib` 20.6 ms against 19.7 ms (+4.6%), `closures` 12.1 against 11.9 ms (+2%), `tailcalls` within noise. The target was 3%. Through `Span.Clear` the cost was 9.7% on `fib`, mostly its call; frames of up to 16 slots are now cleared by an inline loop (`LuaThread.Clear`), and the rest is the stores themselves. The cost stays, because weak tables are wrong without it.
 
 ## Calls between Lua and .NET
@@ -194,6 +194,7 @@ These change how far the numbers in the results files can be trusted.
 - **Superseded in part by D-081:** the identity cache can't be a `ConditionalWeakTable`, whose dependent handles would lengthen every collection and let scripts build chains.
   - **Built in M3 (D-085):** a map per engine and wrapper type, from the object's identity hash to a weak handle on its userdata, which holds the object strongly and is compared by reference. An object Lua has let go of then gets a new userdata next time. Only state put on the old userdata itself, or its use as a weak key, shows the difference; an object that needs one userdata for life can hold it in a field.
   - The ban on these types covers `src/`, not generated code in a host's project, so the generator's tests must check it.
+  - **Finalizers built in M3 (D-097),** for userdata a host or `newproxy` makes. Bound objects have none, so there is no `Gc` metamethod for them.
 - **Decided:** each .NET object crosses as one userdata per wrapper, kept in a `ConditionalWeakTable` that is weak on the object. Each wrapper type has its own cache, and in M1 each Lua state does too. A shared cache would give an object crossing under a second wrapper the first wrapper's metatable, exposing members the second one hides. Types opt out with `[LuaObject(Identity = false)]`. A type with a `Gc` metamethod crosses as a userdata whose finalizer only enqueues it, and the host runs `__gc` handlers on its own thread by pumping `LuaFinalizers.Run()` (from the scheduler tick in M1). Cycles between Lua tables and .NET objects need nothing special.
 - **Alternatives:** a new userdata per crossing (breaks `rawequal` and loses per-userdata metatables, and allocates every time); running `__gc` on the finalizer thread (races with the VM).
 - **Evidence:** `IdentityTests` and `LifetimeTests`. A cache hit costs 11.1 ns and 0 B, against 7.7 ns and 32 B for a fresh userdata. The NativeAOT smoke run has every sample, no warnings, and matching checksums (`24A500CD25988E2A`).
@@ -637,7 +638,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **`a+` reads from the start,** as glibc's does. In both append modes the io library seeks to the end before each write, so a port's stream need not append by itself.
   - **Reading a file opened only for writing gives `nil, "Bad file descriptor", 9`**, and so does writing one opened only for reading. D8 said a Lua error; 5.1.5 returns the C library's failure (recorded).
   - **Lines keep their zero bytes.** 5.1.5's `fgets` loop cuts a line at a zero byte (fixed in 5.2), and LuaJIT keeps them. Keeping them is the useful behaviour, and no 5.1 script relies on the cut.
-  - **Handles have no `__gc` until M3** (D-031). A replaced default file, or an `io.lines` loop left unfinished, stays open until the engine is disposed. `MaxOpenFiles` (64 by default) bounds how many. After `Dispose`, `io.open` and `io.tmpfile` give "Bad file descriptor", so nothing can be opened that no one would close.
+  - **Handles have no `__gc` until M3** (D-031; built in D-097). A replaced default file, or an `io.lines` loop left unfinished, stays open until the engine is disposed. `MaxOpenFiles` (64 by default) bounds how many. After `Dispose`, `io.open` and `io.tmpfile` give "Bad file descriptor", so nothing can be opened that no one would close.
   - **A script's file count on disk is the host's to bound** (the user's decision, from review). `MaxBytesWritten` counts bytes and holes, not files, so a script with a writable `LuaFolder` can create files with `io.open` and `os.tmpname` until the volume runs out of entries, and they survive `Dispose`. `docs/embedding.md` says to use a volume with a quota, clear the folder, or pass `ReadOnly`. A per-engine creation limit would need a counter that the io library and the os files piece share. `LuaMemoryFileSystem` charges each entry and its name against its capacity, so it has no such gap.
   - **New public API, from review and simplification:**
     - `LuaEngine.TryParseNumber(ReadOnlySpan<byte>, out double)`, so `read("*n")` parses without making a Lua string (host-ports R9).
@@ -667,7 +668,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Checked against glibc:** both 2026 New York transitions, every minute of the skipped and repeated hours with `isdst` nil, false and true, and years up to 10000. A throwaway differential over Europe/London, Lord_Howe and Asia/Kolkata for 2025–2027 matched in 31,104 lines, apart from Lord_Howe's `%Z`.
 - **CI gains a `windows` job** for the path policy, junctions and line endings. It first ran on this change's PR.
 - **Proof:** the whole suite passes, and the NativeAOT harness prints what the JIT prints for the io and os scripts over a memory file system and a fixed clock, with no trim or AOT warnings (2,727,048 B).
-- **Revisit if:** a host shares a mod folder with other writers (close the race with `openat2` and its kin); M3 brings `__gc` (close handles with it); or a host needs locales or exact zone abbreviations.
+- **Revisit if:** a host shares a mod folder with other writers (close the race with `openat2` and its kin), or a host needs locales or exact zone abbreviations.
 
 ### D-074 Test hosts run without concurrent GC, so zero-byte allocation tests are exact
 - **Problem:** zero-byte and budgeted allocation tests (testing R5) failed now and then, by 72–8,168 bytes, in tests nothing had changed. Locally that was 3 of 20 full runs, and CI failed for it on main twice and on #40's first run, on Linux and Windows. testing R8 forbids retries, so it needed a cause.
@@ -866,7 +867,8 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - `closure.lua:26-29` polls a weak entry in a tight loop until a collection clears it. The loop's own .NET locals can hold what it read last (D-060), so it may never end. A real script that waits this way would hang too.
 - **Result:** all 19 files that aren't skipped whole pass on the interpreter tier. Triage found seven bugs, none in the interpreter loop (D-078, D-079).
 - **Evidence:** `OfficialSuiteTests`, `SkipListTests`, `SuiteManifestTests`.
-- **Revisit if:** M3 gives userdata `__gc` (its `gc` skips), or a new tier fails a file the interpreter passes.
+- **M3 (D-097):** the lines skipped for `__gc` run now, in `gc.lua` and `files.lua`.
+- **Revisit if:** a new tier fails a file the interpreter passes.
 
 ### D-078 Threads have environments, .NET frames show their arguments, and failed coroutines keep their stack
 - **Problem:** `locals.lua`, `closure.lua` and `db.lua` test three things D-066 and D-075 had left out.
@@ -892,7 +894,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - The source is still capped at `MaxStringLength`, but its syntax tree now grows while it is read. With a 16 MB cap, an endless reader giving `x=1 ` peaked at about 1 GB. `loadstring` of a string that long already cost as much. The memory budget has to cover compiling.
   - **Alternative:** compile what has been read each time it doubles. It needs no front-end change, but it reads past the error and passes the suite only because the error is at the second piece.
 - **`file:setvbuf`:** `"no"` flushes the port's stream after each write and `"line"` after each line. A failed flush is the write's failure. The size is ignored. `ILuaFileSystem.Open` now says that `Flush` must make writes visible to the file's other streams.
-- **`gcinfo` and `newproxy` (add-official-test-suite D4): added,** because `gc.lua` and `events.lua` use them outside skipped lines. `gcinfo()` is the process's heap in whole KB (D-065). `newproxy(p)` shares only a metatable that `newproxy(true)` made, which each engine records weakly, so nothing grows (engine R4). A proxy's `__gc` never runs (D-031).
+- **`gcinfo` and `newproxy` (add-official-test-suite D4): added,** because `gc.lua` and `events.lua` use them outside skipped lines. `gcinfo()` is the process's heap in whole KB (D-065). `newproxy(p)` shares only a metatable that `newproxy(true)` made, which each engine records weakly, so nothing grows (engine R4). A proxy's `__gc` runs since D-097.
 - **New public API:** `LuaSourceReader`, `LuaEngine.Load(LuaSourceReader, …)` and `LuaCallContext.CaughtValue`.
 - **Evidence:** `base/{load-pieces,newproxy}`, `debug/load-reader`, `io/setvbuf` and `luajit/base/load-pieces` in the corpus; `PieceTests`, `LoadReaderTests` (endless, failing and re-entrant readers, on 256 KB threads too), `ReachabilityTests`. Compiling a string allocates what it did before.
 
@@ -933,7 +935,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Decided:** an entry with a weak key holds its value until the key dies, as in PUC-Rio 5.1 and LuaJIT, so a value that leads to its own key keeps the entry. This replaces D-024's ephemerons.
   - Weak tables use weak handles only. `DependentHandle` and `ConditionalWeakTable` are banned in `src/`, and `tostring`'s ids, `newproxy` and `debug.upvalueid` no longer use them.
   - A `WeakSweeper` per engine drops the values of dead keys: all of them in `Collect`, and otherwise at most 32 slots per weak-table write, in a pass that starts after a full collection. An entry whose value died keeps its key while the key is alive, so a traversal can go on from it.
-  - The weak handles are short: they give nothing once .NET finds the object dead. A long one could give back a table whose finalizer had freed its handles. When `__gc` is added, a key being finalized (§2.10.2) must be kept alive by other means.
+  - The weak handles are short: they give nothing once .NET finds the object dead. A long one could give back a table whose finalizer had freed its handles. Only a key that is a userdata with a finalizer has a long one (§2.10.2, D-097).
 - **Why:** a script could hang the host. A chain of 10,000 entries (`hold[k] = n; k = n`) stopped the process for 15 s inside a collection, where no hook or budget reaches (engine R4). .NET resolves dependent handles by rescanning every one in the process until nothing changes, and its 16-slot mark queue makes a chain cost about 16 scans per link. Insertion order, splitting the chain over tables, the generation and server mode don't change that. 5.1 has no ephemerons, so its programs can't rely on them.
 - **Alternatives:**
   - at most 64 ephemerons per engine: 0.4 ms worst pause, but which entries are ephemerons depends on insertion order;
@@ -1388,3 +1390,40 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - A host that blocks on `RunAsync`'s task on the pumping thread waits for ever, and code after its `await` isn't on that thread unless a `SynchronizationContext` sees to it.
   - A method whose task isn't done has been called by the time a caller that is no job gets its error.
 - **Revisit if:** hosts want contracts with `Task` members, `IAsyncEnumerable`, or tasks cancelled with their job; or have so many jobs awaiting tasks that looking at them shows.
+
+### D-097 Finalizers: `__gc` runs on the engine's thread, from a queue that .NET's finalizers fill
+- **Decided:** as D-031 planned, with the details that it left open (`add-userdata-finalizers` has the full design):
+  - **A small object beside the userdata has the .NET finalizer,** so other userdata don't pay for one. It only puts the userdata in a queue without locks, which brings it back.
+  - **A userdata has one if its metatable has a `__gc` when it gets it,** as from Lua 5.2 on, or if `newproxy` made it with a metatable. 5.1 looks when the userdata dies, but .NET must know before. `KeepForFinalizer` is for a host whose `__gc` comes later. Bound objects have none: an object could cross again while its old userdata waits.
+  - **Handlers run** in `collectgarbage`, `Collect`, `RunFinalizers` and the scheduler's pumps, and when a script makes another such userdata or has its memory measured while some wait. The newest go first, each once, and none once the engine is disposed.
+  - **Errors** in `collectgarbage` are raised in its caller. Others go to `HandlerError`, or without it to whoever caused the pass.
+  - **A weak table keeps a dead userdata as a key until its handler has run** (§2.10.2), through a weak handle that still gives an object .NET has found dead. A weak table that comes back with a userdata keeps its handles: its finalizer waits once for another collection, and then leaves the store to the engine's thread, which empties it if a measurement doesn't reach it.
+  - **Dropped files are closed,** and a function that opens one at the open-file limit has .NET collect first.
+- **The memory limit was the hard part.** Garbage doesn't count, so neither can a userdata that waits, or scripts are refused memory because .NET has just found what they dropped. But a script can still store data under it. An early version let a script hold 200 MB under a limit of 8 MB. Reviews found four ways:
+  - filling waiting userdata, which a script reaches through weak keys, or through metatables it kept: their growth counts;
+  - the same in a loop without .NET calls, where no handler can run: the same;
+  - dropping weak tables beside such userdata, each of which kept every dead table waiting: a table waits only once;
+  - moving data from one dead userdata to the next in handlers, so that it is garbage at every measurement: now and then .NET collects before and after a pass, and what waits after it counts in full. If that is too much it is dropped, with "not enough memory" unless an error or an exit ended the pass: raised over an `os.exit`, it let a script catch its own exit.
+- **Alternatives:**
+  - Running handlers on .NET's finalizer thread: it races with the engine.
+  - A finalizer on every userdata: .NET charges for it at each allocation.
+  - Counting all that waits: the stress run below was then refused memory under the server collector.
+  - Counting none of it: the attacks above.
+- **Evidence:** `base/finalizers`, recorded from PUC-Rio; six lines of the official suite no longer skipped; `FinalizerTests`. A stress run of a million handlers with weak tables, under .NET's workstation and server collectors, found nothing wrong. CI found a script refused memory for its garbage where .NET's young generation is large, so the runtime's and library's tests also ran with one of 256 KB and of 256 MB (`DOTNET_GCgen0size`). The NativeAOT harness's output equals the JIT's. `FinalizerBenchmarks`, `BindingBenchmarks` and `ScriptBenchmarks` before and after, two runs each. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores:
+
+  | Work | Before | After |
+  |---|---:|---:|
+  | 1,000 `newproxy()` | 34 µs, 39 KB | 33 µs, 47 KB |
+  | 1,000 `newproxy(p)`, no `__gc` in the metatable | 45 µs, 39 KB | 184 µs, 121 KB |
+  | 1,000 `newproxy(p)` whose `__gc` runs | not run | 337 µs, 125 KB |
+  | 1,000 writes of a new weak key | 177 µs | 174 µs |
+  | a new .NET object crosses to Lua | 112 ns, 116 B | 118 ns, 124 B |
+
+  The scripts `fib`, `closures`, `coroutines`, `strings` and `frame_ai` are within 2%, less than the difference between runs, and allocate the same.
+- **Costs:**
+  - A userdata has a field more, 8 bytes, and one with a finalizer costs 64 bytes and about 0.3 µs in all.
+  - When a handler runs depends on .NET's collector, so a replay can differ.
+  - An engine that runs finalizers has .NET make a full, blocking collection for each half of its limit allocated, but no more than .NET makes by itself, and a second if dead userdata held much. `AllowCollect` doesn't prevent these. An engine can hold several times its limit in between.
+  - What a handler brings back isn't in all ways what it was: the design lists the differences from 5.1.
+  - A dropped engine with both finalizers and weak tables goes in three collections.
+- **Revisit if:** a host shows that these collections cost it frames, or needs `__gc` on bound objects.

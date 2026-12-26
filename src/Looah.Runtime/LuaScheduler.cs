@@ -114,7 +114,8 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
 
     /// <summary>
     /// Advances the time, and resumes the jobs that are due: those whose task is done, those whose time has come, and those that
-    /// yielded before this call. None is resumed twice.
+    /// yielded before this call. None is resumed twice. Then runs the <c>__gc</c> of userdata that are garbage
+    /// (<see cref="LuaEngine.RunFinalizers()"/>).
     /// </summary>
     /// <param name="seconds">The time since the last call.</param>
     /// <exception cref="LuaException">A job raised an error, and the host set no <c>HandlerError</c>. The others stay due.</exception>
@@ -150,6 +151,7 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
             }
 
             RunDue();
+            _engine.RunFinalizers();
         }
         finally
         {
@@ -159,6 +161,7 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
 
     /// <summary>
     /// Resumes the jobs whose task is done, without advancing the time, and those that the error of another kept from running.
+    /// Then runs the <c>__gc</c> of userdata that are garbage.
     /// </summary>
     /// <exception cref="LuaException">A job raised an error, and the host set no <c>HandlerError</c>. The others stay due.</exception>
     /// <exception cref="InvalidOperationException">A script, or this scheduler, is running.</exception>
@@ -169,6 +172,7 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
         {
             TakeAwaited();
             RunDue();
+            _engine.RunFinalizers();
         }
         finally
         {

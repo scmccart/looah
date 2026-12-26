@@ -127,8 +127,8 @@ public sealed partial class LuaEngine : IDisposable
 
     /// <summary>
     /// Gives <paramref name="resource"/> to the engine, which disposes it in <see cref="Dispose"/> (add-host-libraries
-    /// D6). A library registers what outlives a call, such as the io library's open files, since nothing runs a
-    /// script's <c>__gc</c> yet (D-031).
+    /// D6). A library registers what outlives a call, such as the io library's open files, since disposing runs no
+    /// <c>__gc</c>.
     /// </summary>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
     public void Own(IDisposable resource)
@@ -616,7 +616,7 @@ public sealed partial class LuaEngine : IDisposable
     /// </summary>
     internal bool TryEnterNested(int allowance = 0)
     {
-        if (_nesting >= Options.MaxNesting + allowance || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!CanNest(1 - allowance))
         {
             return false;
         }
@@ -624,6 +624,10 @@ public sealed partial class LuaEngine : IDisposable
         _nesting++;
         return true;
     }
+
+    /// <summary>Whether <paramref name="levels"/> more nested calls fit.</summary>
+    private bool CanNest(int levels) =>
+        _nesting + levels <= Options.MaxNesting && System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack();
 
     internal void LeaveNested() => _nesting--;
 
@@ -753,7 +757,8 @@ public sealed partial class LuaEngine : IDisposable
 
     /// <summary>
     /// Lets the .NET collector reclaim what scripts dropped: clears the thread's unused slots, then, if
-    /// <see cref="LuaEngineOptions.AllowCollect"/>, runs a full blocking collection and gives back cached strings.
+    /// <see cref="LuaEngineOptions.AllowCollect"/>, runs a full blocking collection and gives back cached strings. Then runs
+    /// the <c>__gc</c> of what is garbage, as <see cref="RunFinalizers()"/> does.
     /// </summary>
     /// <remarks>
     /// Called from a .NET function a script called, the collection runs as that function returns, before the script's
@@ -770,6 +775,7 @@ public sealed partial class LuaEngine : IDisposable
         }
 
         CollectNow();
+        RunFinalizers();
     }
 
     /// <summary>The interpreter loops on the .NET stack; while there are any, <see cref="Collect"/> is deferred.</summary>
@@ -779,10 +785,13 @@ public sealed partial class LuaEngine : IDisposable
     internal bool CollectRequested;
 
     /// <summary>
-    /// The innermost interpreter loop leaves at the next return of a .NET function: for a collection, a hook change, a
-    /// yield or a raised error (<see cref="LuaThread.Leaving"/>). One flag, so a call instruction tests one field.
+    /// The innermost interpreter loop leaves at the next return of a .NET function: for a collection, finalizers, a hook
+    /// change, a yield or a raised error (<see cref="LuaThread.Leaving"/>). One flag, so a call instruction tests one field.
     /// </summary>
     internal bool Interrupted;
+
+    /// <summary>Whether something that was asked for still waits for a loop to leave.</summary>
+    internal bool HasRequests => CollectRequested || FinalizersRequested;
 
     /// <summary>
     /// Counts hook changes on any thread (<see cref="LuaThread.SetHook"/>). A loop chooses its hooked or unhooked form
@@ -799,12 +808,7 @@ public sealed partial class LuaEngine : IDisposable
     internal void CollectNow()
     {
         CollectRequested = false;
-
-        // The running thread and those waiting on it, down to the main thread: their slots above what they use are dead.
-        for (var thread = Current; thread is not null; thread = thread.Resumer)
-        {
-            thread.ClearSlots(Interpreter.ScratchSlot(thread), thread.Stack.Length);
-        }
+        ClearDead();
         if (!Options.AllowCollect)
         {
             return;
@@ -816,7 +820,31 @@ public sealed partial class LuaEngine : IDisposable
 
         // After the collections, so what a dead key's value kept alive goes at the next Collect, as in Lua 5.1.
         Memory.WeakSweeper.SweepAll();
+        if (Memory.WeakSweeper.HasReleased)
+        {
+            Memory.Measure();   // which frees those that nothing leads to
+        }
+
         Strings.Sweep();
+    }
+
+    // Has .NET find all that is garbage, whatever AllowCollect says, and queue the userdata with a __gc.
+    private void FindGarbage()
+    {
+        ClearDead();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+    }
+
+    // The running thread and those waiting on it, down to the main thread: their slots above what they use are dead, and so
+    // are the frames, which still name the functions that ran in them.
+    private void ClearDead()
+    {
+        for (var thread = Current; thread is not null; thread = thread.Resumer)
+        {
+            thread.ClearSlots(Interpreter.ScratchSlot(thread), thread.Stack.Length);
+            Array.Clear(thread.Frames, thread.Depth + 1, thread.Frames.Length - thread.Depth - 1);
+        }
     }
 
     internal void EnterChecked()

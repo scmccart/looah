@@ -82,12 +82,36 @@ internal sealed class MemoryTrace
         Steps = 0;
     }
 
-    /// <summary>Visits all that the marked roots reach, and returns its size.</summary>
-    public long Finish()
+    /// <summary>
+    /// Visits all that the marked roots reach, then what only userdata in <paramref name="waiting"/> lead to, and returns
+    /// the size of what counts.
+    /// </summary>
+    public long Finish(FinalizerQueue? waiting = null)
     {
         Drain();
         WithoutWeakKeys = _total - _weakBytes;
+        Reach();
+        if (waiting is not null)
+        {
+            var reached = _total;
+            waiting.Mark(this);
+            Reach();
+            _total = reached + waiting.CountGrowth(_total - reached);
+            WithoutWeakKeys += _total - reached;
+        }
 
+        if (_segments.Count > KeptSegments)
+        {
+            _segments.RemoveRange(KeptSegments, _segments.Count - KeptSegments);
+        }
+
+        return _total;
+    }
+
+    // Visits all that is marked, what is weakly held included.
+    private void Reach()
+    {
+        Drain();
         MarkAll(CollectionsMarshal.AsSpan(_weaklyHeld));
         Growth?.MarkHeld(this);
         Growth = null;
@@ -102,13 +126,6 @@ internal sealed class MemoryTrace
 
         Empty(_weakKeyed);
         Empty(_weaklyHeld);
-
-        if (_segments.Count > KeptSegments)
-        {
-            _segments.RemoveRange(KeptSegments, _segments.Count - KeptSegments);
-        }
-
-        return _total;
     }
 
     // Clears a list for the next trace, and gives back a large array.
@@ -336,7 +353,7 @@ internal sealed class MemoryTrace
                     AddBytes(t.MeasureMemory(this));
                     break;
                 case LuaUserdata u:
-                    _total += MemoryBudget.UserdataSize;
+                    _total += MemoryBudget.UserdataSize + (u.Finalizer is null ? 0 : MemoryBudget.FinalizerSize);
                     Mark(u.Metatable);
                     if (u.Value is ILuaMemoryHolder content)
                     {

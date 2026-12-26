@@ -190,6 +190,26 @@ public sealed partial class EmbeddingSampleTests
 #pragma warning restore xUnit1031, xUnit1051
 
     [Fact]
+    public void Run_finalizers()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine(new LuaEngineOptions { HandlerError = e => Console.WriteLine("script: " + e.Message) });
+        engine.Open(LuaLibraries.Safe);
+        var chunk = (LuaLoadResult.Loaded)engine.Load(
+            """
+            local guard = newproxy(true)
+            getmetatable(guard).__gc = function() closed = true end
+            """,
+            "=sample");
+        engine.Call(chunk.Function);
+        engine.RunFinalizers();   // once a frame: runs those of what .NET has collected by itself, and costs nothing if there is none
+        engine.Collect();         // has .NET collect now, and runs them too: for a loading screen
+        Console.WriteLine(engine.Globals[engine.CreateString("closed")].AsBoolean()); // True
+
+        Assert.Equal(["True"], Console.Lines);
+    }
+
+    [Fact]
     public void Raise_an_error()
     {
         var Console = new Output();

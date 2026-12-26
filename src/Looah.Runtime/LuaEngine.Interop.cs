@@ -12,13 +12,22 @@ public sealed partial class LuaEngine
 
     /// <summary>Wraps a .NET object as a userdata, for a host that does without a binding.</summary>
     /// <param name="value">The object. Scripts can pass it around, and reach only what <paramref name="metatable"/> offers.</param>
-    /// <param name="metatable">The userdata's own metatable (§2.8).</param>
+    /// <param name="metatable">The userdata's own metatable (§2.8). Its <c>__gc</c>, if it has one now, is called once the
+    /// userdata is garbage (<see cref="RunFinalizers()"/>).</param>
     /// <exception cref="LuaException">"not enough memory", only while a script runs.</exception>
     public LuaUserdata CreateUserdata(object value, LuaTable? metatable = null)
     {
         ArgumentNullException.ThrowIfNull(value);
         Memory.Charge(MemoryBudget.UserdataSize);
         return new LuaUserdata(value) { Metatable = metatable };
+    }
+
+    // A userdata of a binding, whose metatable's __gc never runs, though a script with the debug library can put one there:
+    // the object can cross again while its old userdata waits, and would then have two (D-097).
+    internal LuaUserdata CreateBoundUserdata(object value, LuaTable metatable)
+    {
+        Memory.Charge(MemoryBudget.UserdataSize);
+        return new LuaUserdata(value, metatable);
     }
 
     /// <summary>

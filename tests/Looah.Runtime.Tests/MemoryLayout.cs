@@ -21,6 +21,7 @@ internal static class MemoryLayout
         yield return ("closure", MemoryBudget.ClosureSize, Measure(static () => new LuaClosure(null!, null!, LuaClosure.NoUpvalues)));
         yield return ("upvalue", MemoryBudget.UpvalueSize, Measure(static () => Upvalue.Closed(default)));
         yield return ("userdata", MemoryBudget.UserdataSize, Measure(() => new LuaUserdata(content)));
+        yield return ("userdata's finalizer", MemoryBudget.FinalizerObjectSize, Measure(() => engine.Memory.Finalizers.Add(null!)));
         yield return ("metamethod cache", MemoryBudget.MetaCacheSize, Measure(static () => new MetaCache()));
         yield return ("weak store", MemoryBudget.WeakStoreSize, Measure(() => new WeakStore(weakKeys: true, weakValues: false, engine.Memory.WeakSweeper)));
         yield return ("weak store grown to 8 slots", MemoryBudget.WeakStoreSize + (2 * MemoryBudget.ArrayHeader) + (8 * WeakStore.EntrySize), Measure(() =>

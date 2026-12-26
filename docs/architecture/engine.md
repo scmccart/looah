@@ -30,6 +30,7 @@ public enum CompiledResult { Returned, Yielded, TailCall }
 | Tables | array part plus chained node array; string-keyed records use bounded shapes | D-021, D-038 |
 | Metatables | cached metamethod lookups, cleared on any raw write | D-023 |
 | Weak tables | a separate store on weak handles; a weak key's value is held until the key dies, as in Lua 5.1, then dropped by a sweep that does bounded work per write. Never `DependentHandle` | D-024, D-081 |
+| Finalizers | a small object beside a userdata with a `__gc` has the .NET finalizer, which only queues it; the handler runs on the engine's thread, when the host or `collectgarbage` asks, or a script makes more | D-031, D-097 |
 | .NET functions | `ref LuaCallContext`, with explicit continuations to yield | D-026 |
 | .NET objects | a binding per type and engine, called by the shared index helpers with no frame; one userdata per object, through a map of weak handles; generated from attributes | D-085, D-086 |
 | .NET classes | a class object per binding: a userdata, whose members are a second binding, for static members and constructors. Scripts can't change or forge one | D-092 |

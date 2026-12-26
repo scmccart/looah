@@ -363,8 +363,8 @@ public ref partial struct LuaCallContext
 
     /// <summary>
     /// What a function returns after asking for something with <see cref="CallThen"/>, <see cref="CallProtectedThen"/>,
-    /// <see cref="Yield"/> or <see cref="Raise(LuaValue)"/>: <c>return context.CallThen(f, args, then);</c>. Not a result
-    /// count.
+    /// <see cref="Yield"/>, <see cref="CollectThen"/> or <see cref="Raise(LuaValue)"/>:
+    /// <c>return context.CallThen(f, args, then);</c>. Not a result count.
     /// </summary>
     public const int Continue = int.MinValue;
 
@@ -416,6 +416,25 @@ public ref partial struct LuaCallContext
         thread.PendingProtected = protect;
         thread.PendingHandler = hasHandler;
         thread.Pending = PendingKind.Call;
+        return Continue;
+    }
+
+    /// <summary>
+    /// Asks for a collection, as <see cref="LuaEngine.Collect"/> makes, once this function returns <see cref="Continue"/>, and
+    /// for <paramref name="then"/> to run in this function's place after it, with no values. An error in a <c>__gc</c> that
+    /// the collection runs goes to <see cref="LuaEngineOptions.HandlerError"/>. With none set, or if
+    /// <paramref name="raiseErrors"/> is true, it passes through this function.
+    /// </summary>
+    /// <remarks>Values pushed before this call stay where they are.</remarks>
+    /// <returns><see cref="Continue"/>, which this function must return.</returns>
+    public readonly int CollectThen(LuaContinuation then, bool raiseErrors = false)
+    {
+        ArgumentNullException.ThrowIfNull(then);
+        var thread = _thread;
+        ThrowIfPending(thread);
+        thread.PendingThen = then;
+        thread.PendingRaise = raiseErrors;
+        thread.Pending = PendingKind.Collect;
         return Continue;
     }
 
@@ -668,6 +687,9 @@ internal enum PendingKind : byte
 
     /// <summary><see cref="LuaCallContext.Raise(LuaValue)"/>.</summary>
     Error,
+
+    /// <summary><see cref="LuaCallContext.CollectThen"/>.</summary>
+    Collect,
 }
 
 /// <summary>Why a loop leaves with every frame in place (<see cref="LuaThread.Leaving"/>).</summary>
@@ -688,6 +710,12 @@ internal enum LeaveReason : byte
     /// is in the same loop, which unwinds to it.
     /// </summary>
     Error,
+
+    /// <summary>
+    /// A collection that the .NET function on top waits for (<see cref="LuaCallContext.CollectThen"/>). The loop runs it, and
+    /// goes on with the function.
+    /// </summary>
+    Collect,
 }
 
 /// <summary>.NET functions the interpreter runs as frames rather than as calls (design D3).</summary>
