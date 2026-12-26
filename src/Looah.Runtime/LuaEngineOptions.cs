@@ -30,8 +30,9 @@ public sealed record LuaEngineOptions
     /// Only what scripts can still reach counts, so they may allocate and drop any amount. The engine can hold up to an
     /// eighth more before it notices, and what was dropped stays in the process until .NET collects it, on top of this:
     /// a host that needs a bound on the process sets the collector's heap limit as well (docs/embedding.md). What a weak
-    /// table holds for a dead key counts until .NET has collected the key, so the engine makes it collect before a refusal
-    /// that this could prevent, if <see cref="AllowCollect"/> is on.
+    /// table holds for a dead key counts until .NET has collected the key, and what scripts gave to the host's objects until
+    /// it has collected that. So the engine makes it collect before a refusal that this could prevent, if
+    /// <see cref="AllowCollect"/> is on.
     /// </remarks>
     public long MaxMemory { get; init; } = 256L << 20;
 

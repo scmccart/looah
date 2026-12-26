@@ -64,8 +64,17 @@ public readonly struct LuaValueMarshaler<T> : ILuaMarshaler<T>
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result) =>
-        LuaConvert<T>.TryFromLua(ref reading, value, out result) && (typeof(T) == typeof(string) ? reading.TryAdd(ViewElement<T>.SizeOf(result) ?? 0) : !ViewElement<T>.IsLua || reading.Hold(value));
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result)
+    {
+        if (typeof(T) == typeof(string))
+        {
+            var ok = LuaStringMarshaler.TryFromLua(ref reading, value, out var text);
+            result = Unsafe.As<string?, T>(ref text);
+            return ok;
+        }
+
+        return LuaConvert<T>.TryFromLua(ref reading, value, out result) && (!ViewElement<T>.IsLua || reading.Hold(value));
+    }
 }
 
 /// <summary>Converts a string, which it counts by its length: a table can have one long string many times.</summary>
@@ -84,12 +93,14 @@ public readonly struct LuaStringMarshaler : ILuaMarshaler<string>
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out string result)
     {
         result = null;
+        var start = reading.Uncounted;
         if (!value.TryGetString(out var text) || !reading.TryTake(text.Length / PerEntry) || !reading.TryAdd(MemoryBudget.TextBytes(text.Length)))
         {
             return false;
         }
 
         result = text.ToString();
+        reading.Keep(result, start);
         return true;
     }
 }
@@ -109,7 +120,13 @@ public readonly struct LuaBindingMarshaler<T, TBinding> : ILuaMarshaler<T>
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result)
     {
         var binding = reading.Engine.Binding<TBinding>();
-        return binding.TryFromLua(value, out result) || reading.Fail(binding.Expected, value);
+        if (!binding.TryFromLua(value, out result))
+        {
+            return reading.Fail(binding.Expected, value);
+        }
+
+        reading.Engine.KeepBound(result);
+        return true;
     }
 }
 
@@ -188,6 +205,18 @@ public readonly struct LuaArrayMarshaler<T, TMarshaler> : ILuaMarshaler<T[]>, IL
     /// <inheritdoc/>
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T[] result)
     {
+        var start = reading.Uncounted;
+        if (!TryRead(ref reading, value, out result))
+        {
+            return false;
+        }
+
+        reading.Keep(result, start);
+        return true;
+    }
+
+    private static bool TryRead(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T[] result)
+    {
         if (value.IsUserdata)
         {
             result = LuaSequence.TryTakeView<T, TMarshaler>(ref reading, value, out var view) ? [.. view] : null;
@@ -232,6 +261,18 @@ public readonly struct LuaListMarshaler<T, TMarshaler> : ILuaMarshaler<List<T>>
 
     /// <inheritdoc/>
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out List<T> result)
+    {
+        var start = reading.Uncounted;
+        if (!TryRead(ref reading, value, out result))
+        {
+            return false;
+        }
+
+        reading.Keep(result, start);
+        return true;
+    }
+
+    private static bool TryRead(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out List<T> result)
     {
         result = null;
         if (value.IsUserdata)
@@ -445,8 +486,17 @@ public readonly struct LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValu
     }
 
     /// <inheritdoc/>
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out Dictionary<TKey, TValue> result) =>
-        value.IsUserdata ? TryCopyView(ref reading, value, out result) : TryRead(ref reading, value, grows: false, out result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out Dictionary<TKey, TValue> result)
+    {
+        var start = reading.Uncounted;
+        if (!(value.IsUserdata ? TryCopyView(ref reading, value, out result) : TryRead(ref reading, value, grows: false, out result)))
+        {
+            return false;
+        }
+
+        reading.Keep(result, start);
+        return true;
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static bool TryCopyView(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out Dictionary<TKey, TValue> result)
@@ -550,7 +600,13 @@ internal sealed class MarshalerConverter<T, TMarshaler> : LuaConverter<T>
     public override bool TryFromLua(LuaEngine engine, LuaValue value, [MaybeNullWhen(false)] out T result)
     {
         var reading = new LuaReading(engine);
-        return TMarshaler.TryFromLua(ref reading, value, out result);
+        if (!TMarshaler.TryFromLua(ref reading, value, out result))
+        {
+            return false;
+        }
+
+        reading.KeepResult(result);
+        return true;
     }
 
     internal override bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result) =>

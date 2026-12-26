@@ -13,7 +13,8 @@ namespace Looah;
 /// instruction. Weak tables are the exception. How many of their entries are dead when they grow is the collector's doing,
 /// and a weak key's value is held, and counted, until the key has been collected (D-081). So before a refusal that such
 /// values could prevent, the budget has .NET collect (<see cref="TryCollect"/>). So are bound objects, whose
-/// <see cref="IdentityMap"/> has dead entries in the same way.</para>
+/// <see cref="IdentityMap"/> has dead entries in the same way, and what scripts gave to the host (<see cref="HostGrowth"/>,
+/// <see cref="HostKept"/>).</para>
 /// <para>Only what a running script allocates is refused. What the host makes between calls counts, and brings the next
 /// measurement nearer, but it always succeeds: a host can then clear a global after a script filled the budget.</para>
 /// </remarks>
@@ -51,10 +52,14 @@ internal sealed class MemoryBudget
 
     private readonly LuaEngine _engine;
     private readonly List<ILuaMemoryHolder> _holders = [];
+    // Refusals that count as much as the charges after which .NET may be made to collect everything again.
+    private const int RefusalsBetweenCollections = 16;
+
     private readonly long _slack;
+    private readonly long _betweenCollections;   // what is charged at least between two full collections
     private MemoryTrace? _trace;
     private long _granted;             // Remaining after the last measurement
-    private long _sinceCollection;     // charged since the last collection, up to the last measurement
+    private long _sinceCollection;     // charged since the last full collection, up to the last measurement
 
     /// <summary>Creates a budget of <paramref name="max"/> bytes.</summary>
     public MemoryBudget(LuaEngine engine, long max)
@@ -63,7 +68,7 @@ internal sealed class MemoryBudget
         Max = max;
         _slack = max / SlackDivisor;
         Remaining = _granted = max;
-        _sinceCollection = _slack;
+        _sinceCollection = _betweenCollections = _slack / 2;
         WeakSweeper = new WeakSweeper { Memory = this };
     }
 
@@ -96,7 +101,7 @@ internal sealed class MemoryBudget
     /// <summary>Measurements made, for tests.</summary>
     public int Measurements { get; private set; }
 
-    /// <summary>Collections forced, for tests.</summary>
+    /// <summary>Full collections forced, for tests.</summary>
     public int Collections { get; private set; }
 
     /// <summary>Charges <paramref name="bytes"/>, about to be allocated. Call it before changing anything: it may throw.</summary>
@@ -185,11 +190,19 @@ internal sealed class MemoryBudget
     /// <summary>Measures if what is left may not cover <paramref name="need"/>, so a caller can use all there really is.</summary>
     public void MeasureIfShort(long need)
     {
-        if (need > Remaining)
+        if (need > Remaining && Measure() + need > Max)
         {
-            Measure();
+            if (!_engine.IsRunning)
+            {
+                AllowFullCollection();   // the host asks, not a script
+            }
+
+            TryCollect(need, need);
         }
     }
+
+    /// <summary>Lets the next refusal have .NET collect everything, however little was charged since it last did.</summary>
+    public void AllowFullCollection() => _sinceCollection = Math.Max(_sinceCollection, _betweenCollections);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void Exhausted(long bytes)
@@ -210,8 +223,10 @@ internal sealed class MemoryBudget
         }
 
         Remaining += bytes;   // not charged unless it fits
-        if (Measure() + bytes > Max && !(TryCollect(least) && Measure() + bytes <= Max))
+        if (Measure() + bytes > Max && !TryCollect(bytes, least))
         {
+            // A script that goes on after a refusal may have made garbage since, but charges nothing if all is refused.
+            _sinceCollection += _betweenCollections / RefusalsBetweenCollections;
             return false;
         }
 
@@ -219,15 +234,31 @@ internal sealed class MemoryBudget
         return true;
     }
 
-    // Has .NET collect, if that could make room for bytes: only the values of weak keys can go, since the measurement just
-    // made counts nothing else that is garbage. A collection takes in the whole process, so there is at most one per slack
-    // charged, however often a script retries, and none if the host lets scripts cause none.
+    // Has .NET collect, if that could make room for least: only what is weakly held can go, since the measurement just made
+    // counts nothing else that is garbage. Returns whether bytes fits then. None if the host lets scripts cause none.
+    //
+    // A quick collection of what is young comes first: a script that passes a new table to the host at each call leaves
+    // little else (D-090). There is one for each measurement at most, which the script's instruction budget pays for. A
+    // full one takes in the whole process, so there is at most one per half a slack charged, or per 16 refusals. Not per
+    // slack: that much is granted at least after each measurement, but what is left of it when a charge doesn't fit
+    // isn't charged.
     //
     // Safe wherever a charge is, as any allocation there could make .NET collect: nothing is cleared to help it, so
     // a value held only by a local variable or a dead stack slot stays. Finalizers aren't waited for: they may be a host's.
-    private bool TryCollect(long bytes)
+    private bool TryCollect(long bytes, long least)
     {
-        if (_trace!.WithoutWeakKeys + InFlight + bytes > Max || _sinceCollection < _slack || !_engine.Options.AllowCollect)
+        if (_trace!.WithoutWeakKeys + InFlight + least > Max || !_engine.Options.AllowCollect)
+        {
+            return false;
+        }
+
+        GC.Collect(1);
+        if (Measure() + bytes <= Max)
+        {
+            return true;
+        }
+
+        if (_sinceCollection < _betweenCollections)
         {
             return false;
         }
@@ -236,8 +267,12 @@ internal sealed class MemoryBudget
         Collections++;
 
         // As two more measurements: what the engine holds, and not how long the process's heap took.
-        _engine.Current.CountSteps(2 * _trace.Steps);
+        if (_engine.IsRunning)
+        {
+            _engine.Current.CountSteps(2 * _trace.Steps);
+        }
+
         GC.Collect();
-        return true;
+        return Measure() + bytes <= Max;
     }
 }

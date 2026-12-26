@@ -366,6 +366,7 @@ public sealed partial class LuaEngine
             throw ResultError<T>(function, index, value);
         }
 
+        this.KeepConverted(value, result);
         return result;
     }
 

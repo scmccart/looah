@@ -908,7 +908,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   | **Trace** | 32 of 32 | 7 of 7 |
 
   Caps per object can't bound many small objects (argued, not built). A slack of a quarter instead of an eighth would halve the tracing near the limit and double the excess.
-- **Weak tables depend on the collector.** A weak key's value counts until .NET has collected the key, since a value that leads to its own key is never freed (D-081). Before a refusal that such values could prevent, the engine forces one full collection and measures again, at most once per eighth of the limit charged. `AllowCollect = false` turns that off, at the price of false refusals. What still varies between runs:
+- **Weak tables depend on the collector.** A weak key's value counts until .NET has collected the key, since a value that leads to its own key is never freed (D-081). Before a refusal that such values could prevent, the engine forces one full collection and measures again, at most once per eighth of the limit charged (since D-090 a quick one first, and a full one per sixteenth). `AllowCollect = false` turns that off, at the price of false refusals. What still varies between runs:
   - when a refusal comes in an engine whose weak tables grow or hold values under dead keys. Without weak tables, it comes at the same allocation every time;
   - a dead chain loses one link per collection, so nearly all of it still counts.
 - **Time near the limit:** each measurement comes out of a count hook's countdown, so an instruction budget sees it. A script's own count hook then runs early for a while. A pure allocation loop took about twice as long with 75% of the budget live.
@@ -1161,5 +1161,31 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   A copy of the whole table, five entries and a nested object, takes 97 ns and 184 B. The nanosecond more is mostly what bounds a conversion (`LuaReading`), which a number doesn't need. A special case for numbers was left out as not worth its code.
 - **Costs:**
   - A collection or shape in a view is copied at each read and written whole.
-  - **Open:** a table that a script assigns to a host object's property is held by the host, and a measurement of the script's memory doesn't see it there. By chaining tables through a `LuaTable` property, `h.leader = { prev = h.leader, pad = pad }`, a script held 114 MB under a limit of 8 MB. Bindings had this gap before views, and a view property has it too. It needs a change of its own.
+  - A table that a script assigned to a host object's property wasn't counted against the memory limit there. D-090 closed that gap.
 - **Revisit if:** hosts want a live list over a table's array part, or defaults other than null.
+
+### D-090 What scripts give to the host counts against their memory limit, through weak handles
+- **Decided:** the engine keeps a weak handle on each object a conversion gave to the host: Lua values, bound objects, and strings, copied collections and shapes from 256 bytes on. A measurement counts those still alive, once everything else is counted. This holds for properties, method arguments, table views, `Argument<T>`, `Convert<T>` and the results of `Invoke`. By chaining tables through a `LuaTable` property, a script held 114 MB under a limit of 8 MB before.
+  - **Handles are used again** once .NET has collected their objects, so passing a new table at each call allocates nothing here once warm.
+  - **A quick collection comes before a full one** when garbage could be the cause of a refusal. The quick one isn't limited. A full one comes at most once per sixteenth of the limit charged, or per 16 refusals; once per eighth refused honest scripts near their limit. `Load` and `MeasureMemory` called by the host allow one at once.
+  - **Values of weak keys** are counted last, so that they count also in a table that only the host holds.
+- **Alternatives:** bindings that report their properties, which would run the host's getters at any allocation and miss what a method stores; only property assignments, which leaves methods open; strong references until the next measurement, which would age the host's garbage.
+- **Evidence:** `HostKeptBenchmarks` and `TableViewBenchmarks`, per use. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores, with other work on the machine:
+
+  | | Before | After |
+  |---|---:|---:|
+  | assign a table already known | 20.5 ns | 23.8 ns |
+  | pass a table already known | 39.0 ns | 41.5 ns |
+  | pass a bound object | 39.9 ns | 41.5 ns |
+  | pass a new table each time | 58 ns, 120 B | 124 ns, 121 B |
+  | assign a string of 1,000 characters | 96 ns | 154 ns |
+  | pass 100 numbers as an array | 167 ns | 211 ns |
+  | read a number in a nested table view | 7.0 ns | 8.9 ns |
+
+  Numbers and short strings cost the same within the spread: 1,000 uses of a generated number property take 21.6 and 22.6 µs to read, 17.6 and 17.8 µs to assign, and 38.6 and 39.1 µs to call. Two reviews found ways round it and false refusals, now tests in `HostKeptMemoryTests`.
+- **Costs:**
+  - When such a script is refused depends on .NET's collector, as with weak tables.
+  - Shortly after a full collection, a script can be refused for older garbage, mostly for a large request. With `AllowCollect = false`, a small limit can refuse one that passes a new table at each call.
+  - A bound object counts as 64 bytes, and a struct leaves out up to 256 bytes for each member. What a host stores of many short strings or small arrays, or reads with `c[0]` or `Check…`, is still for it to report.
+  - The storage of a copied list is charged twice, so an engine is measured a little more often.
+- **Revisit if:** a host passes so many new tables that 65 ns each matter, or .NET offers a cheaper way to learn that an object is gone.

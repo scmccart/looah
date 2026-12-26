@@ -231,11 +231,13 @@ public ref struct LuaCallContext
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly T Argument<T>(int index)
     {
-        if (!LuaConvert<T>.TryFromLua(Engine, this[index], out var result))
+        var value = this[index];
+        if (!LuaConvert<T>.TryFromLua(Engine, value, out var result))
         {
             ConversionError<T>(index);
         }
 
+        Engine.KeepConverted(value, result);
         return result;
     }
 
@@ -264,6 +266,7 @@ public ref struct LuaCallContext
             ConversionError(index, reading.Failure, TMarshaler.Expected);
         }
 
+        reading.KeepResult(result);
         made = notes ? reading.EndMade(default, apart: false) : default;
         return result;
     }

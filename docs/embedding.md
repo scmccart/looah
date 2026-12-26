@@ -667,7 +667,7 @@ Three more limits bound what one library call or conversion can do, since a host
 `MaxMemory` bounds what an engine's scripts can keep, 256 MB by default: tables, strings, functions, coroutines, loaded
 code and the libraries' buffers. An allocation that would pass it raises "not enough memory", which a script can catch.
 Only what scripts can still reach counts, so a script may allocate and drop any amount. The refusal comes at the same
-allocation in every run, whatever .NET's collector does, unless the script uses weak tables.
+allocation in every run, whatever .NET's collector does, unless the script uses weak tables or gives values to the host.
 
 ```csharp
 var engine = new LuaEngine(new LuaEngineOptions { MaxMemory = 8 << 20 }); // 8 MB
@@ -690,9 +690,16 @@ What to know when choosing a value:
   (`System.GC.HeapHardLimit` in `runtimeconfig.json`, or `DOTNET_GCHeapHardLimit`), well above the budgets' sum:
   passing that one is an `OutOfMemoryException`, which no script can catch.
 - **Weak tables depend on the collector.** An entry with a weak key keeps its value until .NET has collected the key, and
-  counts until then. Before refusing for such values, the engine runs one full, blocking collection, at most once per
-  eighth of `MaxMemory` allocated. `AllowCollect = false` turns that off, as it does for `collectgarbage`; a script that
-  fills a weak-keyed table with large values may then be refused memory that a collection would have freed.
+  counts until then. Before refusing for such values, the engine runs a blocking collection, first of young objects and
+  then, if that didn't make room, of everything. The second comes at most once per sixteenth of `MaxMemory` allocated, or
+  per 16 refusals. `AllowCollect = false` turns both off, as it does for `collectgarbage`; a script that fills a
+  weak-keyed table with large values may then be refused memory that a collection would have freed.
+- **What scripts give to your objects counts too,** until your code lets go of it and .NET has collected it: Lua values,
+  bound objects, and strings and copied collections of 256 bytes or more that a binding, `c.Argument<T>`,
+  `value.Convert<T>`, `Invoke` or a table view converted. `player.Inventory = null` frees a table as clearing a global
+  does; after letting go of much, call `engine.MeasureMemory()`, so that the engine may collect it when it needs room.
+  A bound object counts as 64 bytes, whatever it holds. Here too the engine has .NET collect before it refuses, unless
+  `AllowCollect` is false: then a small limit can refuse a script that passes a new table at each call.
 - **Only a running script is refused.** What the host allocates between calls counts, but never fails. `engine.Load`
   is the exception: it rejects source that doesn't fit, with "not enough memory" as the message.
 - **After a refusal the engine stays usable.** If scripts still hold the memory, drop it as above, or drop the engine.
@@ -702,7 +709,8 @@ What to know when choosing a value:
 Host functions take part too. Call `engine.ChargeMemory(bytes)` before allocating something whose size a script chooses.
 If the memory outlives the call, let its owner implement `ILuaMemoryHolder`. The engine finds a holder that a userdata
 wraps or that is the target of a host function's delegate; register any other with `engine.AddMemoryHolder`. A holder
-of Lua values must report them, or they aren't counted.
+must report Lua values it got in any way but a conversion, such as `c[0]` or `c.CheckTable(0)`, or they aren't counted.
+The same goes for a host's own list of many short strings or small arrays.
 
 ### Threads
 
