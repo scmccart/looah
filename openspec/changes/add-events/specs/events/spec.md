@@ -26,7 +26,7 @@ The system SHALL give scripts, for each event the host marks or includes, a meth
 - **THEN** the two functions are on the class object
 
 ### Requirement: Methods take functions as delegates
-The system SHALL convert a Lua function to a parameter's delegate type, and the same function to an equal delegate each time.
+The system SHALL convert a Lua function to a parameter's delegate type, and within one binding the same function to an equal delegate each time.
 
 #### Scenario: Callback
 - **WHEN** a marked method takes `Func<double, bool>`, and a script passes `function(x) return x > 1 end`
@@ -51,6 +51,21 @@ The system SHALL pass a Lua error in a handler to `HandlerError` if the host set
 - **WHEN** a handler raises an error
 - **THEN** the code that raised the event gets the `LuaException`
 
+#### Scenario: Argument that can't be converted
+- **WHEN** an event's argument can't be given to a script, as its engine is at the memory limit, and the option is set
+- **THEN** `HandlerError` gets the error
+
+#### Scenario: Handler that raises its own event
+- **WHEN** a script adds a host function twice to the event that the function raises, and calls it, and the option is set
+- **THEN** the script gets a "C stack overflow" error after about as many calls as may be nested
+
+### Requirement: Error objects stay in their engine
+The system SHALL give scripts that catch an error of another engine its text, if its object isn't a string, a number, a boolean or nil.
+
+#### Scenario: Two engines share an object
+- **WHEN** a script raises an event, and a handler of another engine raises an error whose object is a table
+- **THEN** `pcall` in the first script returns a string, and the host finds the original in the exception's `InnerException`
+
 ### Requirement: Subscriptions are bounded
 The system SHALL count each subscription and its function against the memory limit for as long as .NET holds them.
 
@@ -61,6 +76,14 @@ The system SHALL count each subscription and its function against the memory lim
 #### Scenario: Event cleared by the host
 - **WHEN** the host drops all handlers
 - **THEN** they no longer count
+
+#### Scenario: Handlers of a view
+- **WHEN** a script subscribes through an object that passes the delegate on to another, and .NET collects the first
+- **THEN** the subscription still counts
+
+#### Scenario: Removing from a long list
+- **WHEN** a script removes a function while it has thousands of others on events, and the host set a count hook
+- **THEN** the removal counts as an instruction for each of them
 
 ### Requirement: A disposed engine has no handlers
 The system SHALL, when an engine is disposed, remove its handlers from the events scripts added them to, and make those the host still has do nothing.

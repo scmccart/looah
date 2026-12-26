@@ -44,7 +44,10 @@ public sealed class HandlerTests
                 }
                 catch (LuaException error) when (engine.Options.HandlerError is not null)
                 {
-                    engine.Options.HandlerError(error);
+                    if (!Report(engine, error))
+                    {
+                        throw;
+                    }
                 }
             }
         }
@@ -64,7 +67,10 @@ public sealed class HandlerTests
                 }
                 catch (LuaException error) when (engine.Options.HandlerError is not null)
                 {
-                    engine.Options.HandlerError(error);
+                    if (!Report(engine, error))
+                    {
+                        throw;
+                    }
                 }
             }
 
@@ -79,7 +85,7 @@ public sealed class HandlerTests
         engine.Define("add", (ref c) => Add(ref c, source));
         engine.Define("remove", (ref c) =>
         {
-            source.Hit -= c.Unsubscribe<Action<double>, HitHandler>(0, source, RemoveHit);
+            source.Hit -= c.Unsubscribe<Action<double>, HitHandler>(0);
             return 0;
         });
         engine.Define("add_asked", (ref c) =>
@@ -92,11 +98,9 @@ public sealed class HandlerTests
 
     private static int Add(ref LuaCallContext c, Source source)
     {
-        source.Hit += c.Subscribe<Action<double>, HitHandler>(0, source, RemoveHit);
+        source.Hit += c.Subscribe<Action<double>, HitHandler>(0, source, static (o, d) => ((Source)o!).Hit -= (Action<double>)d);
         return 0;
     }
-
-    private static void RemoveHit(object? source, Delegate handler) => ((Source)source!).Hit -= (Action<double>)handler;
 
     [Fact]
     public void A_function_is_called_as_often_as_it_was_added()
@@ -327,6 +331,118 @@ public sealed class HandlerTests
         engine.MeasureMemory();
         Assert.Equal(2, _source.Count);
         engine.Dispose();
+        Assert.Equal(0, _source.Count);
+    }
+
+    // script-containment: a removal may take off another of several equal delegates than the last subscription's, or none.
+    [Theory]
+    [InlineData("add(f) on(f) remove(f)")]
+    [InlineData("add(f) pcall(remove_fails, f)")]
+    [InlineData("add_view(f)")]
+    public void What_an_event_still_has_counts_however_it_got_there(string code)
+    {
+        const int Times = 5000;
+        var engine = Engine();
+        var source = _source;
+        engine.Define("on", (ref c) =>
+        {
+            source.Hit += c.Argument<Action<double>, LuaHandlerMarshaler<Action<double>, HitHandler>>(0);
+            return 0;
+        });
+        engine.Define("remove_fails", (ref c) =>
+        {
+            source.Fails -= c.Unsubscribe<Action<double>, HitHandler>(0);
+            return 0;
+        });
+        engine.Define("add_view", (ref c) =>
+        {
+            source.Hit += c.Subscribe<Action<double>, HitHandler>(0, new object(), static (_, _) => { });
+            return 0;
+        });
+        engine.Run("function f() end");
+        var before = engine.MeasureMemory();
+        engine.Run($"for i = 1, {Times} do {code} end");
+        Collect();
+        Assert.Equal(Times, _source.Count);
+        Assert.InRange(engine.MeasureMemory() - before, Times * LuaHandler.DelegateSize, long.MaxValue);
+    }
+
+    [Fact]
+    public void An_event_that_removes_the_first_is_emptied()
+    {
+        var list = new List<Action<double>>();
+        var engine = Engine();
+        engine.Define("add_first", (ref c) =>
+        {
+            list.Add(c.Subscribe<Action<double>, HitHandler>(0, list, static (o, d) => ((List<Action<double>>)o!).Remove((Action<double>)d)));
+            return 0;
+        });
+        engine.Define("remove_first", (ref c) => c.Return(list.Remove(c.Unsubscribe<Action<double>, HitHandler>(0)!)));
+        engine.Run("function f() end add_first(f) add_first(f) remove_first(f)");
+        Collect();
+        engine.MeasureMemory();
+        Assert.Single(list);
+        engine.Dispose();
+        Assert.Empty(list);
+    }
+
+    // script-containment: a bug of looah's own isn't an error that a script of another engine may catch (types-and-errors R6).
+    [Fact]
+    public void A_fault_passes_through_another_engine()
+    {
+        var other = Engine();
+        other.Define("bad", (ref _) => LuaCallContext.Continue);
+        other.Run("add(function() bad() end)");
+        var engine = Engine();
+        engine.Define("raise", (ref _) =>
+        {
+            _source.Raise(1);
+            return 0;
+        });
+        Assert.Throws<InvalidOperationException>(() => engine.Run("pcall(raise)"));
+    }
+
+    [Fact]
+    public void An_error_object_of_another_engines_coroutine_becomes_text()
+    {
+        var other = Engine();
+        var thread = other.CreateThread(other.Compile("error({})"));
+        var engine = Engine();
+        engine.Define("resume", (ref _) => throw thread.Resume([], []).Exception!);
+        Assert.Equal("string", engine.Eval("local _, e = pcall(resume) return type(e)"));
+    }
+
+    [Fact]
+    public void The_hosts_option_gets_the_traceback()
+    {
+        LuaException? error = null;
+        var engine = Engine(new() { HandlerError = e => error = e });
+        engine.Define("raise", (ref _) =>
+        {
+            _source.Raise(1);
+            return 0;
+        });
+        engine.Run("add(function() error('no') end) raise()");
+        Assert.Contains("test:1: in function <test:1>", error?.LuaTraceback, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Dispose_runs_no_handlers()
+    {
+        var engine = Engine();
+        var source = _source;
+        engine.Define("add_loud", (ref c) =>
+        {
+            source.Hit += c.Subscribe<Action<double>, HitHandler>(0, source, static (o, d) =>
+            {
+                ((Source)o!).Raise(1);
+                ((Source)o).Hit -= (Action<double>)d;
+            });
+            return 0;
+        });
+        engine.Run("n = 0 function f() n = n + 1 end add_loud(f)");
+        engine.Dispose();
+        Assert.Equal("0", engine.Eval("return n"));
         Assert.Equal(0, _source.Count);
     }
 

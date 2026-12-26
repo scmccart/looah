@@ -160,6 +160,20 @@ public sealed class GeneratedEventTests : IDisposable
         Assert.StartsWith("result #1 of", _errors[1], StringComparison.Ordinal);
     }
 
+    // script-containment: twice as many calls at each level, and no instruction in any for a count hook.
+    [Theory]
+    [InlineData("pcall(b.fall, b)")]
+    [InlineData("xpcall(error, function() b:fall() end)")]
+    public void A_host_function_that_raises_its_own_event_ends_soon(string code)
+    {
+        var lua = Create(new() { MaxNesting = 20, HandlerError = e => _errors.Add(e.Message) });
+        lua.Run("b:add_fallen(b.fall) b:add_fallen(b.fall) " + code);
+        Assert.InRange(_beacon.Falls, 2, 100);
+        Assert.InRange(_errors.Count, 0, 2);
+        _beacon.Fall();
+        Assert.Contains(_errors, e => e.EndsWith("C stack overflow", StringComparison.Ordinal));
+    }
+
     // script-containment: a mod at its memory limit must not make the host's own code fail.
     [Fact]
     public void As_does_an_argument_that_does_not_convert()

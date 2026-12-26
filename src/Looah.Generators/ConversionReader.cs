@@ -185,7 +185,7 @@ internal sealed class ConversionReader
         {
             var name = FullName(p.Type) + (p.Type is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } ? "?" : "");
             return hasSender && i == 0 ? new(name, null, HandlerRole.Sender)
-                : hasSender && IsEventArgs(p.Type) ? new(name, null, HandlerRole.LeftOut)
+                : hasSender && IsSystemType(p.Type, "EventArgs") ? new(name, null, HandlerRole.LeftOut)
                 : Read(p.Type, p.GetAttributes(), place) is { } conversion ? new HandlerParameter(name, conversion)
                 : null;
         }).ToList();
@@ -200,9 +200,6 @@ internal sealed class ConversionReader
     }
 
     private static bool IsOnStack(ITypeSymbol type) => type.IsRefLikeType || type.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer;
-
-    private static bool IsEventArgs(ITypeSymbol type) =>
-        type is { Name: "EventArgs", ContainingType: null, ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } };
 
     /// <summary>The conversion of a string for a span: of a <c>string</c>, or of a <c>LuaString</c> for its bytes.</summary>
     public static Conversion OfText(bool bytes) =>

@@ -160,7 +160,7 @@ internal static class Interpreter
             }
             catch (LuaException e)
             {
-                pending = e.In(thread.Engine);
+                pending = e;
             }
         }
     }
@@ -470,13 +470,12 @@ internal static class Interpreter
                     // would otherwise alias slots reused later) and their values.
                     thread.DropFrames(depth, scratch);
                     thread.Top = top;
-                    var raised = e.In(thread.Engine);
-                    if (raised.InHandler || attempt >= thread.Engine.Options.MaxNesting)
+                    if (e.InHandler || attempt >= thread.Engine.Options.MaxNesting)
                     {
                         return ErrorInErrorHandling(thread);
                     }
 
-                    error = raised.Value;
+                    error = e.Value;
                 }
             }
         }
@@ -822,9 +821,14 @@ internal static class Interpreter
         return CheckPending(thread, count);
     }
 
-    // The exception as a Lua error. It exists already, so it is counted but never refused.
+    // The exception as a Lua error of this engine. It exists already, so it is counted but never refused.
     internal static LuaException HostError(LuaThread thread, Exception error)
     {
+        if (error is LuaException foreign)
+        {
+            return foreign.In(thread.Engine);
+        }
+
         thread.Engine.Memory.ChargeAlways(MemoryBudget.UserdataSize + MemoryBudget.HostErrorSize);
         return new LuaException(new LuaValue(new LuaUserdata(error)), error);
     }
@@ -1109,12 +1113,17 @@ internal static class Interpreter
         }
     }
 
-    // Exceptions from host code that become Lua errors. Those that are one already don't, nor do out-of-memory and other
-    // failures of the process, a script's exit (add-host-libraries D7), or a fault of looah's own that left a nested call
-    // and is passing back out through the host function (R6).
+    // Exceptions from host code that become Lua errors of this engine. Its own errors are that already. Out-of-memory and
+    // other failures of the process don't, nor does a script's exit (add-host-libraries D7), or a fault of looah's own that
+    // left a nested call, of this engine or another, and is passing back out through the host function (R6).
     internal static bool IsHostError(LuaThread thread, Exception e) =>
-        e is not (LuaException or OutOfMemoryException or InsufficientExecutionStackException or AccessViolationException or LuaExitException)
-        && !ReferenceEquals(e, thread.Fault);
+        e is LuaException error
+            ? error.IsForeignTo(thread.Engine)
+            : e is not (OutOfMemoryException or InsufficientExecutionStackException or AccessViolationException or LuaExitException)
+              && !ReferenceEquals(e, thread.Fault) && !e.Data.Contains(FaultMark);
+
+    // Where an exception says that it is a fault, for other engines: they have threads of their own.
+    private const string FaultMark = "Looah.Fault";
 
     // An exception filter: records a non-Lua exception leaving a call into Lua, so the host functions it passes through
     // don't wrap it as their own error. Never catches.
@@ -1123,6 +1132,10 @@ internal static class Interpreter
         if (e is not LuaException)
         {
             thread.Fault = e;
+            if (!e.Data.IsReadOnly)
+            {
+                e.Data[FaultMark] = true;
+            }
         }
 
         return false;
@@ -1269,7 +1282,7 @@ internal static class Interpreter
         }
         catch (LuaException e)
         {
-            error = e.In(thread.Engine);
+            error = e;
         }
 
         if (error is null)
@@ -1323,7 +1336,7 @@ internal static class Interpreter
         }
         catch (LuaException e) when (thread.Depth == depth)
         {
-            early = e.In(thread.Engine);
+            early = e;
         }
 
         var value = HandledValue(thread, early, handler ? thread.Stack[func - 1] : default, func);

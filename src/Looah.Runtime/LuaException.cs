@@ -48,8 +48,14 @@ public class LuaException : Exception
     /// <summary>What the handler returned, for the frame at <see cref="HandledAt"/>.</summary>
     internal LuaValue HandledValue { get; set; }
 
+    /// <summary>Whether calls between .NET and Lua nested too deeply, here or in an engine the call went through.</summary>
+    internal bool IsNesting { get; set; }
+
     /// <summary>The engine it has left for .NET, if any.</summary>
     internal LuaEngine? Left { get; set; }
+
+    /// <summary>Whether it left another engine than <paramref name="engine"/>.</summary>
+    internal bool IsForeignTo(LuaEngine engine) => Left is not null && !ReferenceEquals(Left, engine);
 
     /// <summary>
     /// The error as <paramref name="engine"/> may catch it. One that left another engine, whose code the host called from a
@@ -57,9 +63,12 @@ public class LuaException : Exception
     /// would give this engine's scripts a way into the other (engine R4).
     /// </summary>
     internal LuaException In(LuaEngine engine) =>
-        Left is null || ReferenceEquals(Left, engine)
+        !IsForeignTo(engine)
             ? this
-            : new LuaException(Value.Type is LuaType.Nil or LuaType.Boolean or LuaType.Number or LuaType.String ? Value : new LuaException(Message).Value, this);
+            : new LuaException(Value.Type is LuaType.Nil or LuaType.Boolean or LuaType.Number or LuaType.String ? Value : new LuaException(Message).Value, this)
+            {
+                IsNesting = IsNesting || InHandler,
+            };
 
     /// <summary>
     /// The error object as text, made only when asked for: a script that catches the error with <c>pcall</c> never

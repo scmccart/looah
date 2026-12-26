@@ -8,7 +8,7 @@ A game tells its mods what happens through events, and a binding refuses them to
 
 - **Events** marked `[LuaMember]` or taken by `[LuaInclude]` become two methods: `player:add_damaged(f)` and `player:remove_damaged(f)`. Static events have them on the class object.
 - **Delegates as parameters:** a method that takes a delegate, such as `After(double seconds, Action callback)`, takes a Lua function.
-- **One function is one handler:** the delegate made from a function equals any other made from it for the same type, so `remove_damaged(f)` finds what `add_damaged(f)` added, and so does a host's own `Off(callback)`.
+- **One function is one handler:** the delegate made from a function equals any other made from it for the same type in the same binding, so `remove_damaged(f)` finds what `add_damaged(f)` added, and so does a host's own `Off(callback)`.
 - **Errors in handlers** go to `LuaEngineOptions.HandlerError` if the host sets it. Then one mod's error neither stops the other handlers nor reaches the code that raised the event.
 - **Memory:** each subscription counts against `MaxMemory` for as long as .NET has it.
 - **`Dispose`** takes the engine's handlers off the events they are on, and those that a host keeps elsewhere do nothing.

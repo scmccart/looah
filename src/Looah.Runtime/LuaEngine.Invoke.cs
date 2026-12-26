@@ -380,13 +380,13 @@ public sealed partial class LuaEngine
     // The script returned the wrong thing, so this is a Lua error (design D7).
     [MethodImpl(MethodImplOptions.NoInlining)]
     private LuaException ResultError<T>(LuaValue function, int index, LuaValue value) =>
-        ResultError(function, index, value, LuaConvert<T>.Explain(this, value), LuaConvert<T>.Expected(this));
+        ResultError(FunctionName(function), index, value, LuaConvert<T>.Explain(this, value), LuaConvert<T>.Expected(this));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private LuaException ResultError(LuaValue function, int index, LuaValue value, ReadingFailure? failure, string expected) =>
+    private static LuaException ResultError(string function, int index, LuaValue value, ReadingFailure? failure, string expected) =>
         failure is { IsInside: true }
-            ? new($"result #{index + 1} of {FunctionName(function)}: {failure.Describe("")}")
-            : new($"result #{index + 1} of {FunctionName(function)} is {LuaConversion.Describe(value)} where {failure?.Expected ?? expected} was expected");
+            ? new($"result #{index + 1} of {function}: {failure.Describe("")}")
+            : new($"result #{index + 1} of {function} is {LuaConversion.Describe(value)} where {failure?.Expected ?? expected} was expected");
 
     /// <summary>
     /// How a message names a function called from .NET, which no call instruction names: a global that holds it, as
@@ -405,14 +405,16 @@ public sealed partial class LuaEngine
             }
         }
 
-        return function.AsObject() switch
-        {
-            HostFunction host => "'" + host.Name + "'",
-            LuaClosure { Proto: var p } when p.IsMain => "main chunk " + LuaString.Utf8.GetString(p.ChunkId),
-            LuaClosure { Proto: var p } => $"function <{LuaString.Utf8.GetString(p.ChunkId)}:{p.LineDefined}>",
-            _ => "a " + function.TypeName + " value",
-        };
+        return DefinedName(function);
     }
+
+    private static string DefinedName(LuaValue function) => function.AsObject() switch
+    {
+        HostFunction host => "'" + host.Name + "'",
+        LuaClosure { Proto: var p } when p.IsMain => "main chunk " + LuaString.Utf8.GetString(p.ChunkId),
+        LuaClosure { Proto: var p } => $"function <{LuaString.Utf8.GetString(p.ChunkId)}:{p.LineDefined}>",
+        _ => "a " + function.TypeName + " value",
+    };
 }
 
 /// <summary>The state of a typed call: what <c>Reset</c> restores, and where the function and its results are.</summary>

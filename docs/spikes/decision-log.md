@@ -181,7 +181,7 @@ These change how far the numbers in the results files can be trusted.
 - **Revisit if:** overload walks show up in profiles (switch on the Lua type first), or users hit the hash-only-table-as-empty-list case (add `[LuaPreferred]`).
 
 ### D-030 Collections copy by default; views are opt-in userdata
-- **Copies built in M3** (D-087), and so are views and the warning (D-088). Class tables became class objects, which are userdata (D-092). Events follow in a change of their own.
+- **Copies built in M3** (D-087), and so are views and the warning (D-088). Class tables became class objects, which are userdata (D-092). Events are built without a cache of delegates (D-093).
 - **Decided:** `List<T>`, `T[]` and `Dictionary<string, T>` cross as copied tables. `[LuaCollectionView]`, or an interface type (`IList<T>`, `IDictionary<string, T>`), makes a live userdata view: 1-based indexing, `#`, appending only at `#v + 1`, and `v:iter()` for a generic `for`. Views are generic over a generated `ILuaElement<T>`, so they need no reflection, and they are identity-cached. Static members, constructors and `[LuaEnum]` enums live on class tables (`Type.LuaClass`, with `__type`). Events become `add_<name>`/`remove_<name>`, and a per-function delegate cache makes removal work.
 - **Alternatives:** views by default (Lua code expects tables, and views let Lua mutate host state invisibly); proxy tables with `__index` (no `#` on tables in 5.1, and they cost the same as userdata).
 - **Evidence:** `CollectionTests`, `ClassTableTests` and `EventTests` in `RESULTS-coverage.md`.

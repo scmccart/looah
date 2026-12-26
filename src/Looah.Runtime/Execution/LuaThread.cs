@@ -112,6 +112,7 @@ public sealed class LuaThread : LuaObject
             }
 
             Coroutines.ReleaseResults(this);
+            exception?.Left ??= Engine;
             return new LuaResumeResult(kind, count, error, exception);
         }
         finally

@@ -30,20 +30,17 @@ public ref partial struct LuaCallContext
     /// instructions.
     /// </remarks>
     /// <param name="index">The argument.</param>
-    /// <param name="source">The object, as <see cref="Subscribe"/> was given it.</param>
-    /// <param name="remove">What <see cref="Subscribe"/> was given for the event.</param>
     /// <exception cref="LuaException">"bad argument #n to 'name' (function expected, got T)".</exception>
-    public readonly TDelegate? Unsubscribe<TDelegate, THandler>(int index, object? source, Action<object?, Delegate> remove)
+    public readonly TDelegate? Unsubscribe<TDelegate, THandler>(int index)
         where TDelegate : Delegate
         where THandler : LuaHandler<TDelegate>, new()
     {
-        ArgumentNullException.ThrowIfNull(remove);
-        if (Engine.Handlers.Find<THandler>(CheckFunction(index))?.CreateDelegate() is not { } handler)
+        if (Engine.Handlers.Find<THandler>(CheckFunction(index)) is not { } handler)
         {
             return null;
         }
 
-        Engine.Current.CountSteps(Engine.Subscriptions.Remove(source, handler, remove));
-        return handler;
+        Engine.Current.CountSteps(Engine.Subscriptions.CountRemoval());
+        return handler.CreateDelegate();
     }
 }

@@ -103,7 +103,7 @@ internal static class Coroutines
         }
         catch (LuaException e)
         {
-            error = e.In(engine);
+            error = e;
         }
         catch (Exception e) when (Interpreter.MarkFault(from, e))
         {

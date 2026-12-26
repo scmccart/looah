@@ -30,11 +30,45 @@ public abstract class LuaHandler
     internal void Detach() => (Engine, Function) = (null, null);
 
     /// <summary>
-    /// Calls the function and drops its results. The generated method gives an error to
-    /// <see cref="LuaEngineOptions.HandlerError"/>, as it does one of converting the arguments.
+    /// Calls the function and drops its results. The generated method gives an error to <see cref="Report"/>, as it does one
+    /// of converting the arguments.
     /// </summary>
     /// <exception cref="LuaException">The function raised an error.</exception>
-    protected void Run(params ReadOnlySpan<LuaValue> arguments) => Engine?.Call(new LuaValue(Function), arguments, []);
+    protected void Run(params ReadOnlySpan<LuaValue> arguments)
+    {
+        if (Engine is { } engine)
+        {
+            Call(engine, new LuaValue(Function), arguments, []);
+        }
+    }
+
+    /// <summary>
+    /// Gives an error to <see cref="LuaEngineOptions.HandlerError"/>. If that returns false, the generated method lets it go on
+    /// to the caller.
+    /// </summary>
+    /// <param name="engine">The engine, which the function may have disposed since.</param>
+    /// <param name="error">The error.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1822", Justification = "Generated code calls it as base.Report.")]
+    protected bool Report(LuaEngine engine, LuaException error)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        ArgumentNullException.ThrowIfNull(error);
+        return engine.ReportHandlerError(error);
+    }
+
+    // Counts as an instruction, as a call that Lua makes does: one of a script's may raise an event with many handlers.
+    private static void Call(LuaEngine engine, LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results)
+    {
+        engine.Current.CountSteps(1);
+        try
+        {
+            engine.Call(function, arguments, results);
+        }
+        catch (LuaException e) when (engine.TraceHandlerError(e))
+        {
+            throw; // not reached: the filter only records
+        }
+    }
 
     /// <summary>As <see cref="Run"/>, and converts the first result.</summary>
     /// <exception cref="LuaException">The function raised an error, or its result doesn't convert.</exception>
@@ -49,7 +83,7 @@ public abstract class LuaHandler
         }
 
         LuaValue value = default;
-        engine.Call(new LuaValue(function), arguments, new Span<LuaValue>(ref value));
+        Call(engine, new LuaValue(function), arguments, new Span<LuaValue>(ref value));
         return engine.HandlerResult<T, TMarshaler>(function, value);
     }
 }

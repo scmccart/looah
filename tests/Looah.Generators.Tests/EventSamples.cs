@@ -44,6 +44,18 @@ public partial class Beacon
     [LuaMember]
     public void Light(int power) => Lit?.Invoke(power);
 
+    [LuaMember]
+    public event EventHandler? Fallen;
+
+    public int Falls { get; private set; }
+
+    [LuaMember]
+    public void Fall()
+    {
+        Falls++;
+        Fallen?.Invoke(this, EventArgs.Empty);
+    }
+
     public int? Ask(int x) => Asked?.Invoke(x);
 
     public void Move(object? sender, double x) => Moved?.Invoke(sender, new MovedArgs(x));

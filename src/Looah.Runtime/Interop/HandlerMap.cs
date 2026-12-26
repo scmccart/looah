@@ -108,7 +108,7 @@ internal sealed class HandlerMap
 
         Free();
         (_entries, _buckets) = ([], []);
-        GC.KeepAlive(this);
+        GC.SuppressFinalize(this);
     }
 
     private static long Bytes(int size) => size == 0 ? 0 : (2 * MemoryBudget.ArrayHeader) + ((long)size * SlotSize);

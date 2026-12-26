@@ -1,5 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Looah;
@@ -9,22 +7,31 @@ namespace Looah;
 /// and come off their events when the engine is disposed (D-093).
 /// </summary>
 /// <remarks>
-/// Weak handles on the delegate and the object, so that neither lives longer for being here. One that the host takes off
-/// stays until .NET has collected it. It has a finalizer, for the handles, and so must not lead to its engine.
+/// <para>Weak handles on the delegate and the object, so that neither lives longer for being here. An entry goes only once .NET
+/// has collected its delegate. Not when a script removes the function, as only the event knows which of several equal delegates
+/// that takes off, if any; nor when the object is collected, as it may have passed the delegate on.</para>
+/// <para>It has a finalizer, for the handles, and so must not lead to its engine.</para>
 /// </remarks>
 internal sealed class SubscriptionList
 {
     private const int MinCapacity = 8;
-    private const int SlotSize = 32;
+    private const int SlotSize = 24;
 
     // Twice the references that RemoveAll may have .NET copy: 16,384 delegates on one object.
     private const long MaxCopied = 1L << 28;
+
+    // What that allocates at most. .NET's lists can have twice the room they need.
+    private const long MaxCopiedBytes = MaxCopied * 8;
 
     // The delegate, its place in the event's own list, which has up to twice as many as it needs, and two handles.
     private const int EntrySize = LuaHandler.DelegateSize + 16 + (2 * WeakStore.HandleSize);
 
     private Entry[] _entries = [];
     private int _used;
+
+    // How many scripts removed since .NET last collected, which are likely still among the entries.
+    private int _removed;
+    private int _collections;
 
     ~SubscriptionList() => Free();
 
@@ -50,38 +57,35 @@ internal sealed class SubscriptionList
         {
             Handler = new WeakGCHandle<Delegate>(handler),
             Source = source is null ? default : new WeakGCHandle<object>(source),
-            IsStatic = source is null,
             Remove = remove,
-            Key = Key(handler),
         };
         GC.KeepAlive(this);
     }
 
     /// <summary>
-    /// Forgets the last one added that equals <paramref name="handler"/> on this event, which is the one .NET takes off. The
-    /// rest stay in order, for that to hold the next time.
+    /// Notes that a script removes a function, and gives the work that is: .NET searches and copies the event's list, which may
+    /// have all there are.
     /// </summary>
-    /// <returns>
-    /// How many there were. The search looks at each, and .NET copies those of the event, so a script that removes one pays
-    /// for as many.
-    /// </returns>
-    public int Remove(object? source, Delegate handler, Action<object?, Delegate> remove)
+    /// <remarks>
+    /// Those removed since the last collection don't count, or a loop that adds and removes one would pay for its garbage. They
+    /// may be on their events still, if the host didn't take them off, but not for long: each copy of a long list is garbage too.
+    /// </remarks>
+    public int CountRemoval()
     {
-        var count = _used;
-        var key = Key(handler);
-        for (var i = count - 1; i >= 0; i--)
+        var collections = GC.CollectionCount(0);
+        if (collections != _collections)
         {
-            ref var e = ref _entries[i];
-            if (e.Key == key && e.TryGet(out var known, out var on) && ReferenceEquals(on, source) && known.Equals(handler) && e.Remove == remove)
-            {
-                e.Dispose();
-                _entries.AsSpan(i + 1, count - i - 1).CopyTo(_entries.AsSpan(i));
-                _entries[--_used] = default;
-                break;
-            }
+            _collections = collections;
+            _removed = 0;
+            Sweep();
         }
 
-        GC.KeepAlive(this);
+        var count = _used - _removed;
+        if (count > 0)
+        {
+            _removed++;
+        }
+
         return count;
     }
 
@@ -100,13 +104,47 @@ internal sealed class SubscriptionList
     }
 
     /// <summary>
-    /// Takes the delegates off their events. .NET copies an event's list to take one off, so n of them cost n² / 2, which a
-    /// script could make hours of. An object with too many for <see cref="MaxCopied"/> keeps them.
+    /// Takes the delegates off their events, and forgets them. .NET copies an event's list to take one off, so n of them cost
+    /// n² / 2, which a script could make hours of. An object with too many for <see cref="MaxCopied"/> keeps them. So do the
+    /// rest if many objects turn out to share one long list, which only what .NET allocates tells.
     /// </summary>
     /// <returns>The first exception of a host's accessor, or null.</returns>
     public Exception? RemoveAll()
     {
         Exception? first = null;
+        if (_used > 0)
+        {
+            var counts = CountBySource();
+            var allocated = GC.GetAllocatedBytesForCurrentThread();
+
+            // The accessors may run anything, so this reads the list anew each time.
+            for (var i = _used - 1; i >= 0 && GC.GetAllocatedBytesForCurrentThread() - allocated <= MaxCopiedBytes; i--)
+            {
+                if (i >= _used || !_entries[i].TryGet(out var handler, out var source) || !counts.ContainsKey(source ?? _entries[i].Remove))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    _entries[i].Remove(source, handler);
+                }
+                catch (Exception exception)
+                {
+                    first ??= exception;
+                }
+            }
+        }
+
+        Free();
+        _entries = [];
+        GC.SuppressFinalize(this);
+        return first;
+    }
+
+    // How many each object has, or each static event, but for those with too many.
+    private Dictionary<object, long> CountBySource()
+    {
         var counts = new Dictionary<object, long>(ReferenceEqualityComparer.Instance);
         foreach (ref var e in _entries.AsSpan(0, _used))
         {
@@ -129,43 +167,19 @@ internal sealed class SubscriptionList
             }
         }
 
-        // The accessors may run anything, so this reads the list anew each time, from the end, as entries only move down.
-        for (var i = _used - 1; i >= 0; i--)
-        {
-            if (i >= _used || !_entries[i].TryGet(out var handler, out var source) || !counts.ContainsKey(source ?? _entries[i].Remove))
-            {
-                continue;
-            }
-
-            try
-            {
-                _entries[i].Remove(source, handler);
-            }
-            catch (Exception exception)
-            {
-                first ??= exception;
-            }
-        }
-
-        Free();
-        _entries = [];
-        GC.KeepAlive(this);
-        return first;
+        return counts;
     }
-
-    // Tells most delegates apart without following a handle.
-    private static int Key(Delegate handler) => RuntimeHelpers.GetHashCode(handler.Target);
 
     private static long Bytes(int size) => size == 0 ? 0 : MemoryBudget.ArrayHeader + ((long)size * SlotSize);
 
-    // Drops those whose delegate or object .NET has collected.
+    // Drops those whose delegate .NET has collected.
     private void Sweep()
     {
         var live = 0;
         for (var i = 0; i < _used; i++)
         {
             ref var e = ref _entries[i];
-            if (e.TryGet(out _, out _))
+            if (e.Handler.TryGetTarget(out _))
             {
                 _entries[live++] = e;
             }
@@ -175,8 +189,13 @@ internal sealed class SubscriptionList
             }
         }
 
-        Array.Clear(_entries, live, _used - live);
-        _used = live;
+        if (live < _used)
+        {
+            Array.Clear(_entries, live, _used - live);
+            _used = live;
+            _removed = 0;
+        }
+
         GC.KeepAlive(this);
     }
 
@@ -193,25 +212,20 @@ internal sealed class SubscriptionList
     private struct Entry
     {
         public WeakGCHandle<Delegate> Handler;
-        public WeakGCHandle<object> Source;
+        public WeakGCHandle<object> Source;   // not allocated for a static event
         public Action<object?, Delegate> Remove;
-        public int Key;
-        public bool IsStatic;
 
         /// <summary>The delegate and its object (null if static), or false if .NET has collected either.</summary>
-        public readonly bool TryGet([NotNullWhen(true)] out Delegate? handler, out object? source)
+        public readonly bool TryGet([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Delegate? handler, out object? source)
         {
             source = null;
-            return Handler.TryGetTarget(out handler) && (IsStatic || Source.TryGetTarget(out source));
+            return Handler.TryGetTarget(out handler) && (!Source.IsAllocated || Source.TryGetTarget(out source));
         }
 
         public void Dispose()
         {
             Handler.Dispose();
-            if (!IsStatic)
-            {
-                Source.Dispose();
-            }
+            Source.Dispose();
         }
     }
 }

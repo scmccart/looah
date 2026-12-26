@@ -285,7 +285,7 @@ Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 8
   class with a binding, or something [copied to a table](#exchange-tables). For others, write an `ILuaMarshaler<T>` and name it in `[LuaMarshal(typeof(...))]` on the member or
   parameter, or in `[assembly: LuaMarshaler(typeof(...))]`.
 - **A method can take `ref LuaCallContext`** alone and return its number of results, to read any arguments itself.
-- **What can't be bound is a build error** at the member. That includes events, for now.
+- **What can't be bound is a build error** at the member.
 
 For a class you can't change, mark a partial class as its binding:
 
@@ -442,6 +442,75 @@ Console.WriteLine(engine.Call(chunk.Function).AsString()); // 7 of 9, a wand
   writes it, such as `"int"`. For a class with a binding it is the binding's name, so two classes that one method lists
   need different ones. `[LuaInclude("Get", TypeArguments = new[] { typeof(int) })]`
   does the same for a class you don't own.
+
+### Events and callbacks
+
+A marked event gives scripts two methods, `add_` and `remove_`, and a parameter of a delegate type takes a Lua function:
+
+```csharp
+[LuaObject]
+public partial class Boss
+{
+    [LuaMember]
+    public event Action<int>? Damaged;
+
+    [LuaMember]
+    public int Health { get; private set; } = 10;
+
+    [LuaMember]
+    public void Hit(int amount)
+    {
+        Health -= amount;
+        Damaged?.Invoke(amount);
+    }
+
+    [LuaMember]
+    public bool Check(Func<int, bool> test) => test(Health);
+}
+```
+
+```csharp
+var engine = new LuaEngine(new LuaEngineOptions { HandlerError = e => Console.WriteLine("script: " + e.Message) });
+engine.Open(LuaLibraries.Safe);
+var boss = new Boss();
+engine.Globals[engine.CreateString("boss")] = engine.Binding<Boss.LuaBinding>().ToLua(boss);
+var chunk = (LuaLoadResult.Loaded)engine.Load(
+    """
+    local log = "hit for"
+    local function on_damaged(amount) log = log .. " " .. amount end
+    boss:add_damaged(on_damaged)
+    boss:hit(3)
+    boss:remove_damaged(on_damaged)
+    boss:add_damaged(function() error("no more", 0) end)
+    return boss:check(function(health) return health == 7 end) and log
+    """,
+    "=sample");
+Console.WriteLine(engine.Call(chunk.Function).AsString()); // hit for 3
+boss.Hit(1); // script: no more
+engine.Dispose();
+boss.Hit(1); // the script's handler is gone
+```
+
+- **.NET's rules apply.** A function added twice is called twice, and removing it takes one away. Removing one that isn't
+  there does nothing. Only a function can be added, not a table with `__call`.
+- **Set `HandlerError`.** It gets the Lua errors of handlers and callbacks, and the delegate then returns the default of its
+  type. Without it they are thrown to the code that raised the event, and the handlers after it aren't called. A "C stack
+  overflow" goes on to the script that raised the event, if one did.
+- **Disposing the engine takes its handlers off the events,** so a mod can be reloaded while your objects live on. A delegate
+  you kept yourself does nothing from then on. An object to which scripts added more than 16,384 handlers keeps them, as
+  taking them off could take hours. They do nothing either, and nor do those added through a view object that is gone.
+- **A handler and all that its function holds count against `MaxMemory`** for as long as .NET has the delegate. An event
+  that holds its handlers weakly loses a script's: nothing else keeps them.
+- **The same function gives an equal delegate** for parameters of one type in one class, so an `Off(callback)` of your own
+  finds what `On(callback)` added. Two classes, even a base and a derived one, get different ones.
+- **`(object sender, T e)` handlers get the sender** if it is an object of the class that declares the event, and otherwise
+  nil. A plain `EventArgs` is left out.
+- **Raise events on the engine's thread.** A handler runs Lua, and an engine isn't thread-safe. A handler can't yield.
+- **Raising an event allocates nothing** if its arguments don't: numbers, and objects that scripts hold.
+- **What can't be bound is a build error:** delegates with `ref`, `out`, span or pointer parameters, and delegates as
+  properties, results or parts of other types.
+- **Two engines can share an object.** An error whose object is a table or a function reaches the other engine's scripts as
+  text, so that they get no way into the first. Don't pass a `LuaTable` or another Lua value through such an object yourself.
 
 ### What scripts see
 

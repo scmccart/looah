@@ -151,8 +151,8 @@ public sealed partial class LuaEngine : IDisposable
         }
 
         _disposed = true;
+        Handlers.DetachAll();   // first, as the accessors that take them off may raise events
         var first = Subscriptions.RemoveAll();
-        Handlers.DetachAll();
         for (var i = _owned.Count - 1; i >= 0; i--)
         {
             try
@@ -533,7 +533,7 @@ public sealed partial class LuaEngine : IDisposable
             }
             catch (LuaException e) when (!AttachTraceback(thread, depth, e))
             {
-                error = e.In(this);
+                error = e;
             }
 
             // This call's frames are still in place, so the handler sees where the error happened. (Frames of a nested
