@@ -616,7 +616,7 @@ public sealed partial class LuaEngine : IDisposable
     /// </summary>
     internal bool TryEnterNested(int allowance = 0)
     {
-        if (_nesting >= Options.MaxNesting + allowance || !System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+        if (!CanNest(1 - allowance))
         {
             return false;
         }
@@ -624,6 +624,10 @@ public sealed partial class LuaEngine : IDisposable
         _nesting++;
         return true;
     }
+
+    /// <summary>Whether <paramref name="levels"/> more nested calls fit.</summary>
+    private bool CanNest(int levels) =>
+        _nesting + levels <= Options.MaxNesting && System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack();
 
     internal void LeaveNested() => _nesting--;
 
@@ -804,15 +808,7 @@ public sealed partial class LuaEngine : IDisposable
     internal void CollectNow()
     {
         CollectRequested = false;
-
-        // The running thread and those waiting on it, down to the main thread: their slots above what they use are dead, and
-        // so are the frames, which still name the functions that ran in them.
-        for (var thread = Current; thread is not null; thread = thread.Resumer)
-        {
-            thread.ClearSlots(Interpreter.ScratchSlot(thread), thread.Stack.Length);
-            Array.Clear(thread.Frames, thread.Depth + 1, thread.Frames.Length - thread.Depth - 1);
-        }
-
+        ClearDead();
         if (!Options.AllowCollect)
         {
             return;
@@ -824,7 +820,31 @@ public sealed partial class LuaEngine : IDisposable
 
         // After the collections, so what a dead key's value kept alive goes at the next Collect, as in Lua 5.1.
         Memory.WeakSweeper.SweepAll();
+        if (Memory.WeakSweeper.HasReleased)
+        {
+            Memory.Measure();   // which frees those that nothing leads to
+        }
+
         Strings.Sweep();
+    }
+
+    // Has .NET find all that is garbage, whatever AllowCollect says, and queue the userdata with a __gc.
+    private void FindGarbage()
+    {
+        ClearDead();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+    }
+
+    // The running thread and those waiting on it, down to the main thread: their slots above what they use are dead, and so
+    // are the frames, which still name the functions that ran in them.
+    private void ClearDead()
+    {
+        for (var thread = Current; thread is not null; thread = thread.Resumer)
+        {
+            thread.ClearSlots(Interpreter.ScratchSlot(thread), thread.Stack.Length);
+            Array.Clear(thread.Frames, thread.Depth + 1, thread.Frames.Length - thread.Depth - 1);
+        }
     }
 
     internal void EnterChecked()

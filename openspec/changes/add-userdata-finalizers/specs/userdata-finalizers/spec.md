@@ -56,7 +56,7 @@ The system SHALL raise an error of a handler that `collectgarbage` runs in the c
 - **THEN** the option gets the error, and the second handler runs
 
 ### Requirement: Finalizers keep the memory limit
-The system SHALL NOT count userdata that wait for their handler against the engine's memory limit, as it doesn't count other garbage, except for those that running handlers dropped and for what scripts add to those that wait.
+The system SHALL NOT count userdata that wait for their handler against the engine's memory limit, as it doesn't count other garbage, but SHALL bound what handlers and scripts add to those that wait, or pass on from one to the next.
 
 #### Scenario: Large tables wait
 - **WHEN** a script drops proxies whose metatables hold large tables, many times the limit in all
@@ -64,8 +64,16 @@ The system SHALL NOT count userdata that wait for their handler against the engi
 
 #### Scenario: A handler that drops without end
 - **WHEN** a handler makes and drops such proxies in an endless loop, and .NET collects them
-- **THEN** it is refused memory once they reach the limit
+- **THEN** it is refused memory once they reach a few times the limit
 
 #### Scenario: A handler that fills the others
 - **WHEN** a handler gets the userdata that wait from a table with weak keys, and stores a large table in the metatable of each
-- **THEN** it is refused memory once it has added at most twice the limit
+- **THEN** it is refused memory once it has added a few times the limit
+
+#### Scenario: Data passed on
+- **WHEN** each handler moves what its userdata leads to on to a new userdata and drops that, while the script adds more
+- **THEN** the script is refused memory, and what the engine holds stays within a few times the limit
+
+#### Scenario: Garbage found late
+- **WHEN** .NET finds dropped userdata only while handlers run, and those lead to more than the limit
+- **THEN** no handler is refused memory because of it

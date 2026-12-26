@@ -251,7 +251,7 @@ internal static class Interpreter
         if (waits || engine.CollectRequested)
         {
             engine.CollectNow();
-            engine.RunFinalizers(raise: waits);
+            engine.RunFinalizers(raise: waits && thread.PendingRaise);
         }
         else if (engine.FinalizersRequested)
         {

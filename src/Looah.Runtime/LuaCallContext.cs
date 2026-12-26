@@ -422,16 +422,18 @@ public ref partial struct LuaCallContext
     /// <summary>
     /// Asks for a collection, as <see cref="LuaEngine.Collect"/> makes, once this function returns <see cref="Continue"/>, and
     /// for <paramref name="then"/> to run in this function's place after it, with no values. An error in a <c>__gc</c> that
-    /// the collection runs passes through this function.
+    /// the collection runs goes to <see cref="LuaEngineOptions.HandlerError"/>. With none set, or if
+    /// <paramref name="raiseErrors"/> is true, it passes through this function.
     /// </summary>
     /// <remarks>Values pushed before this call stay where they are.</remarks>
     /// <returns><see cref="Continue"/>, which this function must return.</returns>
-    public readonly int CollectThen(LuaContinuation then)
+    public readonly int CollectThen(LuaContinuation then, bool raiseErrors = false)
     {
         ArgumentNullException.ThrowIfNull(then);
         var thread = _thread;
         ThrowIfPending(thread);
         thread.PendingThen = then;
+        thread.PendingRaise = raiseErrors;
         thread.Pending = PendingKind.Collect;
         return Continue;
     }

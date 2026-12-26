@@ -553,9 +553,9 @@ internal sealed class BaseLibrary : LuaLibrary
         switch (option)
         {
             case 2: // collect
-                return c.CollectThen(static (ref LuaCallContext c, bool _, int _) => c.Return(0));
+                return c.CollectThen(static (ref LuaCallContext c, bool _, int _) => c.Return(0), raiseErrors: true);
             case 4: // step
-                return c.CollectThen(static (ref LuaCallContext c, bool _, int _) => c.Return(true));
+                return c.CollectThen(static (ref LuaCallContext c, bool _, int _) => c.Return(true), raiseErrors: true);
             case 3: // count
                 return c.Return(HeapCount());
             default:

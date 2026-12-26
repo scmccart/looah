@@ -1,12 +1,14 @@
+using System.Runtime.CompilerServices;
+
 namespace Looah;
 
 // The __gc of userdata (add-userdata-finalizers, D-097).
 public sealed partial class LuaEngine
 {
-    private bool _finalizing;
+    // The nesting levels there must be for a pass: a handler has one turn, and an error for want of them would use it up.
+    private const int FinalizerNesting = 2;
 
-    /// <summary>Whether handlers are being run.</summary>
-    internal bool IsFinalizing => _finalizing;
+    private bool _finalizing;
 
     /// <summary>Finalizers wait, and a script made one more: they run when the innermost loop next leaves.</summary>
     internal bool FinalizersRequested;
@@ -42,7 +44,7 @@ public sealed partial class LuaEngine
     {
         FinalizersRequested = false;
         var queue = Memory.Finalizers;
-        if (_finalizing || _disposed || !queue.HasWaiting)
+        if (_finalizing || _disposed || !queue.HasWaiting || !CanNest(FinalizerNesting))
         {
             return;
         }
@@ -50,34 +52,72 @@ public sealed partial class LuaEngine
         _finalizing = true;
         try
         {
-            queue.Take();
-            while (!_disposed && queue.Next() is { } finalizer)
+            if (!Memory.ShouldLook)
             {
-                var userdata = finalizer.Userdata;
-                var handler = userdata.Metatable?.GetMetamethod(MetaMethod.Gc) ?? default;
-                finalizer.Finish(hasHandler: !handler.IsNil);
-                if (handler.IsNil)
-                {
-                    continue;
-                }
+                RunWaiting(raise);
+                return;
+            }
 
-                LuaException error;
-                try
+            // Data may be moved from one dead userdata to the next, past the memory limit (MemoryBudget.ShouldLook).
+            FindGarbage();
+            var much = Memory.LookAtWaiting();
+            try
+            {
+                RunWaiting(raise);
+            }
+            finally
+            {
+                // After an error too, or a handler could end each pass before this.
+                if (much && !_disposed)
                 {
-                    Call(handler, userdata);
-                    continue;
-                }
-                catch (LuaException e) when (!raise && Options.HandlerError is not null)
-                {
-                    error = e;
-                }
+                    FindGarbage();
+                    if (Memory.WaitingIsTooMuch())
+                    {
+                        queue.Discard();
+                        if (raise || Options.HandlerError is null)
+                        {
+                            LuaThrow.NotEnoughMemory();
+                        }
 
-                Options.HandlerError(error);
+                        Options.HandlerError(new LuaException("not enough memory"));
+                    }
+                }
             }
         }
         finally
         {
             _finalizing = false;
+        }
+    }
+
+    // Not inlined, so that none of the userdata is left on the .NET stack afterwards.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void RunWaiting(bool raise)
+    {
+        var queue = Memory.Finalizers;
+        queue.Take();
+        while (!_disposed && queue.Next() is { } finalizer)
+        {
+            var userdata = finalizer.Userdata;
+            var handler = userdata.Metatable?.GetMetamethod(MetaMethod.Gc) ?? default;
+            finalizer.Finish(hasHandler: !handler.IsNil);
+            if (handler.IsNil)
+            {
+                continue;
+            }
+
+            LuaException error;
+            try
+            {
+                Call(handler, userdata);
+                continue;
+            }
+            catch (LuaException e) when (!raise && Options.HandlerError is not null)
+            {
+                error = e;
+            }
+
+            Options.HandlerError(error);
         }
     }
 

@@ -74,6 +74,11 @@ internal sealed class WeakStore : CriticalFinalizerObject
     /// </summary>
     public long MeasureMemory(MemoryTrace trace)
     {
+        if (_state == State.Deferred)
+        {
+            Revive();   // something leads to it
+        }
+
         // The slots go with dead entries too, at the next rehash.
         trace.AddWeaklyHeld(default, Math.Max(0L, _entries.Length - MinCapacity) * EntrySize);
         trace.AddScan(3 * _entries.Length);
@@ -163,8 +168,8 @@ internal sealed class WeakStore : CriticalFinalizerObject
     public void FreeHandles() => FreeAll(_entries);
 
     /// <summary>
-    /// Empties a store that was found dead twice, on the engine's thread. One that was used in between has come back, and
-    /// stays as it is.
+    /// Empties a store that was found dead twice, on the engine's thread. One that was used or measured in between has come
+    /// back, and stays as it is.
     /// </summary>
     public void EndRelease()
     {
@@ -184,7 +189,7 @@ internal sealed class WeakStore : CriticalFinalizerObject
         _state = State.Released;
     }
 
-    // A script uses a store that was found dead: a userdata's handler has brought it back.
+    // A script uses a store that was found dead, or could: a userdata has brought it back.
     private void Revive()
     {
         if (_state == State.Released)
@@ -323,7 +328,7 @@ internal sealed class WeakStore : CriticalFinalizerObject
         {
             if (_state != State.Normal)
             {
-                Revive();   // first, or the sweeper could empty it
+                Revive();   // before a rehash measures memory, which could empty it
             }
 
             _sweeper.BeforeWrite();

@@ -65,6 +65,8 @@ internal sealed class MemoryBudget
     private MemoryTrace? _trace;
     private long _granted;             // Remaining after the last measurement
     private long _sinceCollection;     // charged since the last full collection, up to the last measurement
+    private long _sinceLook;           // the same since the last look at what waits (ShouldLook)
+    private int _lookedAt;             // the full collections there had been then
 
     /// <summary>Creates a budget of <paramref name="max"/> bytes.</summary>
     public MemoryBudget(LuaEngine engine, long max)
@@ -188,7 +190,9 @@ internal sealed class MemoryBudget
     public long Measure()
     {
         _sinceCollection += _granted - Remaining;
+        _sinceLook += _granted - Remaining;
         WeakSweeper.SweepAll();   // or the values of keys already collected would count
+        var released = WeakSweeper.TakeReleased();   // before the trace, which must see all that may lead to one of them
         var trace = _trace ??= new MemoryTrace();
         trace.Begin();
         _engine.MeasureRoots(trace);
@@ -198,7 +202,8 @@ internal sealed class MemoryBudget
             holder.MeasureMemory(new LuaMemoryMeter(trace));
         }
 
-        var live = trace.Finish(Finalizers, _engine.IsFinalizing) + _engine.MeasureIds(trace) + InFlight;
+        var live = trace.Finish(Finalizers) + _engine.MeasureIds(trace) + InFlight;
+        WeakSweeper.EndRelease(released);
         if (Finalizers.HasWaiting)
         {
             _engine.RequestFinalizers();   // so what doesn't count goes soon, before a script can add to it
@@ -213,6 +218,39 @@ internal sealed class MemoryBudget
         }
 
         return live;
+    }
+
+    // A handler can move what its userdata leads to on to another and drop that, or a script can, through weak keys. The
+    // data then lives for ever, but is garbage or waits at each measurement. It takes a full collection to find what has
+    // been moved, and an allocation to add to it. So there is a look at it before the first pass after both a full
+    // collection and charges of half the limit: LuaEngine.RunFinalizers has .NET find all garbage, and measures what waits.
+    // If that is much, it does the same after the pass. What waits then was there to be moved, as other garbage has gone.
+
+    /// <summary>Whether it is time to look for data that is moved from one dead userdata to the next.</summary>
+    public bool ShouldLook => _sinceLook + _granted - Remaining >= Max / 2 && GC.CollectionCount(2) != _lookedAt;
+
+    /// <summary>The first look, once .NET has found all garbage. Returns whether what waits is much.</summary>
+    public bool LookAtWaiting()
+    {
+        Finalizers.Recount();
+        Measure();
+        Looked();
+        return Finalizers.Waiting > _slack;
+    }
+
+    /// <summary>The second look, after a pass and another collection. Returns whether what waits must go.</summary>
+    public bool WaitingIsTooMuch()
+    {
+        Finalizers.CountAll();
+        var live = Measure();
+        Looked();
+        return live > Max && Finalizers.Waiting > _slack;
+    }
+
+    private void Looked()
+    {
+        _sinceLook = 0;
+        _lookedAt = GC.CollectionCount(2);
     }
 
     /// <summary>Measures if what is left may not cover <paramref name="need"/>, so a caller can use all there really is.</summary>
@@ -273,8 +311,24 @@ internal sealed class MemoryBudget
     //
     // Safe wherever a charge is, as any allocation there could make .NET collect: nothing is cleared to help it, so
     // a value held only by a local variable or a dead stack slot stays. Finalizers aren't waited for: they may be a host's.
+    //
+    // But they are if what waits for its __gc has grown. That may be garbage which .NET found only now, so once in a pass,
+    // and once until the next, it is measured afresh with all garbage found. What it grows by from then on was the script's.
+    // Whatever was charged since the last collection: a script could ask for as many with collectgarbage.
     private bool TryCollect(long bytes, long least)
     {
+        if (Finalizers.MayRecount && _engine.Options.AllowCollect)
+        {
+            CountCollection();
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Finalizers.Recount();
+            if (Measure() + bytes <= Max)
+            {
+                return true;
+            }
+        }
+
         if (_trace!.WithoutWeakKeys + InFlight + least > Max || !_engine.Options.AllowCollect)
         {
             return false;
@@ -291,16 +345,19 @@ internal sealed class MemoryBudget
             return false;
         }
 
-        _sinceCollection = 0;
-        Collections++;
-
-        // As two more measurements: what the engine holds, and not how long the process's heap took.
-        if (_engine.IsRunning)
-        {
-            _engine.Current.CountSteps(2 * _trace.Steps);
-        }
-
+        CountCollection();
         GC.Collect();
         return Measure() + bytes <= Max;
+    }
+
+    // As two more measurements: what the engine holds, and not how long the process's heap took.
+    private void CountCollection()
+    {
+        _sinceCollection = 0;
+        Collections++;
+        if (_engine.IsRunning)
+        {
+            _engine.Current.CountSteps(2 * _trace!.Steps);
+        }
     }
 }

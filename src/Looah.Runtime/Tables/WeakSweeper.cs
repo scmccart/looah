@@ -49,7 +49,7 @@ internal sealed class WeakSweeper
     public void Prepare() => _stores ??= new StoreList();
 
     /// <summary>
-    /// Called by the finalizer of <paramref name="store"/>: has the engine's thread empty it, when the next pass starts.
+    /// Called by the finalizer of <paramref name="store"/>: has the engine's thread empty it at the next measurement.
     /// Returns false if the engine is garbage too.
     /// </summary>
     public bool TryReleaseLater(WeakStore store) => _stores!.TryPush(store);
@@ -59,7 +59,7 @@ internal sealed class WeakSweeper
     {
         if (!_sweeping)
         {
-            if ((Tables == 0 && !_stores!.HasReleased) || GC.CollectionCount(2) == _collections)
+            if (Tables == 0 || GC.CollectionCount(2) == _collections)
             {
                 return;
             }
@@ -86,14 +86,26 @@ internal sealed class WeakSweeper
         _sweeping = true;
         _store = 0;
         _slot = 0;
+    }
 
-        // Not in steps: this takes no longer than filling them did, and happens once.
-        for (var store = _stores?.TakeReleased(); store is not null;)
+    /// <summary>Whether stores wait to be emptied.</summary>
+    public bool HasReleased => _stores is { HasReleased: true };
+
+    /// <summary>Takes the stores that were found dead twice, for <see cref="EndRelease"/>.</summary>
+    public WeakStore? TakeReleased() => _stores?.TakeReleased();
+
+    /// <summary>
+    /// Empties the stores from <paramref name="released"/> on that nothing leads to. Call it after a trace that has marked
+    /// all there is, userdata that wait included. Not in steps: it takes no longer than filling them did.
+    /// </summary>
+    public void EndRelease(WeakStore? released)
+    {
+        while (released is not null)
         {
-            var next = store.NextReleased;
-            store.NextReleased = null;
-            store.EndRelease();
-            store = next;
+            var next = released.NextReleased;
+            released.NextReleased = null;
+            released.EndRelease();
+            released = next;
         }
     }
 

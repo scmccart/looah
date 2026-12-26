@@ -203,7 +203,7 @@ public sealed class FinalizerTests
         Assert.Equal(1, Number(lua, "n"));
     }
 
-    // Each proxy leads to 160 KB, and the limit is 8 MB. All of a batch are found dead at once, more than the limit.
+    // Each proxy leads to 256 KB, and the limit is 8 MB. All of a batch are found dead at once, more than the limit.
     private const string Heavy = """
         local function heavy(gc) local t = {} for i = 1, 1e4 do t[i] = i end getmetatable(proxy(gc)).t = t end
         """;
@@ -234,10 +234,113 @@ public sealed class FinalizerTests
         Run(lua, Heavy + " proxy(function() for i = 1, 1000 do n = i heavy(print) if i % 10 == 0 then collect() end end end)");
         Collect();
         Assert.Equal("not enough memory", Assert.Throws<LuaException>(lua.Engine.RunFinalizers).Message);
-        Assert.InRange(Number(lua, "n"), 30, 100);
+        Assert.InRange(Number(lua, "n"), 30, 200);
     }
 
-    // The loop calls nothing, so no handler can run. It adds 160 KB at a time through metatables that it then lets go.
+    // At each measurement the data is garbage, or under a userdata that waits.
+    [Theory]
+    [InlineData("getmetatable(proxy(gc)).data = getmetatable(p).data")]
+    [InlineData("getmetatable(proxy(gc)).data = getmetatable(p).data error('oops', 0)")]
+    [InlineData("local spare = table.remove(spares) if spare then getmetatable(spare).data = getmetatable(p).data end")]
+    public void What_handlers_pass_on_counts(string pass)
+    {
+        var lua = New(new LuaEngineOptions { MaxMemory = 8 << 20 });
+        lua.Set("collect", lua.Engine.CreateFunction("collect", (ref LuaCallContext _) =>
+        {
+            Collect();
+            return 0;
+        }));
+        var before = GC.GetTotalMemory(forceFullCollection: true);
+        Run(lua, $$"""
+            spares = {}
+            local function gc(p) {{pass}} end
+            for i = 1, 5000 do spares[i] = proxy(gc) end
+            for i = 1, 200 do
+              local _, message = pcall(function()
+                getmetatable(proxy(gc)).data = ('x'):rep(1e6) .. i
+                if i % 4 == 0 then collect() end
+              end)
+              if message == 'not enough memory' then n = n + 1 end
+            end
+            """);
+        Assert.InRange(GC.GetTotalMemory(forceFullCollection: true) - before, long.MinValue, 40 << 20);
+        Assert.InRange(Number(lua, "n"), 1, 200);
+        GC.KeepAlive(lua);
+    }
+
+    // The first pass starts with one that is light. Its handler drops what the script had, more than the limit in all, and
+    // .NET finds that during the pass. Then an error leaves some waiting while .NET finds more.
+    [Fact]
+    public void Garbage_found_late_is_no_growth()
+    {
+        var lua = New(new LuaEngineOptions { MaxMemory = 8 << 20 });
+        lua.Set("collect", lua.Engine.CreateFunction("collect", (ref LuaCallContext _) =>
+        {
+            Collect();
+            return 0;
+        }));
+        Run(lua, Heavy + """
+
+            local function work() for i = 1, 100 do local t = {} for j = 1, 1e4 do t[j] = j end end end
+            local function count() n = n + 1 end
+            local function fill(metatables)
+              for i = 1, 20 do local t = {} for j = 1, 1e4 do t[j] = j end metatables[i].t = t end
+            end
+            local users = { {}, {} }
+            for u = 1, 2 do for i = 1, 20 do users[u][i] = proxy(count) end end
+            local metatables = { {}, {} }
+            for u = 1, 2 do for i = 1, 20 do metatables[u][i] = getmetatable(users[u][i]) end end
+            proxy(function()
+              collect()
+              work()
+              n = n + 1
+            end)
+            collect()          -- the light one waits; no .NET call that would run it from here on
+            for u = 1, 2 do
+              fill(metatables[u])
+              users[u], metatables[u] = nil
+            end
+            newproxy(true)
+            work()
+            proxy(count)
+            proxy(function() error('oops', 0) end)
+            assert(not pcall(collectgarbage))
+            work()
+            for i = 1, 40 do heavy(count) end
+            collect()
+            work()
+            """);
+        lua.Engine.Collect();
+        Assert.Equal(82, Number(lua, "n"));
+    }
+
+    // A handler has one turn. One that couldn't nest would have an error use it up.
+    [Fact]
+    public void None_run_without_room_to_nest()
+    {
+        var lua = New(new LuaEngineOptions { HandlerError = _errors.Add });
+        lua.Set("collect", lua.Engine.CreateFunction("collect", (ref LuaCallContext _) =>
+        {
+            Collect();
+            return 0;
+        }));
+        Run(lua, """
+            for i = 1, 3 do proxy(function() n = n + 1 end) end
+            local function nest()
+              if not pcall(string.gsub, 'x', 'x', nest) then
+                collect()
+                newproxy(true)
+                assert(n == 0)
+              end
+            end
+            nest()
+            """);
+        lua.Engine.Collect();
+        Assert.Equal(3, Number(lua, "n"));
+        Assert.Empty(_errors);
+    }
+
+    // The loop calls nothing, so no handler can run. It adds 256 KB at a time through metatables that it then lets go.
     [Fact]
     public void What_a_loop_without_calls_adds_counts()
     {
@@ -253,10 +356,10 @@ public sealed class FinalizerTests
               n = n + 1
             end
             """)).Message);
-        Assert.InRange(Number(lua, "n"), 30, 130);
+        Assert.InRange(Number(lua, "n"), 30, 200);
     }
 
-    // All wait, and their weak keys still give them. Each gets 160 KB, and the limit is 8 MB, for what a handler adds before
+    // All wait, and their weak keys still give them. Each gets 256 KB, and the limit is 8 MB, for what a handler adds before
     // the first measurement and again after it. While no handler runs, the measurement has them run, so none keeps its table.
     [Theory]
     [InlineData(true)]
@@ -284,7 +387,7 @@ public sealed class FinalizerTests
         if (byHandler)
         {
             Assert.Equal("not enough memory", Assert.Throws<LuaException>(lua.Engine.RunFinalizers).Message);
-            Assert.InRange(Number(lua, "n"), 30, 130);
+            Assert.InRange(Number(lua, "n"), 30, 200);
         }
         else
         {
@@ -383,6 +486,7 @@ public sealed class FinalizerTests
                 weak.n = n + 1
               end
               if n < 20 then getmetatable(proxy(gc)).weak = weak return end
+              assert(weak.first == 1 and weak.n == (used and 21 or 1))
               weak.last = {}
               assert(type(weak.last) == 'table')
               local last for k in pairs(weak) do if k == 'last' then last = k end end
@@ -460,6 +564,20 @@ public sealed class FinalizerTests
             end
             print(opened)
             """));
+    }
+
+    [Fact]
+    public void Another_handlers_error_doesnt_reach_who_opens_a_file()
+    {
+        var lua = New(new LuaEngineOptions { HandlerError = _errors.Add });
+        lua.Engine.Open(LuaLibraries.Io(new LuaMemoryFileSystem(), new LuaIoOptions { MaxOpenFiles = 2 }));
+        Assert.Equal("true\n", lua.Run("""
+            io.open('a.txt', 'w'):close()
+            local function drop() proxy(function() error('oops', 0) end) io.open('a.txt') io.open('a.txt') end
+            drop()
+            print(io.type(io.open('a.txt')) == 'file')
+            """));
+        Assert.Equal("oops", Assert.Single(_errors).Message);
     }
 
     [Fact]

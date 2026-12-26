@@ -35,7 +35,7 @@ Hooks stay on, unlike in 5.1, so an instruction budget covers handlers. A handle
 
 ### D4. Errors
 
-`collectgarbage` raises the first error in its caller, so `pcall(collectgarbage)` catches it. The rest stay queued. For this `collectgarbage` asks for the collection as it would ask for a call, with `CollectThen`: its frame stays in place, the loop leaves the .NET stack, and then the function continues.
+`collectgarbage` raises the first error in its caller, so `pcall(collectgarbage)` catches it. The rest stay queued. For this `collectgarbage` asks for the collection as it would ask for a call, with `CollectThen`: its frame stays in place, the loop leaves the .NET stack, and then the function continues. A function that opens a file does the same (D6), but its script has nothing to do with the handlers, so their errors are treated as elsewhere.
 
 Elsewhere the error belongs to no caller. It goes to `HandlerError`, and the next handler runs. Without that option it is thrown, or raised in the script that runs.
 
@@ -50,7 +50,7 @@ A userdata that is brought back can lead to a weak table that was collected with
 
 When the handler runs, the sentinel registers once more. A second finalization marks the userdata as gone for good and counts as well. A userdata without a handler is gone as soon as that is found out. A traversal skips a key that is gone, so no script can get it, and the weak table behind it, from a long handle.
 
-A store waits like this only once. Otherwise a script that drops proxies as fast as .NET collects would keep every weak table it ever dropped, and garbage isn't in the memory limit. The second time, the finalizer hands the store to the engine's thread, which empties it when it next measures memory or begins a sweep. No other thread could: the store may be back, and in use. If a script has used it since, it is left alone.
+A store waits like this only once. Otherwise a script that drops proxies as fast as .NET collects would keep every weak table it ever dropped, and garbage isn't in the memory limit. The second time, the finalizer hands the store to the engine's thread, which empties it after the next measurement of memory. No other thread could: the store may be back, and in use. If the measurement reached it, or a script has used it, it is left alone.
 
 ### D6. Files
 
@@ -64,16 +64,28 @@ A sentinel is charged with its userdata. Userdata that wait in the queue don't c
 
 But a script can still reach what waits: in a handler, through weak keys, or through a metatable it has kept. What it stores there would be free. So:
 
-- What handlers drop while they run counts, since nothing takes it before they end.
-- What else waits counts for its growth since the first measurement after the last pass, or of the one that runs. After an error the rest keeps that first size.
+- What waits counts for its growth since the first measurement of the pass, or since the last pass if none runs. After an error the rest keeps that first size.
+- Garbage that .NET finds late looks like growth too. So before that has memory refused, .NET finds all of it, once in each pass and once between two, and it is measured afresh.
 - If any wait when a script's memory is measured, they are run when a .NET function next returns.
 
-What escapes the limit is therefore what was added before the first measurement, at most the limit once more. The price is that garbage .NET finds between two measurements with no pass between them looks like growth. That takes a loop that makes no .NET call, or a handler's error that left others waiting, and a lot under dead userdata. Such a script can be refused memory.
+That bounds what is added in one pass. But a handler can also move its data on to another userdata and drop that. The data then lives for ever, and at each measurement it is garbage, or waits and was there before. Only .NET's full collections find it again, and only allocation adds to it. So the first pass after both a full collection and charges of half the limit takes a closer look:
+
+1. .NET collects, so all garbage with a handler waits. What it leads to is measured. If that is at most an eighth of the limit, the pass is like any other.
+2. Otherwise .NET collects again after the pass. Garbage from before it is gone by then, so what waits now was moved, and all of it counts.
+3. If that is over the limit, the waiting userdata are dropped without running their handlers, and "not enough memory" is raised as a handler's error is.
+
+An engine can therefore hold several times its limit for a while, but not without end. An engine with no `__gc` never looks. `AllowCollect` doesn't turn the look off, since without it there is no limit.
+
+A handler has one turn, so none are run without room for a nested call: they wait.
 
 A weak table whose key waits still holds the entry's value, and that counts. So a script that keeps a lot under such keys can be refused memory which its handlers would free.
 
 ## Risks
 
 - **When a handler runs depends on .NET's collector,** so a replay can differ in when, and in whether an error it raises hits a script. 5.1 depends on its collector too, but that is the same in every run. A host that needs replays can leave out `newproxy`.
-- **Tables that only a dead userdata leads to leave weak tables before its handler runs.** In 5.1 they stay.
+- **What is brought back isn't quite what it was,** where 5.1 shows no difference:
+  - Tables that only a dead userdata leads to leave weak tables before its handler runs, and get another text from `tostring`. A bound object that only it leads to gets a second userdata when it next crosses.
+  - A userdata without a handler, or whose handler has run, that another's handler brings back is left out when a weak table is traversed. A lookup still finds it.
+  - A weak key whose userdata got its first `__gc` only afterwards (through `debug.setmetatable` or the host) goes before the handler runs.
+- **A host object with a .NET finalizer of its own is finalized before the `__gc` sees it,** unless the host holds it. The guide says so.
 - **A script can have .NET collect by reaching the file limit,** as with `collectgarbage`. `AllowCollect` turns off both.

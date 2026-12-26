@@ -79,6 +79,7 @@ internal sealed class FinalizerQueue
     private readonly List<LuaFinalizer> _taken = [];
     private int _next;
     private long _uncounted = long.MaxValue;   // the bytes that don't count, once measured
+    private bool _recounted;
     private long _order;
 
     /// <summary>
@@ -120,7 +121,7 @@ internal sealed class FinalizerQueue
         if (_next == _taken.Count)
         {
             // Not if an error left some: a script could add to those before each error.
-            _uncounted = long.MaxValue;
+            StartCount();
         }
 
         if (_next * 2 >= _taken.Count)
@@ -156,7 +157,7 @@ internal sealed class FinalizerQueue
 
         _taken.Clear();
         _next = 0;
-        _uncounted = long.MaxValue;
+        StartCount();
         if (_taken.Capacity > KeptCapacity)
         {
             _taken.Capacity = 0;
@@ -167,35 +168,65 @@ internal sealed class FinalizerQueue
 
     // What waits was garbage when .NET found it, and other garbage doesn't count: a script would be refused memory because
     // of it. But until its turn a script can add to it, in a handler, through weak keys, or through a metatable it has kept,
-    // and could keep anything there. So what waits counts for its growth since the first measurement after the last pass, or
-    // of this one. What is pushed during a pass counts in full, as nothing takes it before the end, and the handlers may
-    // have made it.
-    //
-    // More garbage that .NET finds before the next pass looks like growth too. A measurement asks for a pass, so that takes a
-    // script that makes no .NET call between two of them.
+    // and could keep anything there. So what waits counts for its growth since the first measurement of the pass, or since
+    // the last one if none runs. More garbage that .NET finds looks like growth too, so before that has memory refused, all
+    // of it is found and measured afresh, once (MemoryBudget.TryCollect).
 
-    /// <summary>Marks what was taken and has not run.</summary>
-    public void MarkTaken(MemoryTrace trace)
+    /// <summary>What only the userdata that wait led to at the last measurement, in bytes.</summary>
+    public long Waiting { get; private set; }
+
+    /// <summary>Whether growth counted at the last measurement, and may have been garbage that .NET found late.</summary>
+    public bool MayRecount => !_recounted && Waiting > _uncounted;
+
+    /// <summary>Has the next measurement count nothing that waits, but growth from then on.</summary>
+    public void Recount()
+    {
+        _uncounted = long.MaxValue;
+        _recounted = true;
+    }
+
+    /// <summary>Has all that waits count, until the next pass.</summary>
+    public void CountAll()
+    {
+        _uncounted = 0;
+        _recounted = true;
+    }
+
+    /// <summary>Marks the userdata that wait.</summary>
+    public void Mark(MemoryTrace trace)
     {
         foreach (var finalizer in CollectionsMarshal.AsSpan(_taken)[_next..])
         {
             trace.Mark(new LuaValue(finalizer.Userdata));
         }
-    }
 
-    /// <summary>What counts of the <paramref name="bytes"/> that only what waits, and wasn't pushed by a pass, leads to.</summary>
-    public long CountGrowth(long bytes)
-    {
-        _uncounted = Math.Min(_uncounted, bytes);
-        return bytes - _uncounted + (_taken.Capacity * 8L);
-    }
-
-    /// <summary>Marks what was pushed and not taken.</summary>
-    public void MarkPushed(MemoryTrace trace)
-    {
         for (var pushed = _pushed; pushed is not null; pushed = pushed.Next)
         {
             trace.Mark(new LuaValue(pushed.Userdata));
         }
+    }
+
+    /// <summary>What counts of the <paramref name="bytes"/> that only the userdata that wait lead to.</summary>
+    public long CountGrowth(long bytes)
+    {
+        Waiting = bytes;
+        _uncounted = Math.Min(_uncounted, bytes);
+        return bytes - _uncounted + (_taken.Capacity * 8L);
+    }
+
+    /// <summary>Lets go of all that wait. Their handlers never run.</summary>
+    public void Discard()
+    {
+        Take();
+        while (Next() is { } finalizer)
+        {
+            finalizer.Finish(hasHandler: false);
+        }
+    }
+
+    private void StartCount()
+    {
+        _uncounted = long.MaxValue;
+        _recounted = false;
     }
 }

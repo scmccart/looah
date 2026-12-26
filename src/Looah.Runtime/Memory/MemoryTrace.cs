@@ -84,9 +84,9 @@ internal sealed class MemoryTrace
 
     /// <summary>
     /// Visits all that the marked roots reach, then what only userdata in <paramref name="waiting"/> lead to, and returns
-    /// the size of what counts. <paramref name="handling"/> says whether a handler runs.
+    /// the size of what counts.
     /// </summary>
-    public long Finish(FinalizerQueue? waiting = null, bool handling = false)
+    public long Finish(FinalizerQueue? waiting = null)
     {
         Drain();
         WithoutWeakKeys = _total - _weakBytes;
@@ -94,20 +94,9 @@ internal sealed class MemoryTrace
         if (waiting is not null)
         {
             var reached = _total;
-            waiting.MarkTaken(this);
-            if (!handling)
-            {
-                waiting.MarkPushed(this);
-            }
-
+            waiting.Mark(this);
             Reach();
             _total = reached + waiting.CountGrowth(_total - reached);
-            if (handling)
-            {
-                waiting.MarkPushed(this);   // in full
-                Reach();
-            }
-
             WithoutWeakKeys += _total - reached;
         }
 
