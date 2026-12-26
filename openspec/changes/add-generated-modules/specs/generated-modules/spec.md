@@ -51,7 +51,7 @@ The system SHALL call the partial method `OnInstall`, if the host writes it, wit
 - **THEN** a script reaches it as `game.Player`
 
 ### Requirement: Calls allocate nothing
-Calling a module's function with numbers, booleans or cached strings SHALL allocate nothing once warm.
+Calling a module's function SHALL allocate nothing once warm, but for what its parameters and results need as .NET values: numbers and booleans need nothing, and a `string` parameter needs a .NET string.
 
 #### Scenario: Warm call
 - **WHEN** a script calls `game.add(1, 2)` in a loop

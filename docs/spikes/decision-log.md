@@ -131,7 +131,7 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** .NET calls Lua by renting slots at the running thread's `Top` (`BeginCall`/`LuaCall`). Typed calls marshal straight into those slots through `LuaMarshal<T>`: primitives are folded per instantiation, and other types use a registered converter. `[LuaContract]` interfaces and delegates get source-generated adapters, and `[LuaExport]` static methods get generated `ContextFunction` glue. Nothing allocates per call.
 - **Alternatives:** `params object[]` or `Value[]` call APIs (what the competitors do: 120–864 B per call); runtime-built delegates (`Delegate.CreateDelegate`, expression trees), which break under NativeAOT.
 - **Evidence:** `CallStyles`: `Invoke` 53 ns against 168–326 ns for Lua-CSharp, NLua and MoonSharp. The allocation-free claim is asserted in `CallTests` and `ContractTests`. The generator snapshots and diagnostics are in `GeneratorTests`, and the NativeAOT harness checks pass with no warnings.
-- **Revisit if:** the interop type-coverage spike needs conversions that `LuaMarshal<T>` cannot fold (then generate per-signature marshalling instead). (As built in M1, D-068: the typed calls are `LuaEngine.Invoke<…>`, and the conversions `LuaConvert<T>` with `RegisterConversion<T>`. They are strict, and a warm call allocates nothing. The generated adapters are M3's.)
+- **Revisit if:** the interop type-coverage spike needs conversions that `LuaMarshal<T>` cannot fold (then generate per-signature marshalling instead). (As built in M1, D-068: the typed calls are `LuaEngine.Invoke<…>`, and the conversions `LuaConvert<T>` with `RegisterConversion<T>`. They are strict, and a warm call allocates nothing. The generated adapters are M3's. As built there, `[LuaModule]` classes take the place of `[LuaExport]`, D-094.)
 
 ### D-028 Async through a host-pumped scheduler; errors stay .NET exceptions
 - **Decided:** Lua resumes only inside `LuaScheduler.Tick`/`RunPending` on the host's thread. A task that completes elsewhere only enqueues its coroutine. Exported `async` methods yield and park on their task. Timers sit in a priority queue. .NET awaits a coroutine through `RunAsync`. Lua errors are .NET exceptions carrying a Lua value, with a traceback when they reach the host. A .NET exception thrown by a callback becomes userdata, so `pcall` catches it and the original is kept as `InnerException`.
@@ -1298,3 +1298,29 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - A tight loop of adding and removing pays for its garbage: removals get dearer until the next collection.
   - `Dispose` can't take back a callback that the host kept from a method's argument. The delegate stays with the host, and does nothing.
 - **Revisit if:** hosts need callable tables as handlers, delegates as properties, or handlers that yield.
+
+### D-094 A class marked `[LuaModule]` becomes a library
+- **Decided:** the generator makes a partial class a `LuaLibrary`, so a host opens it as it opens the standard ones: `engine.Open(new GameApi(world))`. This replaces the `[LuaExport]` static methods and `RegisterLua(table)` that D-027 planned:
+  - **The host makes the object, with its own constructor.** What a module can reach is visible where it is opened (host-ports R1). A static class can't be a library, and is refused with that advice.
+  - **It is a plain table of functions,** new at each `Install`, as those of the standard libraries are. Marked methods are functions whether static or not, and their overloads and parameters are read and printed as those of a class object (D-091, D-092).
+  - **Constants and readonly fields are values,** converted once. Properties and fields that can change are refused (LUA004), as the table would hold a copy that looks live.
+  - **One object can be opened in several engines.** Its functions take the engine from the call.
+  - **`Type` with `[LuaInclude]` takes static members of a class the host doesn't own,** such as `MathF`. `Global = true` leaves out the table. The partial method `OnInstall` adds what isn't generated.
+  - **An event's sender is nil,** as scripts have no object for the module.
+  - **A class that can't be a module is LUA012.**
+- **Alternatives:** static methods only, which pushes the host's state into statics that all engines share; a userdata like a class object, which scripts can't change, but which `pairs` doesn't list and which would differ from `string` and `math`; live properties through a metatable, which `[LuaObject]` already gives.
+- **Evidence:** `ModuleBenchmarks`, a script's call in a loop. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux:
+
+  | Function | By hand | Generated | Allocated |
+  |---|---:|---:|---:|
+  | static, two numbers | 34.2 ns | 35.8 ns | 0 B |
+  | of the object, one number | 30.2 ns | 30.6 ns | 0 B |
+  | a string | 44.2 ns | 41.1 ns | 32 B, the .NET string |
+
+  The differences are within the spread.
+- **Costs:**
+  - A script can change a module's table for all scripts that share the globals.
+  - A module replaces a global of its name, `string` too.
+  - `require` doesn't find modules, as `package.loaded` lists only the standard libraries.
+  - `[LuaInclude]` takes all overloads of a name, and refuses those a call can't tell apart. `MathF.Round` needs `Parameters` to pick some, as an enum and a whole number are both numbers.
+- **Revisit if:** hosts want read-only modules, or modules through `require`.
