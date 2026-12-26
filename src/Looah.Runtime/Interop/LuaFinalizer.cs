@@ -185,7 +185,7 @@ internal sealed class FinalizerQueue
         _recounted = true;
     }
 
-    /// <summary>Has all that waits count, until the next pass.</summary>
+    /// <summary>Has all that waits count, until <see cref="StartCount"/>.</summary>
     public void CountAll()
     {
         _uncounted = 0;
@@ -224,7 +224,8 @@ internal sealed class FinalizerQueue
         }
     }
 
-    private void StartCount()
+    /// <summary>Has only growth from the next measurement on count, which may be measured afresh once.</summary>
+    public void StartCount()
     {
         _uncounted = long.MaxValue;
         _recounted = false;

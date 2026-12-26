@@ -237,7 +237,9 @@ internal sealed class MemoryBudget
         Finalizers.CountAll();
         var live = Measure();
         Looked();
-        return live > Max && Finalizers.Waiting > _slack;
+        var tooMuch = live > Max && Finalizers.Waiting > _slack;
+        Finalizers.StartCount();   // or garbage that .NET finds before the next pass would count
+        return tooMuch;
     }
 
     private void Looked()
@@ -305,38 +307,55 @@ internal sealed class MemoryBudget
     // Safe wherever a charge is, as any allocation there could make .NET collect: nothing is cleared to help it, so
     // a value held only by a local variable or a dead stack slot stays. Finalizers aren't waited for: they may be a host's.
     //
-    // But they are if what waits for its __gc has grown. That may be garbage which .NET found only now, so once in a pass,
-    // and once until the next, it is measured afresh with all garbage found. What it grows by from then on was the script's.
-    // Whatever was charged since the last collection: a script could ask for as many with collectgarbage.
+    // But they are if what waits for its __gc has grown, before this or by a collection made here. That may be garbage which
+    // .NET found only now, so once in a pass, and once until the next, it is measured afresh with all garbage found. What it
+    // grows by from then on was the script's. Whatever was charged since the last collection: a script could ask for as many
+    // with collectgarbage.
     private bool TryCollect(long bytes, long least)
     {
-        if (Finalizers.MayRecount && _engine.Options.AllowCollect)
+        if (!_engine.Options.AllowCollect)
         {
+            return false;
+        }
+
+        if (!Finalizers.MayRecount)
+        {
+            if (_trace!.WithoutWeakKeys + InFlight + least > Max)
+            {
+                return false;
+            }
+
+            GC.Collect(1);
+            if (Measure() + bytes <= Max)
+            {
+                return true;
+            }
+        }
+
+        if (!Finalizers.MayRecount)
+        {
+            if (_sinceCollection < _betweenCollections)
+            {
+                return false;
+            }
+
             CountCollection();
             GC.Collect();
-            GC.WaitForPendingFinalizers();
-            Finalizers.Recount();
-            return Measure() + bytes <= Max;
-        }
+            if (Measure() + bytes <= Max)
+            {
+                return true;
+            }
 
-        if (_trace!.WithoutWeakKeys + InFlight + least > Max || !_engine.Options.AllowCollect)
-        {
-            return false;
-        }
-
-        GC.Collect(1);
-        if (Measure() + bytes <= Max)
-        {
-            return true;
-        }
-
-        if (_sinceCollection < _betweenCollections)
-        {
-            return false;
+            if (!Finalizers.MayRecount)
+            {
+                return false;
+            }
         }
 
         CountCollection();
         GC.Collect();
+        GC.WaitForPendingFinalizers();
+        Finalizers.Recount();
         return Measure() + bytes <= Max;
     }
 

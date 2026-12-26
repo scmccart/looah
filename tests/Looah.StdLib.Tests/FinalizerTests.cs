@@ -332,6 +332,32 @@ public sealed class FinalizerTests
         Assert.Equal(82, Number(lua, "n"));
     }
 
+    // collectgarbage looks at what waits before and after its pass. All of it counts in the second look, but not from then on.
+    [Fact]
+    public void Garbage_found_after_a_look_is_no_growth()
+    {
+        var lua = New(new LuaEngineOptions { MaxMemory = 8 << 20 });
+        Run(lua, Heavy + """
+
+            local function count() n = n + 1 end
+            local function fill(metatables)
+              for i = 1, 20 do local t = {} for j = 1, 1e4 do t[j] = j end metatables[i].t = t end
+            end
+            local users, metatables = {}, {}
+            for i = 1, 20 do users[i] = proxy(count) metatables[i] = getmetatable(users[i]) end
+            local others = {}
+            for i = 1, 20 do others[i] = {} end
+            fill(metatables)                   -- 5 MB, in use
+            for i = 1, 8 do heavy(count) end   -- 2 MB to look at
+            collectgarbage()
+            users, metatables = nil
+            collect()                          -- the 5 MB wait, and no .NET call runs them from here on
+            fill(others)                       -- 5 MB more
+            """);
+        lua.Engine.Collect();
+        Assert.Equal(28, Number(lua, "n"));
+    }
+
     // A handler has one turn. One that couldn't nest would have an error use it up.
     [Fact]
     public void None_run_without_room_to_nest()
@@ -381,8 +407,8 @@ public sealed class FinalizerTests
     {
         var lua = New(new LuaEngineOptions { MaxMemory = 8 << 20 });
         Run(lua, """
-            local all, filled = setmetatable({}, { __mode = 'k' }), false
-            handled = 0
+            local all = setmetatable({}, { __mode = 'k' })
+            handled, filled = 0, true
             function fill()
               handled = handled + 1
               if filled then return end
@@ -397,6 +423,7 @@ public sealed class FinalizerTests
             for i = 1, 400 do all[proxy(fill)] = true end
             """);
         Collect();
+        Run(lua, "filled = false");   // only now, as .NET may have collected some already, whose handlers have run
         if (byHandler)
         {
             Assert.Equal("not enough memory", Assert.Throws<LuaException>(lua.Engine.RunFinalizers).Message);

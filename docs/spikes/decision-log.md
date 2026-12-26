@@ -1409,7 +1409,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - A finalizer on every userdata: .NET charges for it at each allocation.
   - Counting all that waits: the stress run below was then refused memory under the server collector.
   - Counting none of it: the attacks above.
-- **Evidence:** `base/finalizers`, recorded from PUC-Rio; six lines of the official suite no longer skipped; `FinalizerTests`. A stress run of a million handlers with weak tables, under .NET's workstation and server collectors, found nothing wrong. The NativeAOT harness's output equals the JIT's. `FinalizerBenchmarks`, `BindingBenchmarks` and `ScriptBenchmarks` before and after, two runs each. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores:
+- **Evidence:** `base/finalizers`, recorded from PUC-Rio; six lines of the official suite no longer skipped; `FinalizerTests`. A stress run of a million handlers with weak tables, under .NET's workstation and server collectors, found nothing wrong. CI found a script refused memory for its garbage where .NET's young generation is large, so the runtime's and library's tests also ran with one of 256 KB and of 256 MB (`DOTNET_GCgen0size`). The NativeAOT harness's output equals the JIT's. `FinalizerBenchmarks`, `BindingBenchmarks` and `ScriptBenchmarks` before and after, two runs each. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores:
 
   | Work | Before | After |
   |---|---:|---:|
