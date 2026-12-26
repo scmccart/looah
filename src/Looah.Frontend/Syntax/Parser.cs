@@ -572,7 +572,7 @@ internal sealed class Parser
 
         switch (_lx.Current.Kind)
         {
-            case TokenKind.Comma when first is SuffixedExpr s && Array.Exists(s.Suffixes, x => x.IsSafe):
+            case TokenKind.Comma when first is SuffixedExpr s && Array.Exists(s.Suffixes, x => x.IsSafe || x is MethodSuffix { IsSafeCall: true }):
                 throw SyntaxError(LuaDiagnosticKind.InvalidAssignment);   // ?. skips one assignment, not several
             case TokenKind.BangNe:
                 _lx.ErrorAssignExpectedAtBang();
@@ -918,7 +918,7 @@ internal sealed class Parser
         List<Suffix>? suffixes = null;
         while (true)
         {
-            var suffix = _lx.Current.Kind == TokenKind.SafeDot && allowSafe ? SafeSuffix() : Suffix(_lx.LastLine);
+            var suffix = _lx.Current.Kind == TokenKind.SafeDot && allowSafe ? SafeSuffix() : Suffix(_lx.LastLine, allowSafe);
             if (suffix is null)
             {
                 return suffixes is null ? primary : new SuffixedExpr(primary, [.. suffixes], _lx.LastLine);
@@ -939,13 +939,14 @@ internal sealed class Parser
         }
 
         // A '.' here is no field: Suffix must not see it.
-        var suffix = _lx.Current.Kind == TokenKind.Dot ? null : Suffix(prevLine);
+        var suffix = _lx.Current.Kind == TokenKind.Dot ? null : Suffix(prevLine, allowSafe: true);
         return (suffix ?? FieldName(prevLine)) with { IsSafe = true };
     }
 
     /// <summary>One suffix, or null if there is none.</summary>
     /// <param name="prevLine">The line before it, or before the <c>?.</c> in front of it.</param>
-    private Suffix? Suffix(int prevLine)
+    /// <param name="allowSafe">Whether a method name may have a <c>?.</c> after it.</param>
+    private Suffix? Suffix(int prevLine, bool allowSafe)
     {
         switch (_lx.Current.Kind)
         {
@@ -963,7 +964,7 @@ internal sealed class Parser
                 _lx.Next();
                 var name = CheckName();
                 var nameLine = _lx.LastLine;
-                var isSafeCall = TestNext(TokenKind.SafeDot);
+                var isSafeCall = allowSafe && TestNext(TokenKind.SafeDot);
                 var args = FunctionArguments();
                 return new MethodSuffix(name, prevLine, nameLine, isSafeCall, args);
             }

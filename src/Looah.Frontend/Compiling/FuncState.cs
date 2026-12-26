@@ -221,9 +221,7 @@ internal sealed class FuncState
     /// </summary>
     public void ExitIfNil(int register, ref int exits)
     {
-        var jump = JumpOnNil(register, isNil: true);
-        Concat(ref jump, exits);   // in front, so that a long chain doesn't walk its list again for every link
-        exits = jump;
+        Prepend(ref exits, JumpOnNil(register, isNil: true));
     }
 
     /// <summary>Points the jumps of a chain with <c>?.</c> here.</summary>
@@ -371,7 +369,17 @@ internal sealed class FuncState
         Jpc = jpc;
     }
 
-    public void Concat(ref int l1, int l2)
+    /// <summary>
+    /// Adds a jump to a list, in front: a construct that adds one for each of its parts then doesn't walk its list again
+    /// each time, as PUC-Rio does, which would take time quadratic in the source. The order in a list is not observable.
+    /// </summary>
+    public void Prepend(ref int list, int jump)
+    {
+        Concat(ref jump, list);
+        list = jump;
+    }
+
+    private void Concat(ref int l1, int l2)
     {
         if (l2 == ExpDesc.NoJump)
         {
@@ -817,7 +825,7 @@ internal sealed class FuncState
                 throw new System.Diagnostics.UnreachableException(e.Kind.ToString());   // variables were discharged
         }
 
-        Concat(ref e.False, pc);
+        Prepend(ref e.False, pc);
         PatchToHere(e.True);
         e.True = ExpDesc.NoJump;
     }
@@ -846,7 +854,7 @@ internal sealed class FuncState
                 throw new System.Diagnostics.UnreachableException(e.Kind.ToString());   // variables were discharged
         }
 
-        Concat(ref e.True, pc);
+        Prepend(ref e.True, pc);
         PatchToHere(e.False);
         e.False = ExpDesc.NoJump;
     }

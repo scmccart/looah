@@ -353,7 +353,7 @@ public sealed class FrameApiTests
         var main = isDirective ? engine.Compile($"# 1 \"{name}\"\n{functions}") : engine.Compile(functions, name);
         var proto = ((LuaClosure)main).Proto;
         Assert.Equal(Functions, proto.Protos.Length);
-        Assert.All(proto.Protos,child => Assert.Same(proto.ChunkId, child.ChunkId));
+        Assert.All(proto.Protos, child => Assert.Same(proto.ChunkId, child.ChunkId));
         Assert.InRange(proto.Chunk.Size, 2L * Length, (2L * Length) + 4096);
     }
 

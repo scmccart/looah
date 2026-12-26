@@ -364,11 +364,13 @@ internal static class LuaErrors
     /// The last instruction before <paramref name="lastPc"/> that set <paramref name="register"/>, following forward
     /// jumps that stay before it, as PUC-Rio's symbolic execution does (symbexec); or -1 if it is the final return.
     /// </summary>
-    private static int LastSetter(LuaProto proto, int lastPc, int register)
+    private static int LastSetter(LuaProto proto, int lastPc, int register) => LastSetter(proto, 0, lastPc, register, -1);
+
+    // The same from pc on, where what set the register before is given.
+    private static int LastSetter(LuaProto proto, int pc, int lastPc, int register, int last)
     {
         var code = proto.Code;
-        var last = -1;
-        for (var pc = 0; pc < lastPc; pc++)
+        for (; pc < lastPc; pc++)
         {
             var i = code[pc];
             var op = Instruction.GetOp(i);
@@ -399,19 +401,18 @@ internal static class LuaErrors
                     var dest = pc + 1 + Instruction.GetSBx(i);
                     if (pc < dest && dest <= lastPc)
                     {
-                        // After a test of this very register for nil, which 5.1's operators never leave a value in, the
-                        // jump is one of LuaJIT 3's (add-luajit-3-syntax D11), and it names what LuaJIT does: after
-                        // a ?? b that is b, and after a chain with ?. nothing.
+                        // The register was just tested for nil: this may be a ?? b or a?.b (add-luajit-3-syntax D11). If
+                        // nothing after the jump sets it, LuaJIT names b's variable, set in the code the jump skips, or
+                        // for ?. none. After Lua 5.1's operators something always does, so its names don't change.
+                        // Each a ?? b in b is a level of recursion, which the limit on nesting bounds.
                         var test = pc == 0 ? 0 : code[pc - 1];
-                        var isNilTest = Instruction.GetOp(test) == OpCode.Eq && Instruction.GetB(test) == register
+                        if (Instruction.GetOp(test) == OpCode.Eq && Instruction.GetB(test) == register
                             && Instruction.IsConstant(Instruction.GetC(test))
-                            && proto.Constants[Instruction.ConstantIndex(Instruction.GetC(test))].IsNil;
-                        if (isNilTest && Instruction.GetA(test) == 0)
+                            && proto.Constants[Instruction.ConstantIndex(Instruction.GetC(test))].IsNil)
                         {
-                            break;
+                            last = Instruction.GetA(test) == 0 ? LastSetter(proto, pc + 1, dest, register, last) : -1;
                         }
 
-                        last = isNilTest ? -1 : last;
                         pc += Instruction.GetSBx(i);
                     }
 

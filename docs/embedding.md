@@ -75,6 +75,22 @@ on LuaJIT gives the same output here.
   - Hexadecimal fractions and binary exponents (`0x1.8p-3`), and binary numerals (`0b101`, also in `tonumber`).
   - Bytes 128–255 in names (`local café = 1`).
   - A byte-order mark at the start of a chunk is skipped.
+- **LuaJIT 3's syntax,** which LuaJIT 2.1 has too:
+  - `c ? a : b`, `a ?? b` (`b` if `a` is nil), and `a?.b`, which is nil if `a` is. After a nil the rest of the chain
+    is skipped: `t?.a.b[f()]` doesn't call `f`. Also `t?.[k]`, `f?.(x)`, `o?.:m(x)` and `o:m?.(x)`.
+  - `x += 1`, and the same with `-` `*` `/` `%` `..` `&` `|` `~` `<<` `>>` `~>>`.
+  - `continue`, and `const x = 1`, which can't be assigned or declared again in its scope. Both words are still names.
+  - `x -> x * 2`, `|a, b| -> a + b`, and `|...| -> do … end`.
+  - `&` `|` `~` `<<` `>>` `~>>` on 32-bit integers, as in the `bit` library.
+  - `!`, `&&`, `||` and `!=` for `not`, `and`, `or` and `~=`.
+  - `1_000_000`, semicolons anywhere, and line directives (`# 12 "file.lua"`) for tools that generate Lua.
+- **What may surprise in it.** These are LuaJIT's rules:
+  - The bit operators refuse a string, even `"3"`, and call no metamethods. `bit.bor("3", 0)` still works.
+  - `0xffffffff & -1` is -1: results are signed.
+  - `return f?.()` returns one value, and so does `f?.()` as an argument. `local a, b = f?.()` gets both.
+  - In `c ? a : b`, a method call as `a` needs parentheses, because of its colon: `c ? (o:m()) : b`. So does another
+    `? :` in that place.
+  - `a != b` compares and `a ~= b` as a statement assigns: it is exclusive or.
 - **Libraries:**
   - `bit`, and `table.new`/`table.clear` through `require`.
   - `load`, `loadstring` and `loadfile` take a mode and an environment.
@@ -90,10 +106,10 @@ on LuaJIT gives the same output here.
   - `load` accepts a string.
   - `assert(false, nil)` raises nil.
   - A file's `lines` returns one nil at the end of the file.
+  - A line that starts with `#` and a number is a line directive. 5.1 reads it as the length of a number, an error.
 - **Left out:**
   - The FFI and `jit.*`: they need native code.
   - Loading LuaJIT bytecode: precompiled code is refused.
-  - The syntax LuaJIT 3.0 backports to 2.1 (`continue`, `!=`, `+=` and the rest): a later change adds it.
   - `upvalueid` on .NET functions, which have no upvalues.
   - Where LuaJIT differs from 5.1 in ways its extensions page doesn't list (most argument-error wording,
     `tonumber("inf")`, unknown escapes such as `\q`), looah keeps PUC-Rio 5.1.5's behaviour.
@@ -103,14 +119,14 @@ var log = new MemoryStream();
 var engine = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(log) });
 engine.Open(LuaLibraries.Safe);
 var chunk = (LuaLoadResult.Loaded)engine.Load("""
-    for i = 1, 3 do
-      if i == 2 then goto continue end
-      print(i, bit.band(0x0f, 0b110 + i), "\x41")
-      ::continue::
+    const items = { { name = "sword" }, {}, { name = "shield" } }
+    for i, item in ipairs(items) do
+      if !item.name then continue end
+      print(i, item.name, #item.name > 5 ? "long" : "short", item.owner?.name ?? "nobody", 0b110 & i)
     end
     """, "=sample");
 engine.Call(chunk.Function);
-Console.Write(Encoding.UTF8.GetString(log.ToArray())); // 1	7	A, then 3	9	A
+Console.Write(Encoding.UTF8.GetString(log.ToArray())); // 1 sword short nobody 0, then 3 shield long nobody 2
 ```
 
 ## Run a script
@@ -1053,6 +1069,18 @@ Console.WriteLine(r.Error.AsString());    // sample:1: attempt to index local 't
 An exception thrown by a host function becomes a Lua error whose value is the exception as userdata; when it reaches
 the host, the original is the `InnerException`. Out-of-memory, and faults inside looah itself, are not Lua errors:
 `pcall` doesn't catch them, and they reach the host unchanged.
+
+**Messages and tracebacks are text that the script controls.** It can raise any message, and a line directive
+(`# 1 "host/core.lua"`) makes its errors name another file. To tell which script a function is from, use `ChunkName` of
+`LuaFunction` or `LuaCallLevel`: it is the name the chunk was loaded with, and no script can change it. Escape control
+characters before you log a message.
+
+```csharp
+var engine = new LuaEngine();
+var chunk = (LuaLoadResult.Loaded)engine.Load("# 1 \"host/core.lua\"\nreturn function() end", "@mod.lua");
+LuaFunction f = engine.Call(chunk.Function).AsFunction();
+Console.WriteLine($"{f.ShortSource} {f.ChunkName}"); // host/core.lua @mod.lua
+```
 
 ## Limits
 

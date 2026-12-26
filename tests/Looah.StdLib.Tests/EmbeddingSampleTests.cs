@@ -95,16 +95,28 @@ public sealed partial class EmbeddingSampleTests
         var engine = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(log) });
         engine.Open(LuaLibraries.Safe);
         var chunk = (LuaLoadResult.Loaded)engine.Load("""
-            for i = 1, 3 do
-              if i == 2 then goto continue end
-              print(i, bit.band(0x0f, 0b110 + i), "\x41")
-              ::continue::
+            const items = { { name = "sword" }, {}, { name = "shield" } }
+            for i, item in ipairs(items) do
+              if !item.name then continue end
+              print(i, item.name, #item.name > 5 ? "long" : "short", item.owner?.name ?? "nobody", 0b110 & i)
             end
             """, "=sample");
         engine.Call(chunk.Function);
-        Console.Write(Encoding.UTF8.GetString(log.ToArray())); // 1	7	A, then 3	9	A
+        Console.Write(Encoding.UTF8.GetString(log.ToArray())); // 1 sword short nobody 0, then 3 shield long nobody 2
 
-        Assert.Equal(["1\t7\tA\n3\t9\tA\n"], Console.Lines);
+        Assert.Equal(["1\tsword\tshort\tnobody\t0\n3\tshield\tlong\tnobody\t2\n"], Console.Lines);
+    }
+
+    [Fact]
+    public void Whose_code_it_is()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        var chunk = (LuaLoadResult.Loaded)engine.Load("# 1 \"host/core.lua\"\nreturn function() end", "@mod.lua");
+        LuaFunction f = engine.Call(chunk.Function).AsFunction();
+        Console.WriteLine($"{f.ShortSource} {f.ChunkName}"); // host/core.lua @mod.lua
+
+        Assert.Equal(["host/core.lua @mod.lua"], Console.Lines);
     }
 
     [Fact]

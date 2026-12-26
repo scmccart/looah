@@ -57,9 +57,10 @@ internal static class ChunkFiles
 
     /// <summary>
     /// Compiles a file's <paramref name="source"/>. A first line starting with <c>#</c> (a Unix <c>#!</c> line) is
-    /// skipped, but its newline kept, so line numbers stay right; a line directive stays. When <paramref name="fromFile"/> (not standard
-    /// input), a byte 1B after that line starts the chunk, so it is refused as binary, as <c>load</c> refuses it
-    /// (D-062). The chunk's environment is that of the thread running <paramref name="c"/>.
+    /// skipped, but its newline kept, so line numbers stay right; a line directive stays. When
+    /// <paramref name="fromFile"/> (not standard input), a byte 1B after that line starts the chunk, so it is refused as
+    /// binary, as <c>load</c> refuses it (D-062). The chunk's environment is that of the thread running
+    /// <paramref name="c"/>.
     /// </summary>
     public static LuaLoadResult Load(ref LuaCallContext c, ReadOnlyMemory<byte> source, string chunkName, bool fromFile) =>
         c.Engine.Load(SkipHeader(source, fromFile), chunkName, c.ThreadEnvironment);

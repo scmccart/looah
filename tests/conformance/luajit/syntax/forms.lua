@@ -135,3 +135,10 @@ forms {
   "a.b['c'] //= 1", "a += = 1", "a +=", "a ...= 1", "a .. = 'x'", "a |= 1 b &= 2 c <<= 3 d >>= 4 e ~>>= 5 f ~= 6",
   "x = 1 & & 2", "x = !a", "x = ! ! a", "x = a and !b && c || d",
 }
+
+-- A ?. in one of several targets, and the last line
+forms {
+  "a:m?.().x, b = 1, 2", "b, a:m?.().x = 1, 2", "b, a:m?.().x, c = 1, 2, 3", "a:m?.().x = 1", "a:m?.().x += 1",
+  "a, b:c?.() d", "a[b?.c], d = 1, 2", "a[b:m?.()], d = 1, 2", "# 2147483379\n\n\n\n\n\n\n\n\n\n\n\nx = 1",
+  "# 2147483379\n\n\n\n\n\n\n\n\n\n\n\n\nx = 1", "# 2147483379\n\n\n\n\n\n\n\n\n\n\n\n\n\nx = 1",
+}

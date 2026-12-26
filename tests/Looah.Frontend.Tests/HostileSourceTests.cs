@@ -131,7 +131,6 @@ public class HostileSourceTests
     private static string Source(string name) => name switch
     {
         "add-chain" => "x = " + Join("a", " + ", Links),
-        // Each 'and' or 'or' joins a jump list by walking it, as PUC-Rio does, so long ones are quadratic in both.
         "and-chain" => "x = " + Join("a", " and ", 30_000),
         "or-chain" => "x = " + Join("a", " or ", 30_000),
         "too-long-and-chain" => "x = " + Join("a", " and ", 50_000),

@@ -189,6 +189,7 @@ internal sealed class CodeGenerator
         var skip = ExpDesc.NoJump;   // the parser allows ?. in a single target only
         for (var i = 0; i < targets.Length; i++)
         {
+            System.Diagnostics.Debug.Assert(skip == ExpDesc.NoJump);
             targets[i] = Target(s.Targets[i], out skip);
             if (i > 0 && targets[i].Kind == ExpKind.Local)
             {
@@ -348,7 +349,7 @@ internal sealed class CodeGenerator
         {
             // Leave through a break so the captured locals are closed on every iteration.
             _fs.CodeAbc(OpCode.Close, loop.NActVar, 0, 0);
-            _fs.Concat(ref loop.BreakList, _fs.Jump());
+            _fs.Prepend(ref loop.BreakList, _fs.Jump());
             _fs.PatchToHere(exit);
             LeaveBlock();
             _fs.PatchList(_fs.Jump(), start);
@@ -364,7 +365,7 @@ internal sealed class CodeGenerator
         for (var i = 1; i < s.Clauses.Length; i++)
         {
             _fs.Line = s.Clauses[i - 1].Then.LastLine;
-            _fs.Concat(ref escape, _fs.Jump());
+            _fs.Prepend(ref escape, _fs.Jump());
             _fs.PatchToHere(falseList);
             falseList = TestThenBlock(s.Clauses[i]);
         }
@@ -372,13 +373,13 @@ internal sealed class CodeGenerator
         if (s.Else is not null)
         {
             _fs.Line = s.Clauses[s.Clauses.Length - 1].Then.LastLine;
-            _fs.Concat(ref escape, _fs.Jump());
+            _fs.Prepend(ref escape, _fs.Jump());
             _fs.PatchToHere(falseList);
             Block(s.Else);
         }
         else
         {
-            _fs.Concat(ref escape, falseList);
+            _fs.Prepend(ref escape, falseList);
         }
 
         _fs.PatchToHere(escape);
@@ -498,7 +499,7 @@ internal sealed class CodeGenerator
             _fs.CodeAbc(OpCode.Close, bl.NActVar, 0, 0);
         }
 
-        _fs.Concat(ref bl.BreakList, _fs.Jump());
+        _fs.Prepend(ref bl.BreakList, _fs.Jump());
     }
 
     // ---- Expressions ----

@@ -23,6 +23,7 @@ public class LuaJit3SyntaxTests
             ("&", LuaArithmetic.BAnd), ("|", LuaArithmetic.BOr), ("~", LuaArithmetic.BXor),
             ("<<", LuaArithmetic.Shl), (">>", LuaArithmetic.Shr), ("~>>", LuaArithmetic.Sar),
         ];
+        var all = new StringBuilder();
         foreach (var a in numbers)
         {
             foreach (var b in numbers)
@@ -38,10 +39,15 @@ public class LuaJit3SyntaxTests
             AssertFolds("~" + Literal(a), LuaArithmetic.BNot(a));
         }
 
+        var listings = FrontendBuilds.All.Select(b => b.Describe(all.ToString())).ToArray();
+        Assert.DoesNotContain("error: ", listings[0], StringComparison.Ordinal);
+        Assert.Equal(listings[0], listings[1]);
+
         static string Literal(double value) => value.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
 
-        static void AssertFolds(string expression, double expected)
+        void AssertFolds(string expression, double expected)
         {
+            all.Append("x = ").Append(expression).Append('\n');
             var main = Compile("return " + expression);
             Assert.Equal([OpCode.LoadK, OpCode.Return, OpCode.Return], main.Code.ToArray().Select(Instruction.GetOp));
             Assert.Equal(expected, Assert.IsType<LuaConstant.Number>(Assert.Single(main.Constants.ToArray())).Value);

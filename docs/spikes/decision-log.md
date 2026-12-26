@@ -300,6 +300,7 @@ Decisions made while building `add-lua-front-end`, where the spec was silent or 
 - **Departure (add-luajit-extensions, D-076):** `JMP`'s A field has 5.2's meaning, so A > 0 closes upvalues from register A − 1 before the jump.
   - Only a `goto` that leaves captured locals sets it. The JMP after a test never does, and `IrVerifier` checks that.
   - Code without `goto` compiles exactly as before, and the 13 listings still match `luac5.1`.
+- **Seven opcodes more (add-luajit-3-syntax, D-098):** 38 to 44 are the bit operators. 5.1 code has none of them, and a `continue` sets a `JMP`'s A field too.
 
 ### D-045 Keep LUA_COMPAT_VARARG's `arg` table
 - **Decided:** a vararg function that never mentions `...` gets a local `arg` holding its extra arguments, as PUC-Rio 5.1.5 is built by default (`VarargKind.VarargWithArgTable`). The register is reserved by the front end; the runtime fills it.
@@ -329,6 +330,7 @@ Decisions made while building `add-lua-front-end`, where the spec was silent or 
   - **Binary numerals:** `0b…` is in `LuaNumber.TryParse` (LuaJIT 2.1 proper, commit eb050f9e), so source, `tonumber` and coercion all accept it.
   - **Huge exponents:** they still give `inf` where LuaJIT says "malformed number", because `1e99999999999` is valid 5.1.
   - **The `#` line:** still skipped by file loading only. A byte-order mark is skipped by every loader.
+- **Changed by add-luajit-3-syntax (D-098):** underscores in numerals are read in source, not by `tonumber`. File loading keeps a first line that is a line directive, such as `# 12 "file.lua"`.
 
 ## Values and strings (M1)
 
@@ -785,7 +787,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - semicolons anywhere;
   - line directives.
 
-  They only make former syntax errors valid, and no 5.1 corpus script changes meaning. They are a large front-end addition, so a later change adds them, as the design proposed. Until then `x = ~1` stays a syntax error, and no conformance script uses them.
+  They only make former syntax errors valid, and no 5.1 corpus script changes meaning. They are a large front-end addition, so a later change adds them, as the design proposed. (Added in M3: D-098.)
 - **Where the recordings overruled the design:**
   - **`bit` is in `package.loaded`, not `package.preload`,** like the other standard libraries.
   - **`math.log(x, base)`:** `log2(x) * (1 / log2(base))` for every base, not `Log10` for base 10.

@@ -4,10 +4,10 @@ Every recorded script comes from the pinned LuaJIT (b82d612) through `tools/reco
 
 ## 1. Baseline and shared contracts
 
-- [ ] 1.1 Check that `add-official-test-suite` has landed, and record the baseline: a full-job `ScriptBenchmarks` and `FrontEndBenchmarks` on `main`; verify both result files are saved with the machine, runtime and commit
+- [ ] 1.1 Check that `add-official-test-suite` has landed, and keep `main` at 6a050e4 as the baseline that 4.2 and 6.3 measure in rounds interleaved with the change, since the machine's speed varies from hour to hour; verify the results are saved with the machine, runtime and commit
 - [ ] 1.2 Add the seven bit opcodes to `OpCode`, `Instruction`'s modes, `ProtoListing` and `IrVerifier` (design D10); verify `InstructionTests` and `VerifierTests` cover each one, including an operand out of range, and the 13 `ListingTests` are unchanged
 - [ ] 1.3 Move the 32-bit conversion and the bit operations into `LuaArithmetic`, expose `LuaBits.ToInt32`, and make `BitLibrary` use it (D10); verify `luajit/bit.lua` still matches, `BitLibrary` has no conversion of its own, and a both-builds test over boundary values (±2^31, ±2^32, 2^53 + 2, halves, 1e300, NaN, infinities)
-- [ ] 1.4 Give `Proto` a main-chunk flag, a loaded chunk name beside `Source`, and `LuaDiagnostic` a physical line (D9, D13); verify `DiagnosticTests`, and that no code tests `LineDefined == 0` any more
+- [ ] 1.4 Give `Proto` a main-chunk flag, `LuaChunk` the name it was loaded with, and `LuaDiagnostic` a physical line (D9, D13); verify `DiagnosticTests`, and that no code tests `LineDefined == 0` any more
 
 ## 2. Lexer
 
@@ -25,7 +25,7 @@ Every recorded script comes from the pinned LuaJIT (b82d612) through `tools/reco
 - [ ] 3.6 Add `const` (D7); verify recorded `luajit/syntax/const.lua`, corpus entries for assignment and redeclaration in each form, and a runtime test for `const arg` before a vararg function
 - [ ] 3.7 Add short functions (D8); verify recorded `luajit/syntax/short-functions.lua`, including tail calls, `debug.getinfo` lines and `|...| -> arg`
 - [ ] 3.8 Update the corpus and fuzzers (D14): replace `unexpected-tilde.lua`, add fragments and new-syntax seeds; verify `SyntaxErrorCorpusTests` and `FuzzTests` pass on both builds, and the fuzzer compiles at least one input per new construct
-- [ ] 3.9 Add hostile sources to `HostileSourceTests` (D12): 100,000-link `?.`, `??` and `|` chains, 10,000 `continue`s, nested `?:` and short functions past the limit, many constants with many nested functions; verify each compiles or is rejected on a 256 KB stack, and that instrumented work for `?.` and constants grows linearly rather than by wall clock (testing R7)
+- [ ] 3.9 Add hostile sources to `HostileSourceTests` (D12): 100,000-link `?.`, `??` and `|` chains, 10,000 `continue`s, nested `?:` and short functions past the limit, many constants with many nested functions; verify each compiles or is rejected on a 256 KB stack. That work for `?.` and constants grows linearly is by design, not by a test: an exit is put in front of a list, and constants are looked up in a dictionary. Check it once by measuring sources of doubling length, and record that in the decision log
 
 ## 4. Runtime
 

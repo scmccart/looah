@@ -1,5 +1,5 @@
--- Which variable an error names after LuaJIT 3's operators (add-luajit-3-syntax D10, risks): the operand itself, and
--- nothing for a value that can come from more than one place.
+-- Which variable an error names after LuaJIT 3's operators (add-luajit-3-syntax D10, D11): the operand itself, the one
+-- written last after ?: and ??, and nothing after a chain that ?. can leave.
 local function try(f, ...)
   print((select(2, pcall(f, ...))))
 end
@@ -29,6 +29,20 @@ try(function() return (t?.a)() end)
 try(function() local a = {} return a?.b?.c + 1 end)
 try(function() return t?.a:m() end)
 try(function() return t?.m?.() .. "x" end)
+
+-- Tests for nil that aren't these operators name what Lua 5.1 names.
+try(function() (t.a == nil and t.b or t.c)() end)
+try(function() (t.a ~= nil and t.b or t.c)() end)
+try(function() return (t.a == nil and t.b or t.c).d end)
+try(function() return (nothing == nil and nothing or other)() end)
+try(function() local q = { q = 1 } return (q.q == nil ? t.b : t.c).d end)
+try(function() local q = { q = 1 } return (q.q ~= nil ? t.b : t.c).d end)
+try(function() return (t.a ?? (t.b ?? t.c))() end)
+try(function() return (t.a ?? t.b ?? t.c)() end)
+try(function() return (t.a ?? (t.b and t.c or t.d))() end)
+try(function() return ((t.a == nil and t.b or t.c) ?? t.d)() end)
+try(function() return (t?.a ?? t.b)() end)
+try(function() return (t.a ?? t?.b)() end)
 
 -- Compound assignments name what the long form names.
 try(function() local a a += 1 end)

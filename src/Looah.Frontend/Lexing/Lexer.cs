@@ -20,8 +20,10 @@ internal class Lexer
 {
     private const int Eoz = -1;
 
-    // The largest line a directive may give: LuaJIT's.
-    private const int MaxDirectiveLine = 2147483379;
+    // LuaJIT's limits: the first line past the last one, and the largest a directive may give. Without a directive no
+    // source is long enough to reach them.
+    private const int MaxLine = 0x7FFFFF00;
+    private const int MaxDirectiveLine = MaxLine - 13;
 
     // The source as an array segment, indexed directly: ReadOnlyMemory<T>.Span costs several checks per byte. A
     // PieceLexer replaces the array and moves the end as it reads more; offsets keep their meaning.
@@ -960,8 +962,13 @@ internal class Lexer
         }
 
         _lineStart = _pos;
-        if (++LineNumber >= int.MaxValue - 2)
+        if (++LineNumber >= MaxLine)
         {
+            if (Current.Kind == TokenKind.Eof)
+            {
+                ErrorWithoutToken(LuaDiagnosticKind.TooManyLines);   // before the first token
+            }
+
             SyntaxError(LuaDiagnosticKind.TooManyLines);
         }
     }

@@ -34,6 +34,7 @@ public class FuzzTests
         "local x, y = a?.b.c?.[1]?.(2)", "a?.b() a?.:m(1) a?.b = 1 a?.b.c += 1", "local n, t = 1, {} n += 1 t[n] ..= 's' t.x.y -= n",
         "for i = 1, 3 do local x = i f = function() return x end if x then continue end g() end",
         "repeat local x = 1 if x then continue end until y", "const x = 1 local y = x + 1", "const function f() return f() end",
+        "o:m?.().x = 1 o:m?.().x.y += o:m?.() o:m?.()", "a.x, b = 1, o:m?.()",
         "local f = x -> x + 1", "f(|a, ...| -> do return a, ... end, || -> 1)", "x = 1_000 + 0x_f", ";;; do ; end return 1;;",
         "x = 1\n# 10 \"f.lua\"\nlocal function f()\n# 3\nreturn 1 end",
     ];

@@ -423,3 +423,14 @@ x = 1 & & 2	i:1: unexpected symbol near '&'
 x = !a	compiles
 x = ! ! a	compiles
 x = a and !b && c || d	compiles
+a:m?.().x, b = 1, 2	i:1: syntax error near ','
+b, a:m?.().x = 1, 2	i:1: function arguments expected near '?.'
+b, a:m?.().x, c = 1, 2, 3	i:1: function arguments expected near '?.'
+a:m?.().x = 1	compiles
+a:m?.().x += 1	compiles
+a, b:c?.() d	i:1: function arguments expected near '?.'
+a[b?.c], d = 1, 2	compiles
+a[b:m?.()], d = 1, 2	compiles
+# 2147483379\n\n\n\n\n\n\n\n\n\n\n\nx = 1	compiles
+# 2147483379\n\n\n\n\n\n\n\n\n\n\n\n\nx = 1	compiles
+# 2147483379\n\n\n\n\n\n\n\n\n\n\n\n\n\nx = 1	i:2147483392: chunk has too many lines
