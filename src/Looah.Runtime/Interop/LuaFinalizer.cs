@@ -78,7 +78,7 @@ internal sealed class FinalizerQueue
     // What the engine's thread has taken and not yet run: from _next on.
     private readonly List<LuaFinalizer> _taken = [];
     private int _next;
-    private long _uncounted = long.MaxValue;   // what of it doesn't count, once measured
+    private long _uncounted = long.MaxValue;   // the bytes that don't count, once measured
     private long _order;
 
     /// <summary>
@@ -156,6 +156,7 @@ internal sealed class FinalizerQueue
 
         _taken.Clear();
         _next = 0;
+        _uncounted = long.MaxValue;
         if (_taken.Capacity > KeptCapacity)
         {
             _taken.Capacity = 0;
@@ -165,10 +166,13 @@ internal sealed class FinalizerQueue
     }
 
     // What waits was garbage when .NET found it, and other garbage doesn't count: a script would be refused memory because
-    // of it. But until its turn it can be reached, by handlers and through weak keys, and a script could keep anything
-    // there. So what was taken counts for what it has grown by since it was first measured. What was pushed counts only
-    // while handlers run, as nothing takes it before they end, and they may have made it. Otherwise it is taken at the next
-    // return of a .NET function, without which a script can't add to it.
+    // of it. But until its turn a script can add to it, in a handler, through weak keys, or through a metatable it has kept,
+    // and could keep anything there. So what waits counts for its growth since the first measurement after the last pass, or
+    // of this one. What is pushed during a pass counts in full, as nothing takes it before the end, and the handlers may
+    // have made it.
+    //
+    // More garbage that .NET finds before the next pass looks like growth too. A measurement asks for a pass, so that takes a
+    // script that makes no .NET call between two of them.
 
     /// <summary>Marks what was taken and has not run.</summary>
     public void MarkTaken(MemoryTrace trace)
@@ -179,8 +183,8 @@ internal sealed class FinalizerQueue
         }
     }
 
-    /// <summary>What counts of the <paramref name="bytes"/> that only what was taken leads to.</summary>
-    public long CountTaken(long bytes)
+    /// <summary>What counts of the <paramref name="bytes"/> that only what waits, and wasn't pushed by a pass, leads to.</summary>
+    public long CountGrowth(long bytes)
     {
         _uncounted = Math.Min(_uncounted, bytes);
         return bytes - _uncounted + (_taken.Capacity * 8L);

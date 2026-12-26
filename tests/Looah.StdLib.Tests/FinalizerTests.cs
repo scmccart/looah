@@ -237,6 +237,25 @@ public sealed class FinalizerTests
         Assert.InRange(Number(lua, "n"), 30, 100);
     }
 
+    // The loop calls nothing, so no handler can run. It adds 160 KB at a time through metatables that it then lets go.
+    [Fact]
+    public void What_a_loop_without_calls_adds_counts()
+    {
+        var lua = New(new LuaEngineOptions { MaxMemory = 8 << 20 });
+        Run(lua, "metatables = {} for i = 1, 400 do metatables[i] = getmetatable(proxy(function() end)) end");
+        Collect();
+        Assert.Equal("not enough memory", Assert.Throws<LuaException>(() => Run(lua, """
+            for i = 1, 400 do
+              local t = {}
+              for j = 1, 1e4 do t[j] = j end
+              metatables[i].t = t
+              metatables[i] = nil
+              n = n + 1
+            end
+            """)).Message);
+        Assert.InRange(Number(lua, "n"), 30, 130);
+    }
+
     // All wait, and their weak keys still give them. Each gets 160 KB, and the limit is 8 MB, for what a handler adds before
     // the first measurement and again after it. While no handler runs, the measurement has them run, so none keeps its table.
     [Theory]

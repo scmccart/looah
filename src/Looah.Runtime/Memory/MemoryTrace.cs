@@ -95,11 +95,16 @@ internal sealed class MemoryTrace
         {
             var reached = _total;
             waiting.MarkTaken(this);
-            Reach();
-            _total = reached + waiting.CountTaken(_total - reached);
-            if (handling)
+            if (!handling)
             {
                 waiting.MarkPushed(this);
+            }
+
+            Reach();
+            _total = reached + waiting.CountGrowth(_total - reached);
+            if (handling)
+            {
+                waiting.MarkPushed(this);   // in full
                 Reach();
             }
 

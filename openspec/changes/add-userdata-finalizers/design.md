@@ -27,7 +27,7 @@ Each userdata's once, the newest first among those collected together:
 
 1. `collectgarbage("collect")` and `("step")`, after .NET has collected and run its finalizers.
 2. `LuaEngine.Collect`, the end of `LuaScheduler.Tick` and `RunPending`, and `LuaEngine.RunFinalizers`.
-3. After a userdata got a sentinel while others waited in the queue. 5.1 runs handlers as a script allocates, so a script that drops many such userdata doesn't grow without bound. This one runs when the .NET function returns, with the interpreter's loop off the stack.
+3. After a userdata got a sentinel, or the script's memory was measured, while others waited in the queue. 5.1 runs handlers as a script allocates, so a script that drops many such userdata doesn't grow without bound. This one runs when the .NET function returns, with the interpreter's loop off the stack.
 
 A handler that causes a collection doesn't start others: they wait for the next occasion. A pass takes what is queued when it starts, so handlers that make more such userdata can't keep it going.
 
@@ -62,13 +62,13 @@ A handle's metatable has had a `__gc` that closes it, so D2 covers files. When t
 
 A sentinel is charged with its userdata. Userdata that wait in the queue don't count against the limit, as other garbage doesn't. If they did, a script could be refused memory because .NET had just found what it dropped. D3 keeps them few: a script that makes more has them run first.
 
-But handlers can reach the userdata still waiting, and so can any script through weak keys. What it stores there would be free. So:
+But a script can still reach what waits: in a handler, through weak keys, or through a metatable it has kept. What it stores there would be free. So:
 
 - What handlers drop while they run counts, since nothing takes it before they end.
-- What a pass has taken counts for its growth since the first measurement of the pass. After an error the rest keeps that first size.
-- If any wait when a script's memory is measured, they are run when a .NET function next returns, before the script can add to them again.
+- What else waits counts for its growth since the first measurement after the last pass, or of the one that runs. After an error the rest keeps that first size.
+- If any wait when a script's memory is measured, they are run when a .NET function next returns.
 
-What escapes the limit is therefore what was added before the first measurement, at most the limit once more.
+What escapes the limit is therefore what was added before the first measurement, at most the limit once more. The price is that garbage .NET finds between two measurements with no pass between them looks like growth. That takes a loop that makes no .NET call, or a handler's error that left others waiting, and a lot under dead userdata. Such a script can be refused memory.
 
 A weak table whose key waits still holds the entry's value, and that counts. So a script that keeps a lot under such keys can be refused memory which its handlers would free.
 
