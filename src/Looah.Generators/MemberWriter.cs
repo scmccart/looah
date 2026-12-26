@@ -263,6 +263,13 @@ internal abstract class MemberWriter(BindingModel model, string ownEngine) : Cod
             SelfForm.FirstArgument => $"{method.Target}({string.Join(", ", arguments.Prepend(method.SelfArgument))})",
             _ => $"{method.Target}({string.Join(", ", arguments)})",
         };
+        if (method.IsAwaited)
+        {
+            var types = method.Result is { } awaited ? $"<{awaited.DeclaredType}, {awaited.Marshaler}>" : "";
+            Line($"return c.Await{types}({call});");
+            return;
+        }
+
         if (method.Result is not null)
         {
             var isLast = stored.Count == 0 && others.Count == 0;

@@ -226,6 +226,10 @@ internal static class Symbols
 
     public static bool IsSystemType(ITypeSymbol type, string name) => IsTypeIn("System", type, name);
 
+    /// <summary>Whether a type is a <c>Task</c> or <c>ValueTask</c>, with a result or without.</summary>
+    public static bool IsTask(ITypeSymbol type) =>
+        type is INamedTypeSymbol { Name: "Task" or "ValueTask", Arity: 0 or 1, ContainingType: null, ContainingNamespace: { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } };
+
     private static bool IsTypeIn(string @namespace, ITypeSymbol type, string name) =>
         type.Name == name && type.ContainingType is null
         && type.ContainingNamespace is { ContainingNamespace.IsGlobalNamespace: true } within && within.Name == @namespace;

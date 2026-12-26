@@ -1008,12 +1008,22 @@ internal sealed class BindingReader
         // All of them, so that each that can't be converted is reported.
         var types = method.TypeArguments.Select(t => (ParameterModel?)new ParameterModel(_conversions.OfTypeArgument(t), Passing.TypeArgument));
         var parameters = types.Concat(method.Parameters.Skip(self == SelfForm.FirstArgument ? 1 : 0).Select(p => ReadParameter(p, place))).ToList();
+        var isAwaited = IsTask(method.ReturnType);
+        if (isAwaited && method.Parameters.FirstOrDefault(p => p.RefKind is RefKind.Ref or RefKind.Out || (p.Type is { Name: "Span", ContainingNamespace.Name: "System" } && !p.IsParams)) is { } early)
+        {
+            Report(Diagnostics.Member, place, $"'{Display(method)}' returns a task, so its parameter '{early.Name}' can't be ref, out or a Span<T>: what it gives back is read before the task is done.");
+            return null;
+        }
+
+        // Of a task, what it gives.
+        var returned = isAwaited ? ((INamedTypeSymbol)method.ReturnType).TypeArguments.FirstOrDefault() : method.ReturnsVoid ? null : method.ReturnType;
         var result = isConstructor ? ConversionReader.OfBound(_bound, BindingOf(_class, out _)!)
-            : method.ReturnsVoid ? null
-            : Convert(method.ReturnType, method.GetReturnTypeAttributes(), place);
-        return !parameters.Contains(null) && (method.ReturnsVoid || result is not null)
+            : returned is null ? null
+            : Convert(returned, method.GetReturnTypeAttributes(), place);
+        return !parameters.Contains(null) && (returned is null || result is not null)
             ? new(name, Display(method), Target("self"), self, parameters.Select(p => p!).ToEquatable(), result, place)
             {
+                IsAwaited = isAwaited,
                 SelfArgument = self == SelfForm.FirstArgument ? SelfFor(method) : "self",
             }
             : null;
