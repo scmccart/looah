@@ -70,7 +70,7 @@ internal static class LuaErrors
         }
 
         var line = closure.Proto.LineAt(thread.Frames[d].Pc);
-        if (line <= 0)
+        if (line < 0)
         {
             return message;
         }
@@ -399,6 +399,19 @@ internal static class LuaErrors
                     var dest = pc + 1 + Instruction.GetSBx(i);
                     if (pc < dest && dest <= lastPc)
                     {
+                        // After a test of this very register for nil, which 5.1's operators never leave a value in, the
+                        // jump is one of LuaJIT 3's (add-luajit-3-syntax D11), and it names what LuaJIT does: after
+                        // a ?? b that is b, and after a chain with ?. nothing.
+                        var test = pc == 0 ? 0 : code[pc - 1];
+                        var isNilTest = Instruction.GetOp(test) == OpCode.Eq && Instruction.GetB(test) == register
+                            && Instruction.IsConstant(Instruction.GetC(test))
+                            && proto.Constants[Instruction.ConstantIndex(Instruction.GetC(test))].IsNil;
+                        if (isNilTest && Instruction.GetA(test) == 0)
+                        {
+                            break;
+                        }
+
+                        last = isNilTest ? -1 : last;
                         pc += Instruction.GetSBx(i);
                     }
 
@@ -555,7 +568,7 @@ internal static class LuaErrors
             var p = closure.Proto;
             var source = Text(p.ChunkId);
             var line = p.LineAt(ci.Pc);
-            var where = line > 0 ? $"{source}:{line}:" : $"{source}:";
+            var where = line >= 0 ? $"{source}:{line}:" : $"{source}:";
             if (name is not null)
             {
                 return $"{where} in function '{name}'";

@@ -29,4 +29,5 @@ db.lua:237 2c1774b54e4e9a5c1d8625c855412578e24169ecba42b6457e3984ad3c7270ac limi
 db.lua:243 87435e4cbd068bdb807c4cbaf2fe3f864ed0b147a2dd458aea64afcdf1e20b64 limit Expects the result of the write that line 237 makes (D-075).
 
 strings.lua:105 0c0c635d160bb5395f6992d88f65546dd4b861e45edda749ce053fc6213043c1 luajit Expects %q to write a zero byte as \000; LuaJIT writes \0 (D-076).
+errors.lua:39-41 38a6c8cff9d98821da7999aa5212ee54ae20136314e34b717875c66a58461dfa luajit Expects ";", "a=1;;" and "return;;" to be rejected; LuaJIT 3's syntax has empty statements (D-098).
 errors.lua:196 f9d67de8b18fc0e6cbfda0e9836fb01b840cc6af4a3142c818164bc3515a2bf8 luajit Expects byte 255 to start no name; LuaJIT allows bytes from 128 in names (D-076).

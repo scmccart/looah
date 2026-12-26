@@ -45,6 +45,13 @@ internal enum ExpKind : byte
     /// <summary>The call at <see cref="ExpDesc.Info"/>; its result count is still open.</summary>
     Call,
 
+    /// <summary>
+    /// The call at <see cref="ExpDesc.Info"/> that ends a chain with <c>?.</c>, and in <see cref="ExpDesc.Aux"/> the jumps
+    /// that skip it, taken with nil in the register of its first result. It gives several values only where
+    /// a number of them is wanted (add-luajit-3-syntax D4), so it has no <see cref="ExpDesc.HasMultipleResults"/>.
+    /// </summary>
+    SafeCall,
+
     /// <summary>The <see cref="Ir.OpCode.VarArg"/> at <see cref="ExpDesc.Info"/>; its count is still open.</summary>
     Vararg,
 }

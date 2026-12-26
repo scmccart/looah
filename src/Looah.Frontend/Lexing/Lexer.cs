@@ -13,18 +13,23 @@ namespace Looah.Frontend.Lexing;
 /// <remarks>
 /// Lines: <see cref="LineNumber"/> is the line the scanner has reached, which is where the current token ends (or the
 /// lookahead token, once scanned); <see cref="LastLine"/> is where the previously consumed token ended. PUC-Rio's
-/// messages and line information use exactly these two.
+/// messages and line information use exactly these two. A line directive (<see cref="LineDirective"/>) sets the first, and
+/// the name of the chunk with it.
 /// </remarks>
 internal class Lexer
 {
     private const int Eoz = -1;
+
+    // The largest line a directive may give: LuaJIT's.
+    private const int MaxDirectiveLine = 2147483379;
 
     // The source as an array segment, indexed directly: ReadOnlyMemory<T>.Span costs several checks per byte. A
     // PieceLexer replaces the array and moves the end as it reads more; offsets keep their meaning.
     private byte[] _source;
     private readonly int _start;
     private int _end;
-    private readonly string _chunkName;
+    private string _chunkName;
+    private int _lineOffset;   // what line directives have taken from LineNumber
     private readonly NameTable _names = new();
     private readonly List<byte> _buffer = new(64);   // what PUC-Rio's scanner saves for the token being read
     private int _pos;
@@ -35,6 +40,7 @@ internal class Lexer
     private Token _token;
     private Token _lookahead;
     private bool _hasLookahead;
+    private (int Line, string ChunkName, int LineOffset)? _afterPeek;   // where the scanner stood after Peek's token
 
     public Lexer(ReadOnlyMemory<byte> source, string chunkName)
     {
@@ -71,8 +77,17 @@ internal class Lexer
         _current = _pos < _end ? _source[_pos] : Eoz;
     }
 
-    /// <summary>The chunk name, for diagnostics.</summary>
+    /// <summary>The chunk name in force: the one given, or the last line directive's.</summary>
     public string ChunkName => _chunkName;
+
+    /// <summary>How many line directives have been read.</summary>
+    public int Directives { get; private set; }
+
+    /// <summary>
+    /// Whether the byte after the current token is <c>=</c>, which makes an operator after a variable an assignment
+    /// (add-luajit-3-syntax D5). Only for the last token scanned.
+    /// </summary>
+    public bool TouchesAssign => _current == '=';
 
     /// <summary>The current token.</summary>
     public ref readonly Token Current => ref _token;
@@ -91,6 +106,11 @@ internal class Lexer
         {
             _token = _lookahead;
             _hasLookahead = false;
+            if (_afterPeek is { } after)
+            {
+                (LineNumber, _chunkName, _lineOffset) = after;
+                _afterPeek = null;
+            }
         }
         else
         {
@@ -128,6 +148,20 @@ internal class Lexer
         Count(_lookahead);
         _hasLookahead = true;
         return ref _lookahead;
+    }
+
+    /// <summary>
+    /// The kind of the token after the current one. Unlike <see cref="Lookahead"/>, which PUC-Rio has too and whose line
+    /// shows in its messages, it leaves the line where it is: PUC-Rio doesn't look ahead where the parser asks for this
+    /// (add-luajit-3-syntax D2).
+    /// </summary>
+    public TokenKind Peek()
+    {
+        var before = (LineNumber, _chunkName, _lineOffset);
+        Lookahead();
+        _afterPeek = (LineNumber, _chunkName, _lineOffset);
+        (LineNumber, _chunkName, _lineOffset) = before;
+        return _lookahead.Kind;
     }
 
     /// <summary>How PUC-Rio names a kind of token in messages.</summary>
@@ -185,6 +219,20 @@ internal class Lexer
         TokenKind.Comma => ",",
         TokenKind.Dot => ".",
         TokenKind.DoubleColon => "::",
+        TokenKind.Bang => "!",
+        TokenKind.BangNe => "!=",
+        TokenKind.Ampersand => "&",
+        TokenKind.AndAnd => "&&",
+        TokenKind.Pipe => "|",
+        TokenKind.PipePipe => "||",
+        TokenKind.Tilde => "~",
+        TokenKind.ShiftLeft => "<<",
+        TokenKind.ShiftRight => ">>",
+        TokenKind.ShiftRightSigned => "~>>",
+        TokenKind.Question => "?",
+        TokenKind.SafeDot => "?.",
+        TokenKind.Coalesce => "??",
+        TokenKind.Arrow => "->",
         TokenKind.Other => throw new ArgumentOutOfRangeException(nameof(kind), kind, "An unknown byte has no fixed text."),
         _ => throw new System.Diagnostics.UnreachableException(),
     };
@@ -197,18 +245,18 @@ internal class Lexer
             case TokenKind.Name:
                 return ByteText.NameBytes(token.Name!);   // the bytes as written
             case TokenKind.Number:
-                return _source.AsSpan(token.Offset, token.Length).ToArray();
+                return WithoutUnderscores(_source.AsSpan(token.Offset, token.Length));
             case TokenKind.String:
                 return StringText(token);
             case TokenKind.Other:
-                var b = token.Byte;
-                return b < 32 || b == 127
-                    ? ByteText.Utf8("char(" + b.ToString(CultureInfo.InvariantCulture) + ")")
-                    : [b];
+                return ByteAsText(token.Byte);
             default:
                 return ByteText.Utf8(KindText(token.Kind));
         }
     }
+
+    private static byte[] ByteAsText(byte b) =>
+        b < 32 || b == 127 ? ByteText.Utf8("char(" + b.ToString(CultureInfo.InvariantCulture) + ")") : [b];
 
     /// <summary>
     /// What PUC-Rio's buffer held for a string: its delimiters around the decoded value, <c>[==[</c> and <c>]==]</c>
@@ -245,36 +293,59 @@ internal class Lexer
     /// <summary>Raises a syntax error at the current token.</summary>
     [DoesNotReturn]
     public void SyntaxError(LuaDiagnosticKind kind) =>
-        throw new CompileError(new LuaDiagnostic.Fixed(kind, _chunkName, LineNumber, Current.Column, CurrentNear()));
+        throw Here(new LuaDiagnostic.Fixed(kind, _chunkName, LineNumber, Current.Column, CurrentNear()));
 
     /// <summary>Raises "'x' expected" at the current token.</summary>
     [DoesNotReturn]
     public void ErrorExpected(TokenKind expected) =>
-        throw new CompileError(new LuaDiagnostic.Expected(KindText(expected), _chunkName, LineNumber, Current.Column, CurrentNear()));
+        throw Here(new LuaDiagnostic.Expected(KindText(expected), _chunkName, LineNumber, Current.Column, CurrentNear()));
+
+    /// <summary>Raises "'=' expected" at a <c>!=</c>, naming only the <c>!</c>: LuaJIT sees an operator there, and then its <c>=</c>.</summary>
+    [DoesNotReturn]
+    public void ErrorAssignExpectedAtBang() =>
+        throw Here(new LuaDiagnostic.Expected(KindText(TokenKind.Assign), _chunkName, LineNumber, Current.Column, [(byte)'!']));
 
     /// <summary>Raises an error that names no token, at the line the scanner has reached.</summary>
     [DoesNotReturn]
     public void ErrorWithoutToken(LuaDiagnosticKind kind) =>
-        throw new CompileError(new LuaDiagnostic.Fixed(kind, _chunkName, LineNumber, Current.Column, null));
+        throw Here(new LuaDiagnostic.Fixed(kind, _chunkName, LineNumber, Current.Column, null));
 
-    /// <summary>Raises a <c>goto</c> or label error, which names no token, at <paramref name="line"/>.</summary>
+    /// <summary>The same, at a line before it.</summary>
     [DoesNotReturn]
-    public void LabelError(LuaDiagnosticKind kind, string name, string? local, int line)
+    public void ErrorWithoutToken(LuaDiagnosticKind kind, int line) =>
+        throw At(line, new LuaDiagnostic.Fixed(kind, _chunkName, line, Current.Column, null));
+
+    /// <summary>
+    /// Raises an error that names a label or local instead of a token, at <paramref name="line"/>, or, if it is null, at
+    /// the line the scanner has reached.
+    /// </summary>
+    [DoesNotReturn]
+    public void NamedError(LuaDiagnosticKind kind, string name, string? local = null, int? line = null)
     {
         HoldMessage(3L * (name.Length + (local?.Length ?? 0)));
-        throw new CompileError(new LuaDiagnostic.Label(kind, name, local, _chunkName, line, Current.Column));
+        var error = new LuaDiagnostic.Named(kind, name, local, _chunkName, line ?? LineNumber, Current.Column);
+        throw line is null ? Here(error) : At(line.Value, error);
     }
 
     /// <summary>Raises a limit error, at the line the scanner has reached.</summary>
+    /// <param name="functionLine">The line of the function that has the limit, or null for the main chunk.</param>
+    /// <param name="max">The limit.</param>
+    /// <param name="what">What is limited.</param>
     [DoesNotReturn]
-    public void ErrorLimit(int functionLine, int max, string what) =>
-        throw new CompileError(new LuaDiagnostic.LimitExceeded(functionLine, max, what, _chunkName, LineNumber, Current.Column));
+    public void ErrorLimit(int? functionLine, int max, string what) =>
+        throw Here(new LuaDiagnostic.LimitExceeded(functionLine, max, what, _chunkName, LineNumber, Current.Column));
 
     /// <summary>Raises "'x' expected (to close 'y' at line n)" at the current token.</summary>
     [DoesNotReturn]
     public void ErrorExpectedToClose(TokenKind expected, TokenKind opener, int openLine) =>
-        throw new CompileError(new LuaDiagnostic.ExpectedToClose(
+        throw Here(new LuaDiagnostic.ExpectedToClose(
             KindText(expected), KindText(opener), openLine, _chunkName, LineNumber, Current.Column, CurrentNear()));
+
+    // An error at the line the scanner has reached.
+    private CompileError Here(LuaDiagnostic error) => new(error with { PhysicalLine = LineNumber + _lineOffset });
+
+    // An error at an earlier line, which may be from before a directive.
+    private CompileError At(int line, LuaDiagnostic error) => new(error with { PhysicalLine = Directives == 0 ? line : 0 });
 
     // PUC-Rio encodes a single-byte token as the byte itself, so a NUL byte is token 0, which its error function takes
     // to mean "no token": the message then names none.
@@ -334,7 +405,7 @@ internal class Lexer
                     Advance();
                     if (_current != '-')
                     {
-                        return Simple(ref token, TokenKind.Minus);
+                        return Either(ref token, '>', TokenKind.Arrow, TokenKind.Minus);
                     }
 
                     Advance();
@@ -374,49 +445,53 @@ internal class Lexer
 
                 case '=':
                     Advance();
-                    if (_current != '=')
-                    {
-                        return Simple(ref token, TokenKind.Assign);
-                    }
-
-                    Advance();
-                    return Simple(ref token, TokenKind.Eq);
+                    return Either(ref token, '=', TokenKind.Eq, TokenKind.Assign);
                 case '<':
                     Advance();
-                    if (_current != '=')
-                    {
-                        return Simple(ref token, TokenKind.Lt);
-                    }
-
-                    Advance();
-                    return Simple(ref token, TokenKind.Le);
+                    return _current == '<'
+                        ? Either(ref token, '<', TokenKind.ShiftLeft, TokenKind.Lt)
+                        : Either(ref token, '=', TokenKind.Le, TokenKind.Lt);
                 case '>':
                     Advance();
-                    if (_current != '=')
-                    {
-                        return Simple(ref token, TokenKind.Gt);
-                    }
-
-                    Advance();
-                    return Simple(ref token, TokenKind.Ge);
+                    return _current == '>'
+                        ? Either(ref token, '>', TokenKind.ShiftRight, TokenKind.Gt)
+                        : Either(ref token, '=', TokenKind.Ge, TokenKind.Gt);
                 case '~':
                     Advance();
-                    if (_current != '=')
+                    if (_current != '>')
                     {
-                        return token.SetSimple(TokenKind.Other, _tokenLine, _tokenColumn, (byte)'~');
+                        return Either(ref token, '=', TokenKind.Ne, TokenKind.Tilde);
                     }
 
                     Advance();
-                    return Simple(ref token, TokenKind.Ne);
+                    return _current == '>'
+                        ? Either(ref token, '>', TokenKind.ShiftRightSigned, TokenKind.Tilde)
+                        : throw LexError(LuaDiagnosticKind.UnexpectedSymbol, [(byte)'~']);   // no program has ~ and > in a row
                 case ':':
                     Advance();
-                    if (_current != ':')
+                    return Either(ref token, ':', TokenKind.DoubleColon, TokenKind.Colon);
+                case '!':
+                    Advance();
+                    return Either(ref token, '=', TokenKind.BangNe, TokenKind.Bang);
+                case '&':
+                    Advance();
+                    return Either(ref token, '&', TokenKind.AndAnd, TokenKind.Ampersand);
+                case '|':
+                    Advance();
+                    return Either(ref token, '|', TokenKind.PipePipe, TokenKind.Pipe);
+                case '?':
+                    Advance();
+                    return _current == '.'
+                        ? Either(ref token, '.', TokenKind.SafeDot, TokenKind.Question)
+                        : Either(ref token, '?', TokenKind.Coalesce, TokenKind.Question);
+                case '#':
+                    Advance();
+                    if (_tokenColumn == 1 && LineDirective())
                     {
-                        return Simple(ref token, TokenKind.Colon);
+                        continue;
                     }
 
-                    Advance();
-                    return Simple(ref token, TokenKind.DoubleColon);
+                    return Simple(ref token, TokenKind.Hash);
                 case '"':
                 case '\'':
                     return ReadString(ref token, _current);
@@ -465,6 +540,95 @@ internal class Lexer
 
     private TokenKind Simple(ref Token token, TokenKind kind) => token.SetSimple(kind, _tokenLine, _tokenColumn);
 
+    // The longer token if the next byte is its last one, which is read; otherwise the shorter.
+    private TokenKind Either(ref Token token, char last, TokenKind longer, TokenKind shorter)
+    {
+        if (_current != last)
+        {
+            return Simple(ref token, shorter);
+        }
+
+        Advance();
+        return Simple(ref token, longer);
+    }
+
+    /// <summary>
+    /// Reads a line directive, <c># 12</c> or <c># 12 "name"</c>, from after the <c>#</c> in a line's first column
+    /// through the end of the line (add-luajit-3-syntax D9). The next line then has that number, and what follows that
+    /// name. False if no number follows, so that the <c>#</c> is an operator; the blanks after it are read by then.
+    /// </summary>
+    private bool LineDirective()
+    {
+        SkipBlanks();
+        if (!IsDigit(_current))
+        {
+            return false;
+        }
+
+        var number = 0L;
+        do
+        {
+            number = Math.Min((10 * number) + (_current - '0'), int.MaxValue);
+            Advance();
+        }
+        while (IsDigit(_current));
+
+        if (number > MaxDirectiveLine)
+        {
+            throw Here(new LuaDiagnostic.Fixed(LuaDiagnosticKind.MalformedLineDirective, _chunkName, LineNumber, _tokenColumn, null));
+        }
+
+        SkipBlanks();
+        if (_current == '"')
+        {
+            _chunkName = DirectiveName();
+            SkipBlanks();
+        }
+
+        if (IsNewline(_current))
+        {
+            IncLineNumber();
+        }
+        else if (_current != Eoz)
+        {
+            throw LexError(LuaDiagnosticKind.MalformedLineDirective, ByteAsText((byte)_current));
+        }
+
+        var line = (int)number;
+        _lineOffset += LineNumber - line;
+        LineNumber = line;
+        Directives++;
+        return true;
+    }
+
+    // A name without a chunk name's first character is a file's.
+    private string DirectiveName()
+    {
+        var line = LineNumber;
+        SaveAndAdvance();   // the quote
+        if (_current is not ('@' or '=' or ' '))
+        {
+            Save('@');
+        }
+
+        ReadQuoted('"');
+        if (LineNumber != line)
+        {
+            throw LexError(LuaDiagnosticKind.MalformedLineDirective, [(byte)'"']);   // \ or \z at the end of the line
+        }
+
+        Hold(3L * _buffer.Count);   // the bytes and the string
+        return ByteText.FromUtf8(BufferSlice(1, _buffer.Count - 1));
+    }
+
+    private void SkipBlanks()
+    {
+        while (_current is ' ' or '\t')
+        {
+            Advance();
+        }
+    }
+
     private static byte[] EofText() => ByteText.Utf8(KindText(TokenKind.Eof));
 
     private static TokenKind SingleByteKind(byte c) => c switch
@@ -475,7 +639,6 @@ internal class Lexer
         (byte)'/' => TokenKind.Slash,
         (byte)'%' => TokenKind.Percent,
         (byte)'^' => TokenKind.Caret,
-        (byte)'#' => TokenKind.Hash,
         (byte)'(' => TokenKind.LParen,
         (byte)')' => TokenKind.RParen,
         (byte)'{' => TokenKind.LBrace,
@@ -492,12 +655,17 @@ internal class Lexer
         // The numeral is split as LuaJIT's lexer splits it (D3), and read in place: it is contiguous in the source. It
         // runs over name characters and dots, and over a sign after the exponent letter: e or E, or p or P in a numeral
         // starting 0x. Every numeral PUC-Rio's read_numeral accepted splits the same way; only malformed ones and the
-        // new hexadecimal forms (0x1p-2, 0x.8) differ.
+        // new hexadecimal forms (0x1p-2, 0x.8) differ. Underscores after the first digit count for nothing.
         var previous = _current;
         var exponent = 'e';
         if (_current == '0')
         {
             Advance();
+            while (_current == '_')
+            {
+                Advance();
+            }
+
             if ((_current | 0x20) == 'x')
             {
                 exponent = 'p';
@@ -506,22 +674,52 @@ internal class Lexer
 
         while (IsIdentifier(_current) || _current == '.' || ((_current is '+' or '-') && (previous | 0x20) == exponent))
         {
-            previous = _current;
+            previous = _current == '_' ? previous : _current;
             Advance();
         }
 
+        // tonumber takes no underscores, so a numeral with them fails first, and only then is copied without them.
         var text = _source.AsSpan(start, _pos - start);
         if (!LuaNumber.TryParse(text, out var value))
         {
-            throw LexError(LuaDiagnosticKind.MalformedNumber, text.ToArray());
+            Hold(text.Length);
+            var digits = WithoutUnderscores(text);
+            if (digits.Length == text.Length || !LuaNumber.TryParse(digits, out value))
+            {
+                throw LexError(LuaDiagnosticKind.MalformedNumber, digits);
+            }
         }
 
         return token.SetNumber(value, start, text.Length, _tokenLine, _tokenColumn);
     }
 
+    private static byte[] WithoutUnderscores(ReadOnlySpan<byte> numeral)
+    {
+        var digits = new byte[numeral.Length];
+        var n = 0;
+        foreach (var b in numeral)
+        {
+            if (b != '_')
+            {
+                digits[n++] = b;
+            }
+        }
+
+        Array.Resize(ref digits, n);
+        return digits;
+    }
+
     private TokenKind ReadString(ref Token token, int delimiter)
     {
         SaveAndAdvance();
+        ReadQuoted(delimiter);
+        var value = BufferSlice(1, _buffer.Count - 1);
+        return token.SetString(value, (byte)delimiter, 0, _tokenLine, _tokenColumn);
+    }
+
+    /// <summary>Reads what follows a string's first quote, through the other one, and saves the bytes it stands for.</summary>
+    private void ReadQuoted(int delimiter)
+    {
         while (_current != delimiter)
         {
             switch (_current)
@@ -612,8 +810,6 @@ internal class Lexer
         }
 
         Advance();   // the closing delimiter, which the value doesn't include
-        var value = BufferSlice(1, _buffer.Count - 1);
-        return token.SetString(value, (byte)delimiter, 0, _tokenLine, _tokenColumn);
     }
 
     // LuaJIT's escapes (D3). A malformed one is "invalid escape sequence", quoting what the string had so far; the
@@ -833,7 +1029,7 @@ internal class Lexer
     private CompileError LexError(LuaDiagnosticKind kind, byte[] near)
     {
         HoldMessage(near.Length);
-        return new(new LuaDiagnostic.Fixed(kind, _chunkName, LineNumber, _tokenColumn, near));
+        return Here(new LuaDiagnostic.Fixed(kind, _chunkName, LineNumber, _tokenColumn, near));
     }
 
     private static bool IsNewline(int c) => c is '\n' or '\r';

@@ -190,7 +190,7 @@ public class LexerTests
     [Fact]
     public void Operators()
     {
-        var kinds = All("+ - * / % ^ # == ~= <= >= < > = ( ) { } [ ] ; : , . .. ... ~ !"u8.ToArray()).Select(t => t.Kind);
+        var kinds = All("+ - * / % ^ # == ~= <= >= < > = ( ) { } [ ] ; : , . .. ... ` $"u8.ToArray()).Select(t => t.Kind);
         Assert.Equal(
             [
                 TokenKind.Plus, TokenKind.Minus, TokenKind.Star, TokenKind.Slash, TokenKind.Percent, TokenKind.Caret,
@@ -200,6 +200,27 @@ public class LexerTests
                 TokenKind.Dot, TokenKind.Concat, TokenKind.Dots, TokenKind.Other, TokenKind.Other, TokenKind.Eof,
             ],
             kinds);
+    }
+
+    // LuaJIT 3's operators (add-luajit-3-syntax D2): the longest one that fits, even '?.' before a digit.
+    [Fact]
+    public void Luajit_3_operators()
+    {
+        Assert.Equal(
+            [
+                TokenKind.Bang, TokenKind.BangNe, TokenKind.Ampersand, TokenKind.AndAnd, TokenKind.Pipe, TokenKind.PipePipe,
+                TokenKind.Tilde, TokenKind.ShiftLeft, TokenKind.ShiftRight, TokenKind.ShiftRightSigned, TokenKind.Question,
+                TokenKind.SafeDot, TokenKind.Coalesce, TokenKind.Arrow, TokenKind.Eof,
+            ],
+            Kinds("! != & && | || ~ << >> ~>> ? ?. ?? ->"));
+        Assert.Equal([TokenKind.Name, TokenKind.SafeDot, TokenKind.Number, TokenKind.Eof], Kinds("a?.5"));
+        Assert.Equal([TokenKind.Name, TokenKind.SafeDot, TokenKind.Name, TokenKind.Eof], Kinds("a?.b"));
+        Assert.Equal([TokenKind.Tilde, TokenKind.Assign, TokenKind.Ne, TokenKind.Eof], Kinds("~ = ~="));
+        Assert.Equal([TokenKind.Name, TokenKind.Eof], Kinds("a--> a comment"));
+        Assert.Equal([TokenKind.Minus, TokenKind.Gt, TokenKind.Arrow, TokenKind.Gt, TokenKind.Eof], Kinds("- > ->>"));
+        Assert.Equal([TokenKind.Coalesce, TokenKind.SafeDot, TokenKind.AndAnd, TokenKind.Ampersand, TokenKind.Eof], Kinds("???.&&&"));
+
+        static IEnumerable<TokenKind> Kinds(string source) => All(Encoding.ASCII.GetBytes(source)).Select(t => t.Kind);
     }
 
     [Fact]

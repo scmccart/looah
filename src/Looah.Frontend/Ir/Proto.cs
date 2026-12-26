@@ -15,6 +15,7 @@ internal sealed class Proto
 
     internal Proto(
         string source,
+        bool isMain,
         int lineDefined,
         int lastLineDefined,
         int numParams,
@@ -28,6 +29,7 @@ internal sealed class Proto
         LocalVarInfo[] locals)
     {
         Source = source;
+        IsMain = isMain;
         LineDefined = lineDefined;
         LastLineDefined = lastLineDefined;
         NumParams = numParams;
@@ -41,13 +43,19 @@ internal sealed class Proto
         _locals = locals;
     }
 
-    /// <summary>The chunk name the source was compiled with, as given (<c>=name</c>, <c>@file</c> or source text).</summary>
+    /// <summary>
+    /// The chunk name the source was compiled with, as given (<c>=name</c>, <c>@file</c> or source text), or the name of the
+    /// last line directive before the function's end. The caller of the compiler knows the name it gave.
+    /// </summary>
     public string Source { get; }
 
-    /// <summary>The line of the function's definition; 0 for a main chunk.</summary>
+    /// <summary>Whether this is a main chunk. A line directive can define any function on line 0, so the line doesn't tell.</summary>
+    public bool IsMain { get; }
+
+    /// <summary>The line of the function's definition; 0 for a main chunk. After line directives, its smallest line.</summary>
     public int LineDefined { get; }
 
-    /// <summary>The line of the function's <c>end</c>; 0 for a main chunk.</summary>
+    /// <summary>The line of the function's <c>end</c>; 0 for a main chunk. After line directives, its largest line.</summary>
     public int LastLineDefined { get; }
 
     /// <summary>The number of fixed parameters, which arrive in registers 0 to <c>NumParams - 1</c>.</summary>

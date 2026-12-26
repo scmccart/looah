@@ -39,8 +39,15 @@ public abstract class LuaFunction : LuaObject
     internal const string HostWhat = "C", HostSource = "=[C]", HostShortSource = "[C]";
 
     /// <summary>
-    /// The chunk name the function was loaded with, as given (<c>=name</c>, <c>@file</c>, or the source text for a
-    /// string loaded without a name); <c>=[C]</c> for a .NET function.
+    /// The name the function's chunk was loaded with, as given (<c>=name</c>, <c>@file</c>, or the source text for a
+    /// string loaded without a name); <c>=[C]</c> for a .NET function. Whatever the script says, this is the name its
+    /// loader chose, so it tells which script a function is from.
+    /// </summary>
+    public string ChunkName => this is LuaClosure closure ? closure.Proto.Chunk.Name : HostSource;
+
+    /// <summary>
+    /// The chunk name messages and <c>debug.getinfo</c> use, unshortened: <see cref="ChunkName"/>, unless the script has
+    /// given another one in a line directive, <c># 1 "name"</c>.
     /// </summary>
     public string Source => this is LuaClosure closure ? closure.Proto.Source.Source : HostSource;
 

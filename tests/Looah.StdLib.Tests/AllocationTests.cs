@@ -41,6 +41,20 @@ public sealed class AllocationTests
         new Lua().AssertWarmLoopAllocatesNothing(source);
     }
 
+    // LuaJIT 3's syntax (add-luajit-3-syntax D15). A short function that captures nothing is still a new closure.
+    [Theory]
+    [InlineData("bit operators", "return function() local x, y = 0, 7 for i = 1, 100 do x = (x & i | y ~ 5) << 3 >> 1 ~>> y x = ~x end end")]
+    [InlineData("conditional", "local t = { n = 1 } return function() for i = 1, 100 do local a = i > 50 ? t.n : i end end")]
+    [InlineData("navigation", "local t = { a = { f = function(x) return x end } } return function() for i = 1, 100 do local a, b = t?.a?.f?.(i), t.z?.y.x ?? i t.z?.f() end end")]
+    [InlineData("compound", "local t = { n = 1, m = {} } return function() for i = 1, 100 do local x = 1 x += i t.n += x t.n %= 9 t.m?.k = i t.m.k -= 1 end end")]
+    [InlineData("continue", "return function() for i = 1, 100 do if i % 2 == 0 then continue end local x = i end end")]
+    [InlineData("short function", "const f = |a, ...| -> a + select('#', ...) return function() for i = 1, 100 do f(i, 1, 2) end end")]
+    public void Luajit_3_syntax_allocates_nothing_when_warm(string name, string source)
+    {
+        _ = name;
+        new Lua().AssertWarmLoopAllocatesNothing(source);
+    }
+
     // Results of 40 bytes or less come from the string cache (add-string-library D5), so a warm format allocates nothing.
     [Theory]
     [InlineData("format %d", "local f = string.format return function() for i = 1, 100 do f('%d', 5) end end")]

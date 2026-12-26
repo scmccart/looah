@@ -17,7 +17,7 @@ public class VerifierTests
         VarargKind varargs = VarargKind.Vararg,
         LocalVarInfo[]? locals = null,
         int[]? lines = null) =>
-        new("=t", 0, 0, 0, varargs, stack, code, lines ?? new int[code.Length], constants ?? [], protos ?? [], upvalues ?? [], locals ?? []);
+        new("=t", true, 0, 0, 0, varargs, stack, code, lines ?? new int[code.Length], constants ?? [], protos ?? [], upvalues ?? [], locals ?? []);
 
     public static TheoryData<string> Cases => [.. BadPrototypes.Keys];
 

@@ -315,6 +315,48 @@ public sealed class FrameApiTests
         Assert.Equal(depth >= 10, expected.Contains("\t...") && actual.Contains("\t..."));
     }
 
+    /// <summary>A line directive renames what messages show, and the host can still tell whose code it is (add-luajit-3-syntax D13).</summary>
+    [Fact]
+    public void A_renamed_chunk_still_has_the_name_its_host_gave()
+    {
+        var engine = TestLua.Engine();
+        var seen = new List<string>();
+        engine.Define("probe", (ref LuaCallContext c) =>
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                var level = c.GetLevel(i);
+                seen.Add($"{level.ChunkName}|{level.Source}|{level.ShortSource}|{level.CurrentLine}");
+            }
+
+            return 0;
+        });
+        var f = engine.Run("# 7 \"host/core.lua\"\nlocal function f()\n  probe()\nend\nf()\nreturn f", "@mod.lua")[0].AsFunction();
+        Assert.Equal(["=[C]|=[C]|[C]|-1", "@mod.lua|@host/core.lua|host/core.lua|8", "@mod.lua|@host/core.lua|host/core.lua|10"], seen);
+        Assert.Equal(("@mod.lua", "@host/core.lua", "host/core.lua"), (f.ChunkName, f.Source, f.ShortSource));
+
+        var rejected = Assert.IsType<LuaLoadResult.Rejected>(engine.Load("# 7 \"host/core.lua\"\nx = = 1", "@mod.lua"));
+        Assert.Equal(("@mod.lua", "host/core.lua:7: unexpected symbol near '='"), (rejected.ChunkName, rejected.Message));
+    }
+
+    /// <summary>A long name, the host's or a directive's, is shortened and counted once for all the functions that have it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_long_chunk_name_is_shortened_once(bool isDirective)
+    {
+        const int Length = 1_000_000;
+        const int Functions = 10_000;
+        var name = "@" + new string('n', Length);
+        var functions = string.Concat(Enumerable.Repeat("f = x -> x\n", Functions));
+        var engine = TestLua.Engine();
+        var main = isDirective ? engine.Compile($"# 1 \"{name}\"\n{functions}") : engine.Compile(functions, name);
+        var proto = ((LuaClosure)main).Proto;
+        Assert.Equal(Functions, proto.Protos.Length);
+        Assert.All(proto.Protos,child => Assert.Same(proto.ChunkId, child.ChunkId));
+        Assert.InRange(proto.Chunk.Size, 2L * Length, (2L * Length) + 4096);
+    }
+
     [Fact]
     public void A_thread_of_another_engine_is_refused()
     {

@@ -33,7 +33,7 @@ internal static class ProtoListing
     {
         var source = f.Source;
         source = source.Length > 0 && (source[0] == '@' || source[0] == '=') ? source.Substring(1) : "(string)";
-        sb.Append(f.LineDefined == 0 ? "main" : "function").Append(" <").Append(source).Append(':')
+        sb.Append(f.IsMain ?"main" : "function").Append(" <").Append(source).Append(':')
             .Append(I(f.LineDefined)).Append(',').Append(I(f.LastLineDefined)).Append("> (")
             .Append(Count(f.Code.Length, "instruction")).Append(")\n");
         sb.Append(I(f.NumParams)).Append(f.Varargs != VarargKind.None ? "+" : "").Append(" param").Append(f.NumParams == 1 ? "" : "s")

@@ -45,6 +45,50 @@ internal enum TokenKind : byte
     /// <summary><c>::</c>, around a label (LuaJIT's <c>goto</c>, add-luajit-extensions D2).</summary>
     DoubleColon,
 
+    // LuaJIT 3's operators (add-luajit-3-syntax D1).
+
+    /// <summary><c>!</c></summary>
+    Bang,
+
+    /// <summary><c>!=</c>. Not <see cref="Ne"/>, which can also mean an assignment with <c>~</c>.</summary>
+    BangNe,
+
+    /// <summary><c>&amp;</c></summary>
+    Ampersand,
+
+    /// <summary><c>&amp;&amp;</c></summary>
+    AndAnd,
+
+    /// <summary><c>|</c></summary>
+    Pipe,
+
+    /// <summary><c>||</c>: <c>or</c>, or the empty parameters of a short function.</summary>
+    PipePipe,
+
+    /// <summary><c>~</c></summary>
+    Tilde,
+
+    /// <summary><c>&lt;&lt;</c></summary>
+    ShiftLeft,
+
+    /// <summary><c>&gt;&gt;</c></summary>
+    ShiftRight,
+
+    /// <summary><c>~&gt;&gt;</c></summary>
+    ShiftRightSigned,
+
+    /// <summary><c>?</c></summary>
+    Question,
+
+    /// <summary><c>?.</c></summary>
+    SafeDot,
+
+    /// <summary><c>??</c></summary>
+    Coalesce,
+
+    /// <summary><c>-&gt;</c></summary>
+    Arrow,
+
     /// <summary>Any other single byte, kept in <see cref="Token.Byte"/>.</summary>
     Other,
 }

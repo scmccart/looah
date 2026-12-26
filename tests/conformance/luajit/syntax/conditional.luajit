@@ -1,0 +1,15 @@
+-- LuaJIT 2.1.1795877850
+1	2	2	1	1
+1	2	c a c b
+1	1	1
+1	nil	1
+1
+4
+nil
+nil
+gt	2	1	2	1
+1	1	empty	1
+neg	zero	pos
+1	2	3	5
+5	5
+7	7	2	7	1	7	7

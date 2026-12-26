@@ -1,0 +1,57 @@
+-- LuaJIT 2.1.1795877850
+8	3	7	8	1	2
+6	sum
+nil	0	5
+1	2	3
+1
+function	true
+2	3	function	4	4	2
+1	2
+done
+end
+tail
+6	12
+2	3
+610
+1 4 9	odd even odd
+3 2 1
+6	6
+1	s1	false	-1	UP
+4	2	3	5
+nil	nil	5	5	3
+6	6
+global	2
+3	a	b
+Lua	4	5	0
+77	82
+83	87
+88	91
+false	short-functions.lua:93: attempt to index field 'y' (a nil value)
+false	short-functions.lua:94: message
+false	short-functions.lua:95: message
+x -> x	c:1: '=' expected near '->'
+|x| -> x	c:1: unexpected symbol near '|'
+|| -> x	c:1: unexpected symbol near '||'
+(x -> x)(1)	compiles
+x = (a, b) -> 1	c:1: ')' expected near ','
+x = (a) -> 1	c:1: unexpected symbol near '->'
+x = a.b -> 1	c:1: unexpected symbol near '->'
+x = 1 -> 2	c:1: unexpected symbol near '->'
+x = a - > 1	c:1: unexpected symbol near '>'
+x = a ->	c:1: unexpected symbol near '<eof>'
+x = |a| 1	c:1: '->' expected near '1'
+x = |a, 1| -> 1	c:1: <name> or '...' expected near '1'
+x = |a,| -> 1	c:1: <name> or '...' expected near '|'
+x = |..., a| -> 1	c:1: '|' expected near ','
+x = |a b| -> 1	c:1: '|' expected near 'b'
+x = |a| -> do return 1	c:1: 'end' expected near '<eof>'
+x = |a| -> do  return 1 	c:5: 'end' expected (to close 'do' at line 1) near '<eof>'
+x = || -> n += 1	c:1: unexpected symbol near '='
+x = || -> ...	c:1: cannot use '...' outside a vararg function near '...'
+return function(...) return || -> ... end	c:1: cannot use '...' outside a vararg function near '...'
+x = || -> return 1	c:1: unexpected symbol near 'return'
+while 1 do x = || -> do continue end end	c:1: no loop to continue
+x = || -> do goto l end ::l::	c:1: undefined label 'l'
+x = a ? || -> o:m() : c	c:1: function arguments expected near '<eof>'
+local function || -> 1	c:1: '<name>' expected near '||'
+f x -> x	c:1: '=' expected near 'x'

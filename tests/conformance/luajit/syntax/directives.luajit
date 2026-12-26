@@ -1,0 +1,28 @@
+-- LuaJIT 2.1.1795877850
+chunk:1: a
+chunk:10: a	chunk:12: a	chunk:10: unexpected symbol near '='	chunk:0: a
+chunk:20: a	chunk:5: a	chunk:10: a	chunk:7: a
+chunk:7: a	chunk:8: a	chunk:8: a
+foo.lua:3: a	foo.lua:3: unexpected symbol near '='
+foo.lua:3: a	foo.lua:3: unexpected symbol near '='
+foo.lua:3: a	foo.lua:3: unexpected symbol near '='
+[string " foo.lua"]:3: a	[string " foo.lua"]:3: unexpected symbol near '='
+:3: a	:3: unexpected symbol near '='
+:3: a	:3: unexpected symbol near '='
+:3: a	:3: unexpected symbol near '='
+a\10b:3: a	a\10b:3: unexpected symbol near '='
+aAAé:3: a	aAAé:3: unexpected symbol near '='
+"q":3: a	"q":3: unexpected symbol near '='
+ab:3: a	ab:3: unexpected symbol near '='
+a:2: x	b:2: x	b:3: unexpected symbol near '='
+chunk:2: x
+a:2: x
+a:9: x
+a:1: x
+5	chunk:3: a	chunk:10: a	chunk:2: unexpected symbol near '#'
+2	2
+nil	chunk:2: 3
+chunk:1: a	chunk:50: attempt to perform arithmetic on a table value	chunk:60: attempt to concatenate a nil value
+false	false	elsewhere.lua:1000: attempt to call a nil value
+elsewhere.lua:1001: b
+elsewhere.lua:7: c

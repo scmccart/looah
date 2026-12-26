@@ -385,6 +385,14 @@ public sealed partial class LuaEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Whether the first line of <paramref name="source"/> is a line directive, such as <c># 12 "file.lua"</c>, which a
+    /// chunk may start with. A loader that skips a file's first line if it starts with <c>#</c>, as Lua does for
+    /// <c>#!</c> lines, should keep this one.
+    /// </summary>
+    /// <param name="source">The source, perhaps after a UTF-8 byte-order mark.</param>
+    public static bool StartsWithLineDirective(ReadOnlyMemory<byte> source) => LuaCompiler.StartsWithLineDirective(source);
+
     private static LuaLoadResult.Rejected RefuseBinary(string chunkName)
     {
         var id = Encoding.UTF8.GetString(Frontend.Diagnostics.LuaDiagnostic.ChunkId(chunkName, 60));
@@ -401,7 +409,7 @@ public sealed partial class LuaEngine : IDisposable
         {
             case CompileResult.Compiled compiled:
                 // Charged after the fact: it is smaller than the tree, which the meter had room for.
-                var proto = LuaProto.Load(compiled.Main, Strings);
+                var proto = LuaProto.Load(compiled.Main, chunkName, Strings);
                 if (!Memory.TryCharge(proto.MeasureSize() + proto.Chunk.Size + MemoryBudget.ClosureSize))
                 {
                     return new LuaLoadResult.Rejected("not enough memory", chunkName, 0);

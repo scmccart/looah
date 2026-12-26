@@ -115,19 +115,15 @@ internal sealed class LuaProto
     public int LineDefined => Source.LineDefined;
 
     /// <summary>Whether this is a main chunk.</summary>
-    public bool IsMain => Source.LineDefined == 0;
+    public bool IsMain => Source.IsMain;
 
     /// <summary>Converts a compiled chunk, sharing its string constants through the engine's cache.</summary>
     /// <param name="main">The main function.</param>
+    /// <param name="chunkName">The name it was compiled with. Line directives can give its functions others.</param>
     /// <param name="strings">The engine's strings.</param>
-    public static LuaProto Load(Proto main, StringCache strings)
-    {
-        // PUC-Rio's LUA_IDSIZE is 60, including the terminating zero.
-        var chunkId = LuaDiagnostic.ChunkId(main.Source, 60);
-        return Convert(main, strings, new LuaChunk(main.Source), chunkId);
-    }
+    public static LuaProto Load(Proto main, string chunkName, StringCache strings) => Convert(main, strings, new LuaChunk(chunkName));
 
-    private static LuaProto Convert(Proto p, StringCache strings, LuaChunk chunk, byte[] chunkId)
+    private static LuaProto Convert(Proto p, StringCache strings, LuaChunk chunk)
     {
         var source = p.Constants;
         var constants = new LuaValue[source.Length];
@@ -146,10 +142,10 @@ internal sealed class LuaProto
         var children = new LuaProto[p.Protos.Length];
         for (var i = 0; i < children.Length; i++)
         {
-            children[i] = Convert(p.Protos[i], strings, chunk, chunkId);
+            children[i] = Convert(p.Protos[i], strings, chunk);
         }
 
-        return new LuaProto(p, constants, children, chunkId, chunk);
+        return new LuaProto(p, constants, children, chunk.ShortNameOf(p.Source), chunk);   // after its children's names
     }
 
     /// <summary>The loaded chunk, which every function in it refers to.</summary>
@@ -168,11 +164,36 @@ internal sealed class LuaProto
 /// </summary>
 internal sealed class LuaChunk(string name)
 {
+    private string? _source;
+    private byte[] _shortName = [];
+
     /// <summary>The last trace that visited this chunk (<see cref="MemoryTrace"/>).</summary>
     internal int MemoryMark;
 
-    /// <summary>The managed size of this object and the chunk's name, which may be its whole source text.</summary>
-    public long Size => 128 + (2L * name.Length);
+    /// <summary>The name the chunk was loaded with, whatever its line directives say.</summary>
+    public string Name { get; } = name;
+
+    /// <summary>
+    /// The managed size of this object, the chunk's name, which may be its whole source text, and its line directives'.
+    /// </summary>
+    public long Size { get; private set; } = 128 + (2L * name.Length);
+
+    /// <summary>
+    /// A function's name as messages print it. Functions with the same name must follow each other, as they do in the
+    /// order in which they end: then each name is shortened and counted once, however long it is and many they are.
+    /// </summary>
+    /// <param name="source">The function's <see cref="Proto.Source"/>.</param>
+    public byte[] ShortNameOf(string source)
+    {
+        if (!ReferenceEquals(source, _source))
+        {
+            _source = source;
+            _shortName = LuaDiagnostic.ChunkId(source, 60);   // PUC-Rio's LUA_IDSIZE, including the terminating zero
+            Size += ReferenceEquals(source, Name) ? 0 : MemoryBudget.TextBytes(source.Length) + MemoryBudget.ArrayHeader + _shortName.Length;
+        }
+
+        return _shortName;
+    }
 }
 
 /// <summary>A Lua function: a prototype, its captured variables and its environment (§2.6, §2.9).</summary>

@@ -1,0 +1,425 @@
+-- LuaJIT 2.1.1795877850
+#5	compiles
+# 5	compiles
+# 5\nx = = 1	i:5: unexpected symbol near '='
+x = 1\n# 10 "foo"\nx = = 1	foo:10: unexpected symbol near '='
+x = 1\n# 10 "@foo.lua"\nx = = 1	foo.lua:10: unexpected symbol near '='
+x = 1\n# 10 "=foo.lua"\nx = = 1	foo.lua:10: unexpected symbol near '='
+x = 1\n# 10 " foo.lua"\nx = = 1	[string " foo.lua"]:10: unexpected symbol near '='
+x = 1\n# 10 ""\nx = = 1	:10: unexpected symbol near '='
+x = 1\n# 10 'foo'\nx = = 1	i:2: malformed line number directive near '''
+x = 1\n# 10 x\nx = = 1	i:2: malformed line number directive near 'x'
+x = 1\n# 10x\n	i:2: malformed line number directive near 'x'
+x = 1\n# 10 "foo" x\n	foo:2: malformed line number directive near 'x'
+x = 1\n# 10 "foo\n	i:2: unfinished string near '"@foo'
+x = 1\n# 10 -- c\nx = = 1	i:2: malformed line number directive near '-'
+x = 1\n#10\nx = = 1	i:10: unexpected symbol near '='
+x = 1\n #10\n	i:2: unexpected symbol near '#'
+x = 1\n#	10	\nx = = 1	i:10: unexpected symbol near '='
+x = 1\n# 1_0\nx = = 1	i:2: malformed line number directive near '_'
+x = 1\n# 0\nx = = 1	i:0: unexpected symbol near '='
+x = 1\n# 010\nx = = 1	i:10: unexpected symbol near '='
+x = 1\n# 2147483646\nx = = 1	i:2: malformed line number directive
+x = 1\n# 2147483647\nx = = 1	i:2: malformed line number directive
+x = 1\n# 2147483648\nx = = 1	i:2: malformed line number directive
+x = 1\n# 4294967296\nx = = 1	i:2: malformed line number directive
+x = 1\n# 99999999999999999999\nx = = 1	i:2: malformed line number directive
+x = 1\n# 2147483390\nx = = 1	i:2: malformed line number directive
+x = 1\n# 2147483390\n\n\nx = = 1	i:2: malformed line number directive
+x = 1\n# 2147483645\n\n\n\n\nx = = 1	i:2: malformed line number directive
+x = 1\n# 2147483391\nx = = 1	i:2: malformed line number directive
+x = 1\n# 5 "a\nb\x41"\nx = = 1	a\nbA:5: unexpected symbol near '='
+x = 1\n# 5 "a\\nb"\nx = = 1	i:3: malformed line number directive near '"'
+x = 1\n# 5 "a\z  b"\nx = = 1	ab:5: unexpected symbol near '='
+x = 1\n# 5 "a\z\n b"\nx = = 1	i:3: malformed line number directive near '"'
+x = 1\n# 5 [[a]]\nx = = 1	i:2: malformed line number directive near '['
+x = 1\n# 10	compiles
+x = 1\n# 10\n# 20\nx = = 1	i:20: unexpected symbol near '='
+x = 1\n# 10\r\nx = = 1	i:10: unexpected symbol near '='
+x = 1\n# 10 \r\n\r\nx = = 1	i:11: unexpected symbol near '='
+x = [[\n# 10\n]] = 1	i:3: unexpected symbol near '='
+--[[\n# 10\n]] = 1	i:3: unexpected symbol near '='
+-- c\n# 10\n = 1	i:10: unexpected symbol near '='
+x = 1\n\n# 10x	i:3: malformed line number directive near 'x'
+return\n#5\n	compiles
+return\n#t	compiles
+return\n# t	compiles
+x = 1\n#\n10	i:2: unexpected symbol near '#'
+x = 1\n# 1.5\nx = = 1	i:2: malformed line number directive near '.'
+x = 1\n# 10 "foo""bar"\n	foo:2: malformed line number directive near '"'
+x = 1\n# 10"foo"\nx = = 1	foo:10: unexpected symbol near '='
+x = 1\n# 10\nx = = 1	i:2: malformed line number directive near 'char(11)'
+x = (\n# 100 "foo"\n1\n	foo:101: ')' expected (to close '(' at line 1) near '<eof>'
+function f(\n# 1 "foo"\n) x\n end x	foo:2: '=' expected near 'end'
+x = 1\n# 10 "a\0b"\nx = = 1	a:10: unexpected symbol near '='
+x = (\n# 10	i:10: unexpected symbol near '<eof>'
+x = (\n# 10\n	i:10: unexpected symbol near '<eof>'
+x = (\n# 10 "q"	q:10: unexpected symbol near '<eof>'
+x = (\n#10 "q"\n\n	q:11: unexpected symbol near '<eof>'
+x = (\n# 10 	i:10: unexpected symbol near '<eof>'
+const x = 1 x = 2	i:1: attempt to assign to const variable 'x'
+const x	compiles
+const x, y = 1, 2 y = 3	i:1: attempt to assign to const variable 'y'
+const x = 1 local x = 2	i:1: attempt to re-declare const variable 'x'
+const x = 1 const x = 2	i:1: attempt to re-declare const variable 'x'
+const x = 1 function x() end	i:1: attempt to assign to const variable 'x'
+const x = 1 local function x() end	i:1: attempt to re-declare const variable 'x'
+const x = 1 x += 1	i:1: attempt to assign to const variable 'x'
+const x = 1 for x = 1,2 do end	i:1: attempt to re-declare const variable 'x'
+const x = 1 for i, x in y do end	i:1: attempt to re-declare const variable 'x'
+const x = 1 local f = function(x) end	i:1: attempt to re-declare const variable 'x'
+const x = 1 local f = function() x = 1 end	i:1: attempt to assign to const variable 'x'
+const x = 1 local f = x -> 1	i:1: attempt to re-declare const variable 'x'
+const self = 1 function a:b() end	i:1: attempt to re-declare const variable 'self'
+const function f() end f = 1	i:1: attempt to assign to const variable 'f'
+const function f() f = 1 end	i:1: attempt to assign to const variable 'f'
+const function f() local f end	i:1: attempt to re-declare const variable 'f'
+do const x = 1 end local x = 2 x = 3	compiles
+const x = 1 do local y, x = 1 end	i:1: attempt to re-declare const variable 'x'
+const x = 1, 2 a, x = 1, 2	i:1: attempt to assign to const variable 'x'
+const x = 1 x, a = 1, 2	i:1: attempt to assign to const variable 'x'
+const x = 1 (x) = 2	i:1: syntax error near '='
+const 1	i:1: '=' expected near '1'
+const	i:1: '=' expected near '<eof>'
+const = 1 const x = 1	compiles
+local x const x = 1	compiles
+const x = function() local x end	compiles
+const x = x local x	i:1: attempt to re-declare const variable 'x'
+const x <const> = 1	i:1: unexpected symbol near '<'
+const arg = 1 local f = function(...) return arg end	compiles
+goto l const x = 1 ::l::	compiles
+goto l const x = 1 ::l:: y = 1	i:1: <goto l> jumps into the scope of local 'x'
+const x = 1\nx\n= = 2	i:3: attempt to assign to const variable 'x'
+const x = 1\nx = 2 y	i:2: attempt to assign to const variable 'x'
+const x = 1\nx\n,\ny = =	i:3: attempt to assign to const variable 'x'
+const x = 1\nx	i:2: attempt to assign to const variable 'x'
+const x = 1\nx.y = 1	compiles
+const x = 1\nx = 2 = 3	i:2: attempt to assign to const variable 'x'
+const x = 1\nx +=\n1	i:2: attempt to assign to const variable 'x'
+const x = 1\nx\n+= = 1	i:3: attempt to assign to const variable 'x'
+const x = 1\nfunction\nx\n()\nend	i:4: attempt to assign to const variable 'x'
+const x = 1\nlocal\nx\n=\n1	i:4: attempt to re-declare const variable 'x'
+const x, x = 1, 2	i:1: attempt to re-declare const variable 'x'
+const x, x = 1, 2 x = 1	i:1: attempt to re-declare const variable 'x'
+const x = 1\nlocal function\nx\n()\nend	i:4: attempt to re-declare const variable 'x'
+const x = 1 for x = 1, 2 do end	i:1: attempt to re-declare const variable 'x'
+const x = 1\nfor\nx\n,\ny in z do end	i:4: attempt to re-declare const variable 'x'
+const x = 1 y,\nx = 1, 2	i:2: attempt to assign to const variable 'x'
+const x = 1 function a.x() end function x.y() end	compiles
+const x = 1 function a:b(x) end	i:1: attempt to re-declare const variable 'x'
+const self = 1 function a:b\n(\nx) end	i:3: attempt to re-declare const variable 'self'
+const f = 1 const function f() end	i:1: attempt to re-declare const variable 'f'
+const x = 1 f(x -> 1)	i:1: attempt to re-declare const variable 'x'
+const x = 1 f(x\n->\n1)	i:2: attempt to re-declare const variable 'x'
+const x = 1 f(|x\n,\ny| -> 1)	i:2: attempt to re-declare const variable 'x'
+const x, y = 1 do local z x, y = 1 end	i:1: attempt to assign to const variable 'x'
+const x\nx = = 1	i:2: attempt to assign to const variable 'x'
+const x = 1 x()	compiles
+const x = 1 x?.y = 2	compiles
+const x = 1 x?.() x.y += 1	compiles
+const x = 1 x	i:1: attempt to assign to const variable 'x'
+const x = 1 x ? 1 : 2	i:1: attempt to assign to const variable 'x'
+const x = 1 x ^ 2	i:1: attempt to assign to const variable 'x'
+local const\nx = 1	compiles
+const\nx\n= = 1	i:3: unexpected symbol near '='
+const function\n1	i:2: '<name>' expected near '1'
+const()\nconst\n[1] = 2	compiles
+continue	i:1: no loop to continue
+do continue end	i:1: no loop to continue
+while 1 do continue x=1 end	i:1: '=' expected near 'x'
+while 1 do continue; ; end	compiles
+while 1 do continue;x=1 end	i:1: 'end' expected near 'x'
+while 1 do continue end	compiles
+x = 1 continue end	i:1: '<eof>' expected near 'end'
+repeat local x continue until x	compiles
+repeat continue local x until x	i:1: '=' expected near 'local'
+repeat do local z continue end local x until x	i:1: <continue> jumps into the scope of local 'x'
+function f() continue end	i:1: no loop to continue
+function f() continue end x = = 1	i:1: no loop to continue
+local continue = 1 continue = 2 continue()	compiles
+do\ncontinue\nend\nx = = 1	i:4: unexpected symbol near '='
+\ncontinue\n\ndo continue end\n	i:4: '=' expected near 'do'
+function f()\n\ncontinue\n\nend	i:5: no loop to continue
+goto a\ncontinue\n	i:1: undefined label 'a'
+continue\ngoto a	i:2: '=' expected near 'goto'
+repeat\nif a then continue end\ndo continue end\nlocal x\nlocal y\nuntil\nx	i:2: <continue> jumps into the scope of local 'x'
+repeat do continue end until x	compiles
+repeat do local q continue end local y, z until x	i:1: <continue> jumps into the scope of local 'y'
+repeat local a do continue end local y, z until x	i:1: <continue> jumps into the scope of local 'y'
+function f() continue\nend\nx = 1	i:2: no loop to continue
+function f()\ncontinue\n\nend\n\n\nx = 1	i:4: no loop to continue
+continue\n\n	i:3: no loop to continue
+do continue end goto a	i:1: no loop to continue
+do goto a end continue	i:1: undefined label 'a'
+do\ncontinue end\ndo continue end\n	i:2: no loop to continue
+do continue end function f() goto z end	i:1: undefined label 'z'
+repeat if a then continue end local x end	i:1: 'until' expected near 'end'
+repeat if a then continue end local x until = x	i:1: <continue> jumps into the scope of local 'x'
+repeat if a then continue end local x x x until x	i:1: '=' expected near 'x'
+while 1 do continue\n	i:2: 'end' expected (to close 'while' at line 1) near '<eof>'
+goto continue ::continue::	compiles
+while 1 do goto continue ::continue:: end	compiles
+while 1 do ::continue:: continue end	compiles
+for i=1,2 do if i then continue else continue end end	compiles
+while 1 do continue; end	compiles
+while 1 do continue\n;\n; end	compiles
+x = 1 -> 2	i:1: unexpected symbol near '->'
+x = 1 ->	i:1: unexpected symbol near '->'
+x = ->	i:1: unexpected symbol near '->'
+x = |	i:1: <name> or '...' expected near '<eof>'
+x = ||	i:1: '->' expected near '<eof>'
+x = | |	i:1: '->' expected near '<eof>'
+x = |a	i:1: '|' expected near '<eof>'
+x = |a,| -> 1	i:1: <name> or '...' expected near '|'
+x = |a b| -> 1	i:1: '|' expected near 'b'
+x = |1| -> 1	i:1: <name> or '...' expected near '1'
+x = |...	i:1: '|' expected near '<eof>'
+x = |..., a| -> 1	i:1: '|' expected near ','
+x = || 1	i:1: '->' expected near '1'
+x = |a| 1	i:1: '->' expected near '1'
+x = a -> do	i:1: 'end' expected near '<eof>'
+x = a -> do return 1	i:1: 'end' expected near '<eof>'
+x = a ->	i:1: unexpected symbol near '<eof>'
+x -> x	i:1: '=' expected near '->'
+(x -> x)(1)	compiles
+x = a ? || -> o:m() : c	i:1: function arguments expected near '<eof>'
+x = || -> n += 1	i:1: unexpected symbol near '='
+x = a ? || -> do b:c() end : d	compiles
+x = |a, a| -> 1	compiles
+x = |a, ...| -> ...	compiles
+x = || -> ...	i:1: cannot use '...' outside a vararg function near '...'
+x = {a -> 1, b}	compiles
+x = |self| -> self	compiles
+x = a -> do\n\n	i:3: 'end' expected (to close 'do' at line 1) near '<eof>'
+x = |a|\n->\ndo\n return\n\n	i:6: 'end' expected (to close 'do' at line 1) near '<eof>'
+x = |a\n,\n	i:3: <name> or '...' expected near '<eof>'
+x = |a|\n1	i:2: '->' expected near '1'
+x = a ->\n\n	i:3: unexpected symbol near '<eof>'
+x = x -> x + 1 + y -> y	compiles
+x = x -> x, 2	compiles
+x = x -> a ? b : c	compiles
+x = (a, b) -> 1	i:1: ')' expected near ','
+x = a.b -> 1	i:1: unexpected symbol near '->'
+x = not a -> a	compiles
+x = |a| -> |b| -> a + b	compiles
+x = a -> b -> a	compiles
+f(a -> a, 1)	compiles
+f a -> a	i:1: '=' expected near 'a'
+x = |a|->a	compiles
+x = a-->b	compiles
+x = a -> { b = 1 }	compiles
+x = a -> do end + 1	compiles
+x = a -> a b = 1	compiles
+x = |a, ...| -> a	compiles
+x = |...| -> do end	compiles
+x = |a.b| -> 1	i:1: '|' expected near '.'
+x = |a| do end	i:1: '->' expected near 'do'
+x = a -> (b, c)	i:1: ')' expected near ','
+x = |\na\n|\n1	i:4: '->' expected near '1'
+x = - x -> x	compiles
+x = 2 ^ x -> x ^ 2	compiles
+x = {x -> x, y = z -> z; [1] = |a| -> a}	compiles
+return x -> x, y -> y	compiles
+f(x -> x)(1)	compiles
+x = x -> x(1)	compiles
+x = |...| -> ...	compiles
+x = |...| -> arg	compiles
+x = a ? || -> do o:m() end : 1	compiles
+a ??= 1	i:1: '=' expected near '??'
+x = ??	i:1: unexpected symbol near '??'
+x = ?.	i:1: unexpected symbol near '?.'
+x = a?.	i:1: '<name>' expected near '<eof>'
+x = a?.1	i:1: '<name>' expected near '1'
+x = a?.b.	i:1: '<name>' expected near '<eof>'
+x = a?.:m	i:1: function arguments expected near '<eof>'
+x = a?.:m()	compiles
+x = a:m?.	i:1: function arguments expected near '<eof>'
+x = a:m?.()	compiles
+x = a:m?.b	i:1: function arguments expected near 'b'
+a?.b	i:1: '=' expected near '<eof>'
+a?.b()	compiles
+a?.b = 1	compiles
+a?.b, c = 1	i:1: syntax error near ','
+c, a?.b = 1	i:1: '=' expected near '?.'
+function a?.b() end	i:1: '(' expected near '?.'
+a?.b += 1	compiles
+a?.b() += 1	i:1: unexpected symbol near '+'
+x = 1?.5	i:1: unexpected symbol near '?.'
+x = a ?? b ? c ?? d : e	compiles
+for a?.b in c do end	i:1: '=' or 'in' expected near '?.'
+local a?.b = 1	i:1: unexpected symbol near '?.'
+a?.b:c()	compiles
+a?.[1] = 2	compiles
+a?.(1)	compiles
+x = a?.'s'	compiles
+x = a?.{1}	compiles
+x = a?.[[s]]	compiles
+a:b?.()	compiles
+a:b?.c()	i:1: function arguments expected near 'c'
+x=a?.b?.c?.d	compiles
+x = a ?.5 : 1	i:1: '<name>' expected near '5'
+true ? o?.:m() : 1	i:1: unexpected symbol near 'true'
+x = true ? o?.:m() : 1	i:1: unexpected symbol near ':'
+x = true ? o:m?.() : 1	i:1: '<name>' expected near '1'
+x = true ? o?.m : 1	compiles
+x = true ? o?.(1) : 1	compiles
+x = o.x?.:m?.()	compiles
+a?.b = 1, 2	compiles
+a?.b() = 1	i:1: unexpected symbol near '='
+a?.b.c, d = 1	i:1: syntax error near ','
+(a)?.b = 1	compiles
+a?.b.c()	compiles
+x = {f?.()}	compiles
+f?.() x = 1	compiles
+f?.()\n(g)()	i:2: ambiguous syntax (function call x new statement) near '('
+f?.\n(g)	i:2: ambiguous syntax (function call x new statement) near '('
+f\n?.(g)	compiles
+x = f?.\n(g)	i:2: ambiguous syntax (function call x new statement) near '('
+a ?.b += 1	compiles
+a[1]?.b += 1 a.b?.c.d ..= 'x'	compiles
+x = a ??\n	i:2: unexpected symbol near '<eof>'
+x = a ?? 	i:1: unexpected symbol near '<eof>'
+x = 1 ?? 2 ? 3 : 4	compiles
+while a ?? b do end	compiles
+a ? 1	i:1: '=' expected near '?'
+x = ?	i:1: unexpected symbol near '?'
+x = 1 ? 2	i:1: ':' expected near '<eof>'
+x = 1 ? 2 ; 3	i:1: ':' expected near ';'
+x = true ? o:m() : 1	i:1: '<name>' expected near '1'
+x = true ? a::b	i:1: ':' expected near '::'
+x = true ? 1 : 	i:1: unexpected symbol near '<eof>'
+x = a?b	i:1: ':' expected near '<eof>'
+x = a ? b : c : d	i:1: function arguments expected near '<eof>'
+x = true ? true ? a : b : 3	i:1: '<name>' expected near '3'
+x = a ? (b) (c) : d	compiles
+x = a ? b.c : d	compiles
+x = a ? {b:c()} : d	compiles
+x = a ? f(b:c()) : d	compiles
+x = a ? t[b:c()] : d	compiles
+x = a ? function() b:c() end : d	compiles
+x = a.b ? .c : 1	i:1: unexpected symbol near '.'
+return ?	i:1: unexpected symbol near '?'
+x = a ? 'x' : 'y'	compiles
+x = a ? .5 : 1	compiles
+x = a ?\n b\n c	i:3: ':' expected near 'c'
+x = a ? b ? c : d : e	i:1: function arguments expected near '<eof>'
+x = a ? b.c : d:e()	compiles
+x = a ? -b:c() : d	i:1: function arguments expected near '<eof>'
+x = a ? 1 + b:c() : d	i:1: function arguments expected near '<eof>'
+x = a ? 'x':rep(2) : d	i:1: function arguments expected near '<eof>'
+x = a ? ('x'):rep(2) : d	i:1: function arguments expected near '<eof>'
+x = a ? b'x':c() : d	i:1: function arguments expected near '<eof>'
+a? = 1	i:1: '=' expected near '?'
+if a ? b : c then end	compiles
+for i = a ? 1 : 2, 3 do end	compiles
+x = a ? b : c ::l::	compiles
+x = a ? b :: c	i:1: ':' expected near '::'
+x = a ? {o:m()} : 1	compiles
+x = a ? f(o:m()) : 1	compiles
+x = a ? t[o:m()] : 1	compiles
+x = a ? function() o:m() end : 1	compiles
+x = a ? (b) : c	compiles
+x = a ? f{o:m()} : 1	compiles
+x = a ? function() o:m() end :b() : 1	i:1: '<name>' expected near '1'
+x = 1_x	i:1: malformed number near '1x'
+x = 1__0_	compiles
+x = 0_x10	compiles
+x = 0x_ff	compiles
+x = 1e+1_0	compiles
+x = 1_.5	compiles
+x = _1	compiles
+x = 1_e	i:1: malformed number near '1e'
+x = 1.._1	i:1: malformed number near '1..1'
+x = 1_e+5	compiles
+x = 0_x1p+3	compiles
+x = 0_x1e+3	compiles
+x = 1e_5	compiles
+x = 0x_	i:1: malformed number near '0x'
+x = 1._5	compiles
+x = .5_5	compiles
+x = ._5	i:1: unexpected symbol near '.'
+x = 1___	compiles
+x = 0_xg	i:1: malformed number near '0xg'
+x = 1_000 y	i:1: '=' expected near '<eof>'
+x = 1_0 1_1	i:1: unexpected symbol near '11'
+while 1 do break;; end	compiles
+while 1 do break; x=1 end	i:1: 'end' expected near 'x'
+return;;	compiles
+return 1;; x=1	i:1: '<eof>' expected near 'x'
+;	compiles
+;;;	compiles
+if 1 then ; end	compiles
+::a:: ; ::b::	compiles
+a != 3	i:1: '=' expected near '!'
+x = != 3	i:1: unexpected symbol near '!='
+a +== 1	compiles
+a + = 1	i:1: '=' expected near '+'
+a ^= 1	i:1: '=' expected near '^'
+a ||= 1	i:1: '=' expected near '||'
+a &&= 1	i:1: '=' expected near '&&'
+a -= 1 a -= 2 return a	compiles
+a, b += 1	i:1: '=' expected near '+'
+a() += 1	i:1: unexpected symbol near '+'
+(a) += 1	i:1: syntax error near '+'
+a ~= 3	compiles
+a ~ = 3	i:1: '=' expected near '~'
+a <= 3	i:1: '=' expected near '<='
+a >= 3	i:1: '=' expected near '>='
+a >>= 	i:1: unexpected symbol near '<eof>'
+a ~>>= 1	compiles
+a ~> 1	i:1: unexpected symbol near '~'
+a ..= 'x'	compiles
+a ... = 1	i:1: '=' expected near '...'
+a -	i:1: '=' expected near '-'
+a - 1	i:1: '=' expected near '-'
+a !	i:1: '=' expected near '!'
+x = a !b	i:1: unexpected symbol near '!'
+a &	i:1: '=' expected near '&'
+x = <<	i:1: unexpected symbol near '<<'
+x = >>	i:1: unexpected symbol near '>>'
+x = ~>>	i:1: unexpected symbol near '~>>'
+x = &&	i:1: unexpected symbol near '&&'
+x = &	i:1: unexpected symbol near '&'
+x = ~	i:1: unexpected symbol near '<eof>'
+x = !	i:1: unexpected symbol near '<eof>'
+x = #!~-a	compiles
+x = 1 ~ 2 ~ 3	compiles
+x = ~~1	compiles
+a = b ~ = 3	i:1: unexpected symbol near '='
+a!b	i:1: '=' expected near '!'
+local x += 1	i:1: unexpected symbol near '+'
+x = $1	i:1: unexpected symbol near '$'
+x = `	i:1: unexpected symbol near '`'
+a, b != 3	i:1: '=' expected near '!='
+a, b ~= 3	i:1: '=' expected near '~='
+a.b != 3	i:1: '=' expected near '!'
+x = 1 != 2	compiles
+a, b	i:1: '=' expected near '<eof>'
+for a != 3	i:1: '=' or 'in' expected near '!='
+local a != 3	i:1: unexpected symbol near '!='
+function a != 3	i:1: '(' expected near '!='
+a !== 3	i:1: '=' expected near '!'
+a ~== 3	i:1: unexpected symbol near '='
+a <<== 3	compiles
+a -== 3	compiles
+a - == 3	i:1: '=' expected near '-'
+x = 1 ~> 2	i:1: unexpected symbol near '~'
+x = 1 ~ > 2	i:1: unexpected symbol near '>'
+x = 1 ~>> 2	compiles
+x = 1 ~ >> 2	i:1: unexpected symbol near '>>'
+x = ~>> 2	i:1: unexpected symbol near '~>>'
+x = a -	i:1: unexpected symbol near '<eof>'
+a ~>= 1	i:1: unexpected symbol near '~'
+x = 1e_+5	compiles
+x = 0x1p_+3	compiles
+a = 1 a += 1, 2	i:1: unexpected symbol near ','
+a.b['c'] //= 1	i:1: '=' expected near '/'
+a += = 1	i:1: unexpected symbol near '='
+a +=	i:1: unexpected symbol near '<eof>'
+a ...= 1	i:1: '=' expected near '...'
+a .. = 'x'	i:1: '=' expected near '..'
+a |= 1 b &= 2 c <<= 3 d >>= 4 e ~>>= 5 f ~= 6	compiles
+x = 1 & & 2	i:1: unexpected symbol near '&'
+x = !a	compiles
+x = ! ! a	compiles
+x = a and !b && c || d	compiles

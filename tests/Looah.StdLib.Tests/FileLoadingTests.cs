@@ -58,6 +58,30 @@ public sealed class FileLoadingTests
         Assert.Equal("false\tbin.lua: attempt to load a binary chunk\n", lua.Run("print(pcall(dofile, 'bin.lua'))"));
     }
 
+    /// <summary>
+    /// A first line that starts with # is skipped, as PUC-Rio skips it, unless it is a line directive
+    /// (add-luajit-3-syntax D9). Each file raises an error on its second line, which tells where that line is.
+    /// </summary>
+    [Theory]
+    [InlineData("#!/usr/bin/lua", "a.lua:2: here")]
+    [InlineData("# a comment", "a.lua:2: here")]
+    [InlineData("# 2024 My script", "a.lua:2: here")]
+    [InlineData("# 40", "a.lua:40: here")]
+    [InlineData("# 40 \"other.lua\"", "other.lua:40: here")]
+    public void A_first_line_with_a_hash_is_skipped_unless_it_is_a_directive(string first, string expected)
+    {
+        foreach (var mark in new[] { "", "\u00ef\u00bb\u00bf" })
+        {
+            var text = mark + first + "\nerror 'here'";
+            var lua = WithFiles(Files(("a.lua", text)));
+            Assert.Equal($"false\t{expected}\n", lua.Run("print(pcall(loadfile('a.lua')))"));
+            Assert.Equal($"false\t{expected}\n", lua.Run("print(pcall(dofile, 'a.lua'))"));
+
+            lua.Engine.Open(LuaLibraries.Package(LuaModuleSources.FromDictionary([KeyValuePair.Create("a.lua", (ReadOnlyMemory<byte>)Encoding.Latin1.GetBytes(text))])));
+            Assert.Equal($"false\t{expected}\n", lua.Run("print(pcall(require, 'a'))"));
+        }
+    }
+
     [Theory]
     [InlineData("../x.lua")]
     [InlineData("/etc/passwd")]
