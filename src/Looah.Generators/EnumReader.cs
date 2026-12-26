@@ -16,7 +16,7 @@ internal static class EnumReader
     {
         var type = (INamedTypeSymbol)context.TargetSymbol;
         var place = SourcePlace.Of(type, SourcePlace.Of(context.TargetNode.GetLocation()));
-        if (WhyNot(type, cancel) is { } reason)
+        if (WhyNotBeside(type, "given to scripts", cancel) is { } reason)
         {
             return ReadResult.Refused(Diagnostics.Enum, place, reason);
         }
@@ -51,7 +51,7 @@ internal static class EnumReader
             }
         }
 
-        var declaration = $"{SyntaxFacts.GetText(type.DeclaredAccessibility)} static class {ClassName(type)}";
+        var declaration = $"{SyntaxFacts.GetText(type.DeclaredAccessibility)} static class {BesideName(type)}";
         return new(
             new EnumModel(NamespaceOf(type), ContainersOf(type), declaration, FullName(type), values.ToEquatable()),
             null, default, problems.ToEquatable());
@@ -64,32 +64,4 @@ internal static class EnumReader
         ulong unsigned => new BigInteger((double)unsigned) == unsigned,
         _ => true,
     };
-
-    private static string ClassName(INamedTypeSymbol type) => type.Name + RuntimeNames.EnumSuffix;
-
-    private static string? WhyNot(INamedTypeSymbol type, CancellationToken cancel)
-    {
-        if (type.IsFileLocal)
-        {
-            return $"'{type.Name}' is local to its file, where generated code can't reach it.";
-        }
-
-        if (IsObsoleteError(type))
-        {
-            return $"'{type.Name}' can't be given to scripts: using it is an error, as it is obsolete.";
-        }
-
-        if (WhyNotNest(type.ContainingType, type.Name, "class for scripts", "given to scripts", cancel) is { } reason)
-        {
-            return reason;
-        }
-
-        var name = ClassName(type);
-        var isTaken = type.ContainingType is { } outer
-            ? outer.Name == name || !outer.GetMembers(name).IsEmpty
-            : type.ContainingNamespace.GetMembers(name).Any(m => m is INamespaceSymbol or INamedTypeSymbol { Arity: 0 });
-        return !isTaken
-            ? null
-            : $"'{type.Name}' can't be given to scripts: there is a '{name}' already, which is the name of the class generated for it.";
-    }
 }

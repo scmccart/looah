@@ -15,6 +15,8 @@ namespace Looah;
 /// </remarks>
 public abstract class LuaContract
 {
+    private readonly Type _type;
+
     /// <summary>Makes the contract of a table.</summary>
     /// <param name="engine">The engine the table belongs to.</param>
     /// <param name="table">The table.</param>
@@ -22,7 +24,18 @@ public abstract class LuaContract
     {
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(table);
-        (Engine, Table) = (engine, table);
+        (Engine, Table, _type) = (engine, table, GetType());
+    }
+
+    /// <summary>
+    /// Makes an object that stands for a contract, and equals it: the <c>this</c> of a body in the interface, which runs for
+    /// a member the table doesn't have.
+    /// </summary>
+    /// <param name="contract">The contract.</param>
+    protected LuaContract(LuaContract contract)
+    {
+        ArgumentNullException.ThrowIfNull(contract);
+        (Engine, Table, _type) = (contract.Engine, contract.Table, contract._type);
     }
 
     /// <summary>The engine the table belongs to.</summary>
@@ -34,7 +47,7 @@ public abstract class LuaContract
     /// <summary>Whether another is of the same class, over the same table.</summary>
     /// <param name="obj">The other one.</param>
     public sealed override bool Equals(object? obj) =>
-        obj is LuaContract other && ReferenceEquals(other.Table, Table) && other.GetType() == GetType();
+        obj is LuaContract other && ReferenceEquals(other.Table, Table) && other._type == _type;
 
     /// <inheritdoc/>
     public sealed override int GetHashCode() => RuntimeHelpers.GetHashCode(Table);

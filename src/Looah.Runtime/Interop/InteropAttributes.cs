@@ -258,8 +258,11 @@ public enum LuaUnknownKeys
     Refuse,
 }
 
-/// <summary>Leaves a public member out of its <see cref="LuaTableAttribute"/> type's table, or a value out of a <see cref="LuaEnumAttribute"/>'s.</summary>
-[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field, Inherited = false)]
+/// <summary>
+/// Leaves a public member out of its <see cref="LuaTableAttribute"/> type's table, a value out of a
+/// <see cref="LuaEnumAttribute"/>'s, or a member of a <see cref="LuaContractAttribute"/> interface to its body.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Method | AttributeTargets.Event, Inherited = false)]
 public sealed class LuaIgnoreAttribute : Attribute;
 
 /// <summary>

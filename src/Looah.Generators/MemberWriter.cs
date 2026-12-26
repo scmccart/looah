@@ -332,14 +332,10 @@ internal abstract class MemberWriter(BindingModel model, string ownEngine) : Cod
         : $"c.{verb}TypeArgument({n}, {Literal(argument.Conversion.Display)}u8)";
 
     /// <summary>A value converted for scripts. Where the engine is in a variable, as in a handler, its name is given.</summary>
-    protected string ToLua(Conversion conversion, string expression, string? engine = null) => conversion.Kind switch
-    {
-        ConversionKind.BuiltIn => $"{RuntimeNames.Convert}<{conversion.Type}>.ToLua({engine ?? ownEngine}, {expression})",
-        ConversionKind.Binding => $"{Binding(conversion, engine)}.ToLua({expression})",
-        _ => $"{RuntimeNames.Marshal}.ToLua<{conversion.DeclaredType}, {conversion.Marshaler}>({engine ?? ownEngine}, {expression})",
-    };
+    protected string ToLua(Conversion conversion, string expression, string? engine = null) =>
+        ToLua(conversion, expression, engine ?? ownEngine, Binding(conversion, engine));
 
     /// <summary>The binding a type converts through, which needs no lookup if it is the one being written.</summary>
     protected string Binding(Conversion conversion, string? engine = null) =>
-        conversion.Target == Model.Binding && engine is null ? "base" : $"{engine ?? ownEngine}.Binding<{conversion.Target}>()";
+        conversion.Target == Model.Binding && engine is null ? "base" : BindingIn(engine ?? ownEngine, conversion);
 }

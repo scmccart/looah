@@ -202,6 +202,43 @@ public sealed class GeneratorTests
 
         """;
 
+    private const string Plugins = """
+        using System;
+        using Looah;
+        namespace Game;
+
+        public interface INamed
+        {
+            string? Name { get; }
+            int Rank => 0;
+        }
+
+        [LuaContract]
+        public interface IPlugin : INamed, IDisposable
+        {
+            int? Level { get; set; }
+            void OnLoad();
+            Item? Choose(Item[] among, in double by, string? @default = null);
+            string Say(string text);
+            string Say(int? number) => "";
+            void OnTick(double delta) { }
+            bool Active { get => true; set { } }
+            [LuaIgnore] event Action? Closed { add { } remove { } }
+            int INamed.Rank => 5;
+        }
+
+        partial class Outer
+        {
+            [LuaContract(PassSelf = false)]
+            private interface IPlain
+            {
+                [LuaMember("fmt")] string Format(double x);
+                IPlugin? Owner { set; }
+            }
+        }
+
+        """;
+
     [Theory]
     [InlineData("World", World)]
     [InlineData("Player", Player)]
@@ -211,6 +248,7 @@ public sealed class GeneratorTests
     [InlineData("Level", Level)]
     [InlineData("Bag", Bag)]
     [InlineData("Config", Config)]
+    [InlineData("Plugins", Plugins)]
     public void Output_is_as_recorded(string name, string source)
     {
         var actual = new Generation([source, Item]).Text;
@@ -227,7 +265,7 @@ public sealed class GeneratorTests
     [InlineData(NullableContextOptions.Disable)]
     public void Output_compiles_under_the_hosts_settings(NullableContextOptions nullable)
     {
-        string[] sources = [Player, Item, Level, Bag, Config, Tools, Roster, Signals, World];
+        string[] sources = [Player, Item, Level, Bag, Config, Tools, Roster, Signals, World, Plugins];
         var generation = new Generation(
             nullable == NullableContextOptions.Enable ? sources : [.. sources.Select(s => s.Replace("?", "", StringComparison.Ordinal))],
             nullable);
@@ -238,7 +276,7 @@ public sealed class GeneratorTests
     [Fact]
     public void Output_uses_no_banned_type_and_no_reflection()
     {
-        var text = new Generation([Player, Item, Level, Config, Tools, Roster, Signals, World]).Text;
+        var text = new Generation([Player, Item, Level, Config, Tools, Roster, Signals, World, Plugins]).Text;
         foreach (var banned in new[] { "ConditionalWeakTable", "DependentHandle", "System.Reflection", "typeof(", "dynamic", "static readonly" })
         {
             Assert.DoesNotContain(banned, text, StringComparison.Ordinal);
@@ -264,10 +302,11 @@ public sealed class GeneratorTests
     [InlineData("above the enum", 6, "// a comment\n\n" + Roster)]
     [InlineData("above the events", 7, "// a comment\n\n" + Signals)]
     [InlineData("above the module", 8, "// a comment\n\n" + World)]
+    [InlineData("above the contract", 9, "// a comment\n\n" + Plugins)]
     public void An_unrelated_edit_prints_nothing_again(string what, int file, string source)
     {
         _ = what;
-        var generation = new Generation([Player, Item, "class Other { }", Level, Config, Tools, Roster, Signals, World]);
+        var generation = new Generation([Player, Item, "class Other { }", Level, Config, Tools, Roster, Signals, World, Plugins]);
         var before = generation.Text;
         generation.Edit(file, source);
         Assert.NotEmpty(generation.ModelReasons);
@@ -680,12 +719,65 @@ public sealed class GeneratorTests
         Assert.DoesNotContain(generation.CompilerDiagnostics, d => d.Location.SourceTree?.FilePath.EndsWith(".g.cs", StringComparison.Ordinal) == true);
     }
 
+    // Each interface is also what a bound method takes, which gives no second error.
     [Theory]
-    [InlineData("Missing")]
-    [InlineData("System.Collections.Generic.List<Missing[]>")]
-    public void A_type_that_isnt_there_is_no_error_in_generated_code(string type)
+    [InlineData("[LuaContract] public interface I<T> { }", "LUA013 at I: 'I' can't be a contract: it is generic.")]
+    [InlineData("[LuaContract] file interface I { }", "LUA013 at I: 'I' is local to its file, where generated code can't reach it.")]
+    [InlineData("[LuaContract] public interface I { static abstract int B { get; } }", "LUA013 at I: 'I' can't be a contract: 'I.B' is static and abstract, and a table has nothing for it.")]
+    [InlineData("[LuaContract] public interface I { } public class ILua { }", "LUA013 at I: 'I' can't be a contract: there is a 'ILua' already, which is the name of the class generated for it.")]
+    [InlineData("[LuaContract, System.Obsolete(\"\", true)] public interface I { }", "LUA013 at I: 'I' can't be a contract: using it is an error, as it is obsolete.")]
+    [InlineData("[LuaContract] public interface I { protected void B(); }", "LUA013 at I: 'I' can't be a contract: generated code can't use 'I.B()', which has no body.")]
+    [InlineData("[LuaContract] public interface I { [System.Obsolete(\"\", true)] void B(); }", "LUA013 at I: 'I' can't be a contract: generated code can't use 'I.B()', which has no body.")]
+    [InlineData("[LuaContract] public interface I { event System.Action B; }", "LUA004 at B: 'I.B' can't be in a contract: it is an event, and a table has no way to raise one.")]
+    [InlineData("[LuaContract] public interface I { event System.Action B { add { } remove { } } }", "LUA004 at B: 'I.B' can't be in a contract: it is an event, and a table has no way to raise one. Leave it to its body with [LuaIgnore].")]
+    [InlineData("[LuaContract] public interface I { ref readonly int this[in int b] { get; } ref int C(); ref readonly int D { get; } }", "LUA004 at this: 'I.this[in int]' can't be in a contract: it is an indexer.", "LUA004 at C: 'I.C()' can't be in a contract: it returns a reference.", "LUA004 at D: 'I.D' can't be in a contract: it returns a reference.")]
+    [InlineData("[LuaContract] public interface I { T? B<T, U, V>(T? b, U? c, V? d) where U : class where V : unmanaged; }", "LUA004 at B: 'I.B<T, U, V>(T?, U?, V?)' can't be in a contract: it is generic.")]
+    [InlineData("[LuaContract] public interface I { void B(out int x); void C(ref readonly int y); }", "LUA004 at B: 'I.B(out int)' can't be in a contract: a function can't assign to its parameter 'x'.", "LUA004 at C: 'I.C(ref readonly int)' can't be in a contract: a function can't assign to its parameter 'y'.")]
+    [InlineData("[LuaContract] public interface I { void B(params System.ReadOnlySpan<int> x); void C(scoped System.Span<int> x); }", "LUA004 at B: 'I.B(params ReadOnlySpan<int>)' can't be in a contract: it has a span or a pointer, which a function can't take or return.", "LUA004 at C: 'I.C(scoped Span<int>)' can't be in a contract: it has a span or a pointer, which a function can't take or return.")]
+    [InlineData("[LuaContract] public interface I { int B { get; init; } int C { get; protected set; } }", "LUA004 at B: 'I.B' can't be in a contract: 'init' can't change the table later. Make it 'set', or leave it out.", "LUA004 at C: 'I.C' can't be in a contract: one of its accessors isn't for all who can use it.")]
+    [InlineData("[LuaContract] public interface I { [LuaIgnore] void B(); }", "LUA004 at B: 'I.B()' can't be left out of the contract: it has no body in the interface to run instead.")]
+    [InlineData("public interface P { void B() { } } [LuaContract] public interface I : P { abstract void P.B(); } public interface J : P { [LuaIgnore] void C(); } [LuaContract] public interface K : J { }", "LUA004 at C: 'J.C()' can't be left out of the contract: it has no body in the interface to run instead.")]
+    [InlineData("[LuaContract] public interface I { int B(Thing b); void C() { } }", "LUA001 at B: 'Thing' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
+    [InlineData("[LuaContract] public interface I { Thing? B => null; }", "LUA001 at B: 'Thing' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler], or leave the member to its body with [LuaIgnore].")]
+    [InlineData("[LuaContract] public interface I { System.Threading.Tasks.Task B(); void C(System.Action x); }", "LUA001 at C: 'Action' has no Lua conversion here: only events and parameters passed by value can be delegates. Use a LuaFunction, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].", "LUA001 at B: 'Task' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
+    [InlineData("[LuaContract] public interface I { int B { get; } [LuaMember(\"b\")] int C(); [LuaMember(\"b\")] void D(); }", "LUA003 at C: 'I.B' and 'I.C()' are both 'b' in the table. Give one another name.", "LUA003 at D: 'I.B' and 'I.D()' are both 'b' in the table. Give one another name.")]
+    [InlineData("[LuaTable] public class T { } [LuaContract] public interface I { T B(); int C { get; set; } }", "LUA008 at T: 'T' must be partial, so that the conversion of 'T' can be added to it.")]
+    public void What_cant_be_a_contract_is_one_error(string source, params string[] expected)
     {
-        var generation = new Generation([Prelude + $"[LuaTableView] public partial struct A {{ public partial {type} B {{ get; }} public partial int C {{ get; }} }}"]);
+        var generation = new Generation([Prelude + source + (source.Contains("I<T>", StringComparison.Ordinal) || source.Contains("file", StringComparison.Ordinal) || source.Contains("Obsolete(\"\", true)] public", StringComparison.Ordinal)
+            ? "" : " [LuaObject] public partial class User { [LuaMember] public void Use(I i, I?[] all) { } }")]);
+        Assert.Equal(expected, generation.Refused);
+        Assert.DoesNotContain(generation.CompilerDiagnostics, d => d.Location.SourceTree?.FilePath.EndsWith(".g.cs", StringComparison.Ordinal) == true);
+    }
+
+    [Theory]
+    [InlineData("[LuaContract] public interface I { }")]
+    [InlineData("namespace N { partial class @class { [LuaContract] protected internal interface @event { int @is { get; set; } int Engine { get; } void Table(int @base, string @class); void Equals(); string ToString(); [LuaIgnore] bool Equals(object? x) => false; int Call(int found) => 1; } } }")]
+    [InlineData("public interface P { int B { get; } void C(); } public interface Q { int B { get; } void C(); } [LuaContract] public interface I : P, Q { new int B { get; } int C(int x); }")]
+    [InlineData("public interface P<T> { T B(T b); T? C { get; set; } } [LuaContract] public interface I : P<string>, P<int> { string P<string>.B(string b) => b; }")]
+    [InlineData("public interface P { void B(); } public interface Q : P { void P.B() { } } public interface R : P { } [LuaContract] public interface I : R, Q { }")]
+    [InlineData("public interface P { protected void B() { } private void C() { } sealed void D() { } static void E() { } static virtual int F => 1; } [LuaContract] public interface I : P { int G { get => 1; private set { } } }")]
+    [InlineData("[LuaContract] public interface I { [System.Obsolete] int B { get; } [System.Obsolete] void C() { } [System.Obsolete(\"\", true)] void D() { } I? E(I? i, I[] all, System.Collections.Generic.Dictionary<string, I?> named); }")]
+    [InlineData("[LuaContract] public interface I { [LuaMarshal(typeof(Hiding))] Thing B { get; set; } [return: LuaMarshal(typeof(Hiding))] Thing C([LuaMarshal(typeof(Hiding))] Thing? c); [LuaCollectionView] System.Collections.Generic.IReadOnlyList<int> D { get; } }")]
+    [InlineData("[LuaContract] public interface I : System.IFormattable { string System.IFormattable.ToString(string? format, System.IFormatProvider? provider) => \"\"; }")]
+    [InlineData("[LuaContract] public interface I { [LuaIgnore] int this[int i] => i; [LuaIgnore] System.Threading.Tasks.Task B() => System.Threading.Tasks.Task.CompletedTask; [LuaIgnore] T C<T>(T x) => x; }")]
+    [InlineData("[LuaContract] public interface Item { } [LuaContract] public interface ITEM { }")]
+    [InlineData("public partial class M { [LuaContract] public interface I { } } public partial class N : M { [LuaContract] public new interface I { } }")]
+    [InlineData("[LuaContract] interface I { void B(); } [LuaObject] partial class U { [LuaMember] internal I? C; [LuaMember] internal event System.Action<I>? D { add { } remove { } } } [LuaTable] partial class T { public int E { get; set; } }")]
+    public void Unusual_contracts_compile(string source)
+    {
+        var generation = new Generation([Prelude + source]);
+        Assert.Empty(generation.Refused);
+        Assert.Empty(generation.CompilerDiagnostics);
+    }
+
+    [Theory]
+    [InlineData("[LuaTableView] public partial struct A { public partial Missing B { get; } public partial int C { get; } }")]
+    [InlineData("[LuaTableView] public partial struct A { public partial System.Collections.Generic.List<Missing[]> B { get; } public partial int C { get; } }")]
+    [InlineData("[LuaContract] public interface A { Missing B(); int C { get; } } [LuaObject] public partial class D { [LuaMember] public void E(A a) { } }")]
+    public void A_type_that_isnt_there_is_no_error_in_generated_code(string source)
+    {
+        var generation = new Generation([Prelude + source]);
         Assert.Empty(generation.Refused);
         Assert.NotEmpty(generation.CompilerDiagnostics);
         Assert.DoesNotContain(generation.CompilerDiagnostics, d => d.Location.SourceTree?.FilePath.EndsWith(".g.cs", StringComparison.Ordinal) == true);

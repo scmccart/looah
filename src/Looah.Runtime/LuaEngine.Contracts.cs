@@ -22,6 +22,8 @@ public sealed partial class LuaEngine
             return value;
         }
 
+        // Counts as an instruction, as it does in Lua: a metamethod can be a host function, which has none to count.
+        Current.CountSteps(1);
         var call = BeginInvoke();
         try
         {
@@ -47,6 +49,7 @@ public sealed partial class LuaEngine
             return;
         }
 
+        Current.CountSteps(1); // as above
         var call = BeginInvoke();
         try
         {

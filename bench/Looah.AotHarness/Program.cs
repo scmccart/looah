@@ -203,6 +203,28 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
     Console.WriteLine("module others " + engine.Eval("return saved, harness_math.clamp(7, 1, 3), harness_math.clamp(0.5, 1, 3), harness_math.pi"));
 }
 
+// Generated contracts (add-generated-contracts): a Lua class as an interface, with a property, a member that the interface has a
+// body for, a contract as an argument, and an error.
+{
+    var engine = TestLua.Engine();
+    engine.RegisterContract<IHarnessPlugin, IHarnessPluginLua>();
+    var plugin = engine.Invoke<IHarnessPlugin>(engine.Compile(
+        "Plugin = {} Plugin.__index = Plugin function Plugin:score(hp, other) return hp * self.speed + (other and other.speed or 0) end p = setmetatable({ speed = 2 }, Plugin) return p"));
+    Console.WriteLine($"contract {plugin.Score(4, null):R} {plugin.Score(4, plugin):R} {plugin.Twice(3):R}");
+    plugin.Speed = 5;
+    engine.Eval("function Plugin:twice(hp) return -hp end");
+    Console.WriteLine($"contract changed {plugin.Speed:R} {plugin.Twice(3):R} " + engine.Eval("return p.speed"));
+    engine.Eval("p.score = 1");
+    try
+    {
+        plugin.Score(1, null);
+    }
+    catch (LuaException e)
+    {
+        Console.WriteLine("contract error " + e.Message);
+    }
+}
+
 // Generated table conversions (add-generated-tables): a shape with collections of value and reference types, init members set
 // through an UnsafeAccessor, a member of a binding, a failure's place, and a table that contains itself.
 {
@@ -489,6 +511,16 @@ internal sealed partial class HarnessModule(string world)
 [LuaInclude("Clamp", Parameters = new[] { typeof(double), typeof(double), typeof(double) })]
 [LuaInclude("PI")]
 internal sealed partial class HarnessMath;
+
+[LuaContract]
+internal interface IHarnessPlugin
+{
+    double Speed { get; set; }
+
+    double Score(double hp, IHarnessPlugin? other);
+
+    double Twice(double hp) => 2 * Score(hp, this);
+}
 
 internal sealed record HarnessHandle(int Id);
 

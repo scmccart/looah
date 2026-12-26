@@ -9,6 +9,8 @@ using FloatFunctions = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Fl
 using GameApi = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.GameApi;
 using Level = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
 using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
+using IEnemy = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.IEnemy;
+using IEnemyLua = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.IEnemyLua;
 using Shop = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Shop;
 using Spell = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Spell;
 using UnitView =Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.UnitView;
@@ -524,6 +526,29 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void Use_a_table_as_an_interface()
+    {
+        var Console = new Output();
+
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        engine.RegisterContract<IEnemy, IEnemyLua>();
+        var script = (LuaLoadResult.Loaded)engine.Load(
+            """
+            local Goblin = {}
+            Goblin.__index = Goblin
+            function Goblin:score(distance, target) return self.greed / distance + #target end
+            return setmetatable({ name = "Grub", greed = 10 }, Goblin)
+            """,
+            "=goblin");
+        IEnemy enemy = engine.Invoke<IEnemy>(script.Function);
+        enemy.OnTick(0.1);
+        Console.WriteLine($"{enemy.Name} {enemy.Score(5, "you")}"); // Grub 5
+
+        Assert.Equal(["Grub 5"], Console.Lines);
+    }
+
+    [Fact]
     public void Let_scripts_change_a_collection()
     {
         var Console = new Output();
@@ -609,6 +634,14 @@ public sealed partial class EmbeddingSampleTests
         {
             public partial double X { get; set; }
             public partial double Y { get; set; }
+        }
+
+        [LuaContract]
+        public interface IEnemy
+        {
+            string Name { get; }
+            double Score(double distance, string target);
+            void OnTick(double delta) { } // has a body, so scripts can leave it out
         }
 
         [LuaObject]

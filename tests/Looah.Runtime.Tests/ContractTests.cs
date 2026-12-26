@@ -142,16 +142,31 @@ public sealed class ContractTests
     }
 
     // Host functions run no instruction, so only what a contract counts itself can stop them.
-    [Fact]
-    public void Calls_count_toward_the_count_hook()
+    [Theory]
+    [InlineData("return { hit = tostring }", "call")]
+    [InlineData("return setmetatable({}, { __index = one })", "read")]
+    [InlineData("return setmetatable({}, { __newindex = one })", "write")]
+    public void Uses_count_toward_the_count_hook(string code, string use)
     {
-        var enemy = Enemy("return { hit = tostring }");
+        _engine.Define("one", (ref c) => c.Return(1));
+        var enemy = Enemy(code);
         var hooks = 0;
         _engine.Define("many", (ref c) =>
         {
             for (var i = 0; i < 1000; i++)
             {
-                enemy.Hit(1);
+                if (use == "call")
+                {
+                    enemy.Hit(1);
+                }
+                else if (use == "read")
+                {
+                    _ = enemy.Mood;
+                }
+                else
+                {
+                    enemy.Mood = 1;
+                }
             }
 
             return 0;
