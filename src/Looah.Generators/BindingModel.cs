@@ -21,6 +21,12 @@ internal enum ConversionKind
     /// <summary>Live, by the runtime's marshaler <see cref="Conversion.Target"/> of the type, with those of <see cref="Conversion.Parts"/>.</summary>
     View,
 
+    /// <summary>
+    /// A function to a delegate, by the class <see cref="Conversion.Target"/> that is generated for
+    /// <see cref="Conversion.Handler"/>. Only for events and parameters: there is no way back.
+    /// </summary>
+    Handler,
+
     /// <summary>None known from the type alone. The assembly may have a binding for it.</summary>
     Unknown,
 }
@@ -60,6 +66,9 @@ internal sealed record Conversion(ConversionKind Kind, string Type, string Displ
 {
     /// <summary>How what is in a collection crosses: its elements, or its keys and values.</summary>
     public EquatableArray<Conversion> Parts { get; init; }
+
+    /// <summary>How a delegate calls the function, or null if this isn't one.</summary>
+    public HandlerModel? Handler { get; init; }
 
     /// <summary>
     /// Whether it can be a dictionary's key: not if each conversion makes another object of it, or if it can be null, which
@@ -116,6 +125,7 @@ internal sealed record Conversion(ConversionKind Kind, string Type, string Displ
                 ConversionKind.Binding => $"{RuntimeNames.BindingMarshaler}<{Type}, {Target}>",
                 ConversionKind.Collection => $"{Target}<{PartArguments}>",
                 ConversionKind.View => $"{Target}<{Type}, {PartArguments}>",
+                ConversionKind.Handler => $"{RuntimeNames.HandlerMarshaler}<{Type}, {Target}>",
                 _ => Target,
             };
             return Null switch
@@ -173,6 +183,12 @@ internal sealed record BindingModel(
     MemberSet OfClass,
     EquatableArray<MethodGroup> Metamethods) : TypeModel(Namespace, Containers, Declaration, Type)
 {
+    /// <summary>
+    /// The delegates that members take functions as, one for each class to generate: <see cref="Conversion.Target"/> is its
+    /// name. Set by the resolver.
+    /// </summary>
+    public EquatableArray<Conversion> Handlers { get; init; }
+
     /// <summary>The binding's full name.</summary>
     public string Binding => IsObject ? Type + "." + RuntimeNames.NestedBinding : Type;
 }

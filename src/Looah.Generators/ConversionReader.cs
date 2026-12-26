@@ -30,7 +30,10 @@ internal sealed class ConversionReader
     /// marshaler that doesn't fit, reported here, or of a marked class that is refused. A type without a conversion is left
     /// to the resolver.
     /// </summary>
-    public Conversion? Read(ITypeSymbol type, IEnumerable<AttributeData> attributes, SourcePlace place)
+    public Conversion? Read(ITypeSymbol type, IEnumerable<AttributeData> attributes, SourcePlace place) => Read(type, attributes, place, null);
+
+    // Given what takes it, for a parameter, which can be a delegate.
+    private Conversion? Read(ITypeSymbol type, IEnumerable<AttributeData> attributes, SourcePlace place, ISymbol? taker)
     {
         var value = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : null;
         if (attributes.FirstOrDefault(a => Is(a, RuntimeNames.MarshalAttribute)) is { } marshal)
@@ -126,6 +129,17 @@ internal sealed class ConversionReader
             return ReadParts(ConversionKind.Collection, type, collection, parts, place);
         }
 
+        if (type is INamedTypeSymbol { TypeKind: TypeKind.Delegate } function)
+        {
+            if (taker is not null)
+            {
+                return ReadDelegate(function, taker, place);
+            }
+
+            Report(Diagnostics.NoConversion, place, $"'{Display(type.WithNullableAnnotation(NullableAnnotation.None))}' has no Lua conversion here: only events and parameters passed by value can be delegates. Use a LuaFunction, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].");
+            return null;
+        }
+
         return IsViewInterface(type) && type.Name is "IList" or "IDictionary"
             ? ReadParts(ConversionKind.View, type, RuntimeNames.ViewMarshaler(type.MetadataName)!, ((INamedTypeSymbol)type).TypeArguments, place)
             : Make(ConversionKind.Unknown, type, "");
@@ -134,6 +148,61 @@ internal sealed class ConversionReader
         Conversion ByNested(INamedTypeSymbol marked, string marshaler) =>
             Make(ConversionKind.Marshaler, marked, FullName(marked) + "." + marshaler, value is null ? NullForm.None : NullForm.Value) with { Takes = LuaForm.Shape };
     }
+
+    /// <summary>The same for a method's parameter, which can be a delegate.</summary>
+    /// <param name="parameter">The parameter.</param>
+    /// <param name="place">Where to report what is refused.</param>
+    public Conversion? ReadParameter(IParameterSymbol parameter, SourcePlace place) =>
+        Read(parameter.Type, parameter.GetAttributes(), place, parameter.ContainingSymbol);
+
+    /// <summary>
+    /// The conversion of a function to a delegate that <paramref name="taker"/>, an event or a method, takes. Null if there
+    /// is an error already, for a signature that a function can't have.
+    /// </summary>
+    public Conversion? ReadDelegate(INamedTypeSymbol type, ISymbol taker, SourcePlace place)
+    {
+        if (type.DelegateInvokeMethod is not { } invoke)
+        {
+            return null; // the compiler's error
+        }
+
+        if (invoke.Parameters.FirstOrDefault(p => p.RefKind != RefKind.None || IsOnStack(p.Type)) is { } odd)
+        {
+            Report(Diagnostics.Member, place, $"'{Display(taker)}': parameter '{odd.Name}' of '{Display(type.WithNullableAnnotation(NullableAnnotation.None))}' is by reference, a span or a pointer, which a Lua function can't take.");
+            return null;
+        }
+
+        if (invoke.ReturnsByRef || invoke.ReturnsByRefReadonly || IsOnStack(invoke.ReturnType))
+        {
+            Report(Diagnostics.Member, place, $"'{Display(taker)}': the result of '{Display(type.WithNullableAnnotation(NullableAnnotation.None))}' is by reference, a span or a pointer, which a Lua function can't return.");
+            return null;
+        }
+
+        // All of them, so that each that can't be converted is reported.
+        var hasSender = invoke.Parameters.Length == 2 && invoke.Parameters[0].Type.SpecialType == SpecialType.System_Object
+            && Attribute(invoke.Parameters[0], RuntimeNames.MarshalAttribute) is null;
+        var parameters = invoke.Parameters.Select((p, i) =>
+        {
+            var name = FullName(p.Type) + (p.Type is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } ? "?" : "");
+            return hasSender && i == 0 ? new(name, null, HandlerRole.Sender)
+                : hasSender && IsEventArgs(p.Type) ? new(name, null, HandlerRole.LeftOut)
+                : Read(p.Type, p.GetAttributes(), place) is { } conversion ? new HandlerParameter(name, conversion)
+                : null;
+        }).ToList();
+        var result = invoke.ReturnsVoid ? null : Read(invoke.ReturnType, invoke.GetReturnTypeAttributes(), place);
+        return parameters.Contains(null) || (result is null && !invoke.ReturnsVoid)
+            ? null
+            : Make(ConversionKind.Handler, type, "") with
+            {
+                Takes = new(LuaFamily.Function, 0),
+                Handler = new(parameters.Select(p => p!).ToEquatable(), result),
+            };
+    }
+
+    private static bool IsOnStack(ITypeSymbol type) => type.IsRefLikeType || type.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer;
+
+    private static bool IsEventArgs(ITypeSymbol type) =>
+        type is { Name: "EventArgs", ContainingType: null, ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } };
 
     /// <summary>The conversion of a string for a span: of a <c>string</c>, or of a <c>LuaString</c> for its bytes.</summary>
     public static Conversion OfText(bool bytes) =>

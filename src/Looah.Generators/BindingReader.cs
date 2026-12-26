@@ -205,25 +205,35 @@ internal sealed class BindingReader
                     {
                         if (!IsOfClass(member, attribute, isObject))
                         {
-                            yield return new(LuaName(attribute, 0, member.Name, naming), Display(member));
+                            foreach (var name in NamesOf(member, LuaName(attribute, 0, member.Name, naming), naming))
+                            {
+                                yield return new(name, Display(member));
+                            }
                         }
                     }
-                    else if (Is(attribute, RuntimeNames.PropertyAttribute) && Argument(attribute, 0) is string name)
+                    else if (Is(attribute, RuntimeNames.PropertyAttribute) && Argument(attribute, 0) is string property)
                     {
-                        yield return new(name, Display(member));
+                        yield return new(property, Display(member));
                     }
                 }
             }
 
             foreach (var include in type.GetAttributes().Where(a => Is(a, RuntimeNames.IncludeAttribute)))
             {
-                if (Argument(include, 0) is string member && bound is not null && Included(bound, type, member, include).Any(m => !IsOfClass(m)))
+                if (Argument(include, 0) is string member && bound is not null && Included(bound, type, member, include).FirstOrDefault(m => !IsOfClass(m)) is { } included)
                 {
-                    yield return new(LuaName(include, 1, member, naming), $"{type.Name}: {member}");
+                    foreach (var name in NamesOf(included, LuaName(include, 1, member, naming), naming))
+                    {
+                        yield return new(name, $"{type.Name}: {member}");
+                    }
                 }
             }
         }
     }
+
+    // What scripts reach a member by: its name, or for an event those of its two methods.
+    private static string[] NamesOf(ISymbol member, string name, NamingPolicy naming) =>
+        member is IEventSymbol ? new[] { Naming.Join(naming, "add", name), Naming.Join(naming, "remove", name) } : new[] { name };
 
     /// <summary>What scripts call a bound class: the name in this argument of its mark, or its own.</summary>
     public static string TypeName(INamedTypeSymbol bound, AttributeData mark, int index) =>
@@ -334,7 +344,7 @@ internal sealed class BindingReader
             var arguments = parameters is null ? "" : $"({string.Join(", ", parameters.Select(Shown))})";
             var wanted = name == RuntimeNames.Constructor ? (types is null ? $"constructor '{_bound.Name}{arguments}'" : "constructor with type arguments")
                 : types is not null ? $"method '{name}<{string.Join(", ", types.Select(Shown))}>{arguments}'"
-                : parameters is null ? $"property, field or method '{name}'"
+                : parameters is null ? $"property, field, event or method '{name}'"
                 : $"method '{name}{arguments}'";
             Report(Diagnostics.Include, place, $"'{Display(_bound)}' has no {wanted} that '{_class.Name}' can use.");
             return;
@@ -373,14 +383,14 @@ internal sealed class BindingReader
         return found;
     }
 
-    // A class's own and inherited members of a name: one property or field, or methods, without those that one of a class
-    // further down overrides or hides.
+    // A class's own and inherited members of a name: one property, field or event, or methods, without those that one of a
+    // class further down overrides or hides.
     private List<ISymbol> MembersNamed(string name, INamedTypeSymbol bound, INamedTypeSymbol binding)
     {
         var found = new List<ISymbol>();
         foreach (var member in SelfAndBases(bound).SelectMany(t => t.GetMembers(name)).Where(m => _compilation.IsSymbolAccessibleWithin(m, binding)))
         {
-            if (member is IPropertySymbol { IsIndexer: false } or IFieldSymbol)
+            if (member is IPropertySymbol { IsIndexer: false } or IFieldSymbol or IEventSymbol)
             {
                 return found.Count > 0 ? found : new List<ISymbol> { member };
             }
@@ -450,10 +460,30 @@ internal sealed class BindingReader
                 }
 
                 break;
+            case IEventSymbol { ExplicitInterfaceImplementations.IsEmpty: true } @event:
+                AddEvent(members.Methods, name, @event, isOfClass ? SelfForm.Static : SelfForm.Instance, place);
+                break;
             default:
-                Report(Diagnostics.Member, place, $"'{Display(member)}' can't be bound: it isn't an ordinary property, field or method.");
+                Report(Diagnostics.Member, place, $"'{Display(member)}' can't be bound: it isn't an ordinary property, field, event or method.");
                 break;
         }
+    }
+
+    private void AddEvent(List<MethodModel> methods, string name, IEventSymbol @event, SelfForm self, SourcePlace place)
+    {
+        if (@event.Type.WithNullableAnnotation(NullableAnnotation.None) is not INamedTypeSymbol type
+            || _conversions.ReadDelegate(type, @event, place) is not { } handler)
+        {
+            return; // an error already
+        }
+
+        var names = NamesOf(@event, name, _naming);
+        var add = new MethodModel(names[0], Display(@event), On("self", @event), self, new[] { new ParameterModel(handler, Passing.Value) }.ToEquatable(), null, place)
+        {
+            Event = EventForm.Add,
+        };
+        methods.Add(add);
+        methods.Add(add with { Name = names[1], Event = EventForm.Remove });
     }
 
     // Whether to use a member is the compiler's error, which would be in the generated code.
@@ -900,6 +930,7 @@ internal sealed class BindingReader
 
         var conversion = known is Passing.Characters or Passing.Bytes
             ? ConversionReader.OfText(known == Passing.Bytes)
+            : known == Passing.Value ? _conversions.ReadParameter(parameter, place)
             : Convert(item ?? parameter.Type, parameter.GetAttributes(), place);
         return conversion is null ? null : new(conversion, known, parameter.IsOptional ? Default(parameter, known) : null);
     }

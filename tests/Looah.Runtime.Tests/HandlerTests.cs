@@ -30,14 +30,18 @@ public sealed class HandlerTests
         public void Clear() => Hit = null;
     }
 
-    private sealed class HitHandler : LuaHandler
+    private sealed class HitHandler : LuaHandler<Action<double>>
     {
-        public void Invoke(double amount) => Run(amount);
+        public override Action<double> CreateDelegate() => Invoke;
+
+        private void Invoke(double amount) => Run(amount);
     }
 
-    private sealed class AskHandler : LuaHandler
+    private sealed class AskHandler : LuaHandler<Func<double, double>>
     {
-        public double Invoke(double x) => Run<double, LuaValueMarshaler<double>>(x);
+        public override Func<double, double> CreateDelegate() => Invoke;
+
+        private double Invoke(double x) => Run<double, LuaValueMarshaler<double>>(x);
     }
 
     private LuaEngine Engine(LuaEngineOptions? options = null)
@@ -47,19 +51,12 @@ public sealed class HandlerTests
         engine.Define("add", (ref c) => Add(ref c, source));
         engine.Define("remove", (ref c) =>
         {
-            if (c.Engine.FindHandler<HitHandler>(c.CheckFunction(0)) is { } handler)
-            {
-                source.Hit -= handler.Invoke;
-            }
-
+            source.Hit -= c.Unsubscribe<Action<double>, HitHandler>(0);
             return 0;
         });
         engine.Define("add_asked", (ref c) =>
         {
-            var handler = c.Engine.Handler<AskHandler>(c.CheckFunction(0));
-            Func<double, double> asked = handler.Invoke;
-            handler.Subscribe(source, asked, static (o, d) => ((Source)o!).Asked -= (Func<double, double>)d);
-            source.Asked += asked;
+            source.Asked += c.Subscribe<Func<double, double>, AskHandler>(0, source, static (o, d) => ((Source)o!).Asked -= (Func<double, double>)d);
             return 0;
         });
         return engine;
@@ -67,10 +64,7 @@ public sealed class HandlerTests
 
     private static int Add(ref LuaCallContext c, Source source)
     {
-        var handler = c.Engine.Handler<HitHandler>(c.CheckFunction(0));
-        Action<double> hit = handler.Invoke;
-        handler.Subscribe(source, hit, static (o, d) => ((Source)o!).Hit -= (Action<double>)d);
-        source.Hit += hit;
+        source.Hit += c.Subscribe<Action<double>, HitHandler>(0, source, static (o, d) => ((Source)o!).Hit -= (Action<double>)d);
         return 0;
     }
 
@@ -96,9 +90,9 @@ public sealed class HandlerTests
         var handler = engine.Handler<HitHandler>(f);
         Collect();
         Assert.Same(handler, engine.Handler<HitHandler>(f));
-        Assert.Same(handler, engine.FindHandler<HitHandler>(f));
-        Assert.Null(engine.FindHandler<AskHandler>(f));
-        Assert.NotNull(engine.Handler<AskHandler>(f));
+        Assert.Same(handler, engine.Handlers.Find<HitHandler>(f));
+        Assert.Null(engine.Handlers.Find<AskHandler>(f));
+        Assert.Equal(handler.CreateDelegate(), engine.Handler<HitHandler>(f).CreateDelegate());
         GC.KeepAlive(handler);
     }
 
@@ -209,8 +203,8 @@ public sealed class HandlerTests
         var engine = Engine();
         engine.Run("n = 0 function f() n = n + 1 return 7 end");
         var f = engine.Global("f").AsFunction();
-        Action<double> hit = engine.Handler<HitHandler>(f).Invoke;
-        Func<double, double> asked = engine.Handler<AskHandler>(f).Invoke;
+        var hit = engine.Handler<HitHandler>(f).CreateDelegate();
+        var asked = engine.Handler<AskHandler>(f).CreateDelegate();
         Assert.Equal(7, asked(1));
         engine.Dispose();
         hit(1);
@@ -239,10 +233,7 @@ public sealed class HandlerTests
         var source = _source;
         engine.Define("add_fails", (ref c) =>
         {
-            var handler = c.Engine.Handler<HitHandler>(c.CheckFunction(0));
-            Action<double> hit = handler.Invoke;
-            handler.Subscribe(source, hit, static (o, d) => ((Source)o!).Fails -= (Action<double>)d);
-            source.Fails += hit;
+            source.Fails += c.Subscribe<Action<double>, HitHandler>(0, source, static (o, d) => ((Source)o!).Fails -= (Action<double>)d);
             return 0;
         });
         var owned = new Owned();
@@ -323,7 +314,7 @@ public sealed class HandlerTests
         {
             var engine = Engine();
             engine.Run("function f() end add(f)");
-            Action<double> handler = engine.Handler<HitHandler>(engine.Global("f").AsFunction()).Invoke;
+            var handler = engine.Handler<HitHandler>(engine.Global("f").AsFunction()).CreateDelegate();
             engine.Dispose();
             return (new(engine), handler);
         }
@@ -332,19 +323,25 @@ public sealed class HandlerTests
         static WeakReference Drop(LuaEngine engine)
         {
             var source = new Source();
-            Action<double> hit = engine.Handler<HitHandler>(engine.Compile("return 1")).Invoke;
-            ((LuaHandler)hit.Target!).Subscribe(source, hit, static (o, d) => ((Source)o!).Hit -= (Action<double>)d);
+            var hit = engine.Handler<HitHandler>(engine.Compile("return 1")).CreateDelegate();
+            engine.Subscriptions.Add(engine.Memory, source, hit, static (o, d) => ((Source)o!).Hit -= (Action<double>)d);
             source.Hit += hit;
             return new(source);
         }
     }
 
     [Fact]
-    public void Subscribe_takes_a_delegate_of_the_handler_only()
+    public void A_marshaler_makes_the_same_delegate_again()
     {
         var engine = Engine();
-        var handler = engine.Handler<HitHandler>(engine.Compile("return 1"));
-        Assert.Throws<ArgumentException>(() => handler.Subscribe(null, new Action(() => { }), (_, _) => { }));
+        var f = new LuaValue(engine.Compile("return 5"));
+        var reading = new LuaReading(engine);
+        Assert.True(LuaHandlerMarshaler<Func<double, double>, AskHandler>.TryFromLua(ref reading, f, out var first));
+        Assert.True(LuaHandlerMarshaler<Func<double, double>, AskHandler>.TryFromLua(ref reading, f, out var second));
+        Assert.Equal(first, second);
+        Assert.Equal(5, first(1));
+        Assert.False(LuaHandlerMarshaler<Func<double, double>, AskHandler>.TryFromLua(ref reading, 1, out _));
+        Assert.Throws<NotSupportedException>(() => LuaHandlerMarshaler<Func<double, double>, AskHandler>.ToLua(engine, first));
     }
 
     private static void Collect()

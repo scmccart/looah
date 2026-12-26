@@ -3,8 +3,8 @@ using System.Diagnostics.CodeAnalysis;
 namespace Looah;
 
 /// <summary>
-/// A Lua function that .NET can call through a delegate: a handler of an event, or a callback. Generated for each delegate
-/// type, with a method of its signature that calls <see cref="Run"/>. Get one with <see cref="LuaEngine.Handler{THandler}"/>.
+/// A Lua function that .NET can call through a delegate: a handler of an event, or a callback. The class for each type of
+/// delegate is generated, and derives from <see cref="LuaHandler{TDelegate}"/>.
 /// </summary>
 /// <remarks>
 /// <para>.NET compares delegates by target and method, and an engine has one handler of a type for a function. So a delegate
@@ -16,48 +16,18 @@ public abstract class LuaHandler
     /// <summary>The handler, and a delegate of its method.</summary>
     internal const int Size = 40, DelegateSize = 64;
 
-    private LuaFunction? _function;
+    private protected LuaHandler()
+    {
+    }
 
     /// <summary>The engine the function belongs to, or null once it is disposed.</summary>
     protected LuaEngine? Engine { get; private set; }
 
-    internal LuaFunction? Function => _function;
+    internal LuaFunction? Function { get; private set; }
 
-    internal void Attach(LuaEngine engine, LuaFunction function) => (Engine, _function) = (engine, function);
+    internal void Attach(LuaEngine engine, LuaFunction function) => (Engine, Function) = (engine, function);
 
-    internal void Detach() => (Engine, _function) = (null, null);
-
-    /// <summary>
-    /// Counts a delegate of this handler that the host is about to get, for as long as it has it, and has the engine take it
-    /// off its event when it is disposed. Call it before adding the delegate, as it may raise "not enough memory".
-    /// </summary>
-    /// <param name="source">The object whose event it is, or null for a static event. It is held weakly.</param>
-    /// <param name="handler">The delegate.</param>
-    /// <param name="remove">Takes the delegate off the event of the object. It must hold neither, and be the same each time.</param>
-    public void Subscribe(object? source, Delegate handler, Action<object?, Delegate> remove)
-    {
-        ArgumentNullException.ThrowIfNull(handler);
-        ArgumentNullException.ThrowIfNull(remove);
-        if (!ReferenceEquals(handler.Target, this))
-        {
-            throw new ArgumentException("The delegate must be of this handler.", nameof(handler));
-        }
-
-        if (Engine is { } engine)
-        {
-            engine.Subscriptions.Add(engine.Memory, source, handler, remove);
-        }
-    }
-
-    /// <summary>Counts a delegate of this handler that a method of the host's is about to get, for as long as it keeps it.</summary>
-    /// <returns><paramref name="callback"/>.</returns>
-    public TDelegate Keep<TDelegate>(TDelegate callback)
-        where TDelegate : Delegate
-    {
-        ArgumentNullException.ThrowIfNull(callback);
-        Engine?.Keep(callback, DelegateSize);
-        return callback;
-    }
+    internal void Detach() => (Engine, Function) = (null, null);
 
     /// <summary>
     /// Calls the function and drops its results. An error goes to <see cref="LuaEngineOptions.HandlerError"/>, or to the
@@ -73,7 +43,7 @@ public abstract class LuaHandler
 
         try
         {
-            engine.Call(new LuaValue(_function), arguments, []);
+            engine.Call(new LuaValue(Function), arguments, []);
         }
         catch (LuaException e) when (engine.Options.HandlerError is not null)
         {
@@ -88,7 +58,7 @@ public abstract class LuaHandler
         where TMarshaler : ILuaMarshaler<T>
     {
         // Held here, as the function may dispose the engine.
-        if (Engine is not { } engine || _function is not { } function)
+        if (Engine is not { } engine || Function is not { } function)
         {
             return default;
         }
@@ -104,5 +74,46 @@ public abstract class LuaHandler
             engine.Options.HandlerError(e);
             return default;
         }
+    }
+}
+
+/// <summary>
+/// A <see cref="LuaHandler"/> for one type of delegate. A generated class has a method of the delegate's signature, which
+/// calls <see cref="LuaHandler.Run"/>.
+/// </summary>
+/// <typeparam name="TDelegate">The type of delegate.</typeparam>
+public abstract class LuaHandler<TDelegate> : LuaHandler
+    where TDelegate : Delegate
+{
+    /// <summary>Makes a new delegate of the handler's method, always of the same method.</summary>
+    public abstract TDelegate CreateDelegate();
+}
+
+/// <summary>Converts a function to a delegate, through the handler generated for its type. There is no way back.</summary>
+/// <typeparam name="TDelegate">The type of delegate.</typeparam>
+/// <typeparam name="THandler">The handler generated for it.</typeparam>
+public readonly struct LuaHandlerMarshaler<TDelegate, THandler> : ILuaMarshaler<TDelegate>
+    where TDelegate : Delegate
+    where THandler : LuaHandler<TDelegate>, new()
+{
+    /// <inheritdoc/>
+    public static string Expected => "a function";
+
+    /// <summary>Not supported.</summary>
+    /// <exception cref="NotSupportedException">Always.</exception>
+    public static LuaValue ToLua(LuaEngine engine, TDelegate value) => throw new NotSupportedException("A delegate can't be given to scripts.");
+
+    /// <inheritdoc/>
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out TDelegate result)
+    {
+        if (!value.TryGetFunction(out var function))
+        {
+            result = null;
+            return false;
+        }
+
+        result = reading.Engine.Handler<THandler>(function).CreateDelegate();
+        reading.Engine.Keep(result, LuaHandler.DelegateSize);
+        return true;
     }
 }

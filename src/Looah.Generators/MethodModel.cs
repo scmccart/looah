@@ -122,6 +122,9 @@ internal sealed record MethodModel(
     /// <summary>The object as a static method's first argument, cast to its type if that is another.</summary>
     public string SelfArgument { get; init; } = "self";
 
+    /// <summary>What it does if <see cref="Target"/> is an event. It then takes the function as its only parameter.</summary>
+    public EventForm Event { get; init; }
+
     /// <summary>Whether no other overload takes as many arguments, so that its errors can name the wrong one. Set by the resolver.</summary>
     public bool IsAlone { get; init; }
 

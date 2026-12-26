@@ -81,6 +81,8 @@ internal static class RuntimeNames
     public const string BindingMarshaler = "global::Looah.LuaBindingMarshaler";
     public const string NullableMarshaler = "global::Looah.LuaNullableMarshaler";
     public const string OptionalMarshaler = "global::Looah.LuaOptionalMarshaler";
+    public const string HandlerMarshaler = "global::Looah.LuaHandlerMarshaler";
+    public const string Handler = "global::Looah.LuaHandler";
 
     /// <summary>The marshaler of an array, written <c>T[]</c>, or of a type of <c>System.Collections.Generic</c>, or null.</summary>
     public static string? CollectionMarshaler(string metadataName) => metadataName switch

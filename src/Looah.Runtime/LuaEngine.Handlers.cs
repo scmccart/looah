@@ -8,14 +8,12 @@ public sealed partial class LuaEngine
     internal SubscriptionList Subscriptions { get; } = new();
 
     /// <summary>
-    /// The handler that .NET calls <paramref name="function"/> through, for generated code: the same one each time while .NET
-    /// has a delegate of it.
+    /// The handler that .NET calls <paramref name="function"/> through: the same one each time while .NET has a delegate of it.
     /// </summary>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
-    public THandler Handler<THandler>(LuaFunction function)
+    internal THandler Handler<THandler>(LuaFunction function)
         where THandler : LuaHandler, new()
     {
-        ArgumentNullException.ThrowIfNull(function);
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (Handlers.Find<THandler>(function) is { } known)
         {
@@ -26,14 +24,6 @@ public sealed partial class LuaEngine
         handler.Attach(this, function);
         Handlers.Add(Memory, handler);
         return handler;
-    }
-
-    /// <summary>The handler that <see cref="Handler{THandler}"/> gave for <paramref name="function"/>, or null if .NET has none.</summary>
-    public THandler? FindHandler<THandler>(LuaFunction function)
-        where THandler : LuaHandler
-    {
-        ArgumentNullException.ThrowIfNull(function);
-        return Handlers.Find<THandler>(function);
     }
 
     /// <summary>What a handler returned, for .NET.</summary>
