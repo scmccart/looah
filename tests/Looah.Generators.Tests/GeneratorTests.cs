@@ -710,6 +710,9 @@ public sealed class GeneratorTests
     [InlineData("public class T { public event System.Action B { add { } remove { } } } public class U : T { } [LuaBinding(typeof(T)), LuaInclude(\"B\")] public partial class P { } [LuaBinding(typeof(U), Extends = typeof(P))] public partial class A { [LuaMember] static void AddB(U u) { } }", "LUA003 at AddB: 'A.AddB(U)' can't replace 'P: B', which is 'add_b' to scripts: they could still use that one. Give it another name, or don't mark it if it is an override.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember, System.Obsolete(\"\", true)] public event System.Action B { add { } remove { } } }", "LUA004 at B: 'A.B' can't be bound: using it is an error, as it is obsolete.")]
     [InlineData("[LuaBinding(typeof(Thing))] public partial class A { [LuaMember] public event System.Action B { add { } remove { } } }", "LUA004 at B: 'A.B' must be static, and if it is a method take the 'Thing' first.")]
+    [InlineData("[LuaContract] public interface I<T> { }", "LUA013 at I: 'I' can't be a contract: it is generic.")]
+    [InlineData("[LuaContract] file interface I { }", "LUA013 at I: 'I' is local to its file, where generated code can't reach it.")]
+    [InlineData("[LuaContract, System.Obsolete(\"\", true)] public interface I { }", "LUA013 at I: 'I' can't be a contract: using it is an error, as it is obsolete.")]
     public void What_cant_be_bound_is_an_error_at_its_place(string source, params string[] expected)
     {
         var generation = new Generation([Prelude + source]);
@@ -721,11 +724,8 @@ public sealed class GeneratorTests
 
     // Each interface is also what a bound method takes, which gives no second error.
     [Theory]
-    [InlineData("[LuaContract] public interface I<T> { }", "LUA013 at I: 'I' can't be a contract: it is generic.")]
-    [InlineData("[LuaContract] file interface I { }", "LUA013 at I: 'I' is local to its file, where generated code can't reach it.")]
     [InlineData("[LuaContract] public interface I { static abstract int B { get; } }", "LUA013 at I: 'I' can't be a contract: 'I.B' is static and abstract, and a table has nothing for it.")]
     [InlineData("[LuaContract] public interface I { } public class ILua { }", "LUA013 at I: 'I' can't be a contract: there is a 'ILua' already, which is the name of the class generated for it.")]
-    [InlineData("[LuaContract, System.Obsolete(\"\", true)] public interface I { }", "LUA013 at I: 'I' can't be a contract: using it is an error, as it is obsolete.")]
     [InlineData("[LuaContract] public interface I { protected void B(); }", "LUA013 at I: 'I' can't be a contract: generated code can't use 'I.B()', which has no body.")]
     [InlineData("[LuaContract] public interface I { [System.Obsolete(\"\", true)] void B(); }", "LUA013 at I: 'I' can't be a contract: generated code can't use 'I.B()', which has no body.")]
     [InlineData("[LuaContract] public interface I { event System.Action B; }", "LUA004 at B: 'I.B' can't be in a contract: it is an event, and a table has no way to raise one.")]
@@ -744,8 +744,7 @@ public sealed class GeneratorTests
     [InlineData("[LuaTable] public class T { } [LuaContract] public interface I { T B(); int C { get; set; } }", "LUA008 at T: 'T' must be partial, so that the conversion of 'T' can be added to it.")]
     public void What_cant_be_a_contract_is_one_error(string source, params string[] expected)
     {
-        var generation = new Generation([Prelude + source + (source.Contains("I<T>", StringComparison.Ordinal) || source.Contains("file", StringComparison.Ordinal) || source.Contains("Obsolete(\"\", true)] public", StringComparison.Ordinal)
-            ? "" : " [LuaObject] public partial class User { [LuaMember] public void Use(I i, I?[] all) { } }")]);
+        var generation = new Generation([Prelude + source + " [LuaObject] public partial class User { [LuaMember] public void Use(I i, I?[] all) { } }"]);
         Assert.Equal(expected, generation.Refused);
         Assert.DoesNotContain(generation.CompilerDiagnostics, d => d.Location.SourceTree?.FilePath.EndsWith(".g.cs", StringComparison.Ordinal) == true);
     }

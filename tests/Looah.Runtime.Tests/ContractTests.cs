@@ -54,11 +54,10 @@ public sealed class ContractTests
         }
     }
 
-    private IEnemy Enemy(string code, LuaEngine? engine = null)
+    private IEnemy Enemy(string code)
     {
-        engine ??= _engine;
-        engine.RegisterContract<IEnemy, EnemyLua>();
-        return engine.Invoke<IEnemy>(engine.Compile(code));
+        _engine.RegisterContract<IEnemy, EnemyLua>();
+        return _engine.Invoke<IEnemy>(_engine.Compile(code));
     }
 
     [Fact]
@@ -180,14 +179,14 @@ public sealed class ContractTests
     public void Warm_uses_allocate_nothing()
     {
         var enemy = Enemy(Goblin + " g.mood = 1 return g");
-        Use(enemy, 1000);
+        Use(enemy);
         var before = GC.GetAllocatedBytesForCurrentThread();
-        Use(enemy, 1000);
+        Use(enemy);
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
 
-        static void Use(IEnemy enemy, int count)
+        static void Use(IEnemy enemy)
         {
-            for (var i = 0; i < count; i++)
+            for (var i = 0; i < 1000; i++)
             {
                 enemy.Hit(1);
                 enemy.Mood = enemy.Score(i) + enemy.Mood;

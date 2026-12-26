@@ -95,8 +95,7 @@ public abstract class LuaContract
         var reading = new LuaReading(Engine);
         if (!TMarshaler.TryFromLua(ref reading, value, out var result))
         {
-            reading.Fail<T, TMarshaler>(value, Engine.TableKeys<TKeys>()[key], out _);
-            throw new LuaException(reading.Failure!.Describe(contract));
+            throw LuaTableAccess.Error<TKeys, T, TMarshaler>(ref reading, value, key, contract);
         }
 
         reading.KeepResult(result);

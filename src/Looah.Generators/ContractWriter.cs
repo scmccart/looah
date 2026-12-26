@@ -13,6 +13,9 @@ internal sealed class ContractWriter(ContractModel model) : CodeWriter
 
     private readonly string[] _keys = model.Members.Where(m => m.Form != ContractForm.Other).Select(m => m.Name).Distinct().ToArray();
 
+    // By number: that of its field and its class.
+    private readonly ContractMember[] _optional = model.Members.Where(m => m.IsOptional && !model.IsRefused).ToArray();
+
     protected override void Type()
     {
         if (model.Containers.Count > 0)
@@ -22,13 +25,12 @@ internal sealed class ContractWriter(ContractModel model) : CodeWriter
 
         Line($"/// <summary>Implements <see cref=\"{model.Type}\"/> with a Lua table.</summary>");
         Open($"{model.Declaration} : {RuntimeNames.Contract}, {RuntimeNames.ContractInterface}<{model.Name}>, {model.Type}");
-        var optional = model.IsRefused ? 0 : model.Members.Count(m => m.IsOptional);
-        for (var i = 0; i < optional; i++)
+        for (var i = 0; i < _optional.Length; i++)
         {
             Line($"private Default{Number(i)}? _default{Number(i)};");
         }
 
-        if (optional > 0)
+        if (_optional.Length > 0)
         {
             Line();
         }
@@ -43,48 +45,51 @@ internal sealed class ContractWriter(ContractModel model) : CodeWriter
         Line();
         Keys(_keys);
         Line($"static {model.Name} {RuntimeNames.ContractInterface}<{model.Name}>.Create({RuntimeNames.Engine} engine, {RuntimeNames.Table} table) => new {model.Name}(engine, table);");
-        var index = 0;
         foreach (var member in model.Members)
         {
             Line();
             if (model.IsRefused)
             {
-                StandIn(member);
+                Implement(member, "throw null!", _ => "throw null!");
             }
             else
             {
-                Member(member, member.IsOptional ? Number(index++) : null);
+                Member(member);
             }
         }
 
-        index = 0;
-        foreach (var member in model.Members.Where(m => m.IsOptional && !model.IsRefused))
+        foreach (var member in _optional)
         {
             Line();
-            Default(member, Number(index++));
+            Default(member);
         }
     }
 
-    private void StandIn(ContractMember member)
+    // Prints a member whose body, or that of each accessor, is one expression.
+    private void Implement(ContractMember member, string method, System.Func<string, string> accessorOf)
     {
         if (member.Accessors.Count == 0)
         {
-            Line(member.Declaration + " => throw null!;");
+            Line($"{member.Declaration} => {method};");
             return;
         }
 
         Open(member.Declaration);
         foreach (var accessor in member.Accessors)
         {
-            Line(accessor + " => throw null!;");
+            Line($"{accessor} => {accessorOf(accessor)};");
         }
 
         Close();
     }
 
-    // Uses the table, or if it has nothing for an optional member, the default of that number.
-    private void Member(ContractMember member, string? number)
+    private string NumberOf(ContractMember optional) => Number(System.Array.IndexOf(_optional, optional));
+
+    // Uses the table, or if it has nothing for an optional member, that one's default.
+    private void Member(ContractMember member)
     {
+        var number = member.IsOptional ? NumberOf(member) : null;
+        var types = member.Result is { } result ? $"{model.Name}, {result.DeclaredType}, {result.Marshaler}" : model.Name;
         var key = Number(System.Array.IndexOf(_keys, member.Name));
         var find = $"base.Find<{model.Name}>({key})";
         var name = Literal(model.Display);
@@ -97,23 +102,21 @@ internal sealed class ContractWriter(ContractModel model) : CodeWriter
                 arguments = arguments.Prepend($"new {RuntimeNames.Value}(base.Table)");
             }
 
-            var types = member.Result is { } result ? $"{model.Name}, {result.DeclaredType}, {result.Marshaler}" : model.Name;
             Body(
                 member.Declaration, member.Result is not null, $"{fallback}({Arguments(member)})",
                 value => $"base.Call<{types}>({string.Join(", ", arguments.Prepend(value).Prepend(name).Prepend(key))})");
             return;
         }
 
-        var type = $"{model.Name}, {member.Result!.DeclaredType}, {member.Result.Marshaler}";
         Open(member.Declaration);
         if (member.Accessors.Contains("get"))
         {
-            Body("get", true, fallback, value => $"base.Read<{type}>({key}, {name}, {value})");
+            Body("get", true, fallback, value => $"base.Read<{types}>({key}, {name}, {value})");
         }
 
         if (member.Accessors.Contains("set"))
         {
-            Line($"set => base.Write<{type}>({key}, value);");
+            Line($"set => base.Write<{types}>({key}, value);");
         }
 
         Close();
@@ -144,9 +147,9 @@ internal sealed class ContractWriter(ContractModel model) : CodeWriter
 
     // The interface with the body of one member, as it can only be called on an object that doesn't implement it. The others
     // are the contract's, so that what the body calls reaches the table.
-    private void Default(ContractMember optional, string number)
+    private void Default(ContractMember optional)
     {
-        Open($"private sealed class Default{number}({model.Name} contract) : {RuntimeNames.Contract}(contract), {model.Type}");
+        Open($"private sealed class Default{NumberOf(optional)}({model.Name} contract) : {RuntimeNames.Contract}(contract), {model.Type}");
         var isFirst = true;
         foreach (var member in model.Members.Where(m => !ReferenceEquals(m, optional)))
         {
@@ -157,19 +160,7 @@ internal sealed class ContractWriter(ContractModel model) : CodeWriter
 
             isFirst = false;
             var target = $"(({member.Owner})contract).{member.Member}";
-            if (member.Form == ContractForm.Method)
-            {
-                Line($"{member.Declaration} => {target}({Arguments(member)});");
-                continue;
-            }
-
-            Open(member.Declaration);
-            foreach (var accessor in member.Accessors)
-            {
-                Line(accessor == "get" ? $"get => {target};" : $"set => {target} = value;");
-            }
-
-            Close();
+            Implement(member, $"{target}({Arguments(member)})", accessor => accessor == "get" ? target : target + " = value");
         }
 
         Close();
