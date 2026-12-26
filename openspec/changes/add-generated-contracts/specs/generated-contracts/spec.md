@@ -47,6 +47,10 @@ The system SHALL run the interface's default implementation of a member for whic
 - **WHEN** a member without a body is called and the table has nil for it
 - **THEN** the caller gets a `LuaException` that names the member and the interface
 
+#### Scenario: Endless bodies
+- **WHEN** a body uses the same member of another table, and a script's table refers to itself there
+- **THEN** the caller gets a `LuaException` "C stack overflow" at the engine's nesting limit, and the process goes on
+
 ### Requirement: What can't be in a contract is a build error
 The system SHALL report an interface that can't be a contract (LUA013), and each member that a table can't implement (LUA004, LUA001, LUA003), at its place. A member with a body SHALL be left to it if it is marked `[LuaIgnore]`, or if it is of another assembly's interface.
 

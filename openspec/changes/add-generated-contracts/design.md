@@ -32,6 +32,10 @@ If the table has nil for it, the default implementation runs. C# lets no class c
 
 The nested object is made at the first use and kept. It is the body's `this`, so it equals the contract (D5), and is its table to scripts. An optional property is always assigned to the table: a table without the entry can't be told from one that never had it.
 
+For its own member, though, `this` is always the body: C# has no way to implement the member there and still call its body. So an object that a host keeps from a body's `this` doesn't see the function that the table gets later for that member, and assigning an optional property in its own body runs the interface's `set`. Hosts are told to keep the contract itself.
+
+A body runs as a call from Lua does: it counts one instruction and one level of nesting. A script's tables decide how deep bodies call each other (`int Depth => 1 + (Next?.Depth ?? 0)` over a table that is its own `next`), and without the limit that would end the process.
+
 An interface between the contract and the member's can give the body too, as `void IDisposable.Dispose() { }` in `IPlugin`, or take it away.
 
 A member that isn't optional and is missing is an error at the call, which names it. It isn't checked when the table is converted: scripts fill tables afterwards, and a check would run `__index` for members that are never called.
@@ -44,9 +48,9 @@ Two contracts are `Equals` if they are over the same table of an engine and of t
 
 ### D6. What is refused
 
-LUA013 at the interface: generic, local to its file, static abstract members, a taken class name, a member without a body that generated code can't use. LUA004 at the member: events, indexers, generic methods, by-reference, span and pointer parameters or results, `init`. A type without a conversion is LUA001 as elsewhere.
+LUA013 at the interface: generic, local to its file, static abstract members, a taken class name, a member without a body that generated code can't use, two members that a type argument makes the same. LUA004 at the member: events, indexers, generic methods, by-reference, span and pointer parameters or results, `init`, and an overload that C# would pass over for one with a higher `[OverloadResolutionPriority]`. A type without a conversion is LUA001 as elsewhere.
 
-A member with a body is refused too, as otherwise a script's function of that name would never run, and nobody would know why. `[LuaIgnore]` says that the body is meant. Only another assembly's interface, which the host can't mark, has such members left out silently.
+A member with a body is refused too, as otherwise a script's function of that name would never run, and nobody would know why. `[LuaIgnore]` says that the body is meant. Only another assembly's interface, which the host can't mark, has such members left out silently. `[LuaIgnore]` and `[LuaMember]` also count on the contract's own body for a base's member, as in `[LuaIgnore] void IDisposable.Dispose() { }`.
 
 If anything is refused, the class is still generated, with members that only throw, so that the host sees the one error and not those of a missing class.
 
@@ -59,4 +63,5 @@ A contract keeps its table alive, so its conversion counts as a view's does (D-0
 ## Risks
 
 - **Forwarding classes grow with optional members times all members.** Contracts have few of either. The generated code is only size.
-- **A host that calls a contract of a disposed engine** gets the error that any call into it gives.
+- **A contract of a disposed engine** still works, as `Invoke` of a function that the host kept does.
+- **A body that walks a script's tables can take exponential time** at a small depth. Its steps count, but the count hook runs only at the next Lua instruction. As with a view, the host's own loop needs its own bound.

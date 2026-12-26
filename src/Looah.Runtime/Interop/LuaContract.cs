@@ -12,6 +12,9 @@ namespace Looah;
 /// can be an object of a Lua class. A script that replaces a function replaces it for the host too.</para>
 /// <para>What the script does wrong is a <see cref="LuaException"/> for the caller. It doesn't go to
 /// <see cref="LuaEngineOptions.HandlerError"/>.</para>
+/// <para>In the body that an interface has for a member, <c>this</c> is an object that stands for the contract. It equals the
+/// contract, and its other members are the contract's, but that one member is always the body, also once the table has a
+/// function for it. So a host that keeps objects should keep the one it converted, not a body's <c>this</c>.</para>
 /// </remarks>
 public abstract class LuaContract
 {
@@ -113,6 +116,21 @@ public abstract class LuaContract
         where TKeys : ILuaTableKeys
         where TMarshaler : ILuaMarshaler<T> =>
         Engine.SetIndexOfTable(Table, Engine.TableKeys<TKeys>()[key], LuaMarshal.ToLua<T, TMarshaler>(Engine, value));
+
+    /// <summary>
+    /// Begins the body that the interface has for a member. It counts as a call from Lua does, toward the count hook and
+    /// <see cref="LuaEngineOptions.MaxNesting"/>: a script's tables can make bodies call each other without end.
+    /// </summary>
+    /// <exception cref="LuaException">Calls are nested too deeply.</exception>
+    protected void EnterDefault()
+    {
+        var thread = Engine.Current;
+        thread.CountSteps(1);
+        Engine.EnterNested(thread);
+    }
+
+    /// <summary>Ends what <see cref="EnterDefault"/> began, also if the body threw.</summary>
+    protected void LeaveDefault() => Engine.LeaveNested();
 
     private void Call<TKeys>(int key, string contract, LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results)
         where TKeys : ILuaTableKeys

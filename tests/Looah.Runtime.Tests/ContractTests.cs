@@ -140,6 +140,26 @@ public sealed class ContractTests
         Assert.Equal("1", _engine.Eval("return 1"));
     }
 
+    [Fact]
+    public void Checked_mode_rejects_a_property_on_a_second_thread()
+    {
+        var engine = TestLua.Engine(new LuaEngineOptions { CheckedMode = true });
+        engine.RegisterContract<IEnemy, EnemyLua>();
+        var enemy = engine.Invoke<IEnemy>(engine.Compile("return { mood = 1 }"));
+        Exception? read = null, write = null;
+        engine.Define("other", (ref _) =>
+        {
+            var thread = new Thread(() => (read, write) = (Record.Exception(() => enemy.Mood), Record.Exception(() => enemy.Mood = 2)));
+            thread.Start();
+            thread.Join();
+            return 0;
+        });
+        engine.Run("other()");
+        Assert.IsType<InvalidOperationException>(read);
+        Assert.IsType<InvalidOperationException>(write);
+        Assert.Equal(1, enemy.Mood);
+    }
+
     // Host functions run no instruction, so only what a contract counts itself can stop them.
     [Theory]
     [InlineData("return { hit = tostring }", "call")]

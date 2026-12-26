@@ -81,7 +81,15 @@ namespace Game
             var found = base.Find<IPluginLua>(3);
             if (found.IsNil)
             {
-                return ((global::Game.IPlugin)(_default0 ??= new Default0(this))).Say(a0);
+                base.EnterDefault();
+                try
+                {
+                    return ((global::Game.IPlugin)(_default0 ??= new Default0(this))).Say(a0);
+                }
+                finally
+                {
+                    base.LeaveDefault();
+                }
             }
 
             return base.Call<IPluginLua, string, global::Looah.LuaStringMarshaler>(3, "IPlugin", found, new global::Looah.LuaValue(base.Table), global::Looah.LuaConvert<int?>.ToLua(base.Engine, a0));
@@ -92,8 +100,16 @@ namespace Game
             var found = base.Find<IPluginLua>(4);
             if (found.IsNil)
             {
-                ((global::Game.IPlugin)(_default1 ??= new Default1(this))).OnTick(a0);
-                return;
+                base.EnterDefault();
+                try
+                {
+                    ((global::Game.IPlugin)(_default1 ??= new Default1(this))).OnTick(a0);
+                    return;
+                }
+                finally
+                {
+                    base.LeaveDefault();
+                }
             }
 
             base.Call<IPluginLua>(4, "IPlugin", found, new global::Looah.LuaValue(base.Table), global::Looah.LuaConvert<double>.ToLua(base.Engine, a0));
@@ -106,7 +122,15 @@ namespace Game
                 var found = base.Find<IPluginLua>(5);
                 if (found.IsNil)
                 {
-                    return ((global::Game.IPlugin)(_default2 ??= new Default2(this))).Active;
+                    base.EnterDefault();
+                    try
+                    {
+                        return ((global::Game.IPlugin)(_default2 ??= new Default2(this))).Active;
+                    }
+                    finally
+                    {
+                        base.LeaveDefault();
+                    }
                 }
 
                 return base.Read<IPluginLua, bool, global::Looah.LuaValueMarshaler<bool>>(5, "IPlugin", found);
@@ -126,7 +150,15 @@ namespace Game
                 var found = base.Find<IPluginLua>(7);
                 if (found.IsNil)
                 {
-                    return ((global::Game.INamed)(_default3 ??= new Default3(this))).Rank;
+                    base.EnterDefault();
+                    try
+                    {
+                        return ((global::Game.INamed)(_default3 ??= new Default3(this))).Rank;
+                    }
+                    finally
+                    {
+                        base.LeaveDefault();
+                    }
                 }
 
                 return base.Read<IPluginLua, int, global::Looah.LuaValueMarshaler<int>>(7, "IPlugin", found);
@@ -145,7 +177,7 @@ namespace Game
 
             void global::Game.IPlugin.OnLoad() => ((global::Game.IPlugin)contract).OnLoad();
 
-            global::Game.Item? global::Game.IPlugin.Choose(global::Game.Item[] a0, in double a1, string? a2) => ((global::Game.IPlugin)contract).Choose(a0, a1, a2);
+            global::Game.Item? global::Game.IPlugin.Choose(global::Game.Item[] a0, in double a1, string? a2) => ((global::Game.IPlugin)contract).Choose(a0, in a1, a2);
 
             string global::Game.IPlugin.Say(string a0) => ((global::Game.IPlugin)contract).Say(a0);
 
@@ -180,7 +212,7 @@ namespace Game
 
             void global::Game.IPlugin.OnLoad() => ((global::Game.IPlugin)contract).OnLoad();
 
-            global::Game.Item? global::Game.IPlugin.Choose(global::Game.Item[] a0, in double a1, string? a2) => ((global::Game.IPlugin)contract).Choose(a0, a1, a2);
+            global::Game.Item? global::Game.IPlugin.Choose(global::Game.Item[] a0, in double a1, string? a2) => ((global::Game.IPlugin)contract).Choose(a0, in a1, a2);
 
             string global::Game.IPlugin.Say(string a0) => ((global::Game.IPlugin)contract).Say(a0);
 
@@ -215,7 +247,7 @@ namespace Game
 
             void global::Game.IPlugin.OnLoad() => ((global::Game.IPlugin)contract).OnLoad();
 
-            global::Game.Item? global::Game.IPlugin.Choose(global::Game.Item[] a0, in double a1, string? a2) => ((global::Game.IPlugin)contract).Choose(a0, a1, a2);
+            global::Game.Item? global::Game.IPlugin.Choose(global::Game.Item[] a0, in double a1, string? a2) => ((global::Game.IPlugin)contract).Choose(a0, in a1, a2);
 
             string global::Game.IPlugin.Say(string a0) => ((global::Game.IPlugin)contract).Say(a0);
 
@@ -246,7 +278,7 @@ namespace Game
 
             void global::Game.IPlugin.OnLoad() => ((global::Game.IPlugin)contract).OnLoad();
 
-            global::Game.Item? global::Game.IPlugin.Choose(global::Game.Item[] a0, in double a1, string? a2) => ((global::Game.IPlugin)contract).Choose(a0, a1, a2);
+            global::Game.Item? global::Game.IPlugin.Choose(global::Game.Item[] a0, in double a1, string? a2) => ((global::Game.IPlugin)contract).Choose(a0, in a1, a2);
 
             string global::Game.IPlugin.Say(string a0) => ((global::Game.IPlugin)contract).Say(a0);
 

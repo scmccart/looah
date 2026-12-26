@@ -61,6 +61,32 @@ internal interface IFormatter
     string this[int index] => "";
 }
 
+// Bodies that a script's tables make call each other, overloads that only 'in' tells apart, and marks on a base's members.
+[LuaContract]
+internal interface INode : IDisposable, ILabelled
+{
+    INode? Next { get; }
+
+    int Depth => 1 + (Next?.Depth ?? 0);
+
+    string Pick(in int number) => "in";
+
+    string Pick(int number) => "value";
+
+    [LuaIgnore]
+    void IDisposable.Dispose()
+    {
+    }
+
+    [LuaMember("tag")]
+    string ILabelled.Label() => "none";
+}
+
+internal interface ILabelled
+{
+    string Label();
+}
+
 [LuaObject]
 public sealed partial class PluginHost
 {

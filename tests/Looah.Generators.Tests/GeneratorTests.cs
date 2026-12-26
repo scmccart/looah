@@ -742,6 +742,11 @@ public sealed class GeneratorTests
     [InlineData("[LuaContract] public interface I { System.Threading.Tasks.Task B(); void C(System.Action x); }", "LUA001 at C: 'Action' has no Lua conversion here: only events and parameters passed by value can be delegates. Use a LuaFunction, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].", "LUA001 at B: 'Task' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
     [InlineData("[LuaContract] public interface I { int B { get; } [LuaMember(\"b\")] int C(); [LuaMember(\"b\")] void D(); }", "LUA003 at C: 'I.B' and 'I.C()' are both 'b' in the table. Give one another name.", "LUA003 at D: 'I.B' and 'I.D()' are both 'b' in the table. Give one another name.")]
     [InlineData("[LuaTable] public class T { } [LuaContract] public interface I { T B(); int C { get; set; } }", "LUA008 at T: 'T' must be partial, so that the conversion of 'T' can be added to it.")]
+    [InlineData("public interface P<T> { void M(T x); void M(int x); } [LuaContract] public interface I : P<int> { }", "LUA013 at I: 'I' can't be a contract: 'P<int>.M(int)' is more than one member, which generated code can't tell apart.")]
+    [InlineData("[LuaContract] public interface I { void operator +=(int x); }", "LUA013 at I: 'I' can't be a contract: generated code can't use 'I.operator +=(int)', which has no body.")]
+    [InlineData("[LuaContract] public interface I { void B(__arglist); }", "LUA013 at I: 'I' can't be a contract: generated code can't use 'I.B(__arglist)', which has no body.")]
+    [InlineData("[LuaContract] public unsafe interface I { void B(int* x); }", "LUA004 at B: 'I.B(int*)' can't be in a contract: it has a span or a pointer, which a function can't take or return.")]
+    [InlineData("[LuaContract] public interface I { [System.Runtime.CompilerServices.OverloadResolutionPriority(1)] string B(LuaValue x) => \"\"; string B(double x) => \"\"; }", "LUA004 at B: 'I.B(double)' can't be in a contract: a call of it is one of 'I.B(LuaValue)' to C#, which has a higher [OverloadResolutionPriority]. Leave it to its body with [LuaIgnore].")]
     public void What_cant_be_a_contract_is_one_error(string source, params string[] expected)
     {
         var generation = new Generation([Prelude + source + " [LuaObject] public partial class User { [LuaMember] public void Use(I i, I?[] all) { } }"]);
@@ -763,11 +768,31 @@ public sealed class GeneratorTests
     [InlineData("[LuaContract] public interface Item { } [LuaContract] public interface ITEM { }")]
     [InlineData("public partial class M { [LuaContract] public interface I { } } public partial class N : M { [LuaContract] public new interface I { } }")]
     [InlineData("[LuaContract] interface I { void B(); } [LuaObject] partial class U { [LuaMember] internal I? C; [LuaMember] internal event System.Action<I>? D { add { } remove { } } } [LuaTable] partial class T { public int E { get; set; } }")]
+    [InlineData("[LuaContract] public interface I { int B { set { } } int C { get => 1; set { } } }")]
+    [InlineData("public interface P<T> { void M(T x) { } }\n#nullable disable\npublic interface Q : P<string> { }\n#nullable enable\n[LuaContract] public interface I : Q, P<string> { }")]
+    [InlineData("public interface P { [LuaMember(\"x\")] void B(); [LuaIgnore] void C() { } } [LuaContract] public interface I : P { }")]
+    [InlineData("public interface P { event System.Action B; } [LuaContract] public interface I : P { [LuaIgnore] event System.Action P.B { add { } remove { } } }")]
+    [InlineData("[LuaContract] public interface I { void operator +=(int x) { } [System.Runtime.CompilerServices.OverloadResolutionPriority(1)] string B(LuaValue x); string B(double x); }")]
     public void Unusual_contracts_compile(string source)
     {
         var generation = new Generation([Prelude + source]);
         Assert.Empty(generation.Refused);
         Assert.Empty(generation.CompilerDiagnostics);
+    }
+
+    // The host's contract extends this interface of another assembly.
+    [Theory]
+    [InlineData("void C() { } protected internal void B() { }", null)]
+    [InlineData("void C() { } internal int B { get => 1; set { } }", null)]
+    [InlineData("void C() { } int B { get => 1; protected internal set { } }", null)]
+    [InlineData("void C() { } protected internal void B();", "P.B()")]
+    [InlineData("int B { get; internal set; }", "P.B")]
+    public void Another_assemblys_members_are_used_if_the_host_can(string members, string? refused)
+    {
+        var generation = new Generation(
+            ["[Looah.LuaContract] public interface I : P { void D() { } }"], library: "public interface P { " + members + " }");
+        Assert.Equal(refused is null ? [] : [$"LUA013 at I: 'I' can't be a contract: generated code can't use '{refused}', which has no body."], generation.Refused);
+        Assert.DoesNotContain(generation.CompilerDiagnostics, d => refused is null || d.Location.SourceTree?.FilePath.EndsWith(".g.cs", StringComparison.Ordinal) == true);
     }
 
     [Theory]

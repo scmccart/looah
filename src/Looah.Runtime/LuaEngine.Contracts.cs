@@ -16,7 +16,9 @@ public sealed partial class LuaEngine
     /// <summary><c>table[key]</c> as a script has it. An <c>__index</c> function runs as a call from .NET.</summary>
     internal LuaValue IndexTable(LuaTable table, LuaString key)
     {
+        EnterChecked();
         var value = table.RawGet(key);
+        ExitChecked();
         if (!value.IsNil || table.Metatable is null)
         {
             return value;
@@ -45,8 +47,16 @@ public sealed partial class LuaEngine
     {
         if (table.Metatable is null)
         {
-            table.RawSet(key, value);
-            return;
+            EnterChecked();
+            try
+            {
+                table.RawSet(key, value);
+                return;
+            }
+            finally
+            {
+                ExitChecked();
+            }
         }
 
         Current.CountSteps(1); // as above

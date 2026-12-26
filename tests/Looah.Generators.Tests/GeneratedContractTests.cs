@@ -138,6 +138,62 @@ public sealed class GeneratedContractTests
         Assert.Equal("", formatter[1]);
     }
 
+    private INode Node(string code)
+    {
+        _lua.Engine.RegisterContract<INode, INodeLua>();
+        return _lua.Engine.Invoke<INode>(_lua.Compile(code));
+    }
+
+    [Fact]
+    public void Bodies_that_call_each_other_without_end_are_an_error()
+    {
+        var node = Node("local t = {} t.next = t return t");
+        Assert.Contains("C stack overflow", Assert.Throws<LuaException>(() => node.Depth).Message, StringComparison.Ordinal);
+
+        // What it had entered is left again.
+        Assert.Equal(100, Node("local t for i = 1, 100 do t = { next = t } end return t").Depth);
+        Assert.Contains("C stack overflow", Assert.Throws<LuaException>(() => node.Depth).Message, StringComparison.Ordinal);
+        Assert.Equal(100, Node("local t for i = 1, 100 do t = { next = t } end return t").Depth);
+    }
+
+    [Fact]
+    public void Bodies_count_toward_the_count_hook()
+    {
+        var node = Node("return {}");
+        var hooks = 0;
+        _lua.Set("many", _lua.Engine.CreateFunction("many", (ref LuaCallContext c) =>
+        {
+            for (var i = 0; i < 1000; i++)
+            {
+                Assert.Equal(1, node.Depth);
+            }
+
+            return 0;
+        }));
+        _lua.Engine.MainThread.SetHook(_lua.Engine.CreateFunction("hook", (ref _) => ++hooks * 0), LuaHookMask.Count, 100);
+        _lua.Run("many() for i = 1, 1000 do end"); // the loop pays off what is owed
+        Assert.InRange(hooks, 20, 22);
+    }
+
+    [Fact]
+    public void Each_overload_has_its_own_body()
+    {
+        var node = Node("return {}");
+        var number = 1;
+        Assert.Equal("in", node.Pick(in number));
+        Assert.Equal("value", node.Pick(number));
+    }
+
+    [Fact]
+    public void A_bases_member_can_be_marked_where_it_gets_its_body()
+    {
+        var node = Node("disposed = false return { dispose = function() disposed = true end }");
+        node.Dispose();
+        _lua.AssertGives("false", "disposed");
+        Assert.Equal("none", node.Label());
+        Assert.Equal("orc", Node("return { tag = function() return 'orc' end, label = function() return 'elf' end }").Label());
+    }
+
     [Theory]
     [InlineData("p.score = nil Plugin.score = nil", "'score' of IPlugin is nil where a function was expected")]
     [InlineData("function p:score() return 'x' end", "is a string where a number was expected")]

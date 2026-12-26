@@ -33,6 +33,7 @@ internal sealed record ContractModel(
 /// <param name="Member">Its name in C#.</param>
 /// <param name="Accessors">The accessors to implement.</param>
 /// <param name="Parameters">How a method's arguments cross.</param>
+/// <param name="Arguments">The arguments of a C# call that passes a method's parameters on.</param>
 /// <param name="Result">How the method's result or the property's value crosses. Null for void, and if it is refused.</param>
 /// <param name="IsOptional">Whether the interface has a body, for a table without the member.</param>
 /// <param name="IsLeftOutIfOdd">
@@ -49,6 +50,7 @@ internal sealed record ContractMember(
     string Member,
     EquatableArray<string> Accessors,
     EquatableArray<Conversion> Parameters,
+    string Arguments,
     Conversion? Result,
     bool IsOptional,
     bool IsLeftOutIfOdd,
