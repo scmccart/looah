@@ -240,6 +240,7 @@ public ref struct LuaReading
             return false;
         }
 
+        var start = _bytes;
         foreach (var (key, value) in table)
         {
             if (!TryTake(1))
@@ -259,6 +260,7 @@ public ref struct LuaReading
             }
         }
 
+        _apart += _bytes - start;   // a measurement finds the size in the table itself
         return others is null || Hold(new LuaValue(others));
     }
 

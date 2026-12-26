@@ -88,17 +88,18 @@ internal sealed class MemoryTrace
         Drain();
         WithoutWeakKeys = _total - _weakBytes;
 
-        // Each once: what it reaches may add more to the list.
+        MarkAll(CollectionsMarshal.AsSpan(_weaklyHeld));
+        Growth?.MarkHeld(this);
+        Growth = null;
+        Drain();
+
+        // Last, as the host may hold a table with weak keys too. Each once: what it reaches may add more to the list.
         for (var i = 0; i < _weakKeyed.Count; i++)
         {
             _weakKeyed[i].MarkWeakKeysValues(this);
             Drain();
         }
 
-        MarkAll(CollectionsMarshal.AsSpan(_weaklyHeld));
-        Growth?.MarkHeld(this);
-        Growth = null;
-        Drain();
         Empty(_weakKeyed);
         Empty(_weaklyHeld);
 

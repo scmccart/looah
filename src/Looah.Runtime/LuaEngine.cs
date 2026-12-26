@@ -110,9 +110,18 @@ public sealed partial class LuaEngine : IDisposable
     /// <summary>
     /// Measures the memory the engine's scripts hold, in bytes, by visiting everything they can reach. A host can call
     /// it at a quiet moment, such as a loading screen: the next measurement the engine makes by itself is then a whole
-    /// budget's worth of allocations away.
+    /// budget's worth of allocations away. After the host has let go of much that scripts gave it, a call also lets the
+    /// engine have .NET collect that as soon as a script needs the room.
     /// </summary>
-    public long MeasureMemory() => Memory.Measure();
+    public long MeasureMemory()
+    {
+        if (!IsRunning)
+        {
+            Memory.AllowFullCollection();
+        }
+
+        return Memory.Measure();
+    }
 
     /// <summary>
     /// Gives <paramref name="resource"/> to the engine, which disposes it in <see cref="Dispose"/> (add-host-libraries

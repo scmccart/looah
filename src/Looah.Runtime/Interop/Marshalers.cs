@@ -600,7 +600,13 @@ internal sealed class MarshalerConverter<T, TMarshaler> : LuaConverter<T>
     public override bool TryFromLua(LuaEngine engine, LuaValue value, [MaybeNullWhen(false)] out T result)
     {
         var reading = new LuaReading(engine);
-        return TMarshaler.TryFromLua(ref reading, value, out result);
+        if (!TMarshaler.TryFromLua(ref reading, value, out result))
+        {
+            return false;
+        }
+
+        reading.KeepResult(result);
+        return true;
     }
 
     internal override bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result) =>
