@@ -66,9 +66,13 @@ public readonly record struct LuaTableAccess
 
         var value = _table!.RawGet(engine.TableKeys<TKeys>()[key]);
         var reading = new LuaReading(engine);
-        return TMarshaler.TryFromLua(ref reading, value, out var result)
-            ? result
-            : throw Error<TKeys, T, TMarshaler>(ref reading, value, key, view);
+        if (!TMarshaler.TryFromLua(ref reading, value, out var result))
+        {
+            throw Error<TKeys, T, TMarshaler>(ref reading, value, key, view);
+        }
+
+        reading.KeepResult(result);
+        return result;
     }
 
     /// <summary>Stores a value under a key; null removes the entry.</summary>

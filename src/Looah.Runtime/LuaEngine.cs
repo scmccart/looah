@@ -72,6 +72,7 @@ public sealed partial class LuaEngine : IDisposable
         }
 
         Growth.MeasureMemory(trace);
+        Kept.MeasureMemory(trace, Memory.Max);
     }
 
     // An id tostring gave: about two slots of the store and a weak handle. Charged by the id, not as the store grows, and
@@ -232,6 +233,9 @@ public sealed partial class LuaEngine : IDisposable
 
     /// <summary>What scripts have put into the host's collections.</summary>
     internal HostGrowth Growth { get; }
+
+    /// <summary>What conversions of scripts' values gave to the host.</summary>
+    internal HostKept Kept { get; } = new();
 
     /// <summary>The engine's main thread, which runs calls from .NET (for <see cref="LuaThread.SetHook"/>).</summary>
     public LuaThread MainThread { get; }

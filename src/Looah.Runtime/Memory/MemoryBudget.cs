@@ -185,9 +185,9 @@ internal sealed class MemoryBudget
     /// <summary>Measures if what is left may not cover <paramref name="need"/>, so a caller can use all there really is.</summary>
     public void MeasureIfShort(long need)
     {
-        if (need > Remaining)
+        if (need > Remaining && Measure() + need > Max)
         {
-            Measure();
+            TryCollect(need, need);
         }
     }
 
@@ -210,7 +210,7 @@ internal sealed class MemoryBudget
         }
 
         Remaining += bytes;   // not charged unless it fits
-        if (Measure() + bytes > Max && !(TryCollect(least) && Measure() + bytes <= Max))
+        if (Measure() + bytes > Max && !TryCollect(bytes, least))
         {
             return false;
         }
@@ -219,15 +219,17 @@ internal sealed class MemoryBudget
         return true;
     }
 
-    // Has .NET collect, if that could make room for bytes: only the values of weak keys can go, since the measurement just
-    // made counts nothing else that is garbage. A collection takes in the whole process, so there is at most one per slack
-    // charged, however often a script retries, and none if the host lets scripts cause none.
+    // Has .NET collect, if that could make room for least: only what is weakly held can go, since the measurement just made
+    // counts nothing else that is garbage. Returns whether bytes fits then. A full collection takes in the whole process,
+    // so there is at most one per slack charged, however often a script retries, and none if the host lets scripts cause
+    // none. A quick one of what is young comes first: a script that passes a new table to the host at each call leaves
+    // nothing older (D-090).
     //
     // Safe wherever a charge is, as any allocation there could make .NET collect: nothing is cleared to help it, so
     // a value held only by a local variable or a dead stack slot stays. Finalizers aren't waited for: they may be a host's.
-    private bool TryCollect(long bytes)
+    private bool TryCollect(long bytes, long least)
     {
-        if (_trace!.WithoutWeakKeys + InFlight + bytes > Max || _sinceCollection < _slack || !_engine.Options.AllowCollect)
+        if (_trace!.WithoutWeakKeys + InFlight + least > Max || _sinceCollection < _slack || !_engine.Options.AllowCollect)
         {
             return false;
         }
@@ -236,8 +238,18 @@ internal sealed class MemoryBudget
         Collections++;
 
         // As two more measurements: what the engine holds, and not how long the process's heap took.
-        _engine.Current.CountSteps(2 * _trace.Steps);
+        if (_engine.IsRunning)
+        {
+            _engine.Current.CountSteps(2 * _trace.Steps);
+        }
+
+        GC.Collect(1);
+        if (Measure() + bytes <= Max)
+        {
+            return true;
+        }
+
         GC.Collect();
-        return true;
+        return Measure() + bytes <= Max;
     }
 }

@@ -369,12 +369,23 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
     /// <summary>The object a method was called on: argument 0.</summary>
     /// <exception cref="LuaException">"bad argument #1 to 'name' (Player expected, got T)": not called with a colon.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    protected T Self(ref LuaCallContext c) => Argument(ref c, 0);
+    protected T Self(ref LuaCallContext c) => Checked(ref c, 0);
 
-    /// <summary>Argument <paramref name="index"/> (from 0), an object of this binding (<see cref="TryFromLua"/>).</summary>
+    /// <summary>
+    /// Argument <paramref name="index"/> (from 0), an object of this binding (<see cref="TryFromLua"/>). It counts against the
+    /// memory limit, if a little, for as long as it lives.
+    /// </summary>
     /// <exception cref="LuaException">"bad argument #n to 'name' (Player expected, got T)".</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T Argument(ref LuaCallContext c, int index)
+    {
+        var result = Checked(ref c, index);
+        Engine.Kept.KeepBound(Engine.Memory, result);
+        return result;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private T Checked(ref LuaCallContext c, int index)
     {
         if (!TryFromLua(c[index], out var result))
         {
@@ -394,6 +405,7 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
             value.TypeError(Expected);
         }
 
+        Engine.Kept.KeepBound(Engine.Memory, result);
         return result;
     }
 
@@ -543,6 +555,7 @@ public readonly ref struct LuaAssignment
             Fail(LuaConvert<TValue>.Explain(_binding.Engine, Value), LuaConvert<TValue>.Expected(_binding.Engine));
         }
 
+        _binding.Engine.Kept.KeepConverted(_binding.Engine.Memory, Value, result);
         return result;
     }
 
@@ -568,6 +581,7 @@ public readonly ref struct LuaAssignment
             Fail(reading.Failure, TMarshaler.Expected);
         }
 
+        reading.KeepResult(result);
         made = notes ? reading.EndMade(default, apart: false) : default;
         return result;
     }

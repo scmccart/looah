@@ -236,6 +236,7 @@ public ref struct LuaCallContext
             ConversionError<T>(index);
         }
 
+        Engine.Kept.KeepConverted(Engine.Memory, this[index], result);
         return result;
     }
 
@@ -264,6 +265,7 @@ public ref struct LuaCallContext
             ConversionError(index, reading.Failure, TMarshaler.Expected);
         }
 
+        reading.KeepResult(result);
         made = notes ? reading.EndMade(default, apart: false) : default;
         return result;
     }

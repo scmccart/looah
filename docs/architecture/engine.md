@@ -34,6 +34,7 @@ public enum CompiledResult { Returned, Yielded, TailCall }
 | .NET objects | a binding per type and engine, called by the shared index helpers with no frame; one userdata per object, through a map of weak handles; generated from attributes | D-085, D-086 |
 | .NET data | copied to and from tables by marshaler structs that compose as type arguments; one conversion's depth, entries and memory are bounded | D-087 |
 | .NET collections, live | bindings over `IList<T>` and `IDictionary<K, V>` whose elements cross by those marshalers; what scripts add is budgeted while it is there | D-088 |
+| Values given to the host | what a conversion hands over is remembered by weak handles, and budgeted for as long as .NET has it | D-090 |
 | Lua tables, typed in .NET | generated partial properties over raw access to one entry each, through the same marshalers | D-089 |
 | Calling Lua | rented stack slots, typed `Invoke`, generated adapters | D-027 |
 | IL tier | one `DynamicMethod` per function, tiered up by counters | D-032, D-033 |

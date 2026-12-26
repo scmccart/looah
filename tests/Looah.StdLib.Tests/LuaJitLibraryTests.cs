@@ -72,9 +72,12 @@ public sealed class LuaJitLibraryTests
     [Fact]
     public void Clearing_a_refilled_table_allocates_nothing()
     {
+        // The other table keeps the shape with x and y, which a collection caused by another test could take otherwise.
         WithPackage().AssertWarmLoopAllocatesNothing("""
             local clear = require "table.clear"
             local t = {}
+            same_shape = {}
+            same_shape.x, same_shape.y = 1, 2
             return function()
               for n = 1, 100 do
                 for i = 1, 64 do t[i] = i end
