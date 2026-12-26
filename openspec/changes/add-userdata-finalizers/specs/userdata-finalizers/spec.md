@@ -55,9 +55,13 @@ The system SHALL raise an error of a handler that `collectgarbage` runs in the c
 - **WHEN** the first of two handlers raises an error in `RunFinalizers`, and the host set `HandlerError`
 - **THEN** the option gets the error, and the second handler runs
 
-### Requirement: What waits for its finalizer counts
-The system SHALL count userdata that wait for their handler, and what they lead to, against the engine's memory limit.
+### Requirement: Finalizers keep the memory limit
+The system SHALL NOT count userdata that wait for their handler against the engine's memory limit, as it doesn't count other garbage, except for those that running handlers dropped.
 
-#### Scenario: A large table waits
-- **WHEN** a collected userdata whose metatable holds a large table waits for its handler
-- **THEN** `MeasureMemory` includes the table
+#### Scenario: Large tables wait
+- **WHEN** a script drops proxies whose metatables hold large tables, many times the limit in all
+- **THEN** it isn't refused memory
+
+#### Scenario: A handler that drops without end
+- **WHEN** a handler makes and drops such proxies in an endless loop, and .NET collects them
+- **THEN** it is refused memory once they reach the limit

@@ -477,12 +477,12 @@ internal sealed class BaseLibrary : LuaLibrary
     }
 
     // newproxy([boolean or proxy]): a userdata with nothing in it (undocumented in 5.1): newproxy(true)'s has a new,
-    // empty metatable, and newproxy(p)'s shares p's, if newproxy(true) made that. One per engine. A measurement finds it as
-    // the target of the function's delegate.
+    // empty metatable, and newproxy(p)'s shares p's, if newproxy(true) made that. The metatable's __gc, which can only be set
+    // later, runs once the proxy is garbage. One per engine. A measurement finds it as the target of the function's delegate.
     private sealed class Proxies : ILuaMemoryHolder
     {
-        // What a proxy's userdata holds, for a host that looks: nothing it can use. Immutable, so engines may share it.
-        private static readonly object Content = new();
+        // What a proxy's userdata holds, for a host that looks: nothing it can use.
+        private readonly object _content = new();
 
         // The metatables newproxy(true) made, held weakly, so it keeps none alive (engine R4). Made on first use: few
         // scripts call newproxy, and a weak table's finalizer keeps a dropped engine for one more collection.
@@ -499,28 +499,38 @@ internal sealed class BaseLibrary : LuaLibrary
         public int New(ref LuaCallContext c)
         {
             var argument = c[0];
-            var proxy = c.Engine.CreateUserdata(Content);
+            LuaTable? metatable = null;
             if (argument.IsTruthy)
             {
                 if (argument.IsBoolean)
                 {
-                    var metatable = c.Engine.CreateTable();
+                    metatable = c.Engine.CreateTable();
                     _made ??= WeakKeyed(c.Engine);
                     _made[metatable] = true;
-                    proxy.Metatable = metatable;
-                }
-                else if (c.Engine.GetMetatable(argument) is { } shared && _made is { } made && !made[shared].IsNil)
-                {
-                    proxy.Metatable = shared;
                 }
                 else
                 {
-                    c.ArgumentError(0, "boolean or proxy expected");
+                    metatable = c.Engine.GetMetatable(argument);
+                    if (metatable is null || !IsMade(argument, metatable))
+                    {
+                        c.ArgumentError(0, "boolean or proxy expected");
+                    }
                 }
+            }
+
+            var proxy = c.Engine.CreateUserdata(_content, metatable);
+            if (metatable is not null)
+            {
+                c.Engine.KeepForFinalizer(proxy);
             }
 
             return c.Return(proxy);
         }
+
+        // When a proxy's __gc runs, it may be all that leads to its metatable, which is then gone from the weak table (D-097).
+        private bool IsMade(LuaValue argument, LuaTable metatable) =>
+            (argument.TryGetUserdata(out var userdata) && ReferenceEquals(userdata.Value, _content))
+            || (_made is { } made && !made[metatable].IsNil);
 
         private static LuaTable WeakKeyed(LuaEngine engine)
         {
@@ -543,11 +553,9 @@ internal sealed class BaseLibrary : LuaLibrary
         switch (option)
         {
             case 2: // collect
-                c.Engine.Collect();
-                return c.Return(0);
+                return c.CollectThen(static (ref LuaCallContext c, bool _, int _) => c.Return(0));
             case 4: // step
-                c.Engine.Collect();
-                return c.Return(true);
+                return c.CollectThen(static (ref LuaCallContext c, bool _, int _) => c.Return(true));
             case 3: // count
                 return c.Return(HeapCount());
             default:

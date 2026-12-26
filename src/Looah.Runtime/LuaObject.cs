@@ -157,17 +157,46 @@ public abstract class LuaFunction : LuaObject
 /// </summary>
 public sealed class LuaUserdata : LuaObject
 {
-    /// <summary>Wraps a .NET object, which the caller has charged for (engine R4).</summary>
-    internal LuaUserdata(object value) => Value = value;
+    private LuaTable? _metatable;
+
+    /// <summary>
+    /// Wraps a .NET object, which the caller has charged for (engine R4). A <c>__gc</c> that <paramref name="metatable"/> has
+    /// won't run.
+    /// </summary>
+    internal LuaUserdata(object value, LuaTable? metatable = null)
+    {
+        Value = value;
+        _metatable = metatable;
+    }
 
     /// <summary>The last trace that visited this userdata (<see cref="MemoryTrace"/>).</summary>
     internal int MemoryMark;
+
+    /// <summary>What notices that this userdata is garbage, if its <c>__gc</c> is to run (D-097).</summary>
+    internal LuaFinalizer? Finalizer;
 
     /// <summary>The wrapped object.</summary>
     public object Value { get; }
 
     /// <summary>This userdata's own metatable, or null (§2.8: each userdata has its own).</summary>
-    public LuaTable? Metatable { get; set; }
+    /// <remarks>
+    /// If it has a <c>__gc</c> when it is set here, the engine calls that once the userdata is garbage
+    /// (<see cref="LuaEngine.RunFinalizers()"/>).
+    /// </remarks>
+    /// <exception cref="LuaException">"not enough memory" for a <c>__gc</c>, only while a script runs.</exception>
+    public LuaTable? Metatable
+    {
+        get => _metatable;
+        set
+        {
+            if (Finalizer is null && value?.Budget is { } memory && !value.GetMetamethod(MetaMethod.Gc).IsNil)
+            {
+                memory.AddFinalizer(this);
+            }
+
+            _metatable = value;
+        }
+    }
 
     /// <inheritdoc/>
     public override LuaType Type => LuaType.Userdata;

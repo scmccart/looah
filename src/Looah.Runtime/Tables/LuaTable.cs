@@ -51,6 +51,9 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     // without an engine.
     private readonly MemoryBudget? _memory;
 
+    /// <summary>The budget of this table's engine, or null for a table made without one.</summary>
+    internal MemoryBudget? Budget => _memory;
+
     /// <summary>The weak storage, if any.</summary>
     internal WeakStore? Weak
     {

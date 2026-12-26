@@ -1,0 +1,24 @@
+0	
+1	userdatatrue
+0	
+5	5 4 3 2 1
+4	shared shared shared shared
+1	new
+1	stored
+x?	function
+0	
+false	oops
+2	3 2
+true	0
+1	1
+7
+false	finalizers.lua:71: attempt to index local 'x' (a nil value)
+false	attempt to call a number value
+returned
+1	false
+false	in a coroutine
+1	nested
+3	3 2 1
+1	key nil
+nil	nil
+1	me, still there, 3

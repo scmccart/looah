@@ -336,7 +336,7 @@ internal sealed class MemoryTrace
                     AddBytes(t.MeasureMemory(this));
                     break;
                 case LuaUserdata u:
-                    _total += MemoryBudget.UserdataSize;
+                    _total += MemoryBudget.UserdataSize + (u.Finalizer is null ? 0 : MemoryBudget.FinalizerSize);
                     Mark(u.Metatable);
                     if (u.Value is ILuaMemoryHolder content)
                     {

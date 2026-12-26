@@ -29,10 +29,15 @@ internal sealed class MemoryBudget
     public const int StringSize = 32;
     public const int ThreadSize = 192;
     public const int MetaCacheSize = 48;
-    public const int UserdataSize = 40;   // and the standard library's Charged.UserdataSize
+    public const int UserdataSize = 48;
+
+    /// <summary>A <see cref="LuaFinalizer"/>, and its place in .NET's list of objects with a finalizer.</summary>
+    public const int FinalizerSize = FinalizerObjectSize + 8;
+
+    public const int FinalizerObjectSize = 56;
 
     /// <summary>A weak table's store as it is made, with its first 4 slots.</summary>
-    public const int WeakStoreSize = 368;
+    public const int WeakStoreSize = 376;
     public const int ShapeSize = ShapeObjectSize + ShapeTransitionSize;
     public const int ShapeObjectSize = 72;
 
@@ -74,6 +79,24 @@ internal sealed class MemoryBudget
 
     /// <summary>The sweeper of the engine's weak tables; here because every table of an engine has its budget.</summary>
     public WeakSweeper WeakSweeper { get; }
+
+    /// <summary>The engine's userdata whose <c>__gc</c> is to run; here as <see cref="WeakSweeper"/> is.</summary>
+    public FinalizerQueue Finalizers { get; } = new();
+
+    /// <summary>
+    /// Has the <c>__gc</c> of <paramref name="userdata"/>, which has no <see cref="LuaUserdata.Finalizer"/>, run once it is
+    /// garbage. If others wait already, theirs run soon: so a script that makes many doesn't let the queue grow.
+    /// </summary>
+    /// <exception cref="LuaException">"not enough memory".</exception>
+    public void AddFinalizer(LuaUserdata userdata)
+    {
+        Charge(FinalizerSize);
+        userdata.Finalizer = Finalizers.Add(userdata);
+        if (Finalizers.HasWaiting)
+        {
+            _engine.RequestFinalizers();
+        }
+    }
 
     /// <summary>
     /// After a measurement at least 1/8 of the limit may be charged before the next, so that a script working near the

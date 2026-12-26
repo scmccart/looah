@@ -34,7 +34,7 @@ internal sealed class IoState : IDisposable, ILuaMemoryHolder
 
     /// <summary>
     /// What a script can put things in or drop: the metatable, the default files, and the files open, which stay open,
-    /// with their buffers, when their handle is dropped.
+    /// with their buffers, until the <c>__gc</c> of a dropped handle has run.
     /// </summary>
     public void MeasureMemory(LuaMemoryMeter meter)
     {
@@ -80,6 +80,9 @@ internal sealed class IoState : IDisposable, ILuaMemoryHolder
 
     /// <summary>How many files the script has open now, standard files aside.</summary>
     public int OpenCount => _open.Count;
+
+    /// <summary>Whether the open-file limit is reached.</summary>
+    public bool IsFull => _open.Count >= Options.MaxOpenFiles;
 
     /// <summary>Scratch space for reads longer than one buffer and for messages, capped by the string limit.</summary>
     public StringState Text { get; }

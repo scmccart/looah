@@ -79,7 +79,7 @@ public abstract class LuaObjectBinding
     /// The class itself as a Lua value, to give to scripts as a global, say: its static members, and its constructors as
     /// <c>new</c>. It is the same value each time, and scripts can't change it. Static members of a base class aren't on it.
     /// </summary>
-    public LuaValue ClassObject => new(_classObject ??= Engine.CreateUserdata(this, Statics.Metatable));
+    public LuaValue ClassObject => new(_classObject ??= Engine.CreateBoundUserdata(this, Statics.Metatable));
 
     // Made when first needed, as most bindings have no static members. Its own is never asked for.
     private LuaClassBinding Statics => _statics ??= new LuaClassBinding(this);
@@ -382,7 +382,7 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
             }
         }
 
-        var userdata = Engine.CreateUserdata(value, Metatable);
+        var userdata = Engine.CreateBoundUserdata(value, Metatable);
         Identities?.Reserve(Engine.Memory);
         Identities?.Add(userdata);
         return new LuaValue(userdata);

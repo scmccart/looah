@@ -20,7 +20,6 @@ internal sealed partial class IoLibrary
         Set("write", (ref LuaCallContext c) => Write(ref c, state, CheckOpenFile(ref c, state, 0), 1));
         Set("__gc", (ref LuaCallContext c) =>
         {
-            // Nothing runs __gc yet (D-031); called by hand, it closes the file as 5.1's does, and returns nothing.
             state.CloseQuietly(CheckFile(ref c, state, 0));
             return 0;
         });

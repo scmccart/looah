@@ -10,7 +10,7 @@ D-031 chose a queue that .NET's finalizers fill and the host's thread empties. D
 
 A userdata with a `__gc` refers to a small object, its sentinel, which refers back and to the engine's queue. When both are garbage, the sentinel's finalizer pushes it on the queue, a lock-free list linked through the sentinels, which brings the userdata back. The finalizer does nothing else. Other userdata have no finalizer, whose cost .NET charges at allocation.
 
-The queue has no reference to the engine. An engine that is dropped with such userdata still needs a second collection, as one with weak tables does.
+The queue has no reference to the engine. An engine that is dropped with such userdata still needs a second collection, as one with weak tables does, and with both it needs a third.
 
 ### D2. Which userdata have one
 
@@ -48,7 +48,7 @@ A userdata that is brought back can lead to a weak table that was collected with
 - `WeakStore` is a `CriticalFinalizerObject`, whose finalizers .NET runs after the ordinary ones of the same collection.
 - It looks at a count of the sentinels finalized. If that has changed since it last looked, it registers its finalizer again instead of freeing.
 
-After the handler has run, the sentinel registers once more. A second finalization marks the userdata as gone for good and counts as well. A traversal skips a key that is gone, so no script can get it, and the weak table behind it, from a long handle.
+When the handler runs, the sentinel registers once more. A second finalization marks the userdata as gone for good and counts as well. A userdata without a handler is gone as soon as that is found out. A traversal skips a key that is gone, so no script can get it, and the weak table behind it, from a long handle.
 
 ### D6. Files
 
@@ -58,7 +58,9 @@ A handle's metatable has had a `__gc` that closes it, so D2 covers files. When t
 
 ### D7. Memory
 
-A sentinel is charged with its userdata. What waits in the queue counts against the limit.
+A sentinel is charged with its userdata. Userdata that wait in the queue don't count against the limit, as other garbage doesn't. If they did, a script could be refused memory because .NET had just found what it dropped. D3 keeps them few: a script that makes more has them run first. What handlers drop while they run does count, since nothing takes it before they end.
+
+A weak table whose key waits still holds the entry's value, and that counts. So a script that keeps a lot under such keys can be refused memory which its handlers would free.
 
 ## Risks
 
