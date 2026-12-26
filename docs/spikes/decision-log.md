@@ -1328,26 +1328,28 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 ### D-095 `[LuaContract]`: a generated class implements an interface with a Lua table
 - **Decided:** `[LuaContract] interface IPlugin` gives `sealed class IPluginLua : LuaContract, IPlugin` beside it. A method calls the table's function with the table as self (`PassSelf = false` leaves that out), and a property reads and writes its entry. This is the adapter D-027 planned:
   - **Members are found through metatables, at each use,** as `object.name` finds them. A view (D-089) is data and reads raw entries, but a contract is an object, and Lua's classes keep methods in a metatable. A script can replace a method for the host too.
-  - **A member with a body in the interface is optional.** C# lets no class call such a body once it implements the member, so a small nested class per optional member forwards all the others and lacks that one. What the body calls is the script's again. The body's `this` equals the contract.
+  - **A member with a body in the interface is optional.** C# lets no class call such a body once it implements the member, so a small nested class per optional member forwards all the others and lacks that one. What the body calls is the script's again. The body's `this` equals the contract, but for its own member it is always the body, so a host should keep the contract and not a body's `this`.
+  - **A body counts as a call from Lua does,** one instruction and one level of nesting. Which bodies call each other, and how deep, is up to a script's tables: a table that is its own `next` would otherwise overflow the .NET stack and end the process.
   - **A missing member is an error when it is used,** not when the table is converted, as scripts fill tables later, and looking would run their `__index`.
   - **Errors are `LuaException`s for the caller,** never `HandlerError`'s: the host makes the call and can catch.
   - **Contracts of one table are equal.** The table goes back to scripts as itself. Another implementation of the interface has no table, so giving it to scripts is an `InvalidOperationException`.
-  - **What can't be bound is an error, even with a body:** LUA013 for the interface, LUA004 and LUA001 for a member. Otherwise a script's function of that name would silently never run. `[LuaIgnore]` says that the body is meant. Another assembly's interface can't be marked, so there such members are left out.
+  - **What can't be bound is an error, even with a body:** LUA013 for the interface, LUA004 and LUA001 for a member. Otherwise a script's function of that name would silently never run. `[LuaIgnore]` says that the body is meant. Another assembly's interface can't be marked, so there such members are left out, but a body that the contract gives a base's member can be marked for it.
   - **A call counts as one instruction,** and so does a use that goes through a metatable: a script's call can make the host use many objects, and host functions have no instructions to count.
 - **Alternatives:** finding the functions once, which is faster but misses what scripts change; raw access, which fails for every Lua class; `DispatchProxy`, which needs dynamic code; checking all members at the conversion.
 - **Evidence:** `ContractBenchmarks`, an object whose method is in its class's table, one number in and out. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores. Nothing is allocated:
 
   | Use | Time |
   |---|---:|
-  | `Invoke` of a function the host kept | 46 ns |
+  | `Invoke` of a function the host kept | 47 ns |
   | `Invoke` of one looked up in the class's table by hand | 49 ns |
-  | a contract's method | 65 ns |
-  | an optional method the table lacks | 20 ns |
-  | read, write a property | 6 ns, 11 ns |
+  | a contract's method | 63 ns |
+  | an optional method the table lacks | 23 ns |
+  | read, write a property | 6 ns, 12 ns |
 
-  The method's 16 ns more are the way through the metatable.
+  The method's 14 ns more are the way through the metatable. 3 of the optional one's are for counting it.
 - **Costs:**
   - The generated code grows with the optional members times all members.
   - An interface with a `Task` result can't be a contract yet.
-  - The contract object itself, about 40 bytes, counts in its conversion but not afterwards (D-090). A host that stores one at every call, of one table, reports that itself.
-- **Revisit if:** hosts call contracts so often that 16 ns matter, or want a check of all members up front.
+  - The contract object itself counts in its conversion, as 64 bytes, but not afterwards (D-090). It takes about 40, 8 more for each optional member, and 48 for each whose body has run: 1.2 kB with 21 of them. A host that stores one at every call, of one table, reports that itself.
+  - A body's steps count, but the count hook runs only at the next Lua instruction. A host's body that walks a script's tables in a loop needs its own bound, as one that walks a view does.
+- **Revisit if:** hosts call contracts so often that 14 ns matter, or want a check of all members up front.
