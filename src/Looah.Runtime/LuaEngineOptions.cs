@@ -82,6 +82,13 @@ public sealed record LuaEngineOptions
     /// <remarks>An error in a handler that another handler of the engine caused to be called is the outer one's error too.</remarks>
     public Action<LuaException>? HandlerError { get; init; }
 
+    /// <summary>
+    /// Compiles hot functions while they run, or null, the default, to interpret everything. The package
+    /// <c>Looah.IlTier</c> has one, which needs dynamic code (docs/embedding.md). It changes how fast scripts run and
+    /// nothing else: while a thread has a hook, such as an instruction budget, the interpreter runs it.
+    /// </summary>
+    public LuaRuntimeCompiler? Compiler { get; init; }
+
     internal void Validate()
     {
         if (!double.IsFinite(RandomSeed))

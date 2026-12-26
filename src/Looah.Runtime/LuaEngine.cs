@@ -42,6 +42,12 @@ public sealed partial class LuaEngine : IDisposable
         Strings = new StringCache(maxLength: Options.MaxStringLength) { Memory = Memory };
         Shapes = new ShapeTree { Memory = Memory };
         Growth = new HostGrowth(this);
+        if (Options.Compiler is { } compiler)
+        {
+            CallHeat = compiler.CallHeat;
+            CompiledRoom = new CompiledRoom(compiler.CodeLimit);
+        }
+
         NameN = Strings.Pin("n"u8, owner: null);
         Globals = new LuaTable(Shapes);
         MainThread = new LuaThread(this);
@@ -409,7 +415,7 @@ public sealed partial class LuaEngine : IDisposable
         {
             case CompileResult.Compiled compiled:
                 // Charged after the fact: it is smaller than the tree, which the meter had room for.
-                var proto = LuaProto.Load(compiled.Main, chunkName, Strings);
+                var proto = LuaProto.Load(compiled.Main, chunkName, Strings, Options.Compiler);
                 if (!Memory.TryCharge(proto.MeasureSize() + proto.Chunk.Size + MemoryBudget.ClosureSize))
                 {
                     return new LuaLoadResult.Rejected("not enough memory", chunkName, 0);
@@ -788,6 +794,18 @@ public sealed partial class LuaEngine : IDisposable
 
     /// <summary>The interpreter loops on the .NET stack; while there are any, <see cref="Collect"/> is deferred.</summary>
     internal int Interpreting;
+
+    /// <summary>
+    /// The .NET stack's address at the outermost interpreter loop, from which compiled code counts its use of the stack
+    /// (<see cref="CompiledOps.MaxStack"/>).
+    /// </summary>
+    internal nuint StackStart;
+
+    /// <summary><see cref="LuaRuntimeCompiler.CallHeat"/> of the engine's compiler, or 0.</summary>
+    internal readonly int CallHeat;
+
+    /// <summary>What the engine may still hold of its compiler's code; null without one.</summary>
+    internal readonly CompiledRoom? CompiledRoom;
 
     /// <summary>A collection was asked for while the interpreter ran; it runs when the innermost loop next leaves.</summary>
     internal bool CollectRequested;

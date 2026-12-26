@@ -167,7 +167,7 @@ public sealed class EngineTests
         var engine = TestLua.Engine();
         engine.Globals[engine.CreateString("twice")] = engine.CreateFunction("twice", static (ref LuaCallContext c) => c.Return(c.CheckNumber(0) * 2));
         var f = engine.Run("return function(n) local s = 0 for i = 1, n do s = s + twice(i) end return s end")[0];
-        engine.Call(f, 10);
+        engine.Call(f, 100);
         var before = GC.GetAllocatedBytesForCurrentThread();
         var r = engine.Call(f, 10_000);
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);

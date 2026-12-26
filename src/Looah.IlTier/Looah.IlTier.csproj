@@ -3,8 +3,19 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <IsAotCompatible>true</IsAotCompatible>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Looah</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Looah.Runtime/Looah.Runtime.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- For LuaIlCompilerOptions.ThrowOnFailure. -->
+    <InternalsVisibleTo Include="Looah.Runtime.Tests" />
+    <InternalsVisibleTo Include="Looah.StdLib.Tests" />
+    <InternalsVisibleTo Include="Looah.Conformance.Tests" />
+    <InternalsVisibleTo Include="Looah.Generators.Tests" />
+    <InternalsVisibleTo Include="Looah.AotHarness" />
   </ItemGroup>
 </Project>

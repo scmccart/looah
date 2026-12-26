@@ -133,18 +133,26 @@ internal static class Interpreter
                 }
 
                 var engine = thread.Engine;
-                engine.Interpreting++;
+                if (engine.Interpreting++ == 0)
+                {
+                    engine.StackStart = StackPointer();
+                }
+
                 try
                 {
                     // The loop's form follows the thread's hook as it is now; a change while it runs makes it leave
                     // and come back here (LuaThread.SetHook).
-                    if (thread.HookMask == LuaHookMask.None)
+                    if (thread.HookMask != LuaHookMask.None)
+                    {
+                        Execute<HooksOn>(thread, stopDepth);
+                    }
+                    else if (engine.Options.Compiler is null)
                     {
                         Execute<HooksOff>(thread, stopDepth);
                     }
                     else
                     {
-                        Execute<HooksOn>(thread, stopDepth);
+                        Execute<Tiered>(thread, stopDepth);
                     }
                 }
                 finally
@@ -164,6 +172,14 @@ internal static class Interpreter
                 pending = e;
             }
         }
+    }
+
+    // An address in the caller's part of the .NET stack, or close below it.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static unsafe nuint StackPointer()
+    {
+        byte here = 0;
+        return (nuint)(&here);
     }
 
     /// <summary>
@@ -270,7 +286,7 @@ internal static class Interpreter
     /// stack as it is, and so does a raised error, whose handler may read the frames.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Leave(LuaThread thread, int from, int to)
+    internal static void Leave(LuaThread thread, int from, int to)
     {
         if (thread.Leaving == LeaveReason.None)
         {
@@ -604,7 +620,7 @@ internal static class Interpreter
     /// <summary>
     /// <see cref="EnterLua"/> without the call hook, for the loop, which tests for hooks only in its hooked form.
     /// </summary>
-    private static int PushLuaFrame(LuaThread thread, LuaClosure closure, int func, int nargs, int results, FrameKind kind)
+    internal static int PushLuaFrame(LuaThread thread, LuaClosure closure, int func, int nargs, int results, FrameKind kind)
     {
         var @base = PrepareFrame(thread, closure, func, nargs);
         var depth = thread.PushFrame();
@@ -1125,7 +1141,7 @@ internal static class Interpreter
 
     // A Lua function a host function asked for returned: continues the host function. Returns false if the loop must
     // return.
-    private static bool ContinueAfterReturn(LuaThread thread) =>
+    internal static bool ContinueAfterReturn(LuaThread thread) =>
         ResumeHost(thread, succeeded: true, out var kind) || AfterHost(thread, kind);
 
     // After ResumeHost finished a chain: what the loop does next. Returns false if the loop must return (the
@@ -1208,7 +1224,7 @@ internal static class Interpreter
 
     // Calls the function at func for a Lua frame, when it isn't a Lua closure: a .NET function (run now), a protected
     // call (a frame), or a value with __call. Returns true if a Lua frame was pushed.
-    private static bool CallOther(LuaThread thread, int func, int nargs, int results, int register, FrameKind kind)
+    internal static bool CallOther(LuaThread thread, int func, int nargs, int results, int register, FrameKind kind)
     {
         var function = ResolveCallable(thread, func, ref nargs, register);
         if (function is LuaClosure closure)
@@ -1378,7 +1394,7 @@ internal static class Interpreter
 
     // Completes a returned frame's results for its caller. Returns what kind of frame it was.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static FrameKind Return(LuaThread thread, int depth, int first, int count, out int func, out int aux)
+    internal static FrameKind Return(LuaThread thread, int depth, int first, int count, out int func, out int aux)
     {
         ref var ci = ref thread.Frames[depth];
         func = ci.Func;
@@ -1480,14 +1496,14 @@ internal static class Interpreter
     // spills a new object to an untracked temporary in a method as large as Execute, which kept the last one alive for
     // as long as Execute ran, past collectgarbage() and through weak tables (D-065).
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void NewTable(LuaThread thread, ref LuaValue register, uint i) =>
+    internal static void NewTable(LuaThread thread, ref LuaValue register, uint i) =>
         register = new LuaTable(
             thread.Engine.Shapes,
             Instruction.FloatingByteToInt(Instruction.GetB(i)),
             Instruction.FloatingByteToInt(Instruction.GetC(i)));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void NewClosure(LuaThread thread, LuaClosure parent, int @base, ref LuaValue register, int index)
+    internal static void NewClosure(LuaThread thread, LuaClosure parent, int @base, ref LuaValue register, int index)
     {
         var proto = parent.Proto.Protos[index];
         var descriptors = proto.Upvalues;
@@ -1540,7 +1556,7 @@ internal static class Interpreter
     // LuaJIT's bit operators (add-luajit-3-syntax D10). Outside the loop, because their code in it made scripts that
     // don't use them up to 7% slower (D-098). They run no metamethod, so the frame and the stack stay where they are.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void Bits(LuaThread th, uint i, ref LuaValue regs, LuaValue[] k)
+    internal static void Bits(LuaThread th, uint i, ref LuaValue regs, LuaValue[] k)
     {
         var op = Instruction.GetOp(i);
         var b = Instruction.GetB(i);
@@ -1566,8 +1582,146 @@ internal static class Interpreter
         LuaValue.StoreNumber(ref Unsafe.Add(ref regs, Instruction.GetA(i)), result);
     }
 
+    // FORPREP: the initial value, limit and step from ra become numbers.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void ForPrep(LuaThread th, ref CallInfo ci, ref LuaValue ra, int pc)
+    {
+        ci.Pc = pc;
+        if (!LuaOps.ToNumber(ra, out var init))
+        {
+            LuaErrors.Run(th, "'for' initial value must be a number");
+        }
+
+        if (!LuaOps.ToNumber(Unsafe.Add(ref ra, 1), out var limit))
+        {
+            LuaErrors.Run(th, "'for' limit must be a number");
+        }
+
+        if (!LuaOps.ToNumber(Unsafe.Add(ref ra, 2), out var step))
+        {
+            LuaErrors.Run(th, "'for' step must be a number");
+        }
+
+        Unsafe.Add(ref ra, 1) = limit;
+        Unsafe.Add(ref ra, 2) = step;
+        ra = init - step;
+    }
+
+    // SETLIST: b values after the table in register a, or up to the top, from the batch's place in the table.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void SetList(LuaThread th, ref CallInfo ci, int a, int b, int batch)
+    {
+        var first = ci.Base + a + 1;
+        var n = b != 0 ? b : th.Top - first;
+        var stack = th.Stack;
+        var table = stack[first - 1].AsTable();
+        var offset = (batch - 1) * Instruction.FieldsPerFlush;
+        table.Presize(offset + n, 0);
+        for (var j = 0; j < n; j++)
+        {
+            table.RawSet(offset + j + 1, stack[first + j]);
+        }
+
+        if (b == 0)
+        {
+            // Open values past the frame's top are dead now; nothing else would clear them (engine R10).
+            th.ClearSlots(Math.Max(first, ci.Top), first + n);
+        }
+    }
+
+    // VARARG: b - 1 of the extra arguments into the registers from a, or all of them. Can move the stack.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void VarArg(LuaThread th, ref CallInfo ci, int a, int b, int pc)
+    {
+        var available = ci.Base - ci.Func - 1 - Unsafe.As<LuaClosure>(ci.Function).Proto.NumParams;
+        var source = ci.Base - available;
+        var first = ci.Base + a;
+        var n = b - 1;
+        if (b == 0)
+        {
+            n = available;
+            ci.Pc = pc; // growing the stack can raise "stack overflow"
+            th.EnsureStack(first + n);
+            th.Top = first + n;
+        }
+
+        var stack = th.Stack;
+        for (var j = 0; j < n; j++)
+        {
+            stack[first + j] = j < available ? stack[source + j] : default;
+        }
+    }
+
+    // TAILCALL of a Lua function (D-042): it takes the frame on top, whose results, kind and protection stay. Returns
+    // the frame's new base.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int ReplaceFrame(LuaThread th, LuaClosure callee, int func, int nargs)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        th.CloseUpvalues(ci.Base);
+        var destination = ci.Func;
+        var oldTop = ci.Top;
+
+        // A loop: a few values, where CopyTo's bulk move is a call. Forward is safe, as the frame's function slot is
+        // below func.
+        var moving = th.Stack;
+        for (var j = 0; j <= nargs; j++)
+        {
+            moving[destination + j] = moving[func + j];
+        }
+
+        var newBase = PrepareFrame(th, callee, destination, nargs);
+        ci.Function = callee;
+        ci.Base = newBase;
+        ci.Top = newBase + callee.Proto.MaxStack;
+        ci.Pc = 0;
+
+        // Saturates, so a very long chain of tail calls can't wrap the count (it only feeds tracebacks).
+        if (ci.TailCalls != int.MaxValue)
+        {
+            ci.TailCalls++;
+        }
+
+        // What the replaced frame used above the new one, including open arguments past its top.
+        th.ClearSlots(ci.Top, Math.Max(oldTop, func + 1 + nargs));
+        return newBase;
+    }
+
+    // The tiered loop enters a frame whose function isn't compiled: counts a call, or a return to it, which counts as a
+    // loop's iteration does (add-il-tier D4). Returns the code if this made it.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static CompiledCode? WarmEntry(LuaThread th, LuaProto proto, int pc)
+    {
+        proto.Heat -= pc == 0 ? th.Engine.CallHeat : 1;
+        return proto.Heat > 0 ? null : Compile(th, proto);
+    }
+
+    // The tiered loop jumps back to pc. Returns true, with pc saved, if the loop can go on in compiled code (D2).
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool WarmLoop(LuaThread th, LuaProto proto, int pc)
+    {
+        if (proto.Compiled is null ? --proto.Heat > 0 || Compile(th, proto) is null : !CompiledOps.HasStack(th.Engine))
+        {
+            return false;
+        }
+
+        th.Frames[th.Depth].Pc = pc;
+        return proto.Compiled!.Entries[pc];
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static CompiledCode? Compile(LuaThread th, LuaProto proto)
+    {
+        if (proto.Compiled is null)
+        {
+            th.Engine.Options.Compiler!.Request(th.Engine, proto);
+        }
+
+        return proto.Compiled;
+    }
+
     // The loop. Runs the frame at the thread's depth, and the frames it pushes, until the frame at stopDepth returns.
-    // THooks.Enabled is a constant in each instantiation: HooksOff's tests fold away (design D6).
+    // THooks's members are constants in each instantiation: tests of what is off fold away (design D6).
     [SkipLocalsInit]
     private static void Execute<THooks>(LuaThread th, int stopDepth)
         where THooks : struct, IHookMode
@@ -1590,6 +1744,20 @@ internal static class Interpreter
         code = cl.Proto.Code;
         @base = ci.Base;
         pc = ci.Pc;
+        if (THooks.Tiered)
+        {
+            var compiled = cl.Proto.Compiled ?? WarmEntry(th, cl.Proto, pc);
+            if (compiled is not null && compiled.Entries[pc] && CompiledOps.HasStack(th.Engine))
+            {
+                // The code's frame is on top and saved. Whatever it ends with, the frames say where to go on.
+                if (compiled.Function(th) == CompiledResult.Stopped)
+                {
+                    return;
+                }
+
+                goto Enter;
+            }
+        }
 
     Reload:
         ci = ref th.Frames[depth];
@@ -1891,6 +2059,11 @@ internal static class Interpreter
                     }
 
                     pc += Instruction.GetSBx(i);
+                    if (THooks.Tiered && Instruction.GetSBx(i) < 0 && WarmLoop(th, cl.Proto, pc))
+                    {
+                        goto Enter;
+                    }
+
                     break;
 
                 case OpCode.Eq:
@@ -2099,32 +2272,11 @@ internal static class Interpreter
 
                     if (th.Stack[func].AsObject() is LuaClosure callee)
                     {
-                        // Replace this frame (D-042): its results, kind and protection stay.
-                        th.CloseUpvalues(@base);
-                        var destination = ci.Func;
-                        var oldTop = ci.Top;
-                        // A loop: a few values, where CopyTo's bulk move is a call. Forward is safe, as the frame's
-                        // function slot is below func.
-                        var moving = th.Stack;
-                        for (var j = 0; j <= nargs; j++)
+                        var newBase = ReplaceFrame(th, callee, func, nargs);
+                        if (THooks.Tiered)
                         {
-                            moving[destination + j] = moving[func + j];
+                            goto Enter;
                         }
-
-                        var newBase = PrepareFrame(th, callee, destination, nargs);
-                        ci.Function = callee;
-                        ci.Base = newBase;
-                        ci.Top = newBase + callee.Proto.MaxStack;
-                        ci.Pc = 0;
-
-                        // Saturates, so a very long chain of tail calls can't wrap the count (it only feeds tracebacks).
-                        if (ci.TailCalls != int.MaxValue)
-                        {
-                            ci.TailCalls++;
-                        }
-
-                        // What the replaced frame used above the new one, including open arguments past its top.
-                        th.ClearSlots(ci.Top, Math.Max(oldTop, func + 1 + nargs));
 
                         // The same frame, so Enter's reads would give exactly these.
                         cl = callee;
@@ -2231,38 +2383,19 @@ internal static class Interpreter
                         pc += Instruction.GetSBx(i);
                         LuaValue.StoreNumber(ref ra, index);
                         LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a + 3), index);
+                        if (THooks.Tiered && WarmLoop(th, cl.Proto, pc))
+                        {
+                            goto Enter;
+                        }
                     }
 
                     break;
                 }
 
                 case OpCode.ForPrep:
-                {
-                    ref var ra = ref Unsafe.Add(ref regs, a);
-                    if (!LuaOps.ToNumber(ra, out var init))
-                    {
-                        ci.Pc = pc;
-                        LuaErrors.Run(th, "'for' initial value must be a number");
-                    }
-
-                    if (!LuaOps.ToNumber(Unsafe.Add(ref regs, a + 1), out var limit))
-                    {
-                        ci.Pc = pc;
-                        LuaErrors.Run(th, "'for' limit must be a number");
-                    }
-
-                    if (!LuaOps.ToNumber(Unsafe.Add(ref regs, a + 2), out var step))
-                    {
-                        ci.Pc = pc;
-                        LuaErrors.Run(th, "'for' step must be a number");
-                    }
-
-                    Unsafe.Add(ref regs, a + 1) = limit;
-                    Unsafe.Add(ref regs, a + 2) = step;
-                    ra = init - step;
+                    ForPrep(th, ref ci, ref Unsafe.Add(ref regs, a), pc);
                     pc += Instruction.GetSBx(i);
                     break;
-                }
 
                 case OpCode.TForLoop:
                 {
@@ -2320,33 +2453,23 @@ internal static class Interpreter
                         return;
                     }
 
+                    if (THooks.Tiered && WarmLoop(th, cl.Proto, pc))
+                    {
+                        goto Enter;
+                    }
+
                     goto Reload;
                 }
 
                 case OpCode.SetList:
                 {
-                    var b = Instruction.GetB(i);
                     var c = Instruction.GetC(i);
                     if (c == 0)
                     {
                         c = (int)Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(code), pc++);
                     }
 
-                    var n = b != 0 ? b : th.Top - (@base + a) - 1;
-                    var table = Unsafe.Add(ref regs, a).AsTable();
-                    var offset = (c - 1) * Instruction.FieldsPerFlush;
-                    table.Presize(offset + n, 0);
-                    for (var j = 1; j <= n; j++)
-                    {
-                        table.RawSet(offset + j, Unsafe.Add(ref regs, a + j));
-                    }
-
-                    if (b == 0)
-                    {
-                        // Open values past the frame's top are dead now; nothing else would clear them (engine R10).
-                        th.ClearSlots(Math.Max(@base + a + 1, ci.Top), @base + a + 1 + n);
-                    }
-
+                    SetList(th, ref ci, a, Instruction.GetB(i), c);
                     break;
                 }
 
@@ -2359,32 +2482,8 @@ internal static class Interpreter
                     break;
 
                 case OpCode.VarArg:
-                {
-                    var b = Instruction.GetB(i);
-                    var available = ci.Base - ci.Func - 1 - cl.Proto.NumParams;
-                    var source = ci.Base - available;
-                    int n;
-                    if (b == 0)
-                    {
-                        n = available;
-                        ci.Pc = pc; // growing the stack can raise "stack overflow"
-                        th.EnsureStack(@base + a + n);
-                        th.Top = @base + a + n;
-                        stack = th.Stack;
-                        regs = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(stack), @base);
-                    }
-                    else
-                    {
-                        n = b - 1;
-                    }
-
-                    for (var j = 0; j < n; j++)
-                    {
-                        Unsafe.Add(ref regs, a + j) = j < available ? stack[source + j] : default;
-                    }
-
-                    break;
-                }
+                    VarArg(th, ref ci, a, Instruction.GetB(i), pc);
+                    goto Reload;
 
                 case OpCode.BAnd:
                 case OpCode.BOr:

@@ -6,7 +6,8 @@ namespace Looah.Benchmarks;
 /// The interpreter on the spike's bench scripts (add-interpreter 6.2), and pcall_ok and pcall_error from the spike's
 /// calls-bench corpus (add-base-library 4.3, gate: within 20% of the spike): looah against the spike's resumable interpreter,
 /// the baseline whose design it implements (D-017, D-018, D-025), and against MoonSharp, NLua and Lua-CSharp. Each
-/// engine loads the script once in setup; an op is one call of the script's global <c>bench()</c>.
+/// engine loads the script once in setup; an op is one call of the script's global <c>bench()</c>. <c>LooahCompiled</c> is
+/// looah with the runtime compiler (add-il-tier), once it has compiled what the script runs.
 /// </summary>
 /// <remarks>
 /// Gate (design, risks): no script more than 10% slower than the spike, or the cause is explained and logged. The
@@ -24,6 +25,8 @@ public class ScriptBenchmarks
 
     private LuaEngine _looah = null!;
     private LuaValue _looahBench;
+    private LuaEngine _compiled = null!;
+    private LuaValue _compiledBench;
     private MiniVm.LuaEngine _spike = null!;
     private MiniVm.LuaFunction _spikeBench = null!;
     private global::MoonSharp.Interpreter.Script _moon = null!;
@@ -39,9 +42,11 @@ public class ScriptBenchmarks
     public static string Read(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Scripts", name + ".lua"));
 
     /// <summary>A looah engine with the script loaded, and its bench function.</summary>
-    public static (LuaEngine Engine, LuaValue Bench) LoadLooah(string source, params LuaLibrary[] others)
+    public static (LuaEngine Engine, LuaValue Bench) LoadLooah(string source, params LuaLibrary[] others) =>
+        LoadLooah(new LuaEngine(), source, others);
+
+    private static (LuaEngine Engine, LuaValue Bench) LoadLooah(LuaEngine engine, string source, params LuaLibrary[] others)
     {
-        var engine = new LuaEngine();
         engine.Open(LuaLibraries.Safe);
         engine.Open(others);
         var loaded = (LuaLoadResult.Loaded)engine.Load(source, "=bench");
@@ -54,6 +59,10 @@ public class ScriptBenchmarks
     {
         var source = Read(Script);
         (_looah, _looahBench) = LoadLooah(source);
+
+        // Compiled on this thread at the usual thresholds, so that the warmup's last iterations have all of it.
+        var compiler = new LuaIlCompiler(new LuaIlCompilerOptions { Background = false });
+        (_compiled, _compiledBench) = LoadLooah(new LuaEngine(new LuaEngineOptions { Compiler = compiler }), source);
 
         _spike = new MiniVm.LuaEngine(MiniVm.Variant.Resumable);
         _spike.Run(source);
@@ -83,6 +92,9 @@ public class ScriptBenchmarks
     public double Looah() => _looah.Call(_looahBench).AsNumber();
 
     [Benchmark]
+    public double LooahCompiled() => _compiled.Call(_compiledBench).AsNumber();
+
+    [Benchmark]
     public double MoonSharp() => _moon.Call(_moonBench).Number;
 
     [Benchmark]
@@ -99,7 +111,7 @@ public class ScriptBenchmarks
         {
             var b = new ScriptBenchmarks { Script = name };
             b.Setup();
-            Console.WriteLine($"{name,-9} looah={b.Looah():R} spike={b.Spike():R} moon={b.MoonSharp():R} nlua={b.NLua():R} luacs={b.LuaCSharp():R}");
+            Console.WriteLine($"{name,-9} looah={b.Looah():R} compiled={b.LooahCompiled():R} spike={b.Spike():R} moon={b.MoonSharp():R} nlua={b.NLua():R} luacs={b.LuaCSharp():R}");
             b.Cleanup();
         }
     }

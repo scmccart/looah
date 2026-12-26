@@ -46,6 +46,14 @@ public class LayerTests
         Assert.Contains("../Looah.Frontend/**/*.cs", Included("Looah.Generators", "Compile"));
 
     [Fact]
+    public void Internals_are_visible_to_these_only()
+    {
+        // The IL tier runs the interpreter's frames through its helpers, and reads the front end's IR (engine R1, R6).
+        Assert.Equal(["Looah.Benchmarks", "Looah.Frontend.Tests", "Looah.IlTier", "Looah.Runtime", "Looah.Runtime.Tests"], Friends("Looah.Frontend"));
+        Assert.Equal(["Looah.AotHarness", "Looah.Benchmarks", "Looah.IlTier", "Looah.Runtime.Tests"], Friends("Looah.Runtime"));
+    }
+
+    [Fact]
     public void Runtime_internals_are_not_visible_to_the_standard_library()
     {
         // host-ports R9: anything the library needs, a host's own library needs too.
@@ -65,6 +73,8 @@ public class LayerTests
             .Where(f => Path.GetRelativePath(root, f).Split(Path.DirectorySeparatorChar)[0] is not ("obj" or "bin"));
         Assert.DoesNotContain(sources, f => File.ReadAllText(f).Contains("InternalsVisibleTo(", StringComparison.Ordinal));
     }
+
+    private static IEnumerable<string> Friends(string project) => Included(project, "InternalsVisibleTo").Order(StringComparer.Ordinal);
 
     private static IEnumerable<string> Included(string project, string item) =>
         XDocument.Load(Path.Combine(Src, project, project + ".csproj")).Descendants(item).Select(e => (string)e.Attribute("Include")!);

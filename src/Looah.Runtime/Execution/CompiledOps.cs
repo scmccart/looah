@@ -1,0 +1,632 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Looah.Frontend.Ir;
+
+namespace Looah;
+
+/// <summary>
+/// What compiled code calls (add-il-tier D7). An instruction has a fast path here that the JIT inlines, with constant
+/// operands, and a slow one that isn't inlined and does what the interpreter's loop does in the same case, through the
+/// same helpers (engine R2).
+/// </summary>
+/// <remarks>
+/// <para>
+/// Slow paths take the instruction and the pc after it, which they save in the frame before anything that can call, throw
+/// or leave. They return a <see cref="CompiledResult"/>: <see cref="CompiledResult.Returned"/> to go on with the next
+/// instruction, otherwise what the compiled function must return at once. All can move the stack.
+/// </para>
+/// <para>
+/// Unchecked access rests on the front end's verified invariants, as in <see cref="Interpreter"/> (engine R12): the
+/// compiler passes only registers, constants and children that the verified code names, and takes the reference to the
+/// registers again after each slow path.
+/// </para>
+/// <para>
+/// Slow paths are <see cref="MethodImplOptions.AggressiveOptimization"/>, as compiled code is optimized at once: unoptimized
+/// helpers held it back for its first calls (D-032).
+/// </para>
+/// </remarks>
+internal static class CompiledOps
+{
+    /// <summary>
+    /// How far from <see cref="LuaEngine.StackStart"/> compiled code still starts, in bytes of .NET stack, over all of
+    /// the engine's nested loops (D6). A deeper call goes through the loop, with its compiled frames off the stack; in
+    /// loops nested deeper, functions are interpreted. It is measured since the JIT decides how large a frame is, and is
+    /// half of the 128 KB that .NET makes sure of when a loop is nested (<see cref="LuaEngine.EnterNested"/>).
+    /// </summary>
+    public const int MaxStack = 64 * 1024;
+
+    /// <summary>Whether compiled code may start here on the .NET stack.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static unsafe bool HasStack(LuaEngine engine)
+    {
+        // Unsigned, so that it is false on another .NET thread's stack too, whichever way that lies.
+        byte here = 0;
+        return engine.StackStart - (nuint)(&here) < MaxStack;
+    }
+
+    private const MethodImplOptions Slow = MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization;
+
+    // ---- The frame ----
+
+    /// <summary>The slot of register 0.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Base(LuaThread th) => th.Frames[th.Depth].Base;
+
+    /// <summary>Where the frame is to go on.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int Pc(LuaThread th) => th.Frames[th.Depth].Pc;
+
+    /// <summary>The running function.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static LuaClosure Closure(LuaThread th) => Unsafe.As<LuaClosure>(th.Frames[th.Depth].Function);
+
+    /// <summary>Register 0. The stack can move, so this is taken again after each slow path.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ref LuaValue Registers(LuaThread th, int @base) =>
+        ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(th.Stack), @base);
+
+    /// <summary>Constant <paramref name="index"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ref LuaValue Constant(LuaValue[] constants, int index) =>
+        ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(constants), index);
+
+    /// <summary>The code was entered at a pc that isn't one of its <see cref="CompiledCode.Entries"/>: a bug.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static CompiledResult BadEntry(LuaThread th) =>
+        throw new System.Diagnostics.UnreachableException($"Compiled code has no entry at {Pc(th)}.");
+
+    // After a slow path that pushed no frame: the interpreter's AfterSlow. A .NET metamethod may have asked for the loop
+    // to be left, and may have moved the frames.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static CompiledResult After(LuaThread th, int pc)
+    {
+        if (!th.Engine.Interrupted)
+        {
+            return CompiledResult.Returned;
+        }
+
+        th.Frames[th.Depth].Pc = pc;
+        return CompiledResult.Stopped;
+    }
+
+    // A Lua frame was pushed by something that may also have run .NET code, which may have set a hook (D-075).
+    private static CompiledResult Pushed(LuaThread th) =>
+        th.Engine.Interrupted ? CompiledResult.Stopped : CompiledResult.Switched;
+
+    private static ref readonly LuaValue RK(LuaThread th, ref CallInfo ci, int x) =>
+        ref Instruction.IsConstant(x)
+            ? ref Unsafe.As<LuaClosure>(ci.Function).Proto.Constants[Instruction.ConstantIndex(x)]
+            : ref th.Stack[ci.Base + x];
+
+    private static int RegisterOf(int rk) => Instruction.IsConstant(rk) ? -1 : rk;
+
+    // ---- Loads and variables ----
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Move(ref LuaValue to, ref LuaValue from) => to = from;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void LoadBool(ref LuaValue to, bool value) => to = value;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void LoadNumber(ref LuaValue to, double value) => LuaValue.StoreNumber(ref to, value);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void LoadNil(ref LuaValue from, int count) => MemoryMarshal.CreateSpan(ref from, count).Clear();
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void GetUpvalue(ref LuaValue to, LuaClosure closure, int index) => to = closure.Upvalues[index].Value;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void SetUpvalue(ref LuaValue from, LuaClosure closure, int index) => closure.Upvalues[index].Value = from;
+
+    /// <summary>GETGLOBAL when the environment has the name, or has no metatable.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool GetGlobal(ref LuaValue to, LuaClosure closure, ref LuaValue name)
+    {
+        var env = closure.Env;
+        var value = env.RawGet(name.StringUnchecked);
+        if (value.IsNil && env.Metatable is not null)
+        {
+            return false;
+        }
+
+        to = value;
+        return true;
+    }
+
+    [MethodImpl(Slow)]
+    public static CompiledResult GetGlobalSlow(LuaThread th, uint i, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        var to = ci.Base + Instruction.GetA(i);
+        var closure = Unsafe.As<LuaClosure>(ci.Function);
+        if (!LuaOps.Index(th, closure.Env, closure.Proto.Constants[Instruction.GetBx(i)], -1, frames: true, out var value))
+        {
+            return CompiledResult.Switched;
+        }
+
+        th.Stack[to] = value;
+        return After(th, pc);
+    }
+
+    /// <summary>SETGLOBAL when the environment has no metatable.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool SetGlobal(ref LuaValue from, LuaClosure closure, ref LuaValue name)
+    {
+        var env = closure.Env;
+        if (env.Metatable is not null)
+        {
+            return false;
+        }
+
+        env.RawSet(name, from);
+        return true;
+    }
+
+    [MethodImpl(Slow)]
+    public static CompiledResult SetGlobalSlow(LuaThread th, uint i, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        var closure = Unsafe.As<LuaClosure>(ci.Function);
+        return LuaOps.NewIndex(
+            th, closure.Env, closure.Proto.Constants[Instruction.GetBx(i)], th.Stack[ci.Base + Instruction.GetA(i)], -1, frames: true)
+            ? After(th, pc)
+            : CompiledResult.Switched;
+    }
+
+    // ---- Tables ----
+
+    /// <summary>GETTABLE when the table has the key, or has no metatable.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool GetTable(ref LuaValue to, ref LuaValue t, ref LuaValue key)
+    {
+        if (!t.TryGetTable(out var table))
+        {
+            return false;
+        }
+
+        var value = table.RawGet(key);
+        if (value.IsNil && table.Metatable is not null)
+        {
+            return false;
+        }
+
+        to = value;
+        return true;
+    }
+
+    /// <summary><see cref="GetTable"/> for a key that is a string constant.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool GetField(ref LuaValue to, ref LuaValue t, ref LuaValue name)
+    {
+        if (!t.TryGetTable(out var table))
+        {
+            return false;
+        }
+
+        var value = table.RawGet(name.StringUnchecked);
+        if (value.IsNil && table.Metatable is not null)
+        {
+            return false;
+        }
+
+        to = value;
+        return true;
+    }
+
+    /// <summary>The slow path of GETTABLE and SELF, which has copied R(B) to R(A+1) already.</summary>
+    [MethodImpl(Slow)]
+    public static CompiledResult IndexSlow(LuaThread th, uint i, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        var to = ci.Base + Instruction.GetA(i);
+        var b = Instruction.GetB(i);
+        if (!LuaOps.Index(th, th.Stack[ci.Base + b], RK(th, ref ci, Instruction.GetC(i)), b, frames: true, out var value))
+        {
+            return CompiledResult.Switched;
+        }
+
+        th.Stack[to] = value;
+        return After(th, pc);
+    }
+
+    /// <summary>SETTABLE for a table without a metatable and a key that can be one.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool SetTable(ref LuaValue t, ref LuaValue key, ref LuaValue value)
+    {
+        if (!t.TryGetTable(out var table) || table.Metatable is not null || key.IsNil
+            || (key.IsNumber && double.IsNaN(key.NumberUnchecked)))
+        {
+            return false;
+        }
+
+        table.RawSet(key, value);
+        return true;
+    }
+
+    [MethodImpl(Slow)]
+    public static CompiledResult SetTableSlow(LuaThread th, uint i, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        var a = Instruction.GetA(i);
+        return LuaOps.NewIndex(
+            th, th.Stack[ci.Base + a], RK(th, ref ci, Instruction.GetB(i)), RK(th, ref ci, Instruction.GetC(i)), a, frames: true)
+            ? After(th, pc)
+            : CompiledResult.Switched;
+    }
+
+    [MethodImpl(Slow)]
+    public static void SetList(LuaThread th, int a, int b, int batch)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        Interpreter.SetList(th, ref ci, a, b, batch);
+    }
+
+    // ---- Arithmetic ----
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsNumber(ref LuaValue value) => value.IsNumber;
+
+    /// <summary>The number in a register just tested with <see cref="IsNumber"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double Number(ref LuaValue value) => value.NumberUnchecked;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double Mod(double x, double y) => LuaOps.Mod(x, y);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double Pow(double x, double y) => Math.Pow(x, y);
+
+    [MethodImpl(Slow)]
+    public static CompiledResult ArithSlow(LuaThread th, uint i, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        var to = ci.Base + Instruction.GetA(i);
+        var op = Instruction.GetOp(i);
+        var b = Instruction.GetB(i);
+        var c = op == OpCode.Unm ? b : Instruction.GetC(i);   // -x is an operation on x and x (§2.8)
+        if (!LuaOps.Arith(th, op, RK(th, ref ci, b), RegisterOf(b), RK(th, ref ci, c), RegisterOf(c), frames: true, out var value))
+        {
+            return CompiledResult.Switched;
+        }
+
+        th.Stack[to] = value;
+        return After(th, pc);
+    }
+
+    /// <summary>LuaJIT's bit operators. They run no metamethod, so nothing moves.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Bits(LuaThread th, uint i, int pc, ref LuaValue registers, LuaValue[] constants)
+    {
+        th.Frames[th.Depth].Pc = pc;
+        Interpreter.Bits(th, i, ref registers, constants);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Not(ref LuaValue to, ref LuaValue value) => to = !value.IsTruthy;
+
+    /// <summary>LEN of a table.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool Length(ref LuaValue to, ref LuaValue value)
+    {
+        if (!value.TryGetTable(out var table))
+        {
+            return false;
+        }
+
+        to = table.Length;
+        return true;
+    }
+
+    [MethodImpl(Slow)]
+    public static CompiledResult LengthSlow(LuaThread th, uint i, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        var to = ci.Base + Instruction.GetA(i);
+        var b = Instruction.GetB(i);
+        if (!LuaOps.Length(th, th.Stack[ci.Base + b], b, frames: true, out var value))
+        {
+            return CompiledResult.Switched;
+        }
+
+        th.Stack[to] = value;
+        return After(th, pc);
+    }
+
+    [MethodImpl(Slow)]
+    public static CompiledResult Concat(LuaThread th, uint i, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        var @base = ci.Base;
+        var b = Instruction.GetB(i);
+        if (!LuaOps.Concat(th, @base + b, @base + Instruction.GetC(i), @base, frames: true))
+        {
+            return CompiledResult.Switched;
+        }
+
+        th.Stack[@base + Instruction.GetA(i)] = th.Stack[@base + b];
+        return After(th, pc);
+    }
+
+    // ---- Tests ----
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsTruthy(ref LuaValue value) => value.IsTruthy;
+
+    /// <summary>EQ with a constant, which has no metamethod.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool EqualConstant(ref LuaValue value, ref LuaValue constant) => LuaValue.RawEquals(value, constant);
+
+    /// <summary>
+    /// EQ, LT or LE of operands that aren't both numbers. Returns 0 or 1 for the comparison's result, or the
+    /// <see cref="CompiledResult"/> to return with, which is larger: a comparison never makes a tail call. When it stops
+    /// after comparing, the saved pc is where the test leads.
+    /// </summary>
+    [MethodImpl(Slow)]
+    public static int CompareSlow(LuaThread th, uint i, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        ref readonly var x = ref RK(th, ref ci, Instruction.GetB(i));
+        ref readonly var y = ref RK(th, ref ci, Instruction.GetC(i));
+        var op = Instruction.GetOp(i);
+        bool result, done;
+        if (op == OpCode.Eq)
+        {
+            if (LuaValue.RawEquals(x, y))
+            {
+                return 1;
+            }
+
+            if (x.Type != y.Type || !(x.IsTable || x.IsUserdata))
+            {
+                return 0;
+            }
+
+            ci.Pc = pc;
+            done = LuaOps.Equal(th, x, y, frames: true, out result);
+        }
+        else
+        {
+            ci.Pc = pc;
+            done = op == OpCode.Lt
+                ? LuaOps.LessThan(th, x, y, frames: true, out result)
+                : LuaOps.LessEqual(th, x, y, frames: true, out result);
+        }
+
+        if (!done)
+        {
+            return (int)CompiledResult.Switched;
+        }
+
+        var stopped = After(th, result != (Instruction.GetA(i) != 0) ? pc + 1 : pc);
+        return stopped == CompiledResult.Returned ? (result ? 1 : 0) : (int)stopped;
+    }
+
+    // ---- Loops ----
+
+    /// <summary>
+    /// FORPREP. Returns with three numbers in the registers from <paramref name="a"/>, which only FORLOOP changes, so
+    /// that <see cref="ForLoop"/> need not test them.
+    /// </summary>
+    [MethodImpl(Slow)]
+    public static void ForPrep(LuaThread th, int a, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        Interpreter.ForPrep(th, ref ci, ref th.Stack[ci.Base + a], pc);
+    }
+
+    /// <summary>FORLOOP on the registers from <paramref name="index"/>. True while the loop goes on.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool ForLoop(ref LuaValue index)
+    {
+        var step = Unsafe.Add(ref index, 2).NumberUnchecked;
+        var next = index.NumberUnchecked + step;
+        var limit = Unsafe.Add(ref index, 1).NumberUnchecked;
+        if (!(step > 0 ? next <= limit : limit <= next))
+        {
+            return false;
+        }
+
+        LuaValue.StoreNumber(ref index, next);
+        LuaValue.StoreNumber(ref Unsafe.Add(ref index, 3), next);
+        return true;
+    }
+
+    /// <summary>
+    /// TFORLOOP. Returns 1 to go on with the body, whose pc is <paramref name="body"/>, 0 when the loop is done, or the
+    /// <see cref="CompiledResult"/> to return with.
+    /// </summary>
+    [MethodImpl(Slow)]
+    public static int ForIn(LuaThread th, uint i, int pc, int body)
+    {
+        var depth = th.Depth;
+        ref var ci = ref th.Frames[depth];
+        var a = Instruction.GetA(i);
+        var func = ci.Base + a + 3;
+        var results = Instruction.GetC(i);
+        var stack = th.Stack;
+        stack[func + 2] = stack[func - 1];
+        stack[func + 1] = stack[func - 2];
+        stack[func] = stack[func - 3];
+        ci.Pc = pc;
+        th.Top = func + 3;
+        if (stack[func].AsObject() is LuaClosure iterator)
+        {
+            Interpreter.PushLuaFrame(th, iterator, func, 2, results, FrameKind.ForIn);
+            return (int)CompiledResult.Switched;
+        }
+
+        if (Interpreter.CallOther(th, func, 2, results, a + 3, FrameKind.ForIn))
+        {
+            return (int)Pushed(th);
+        }
+
+        if (th.Leaving != LeaveReason.None)
+        {
+            // A yield, whose resume completes this step, or a raised error.
+            return (int)CompiledResult.Stopped;
+        }
+
+        stack = th.Stack;
+        var more = !stack[func].IsNil;
+        if (more)
+        {
+            stack[func - 1] = stack[func];
+        }
+
+        if (th.Engine.Interrupted)
+        {
+            LuaHooks.LeaveForIn(th, depth, more ? body : pc + 1);
+            return (int)CompiledResult.Stopped;
+        }
+
+        return more ? 1 : 0;
+    }
+
+    // ---- Functions ----
+
+    /// <summary>CALL. <paramref name="b"/> and <paramref name="c"/> are the instruction's, plus one of what they count.</summary>
+    [MethodImpl(Slow)]
+    public static CompiledResult Call(LuaThread th, int a, int b, int c, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        var func = ci.Base + a;
+        var nargs = b != 0 ? b - 1 : th.Top - func - 1;
+        if (th.Stack[func].AsObject() is not LuaClosure callee)
+        {
+            return CallOther(th, func, nargs, c - 1, a);
+        }
+
+        Interpreter.PushLuaFrame(th, callee, func, nargs, c - 1, FrameKind.Call);
+        var engine = th.Engine;
+        if (callee.Proto.Compiled is not { } code || !HasStack(engine))
+        {
+            return CompiledResult.Switched;
+        }
+
+        // Entries has pc 0 always.
+        var result = code.Function(th);
+        return result == CompiledResult.TailCall ? RunTailCalls(th) : result;
+    }
+
+    // Runs what tail calls put in the frame, while it is compiled (D-042).
+    [MethodImpl(Slow)]
+    private static CompiledResult RunTailCalls(LuaThread th)
+    {
+        while (Closure(th).Proto.Compiled is { } code)
+        {
+            var result = code.Function(th);
+            if (result != CompiledResult.TailCall)
+            {
+                return result;
+            }
+        }
+
+        return CompiledResult.Switched;
+    }
+
+    // Calls what isn't a Lua function, for all or a number of results.
+    [MethodImpl(Slow)]
+    private static CompiledResult CallOther(LuaThread th, int func, int nargs, int results, int register)
+    {
+        var depth = th.Depth;
+        if (Interpreter.CallOther(th, func, nargs, results, register, FrameKind.Call))
+        {
+            return Pushed(th);
+        }
+
+        if (!th.Engine.Interrupted)
+        {
+            return CompiledResult.Returned;
+        }
+
+        Interpreter.Leave(th, results >= 0 ? func + results : th.Top, th.Frames[depth].Top);
+        return CompiledResult.Stopped;
+    }
+
+    /// <summary>
+    /// TAILCALL. <see cref="CompiledResult.Returned"/> after a .NET function, whose results the RETURN that follows
+    /// returns.
+    /// </summary>
+    [MethodImpl(Slow)]
+    public static CompiledResult TailCall(LuaThread th, int a, int b, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        var func = ci.Base + a;
+        var nargs = b != 0 ? b - 1 : th.Top - func - 1;
+        if (!th.Stack[func].IsFunction)
+        {
+            Interpreter.ResolveCallable(th, func, ref nargs, a);
+        }
+
+        if (th.Stack[func].AsObject() is LuaClosure callee)
+        {
+            Interpreter.ReplaceFrame(th, callee, func, nargs);
+            return CompiledResult.TailCall;
+        }
+
+        return CallOther(th, func, nargs, -1, a);
+    }
+
+    /// <summary>RETURN.</summary>
+    [MethodImpl(Slow)]
+    public static CompiledResult Return(LuaThread th, int a, int b)
+    {
+        var depth = th.Depth;
+        var @base = th.Frames[depth].Base;
+        var first = @base + a;
+        var count = b != 0 ? b - 1 : th.Top - first;
+        th.CloseUpvalues(@base);
+        var kind = Interpreter.Return(th, depth, first, count, out var func, out var aux);
+        return kind == FrameKind.Call ? CompiledResult.Returned : FinishReturn(th, kind, func, aux);
+    }
+
+    // The frame was one that only the loop starts, so it goes on from here, or stops.
+    [MethodImpl(Slow)]
+    private static CompiledResult FinishReturn(LuaThread th, FrameKind kind, int func, int aux)
+    {
+        switch (kind)
+        {
+            case FrameKind.Boundary:
+                return CompiledResult.Stopped;
+            case FrameKind.Meta:
+                Interpreter.CompleteMeta(th, func, aux);
+                return CompiledResult.Switched;
+            case FrameKind.ForIn:
+                Interpreter.CompleteForIn(th);
+                return CompiledResult.Switched;
+            case FrameKind.Continue:
+                return Interpreter.ContinueAfterReturn(th) ? Pushed(th) : CompiledResult.Stopped;
+            default:
+                throw new System.Diagnostics.UnreachableException($"A Lua frame of kind {kind} returned.");
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Close(LuaThread th, int level) => th.CloseUpvalues(level);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void NewTable(LuaThread th, ref LuaValue to, uint i) => Interpreter.NewTable(th, ref to, i);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void NewClosure(LuaThread th, LuaClosure closure, int @base, ref LuaValue to, int index) =>
+        Interpreter.NewClosure(th, closure, @base, ref to, index);
+
+    /// <summary>VARARG. Can move the stack.</summary>
+    [MethodImpl(Slow)]
+    public static void VarArg(LuaThread th, int a, int b, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        Interpreter.VarArg(th, ref ci, a, b, pc);
+    }
+}
