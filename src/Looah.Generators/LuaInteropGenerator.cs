@@ -20,8 +20,9 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
     /// <inheritdoc/>
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        var objects = Read(context, RuntimeNames.ObjectAttribute, static (c, cancel) => BindingReader.Read(c, isObject: true, cancel));
-        var bindings = Read(context, RuntimeNames.BindingAttribute, static (c, cancel) => BindingReader.Read(c, isObject: false, cancel));
+        var objects = Read(context, RuntimeNames.ObjectAttribute, static (c, cancel) => BindingReader.Read(c, BindingForm.Object, cancel));
+        var bindings = Read(context, RuntimeNames.BindingAttribute, static (c, cancel) => BindingReader.Read(c, BindingForm.Binding, cancel));
+        var modules = Read(context, RuntimeNames.ModuleAttribute, static (c, cancel) => BindingReader.Read(c, BindingForm.Module, cancel));
         var shapes = Read(context, RuntimeNames.TableAttribute, ShapeReader.Read);
         var views = Read(context, RuntimeNames.TableViewAttribute, TableViewReader.Read);
         var enums = context.SyntaxProvider.ForAttributeWithMetadataName(
@@ -33,7 +34,7 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
             .Select(static (all, _) => all.OrderBy(b => b.Type, StringComparer.Ordinal).ThenBy(b => b.Binding, StringComparer.Ordinal).ToEquatable());
 
         // Almost always empty. Roslyn ignores the case of file names, and ends a generator that gives one twice.
-        var all = new[] { objects, bindings, shapes, views, enums };
+        var all = new[] { objects, bindings, modules, shapes, views, enums };
         var ambiguous = all
             .Select(static kind => kind.Where(static r => r.Model is not null).Select(static (r, _) => r.Model!.Type).Collect())
             .Aggregate(static (some, others) => some.Combine(others).Select(static (pair, _) => pair.Left.AddRange(pair.Right)))

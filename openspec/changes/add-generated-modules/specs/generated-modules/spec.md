@@ -36,8 +36,8 @@ The system SHALL put marked constants and readonly fields in the table, converte
 The system SHALL take the static methods and constants that `[LuaInclude]` names from the class that `Type` names.
 
 #### Scenario: Static class
-- **WHEN** a module has `Type = typeof(MathF)` and includes `Round`
-- **THEN** scripts call it as `mathf.round`, with its overloads
+- **WHEN** a module has `Type = typeof(MathF)` and includes `Log`
+- **THEN** scripts call it as `mathf.log`, with its overloads
 
 #### Scenario: Instance member
 - **WHEN** `[LuaInclude]` names only instance members of the class

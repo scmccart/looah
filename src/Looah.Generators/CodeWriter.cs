@@ -47,6 +47,7 @@ internal abstract class CodeWriter
     {
         CodeWriter writer = model switch
         {
+            BindingModel { Form: BindingForm.Module } module => new ModuleWriter(module),
             BindingModel binding => new BindingWriter(binding),
             ShapeModel shape => new ShapeWriter(shape),
             TableViewModel view => new TableViewWriter(view),

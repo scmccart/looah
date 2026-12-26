@@ -11,7 +11,7 @@ Most of what a host gives scripts is functions: `game.spawn("orc", 3)`, `audio.p
 - **Constants and readonly fields** marked `[LuaMember]` are values in the table.
 - **Events** marked `[LuaMember]` are the functions `add_x` and `remove_x`.
 - **`Global = true`** puts the functions in the globals themselves.
-- **Static classes the host doesn't own:** `[LuaModule("mathf", Type = typeof(MathF))]` with `[LuaInclude("Round")]` takes their static methods and constants.
+- **Static classes the host doesn't own:** `[LuaModule("mathf", Type = typeof(MathF))]` with `[LuaInclude("Log")]` takes their static methods and constants.
 - **`partial void OnInstall(LuaEngine engine, LuaTable table)`** lets the host add what the generator doesn't, such as class objects and enum tables.
 
 **Milestone:** M3, 5 of 6, first part.

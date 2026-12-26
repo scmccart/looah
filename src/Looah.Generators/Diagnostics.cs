@@ -52,6 +52,7 @@ internal static class Diagnostics
     public static readonly DiagnosticDescriptor TableView = Rule("LUA010", "Type can't be a view of a Lua table");
 
     public static readonly DiagnosticDescriptor Enum = Rule("LUA011", "Enum can't be given to Lua");
+    public static readonly DiagnosticDescriptor Module = Rule("LUA012", "Class can't be a Lua module");
 
     private static DiagnosticDescriptor Rule(string id, string title, DiagnosticSeverity severity = DiagnosticSeverity.Error) =>
         new(id, title, "{0}", "Looah.Interop", severity, isEnabledByDefault: true);

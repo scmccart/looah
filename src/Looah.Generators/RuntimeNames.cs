@@ -10,6 +10,7 @@ internal static class RuntimeNames
     public const string Namespace = "Looah";
     public const string ObjectAttribute = "Looah.LuaObjectAttribute";
     public const string BindingAttribute = "Looah.LuaBindingAttribute";
+    public const string ModuleAttribute = "Looah.LuaModuleAttribute";
     public const string MemberAttribute = "Looah.LuaMemberAttribute";
     public const string IncludeAttribute = "Looah.LuaIncludeAttribute";
     public const string PropertyAttribute = "Looah.LuaPropertyAttribute";
@@ -28,9 +29,10 @@ internal static class RuntimeNames
     public const string CallContextType = "LuaCallContext";
     public const string TableType = "LuaTable";
     public const string EngineType = "LuaEngine";
+    public const string LibraryType = "LuaLibrary";
 
     /// <summary>The attributes that something is generated for a type with. Its members can be marked too.</summary>
-    public static readonly string[] TypeMarks = { ObjectAttribute, BindingAttribute, TableAttribute, TableViewAttribute, EnumAttribute };
+    public static readonly string[] TypeMarks = { ObjectAttribute, BindingAttribute, ModuleAttribute, TableAttribute, TableViewAttribute, EnumAttribute };
 
     // Named arguments of the attributes.
     public const string Identity = "Identity";
@@ -40,12 +42,17 @@ internal static class RuntimeNames
     public const string Parameters = "Parameters";
     public const string TypeArguments = "TypeArguments";
     public const string Static = "Static";
+    public const string Global = "Global";
+    public const string Type = "Type";
 
     /// <summary>What scripts call a constructor, and what <c>[LuaInclude]</c> does.</summary>
     public const string Constructor = "new";
 
     /// <summary>What the name of the class generated for an enum ends in.</summary>
     public const string EnumSuffix = "Lua";
+
+    /// <summary>The partial method of a module that the host can write.</summary>
+    public const string InstallHook = "OnInstall";
 
     /// <summary>The nested class generated for a class the host owns.</summary>
     public const string NestedBinding = "LuaBinding";
@@ -67,7 +74,8 @@ internal static class RuntimeNames
     public const string Convert = "global::Looah.LuaConvert";
     public const string CallContext = "global::Looah.LuaCallContext";
     public const string Assignment = "global::Looah.LuaAssignment";
-    public const string ObjectBinding = "global::Looah.LuaObjectBinding";
+    public const string Library = "global::Looah.LuaLibrary";
+    public const string ObjectBinding ="global::Looah.LuaObjectBinding";
     public const string BindingInterface = "global::Looah.ILuaBinding";
     public const string ObjectInterface = "global::Looah.ILuaObject";
     public const string Marshal = "global::Looah.LuaMarshal";

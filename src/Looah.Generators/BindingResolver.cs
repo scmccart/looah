@@ -266,7 +266,7 @@ internal static class BindingResolver
                 if (take(property.Name, property.Display, property.Place) && Convert(property.Conversion, property.Place, bound, problems) is { } conversion)
                 {
                     resolved.Add(property with { Conversion = conversion });
-                    if (property.Get is not null && conversion.Copies)
+                    if (property.Get is not null && conversion.Copies && model.Form != BindingForm.Module) // which converts it once
                     {
                         problems.Add(new(Diagnostics.Copy, property.Place, conversion.Kind == ConversionKind.View
                             ? $"'{property.Display}' is a view, but its elements are collections, which are copied each time a script reads one, and changes to the copy are lost. Make the elements IList<T> or IDictionary<TKey, TValue>, which scripts can change, or read them with a method."

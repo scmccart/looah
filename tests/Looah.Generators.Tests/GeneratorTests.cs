@@ -173,7 +173,37 @@ public sealed class GeneratorTests
 
         """;
 
+    private const string World = """
+        using System;
+        using Looah;
+        namespace Game;
+
+        [LuaModule("world", Type = typeof(Math))]
+        [LuaInclude("Clamp", Parameters = new[] { typeof(double), typeof(double), typeof(double) })]
+        [LuaInclude("Tau")]
+        public partial class World(string name)
+        {
+            [LuaMember] public const int Size = 10;
+            [LuaMember] public readonly string Name2 = name;
+            [LuaMember] public event EventHandler<Item>? Dropped { add { } remove { } }
+            [LuaMember] public static event Action? Reset { add { } remove { } }
+            [LuaMember] public Item? Find(string kind, int index = 0) => null;
+            [LuaMember] public static void Say(string text) { }
+            [LuaMember] public void Say(int number) { }
+            [LuaMember] public int Raw(ref LuaCallContext c) => 0;
+            partial void OnInstall(LuaEngine engine, LuaTable table) { }
+        }
+
+        [LuaModule(Global = true)]
+        partial class Tools2
+        {
+            [LuaMember] internal static int One() => 1;
+        }
+
+        """;
+
     [Theory]
+    [InlineData("World", World)]
     [InlineData("Player", Player)]
     [InlineData("Signals", Signals)]
     [InlineData("Roster", Roster)]
@@ -197,7 +227,7 @@ public sealed class GeneratorTests
     [InlineData(NullableContextOptions.Disable)]
     public void Output_compiles_under_the_hosts_settings(NullableContextOptions nullable)
     {
-        string[] sources = [Player, Item, Level, Bag, Config, Tools, Roster, Signals];
+        string[] sources = [Player, Item, Level, Bag, Config, Tools, Roster, Signals, World];
         var generation = new Generation(
             nullable == NullableContextOptions.Enable ? sources : [.. sources.Select(s => s.Replace("?", "", StringComparison.Ordinal))],
             nullable);
@@ -208,7 +238,7 @@ public sealed class GeneratorTests
     [Fact]
     public void Output_uses_no_banned_type_and_no_reflection()
     {
-        var text = new Generation([Player, Item, Level, Config, Tools, Roster, Signals]).Text;
+        var text = new Generation([Player, Item, Level, Config, Tools, Roster, Signals, World]).Text;
         foreach (var banned in new[] { "ConditionalWeakTable", "DependentHandle", "System.Reflection", "typeof(", "dynamic", "static readonly" })
         {
             Assert.DoesNotContain(banned, text, StringComparison.Ordinal);
@@ -233,10 +263,11 @@ public sealed class GeneratorTests
     [InlineData("above the overloads", 5, "// a comment\n\n" + Tools)]
     [InlineData("above the enum", 6, "// a comment\n\n" + Roster)]
     [InlineData("above the events", 7, "// a comment\n\n" + Signals)]
+    [InlineData("above the module", 8, "// a comment\n\n" + World)]
     public void An_unrelated_edit_prints_nothing_again(string what, int file, string source)
     {
         _ = what;
-        var generation = new Generation([Player, Item, "class Other { }", Level, Config, Tools, Roster, Signals]);
+        var generation = new Generation([Player, Item, "class Other { }", Level, Config, Tools, Roster, Signals, World]);
         var before = generation.Text;
         generation.Edit(file, source);
         Assert.NotEmpty(generation.ModelReasons);
@@ -540,7 +571,23 @@ public sealed class GeneratorTests
     [InlineData("[LuaObject] public partial class P { [LuaMember] public virtual int B => 0; } public partial class Q : P { } [LuaObject] public partial class A : Q { [LuaMember] public override int B => 1; }", "LUA003 at B: 'A.B' can't replace 'P.B', which is 'b' to scripts: they could still use that one. Give it another name, or don't mark it if it is an override.")]
     [InlineData("public class T : Thing { } [LuaBinding(typeof(Thing)), LuaInclude(\"Size\")] public partial class P { } [LuaBinding(typeof(T), Extends = typeof(P)), LuaInclude(\"Size\", ReadOnly = true)] public partial class A { }", "LUA003 at LuaInclude(\"Size\", ReadOnly = true): 'Thing.Size' can't replace 'P: Size', which is 'size' to scripts: they could still use that one. Give it another name, or don't mark it if it is an override.")]
     [InlineData("public class T : Thing { } [LuaBinding(typeof(Thing))] public partial class P { [LuaProperty(\"x\")] public static int X(Thing t) => 0; } [LuaBinding(typeof(T), Extends = typeof(P))] public partial class A { [LuaMember] public static void X(T t) { } }", "LUA003 at X: 'A.X(T)' can't replace 'P.X(Thing)', which is 'x' to scripts: they could still use that one. Give it another name, or don't mark it if it is an override.")]
-    [InlineData("public class A { [LuaMember] public int B; }", "LUA004 at B: 'A.B' is marked, but 'A' isn't, so scripts can't reach it. Mark the type [LuaObject] or [LuaTable].")]
+    [InlineData("public class A { [LuaMember] public int B; }", "LUA004 at B: 'A.B' is marked, but 'A' isn't, so scripts can't reach it. Mark the type [LuaObject], [LuaModule] or [LuaTable].")]
+    [InlineData("[LuaModule] public static partial class A { }", "LUA012 at A: 'A' is static, and a module is an object that the host opens. Remove 'static': its members can stay static.")]
+    [InlineData("[LuaModule] public class A { }", "LUA012 at A: 'A' must be partial, so that the library of 'A' can be added to it.")]
+    [InlineData("[LuaModule] public partial class A<T> { }", "LUA012 at A: 'A' can't be a module: 'A' is generic.")]
+    [InlineData("[LuaModule, LuaObject] public partial class A { }", "LUA012 at A: 'A' can't be both a [LuaModule] and something else to scripts.")]
+    [InlineData("[LuaModule] public partial class A : Thing { }", "LUA012 at A: 'A' can't be abstract or a record, or have a base class: it becomes a LuaLibrary.")]
+    [InlineData("[LuaModule] public partial record A { }", "LUA012 at A: 'A' can't be abstract or a record, or have a base class: it becomes a LuaLibrary.")]
+    [InlineData("[LuaModule] public partial class A { public string Name => \"\"; }", "LUA012 at A: 'A' can't use the name 'Name', which a generated member has.")]
+    [InlineData("[LuaModule] public partial class A { void OnInstall(LuaEngine engine, LuaTable table) { } }", "LUA012 at A: 'A.OnInstall(LuaEngine, LuaTable)' must be 'partial void OnInstall(LuaEngine engine, LuaTable table)', which the module calls, or have another name.")]
+    [InlineData("[LuaModule(Type = typeof(System.Collections.Generic.List<>))] public partial class A { }", "LUA012 at A: 'A' can only include members of a class, struct or interface that isn't an open generic.")]
+    [InlineData("[LuaModule(Type = typeof(int[]))] public partial class A { }", "LUA012 at A: 'A' can only include members of a class, struct or interface that isn't an open generic.")]
+    [InlineData("[LuaModule, LuaInclude(\"X\")] public partial class A { }", "LUA006 at LuaInclude(\"X\"): 'A' names no class to include members of: [LuaModule(Type = typeof(...))]. Mark its own members [LuaMember].")]
+    [InlineData("[LuaModule(Type = typeof(Thing)), LuaInclude(\"Do\"), LuaInclude(\"new\")] public partial class A { }", "LUA006 at LuaInclude(\"Do\"): 'Thing' has no static property, field, event or method 'Do' that 'A' can use.", "LUA006 at LuaInclude(\"new\"): 'Thing' has no static constructor 'Thing' that 'A' can use.")]
+    [InlineData("[LuaModule] public partial class A { [LuaMember] public int B => 0; [LuaMember] public static int C; }", "LUA004 at B: 'A.B' can't be in a module: a module's table would only have the value it has when the module is opened. Mark a method that gives it, or give scripts an object of a [LuaObject] class.", "LUA004 at C: 'A.C' can't be in a module: a module's table would only have the value it has when the module is opened. Mark a method that gives it, or give scripts an object of a [LuaObject] class.")]
+    [InlineData("[LuaModule] public partial class A { [LuaMember] public A() { } [LuaMember(Static = true)] public static void B() { } }", "LUA004 at A: 'A.A()' can't be in a module: a module makes no objects of itself. Constructors are for a [LuaObject] class, whose class object OnInstall can put in the module.", "LUA004 at B: 'A.B()': Static is for a method of a [LuaBinding] class.")]
+    [InlineData("[LuaModule] public partial class A { [LuaProperty(\"b\")] public static int B(A a) => 0; [LuaMetamethod(LuaMetamethod.Len)] public static int C(A a) => 0; }", "LUA004 at B: 'A.B(A)': [LuaProperty] is for a [LuaBinding] class. A module's table has only functions and constants.", "LUA005 at C: 'A.C(A)' can't be __len: a module is a plain table.")]
+    [InlineData("[LuaModule] public partial class A { [LuaMember] public void B() { } [LuaMember(\"b\")] public const int C = 1; }", "LUA003 at B: 'A.C' and 'A.B()' are both 'b' to scripts. Give one another name.")]
     [InlineData("[LuaBinding(typeof(Thing))] public partial class A { [LuaProperty(\"b\")] public static string? B(Thing x) => null; [LuaProperty(\"b\")] public static void C(Thing x, int v) { } }", "LUA004 at C: 'A.B(Thing)' and 'A.C(Thing, int)' must have one type, and convert it alike, to be the property 'b'.")]
     [InlineData("[LuaObject] public partial class A { [LuaMetamethod(LuaMetamethod.ToString)] public static explicit operator string(A a) => \"\"; }", "LUA005 at string: 'A.explicit operator string(A)' must be an ordinary method, or an operator such as +, to be __tostring.")]
     [InlineData("file abstract class F : ILuaMarshaler<int> { public static string Expected => \"\"; public static LuaValue ToLua(LuaEngine e, int v) => default; public static bool TryFromLua(ref LuaReading g, LuaValue v, out int r) { r = 0; return false; } } [LuaObject] public partial class A { [LuaMember, LuaMarshal(typeof(F))] public int B; }", "LUA007 at B: 'F' is local to its file, where generated code can't reach it.")]
@@ -577,7 +624,7 @@ public sealed class GeneratorTests
     [InlineData("[LuaTable] public partial class A { [LuaExtra] public int B { get; set; } }", "LUA004 at B: 'A.B' must be a LuaTable that can be read and set, to get the other keys.")]
     [InlineData("[LuaTable(UnknownKeys = LuaUnknownKeys.Refuse)] public partial class A { [LuaExtra] public LuaTable? B { get; set; } }", "LUA004 at B: 'A.B' can't get the other keys: 'A' refuses them.")]
     [InlineData("[LuaTable] public partial class A { [LuaExtra] public LuaTable? B { get; set; } [LuaExtra] public LuaTable? C { get; set; } }", "LUA004 at C: 'A.B' gets the other keys already.")]
-    [InlineData("public class P { [LuaMember] int b = 1; public int C => b; } [LuaTable] public partial class A : P { }", "LUA004 at b: 'P.b' is marked, but 'P' isn't, so scripts can't reach it. Mark the type [LuaObject] or [LuaTable].")]
+    [InlineData("public class P { [LuaMember] int b = 1; public int C => b; } [LuaTable] public partial class A : P { }", "LUA004 at b: 'P.b' is marked, but 'P' isn't, so scripts can't reach it. Mark the type [LuaObject], [LuaModule] or [LuaTable].")]
     [InlineData("[LuaTable] public partial class P { [LuaMember] int b = 1; } [LuaTable] public partial class A : P { }", "LUA004 at b: 'P.b' can't be in the table of 'A', which has no access to it. Make it protected.")]
     [InlineData("[LuaTable] public class T { } [LuaTable] public partial class A { public T B { get; set; } = new(); public System.Collections.Generic.List<T>? C; }", "LUA008 at T: 'T' must be partial, so that the conversion of 'T' can be added to it.")]
     [InlineData("[LuaTableView] public struct A { }", "LUA010 at A: 'A' must be partial, so that the view of 'A' can be added to it.")]
@@ -690,6 +737,11 @@ public sealed class GeneratorTests
     [InlineData("public interface I { event System.Action? B; } public interface J { event System.Action? B; } public interface K : I, J { } [LuaBinding(typeof(K)), LuaInclude(\"B\")] public partial class A { }")]
     [InlineData("public class T { public event System.EventHandler? B { add { } remove { } } public static event System.EventHandler<int>? C { add { } remove { } } } public class U : T { public new event System.Action? B { add { } remove { } } } [LuaBinding(typeof(U)), LuaInclude(\"B\", \"hit\"), LuaInclude(\"C\")] public partial class A { [LuaMember] static event System.Action? D { add { } remove { } } }")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public A(System.Action a) { } [LuaMember] public void B(System.Predicate<A?>? b, System.Comparison<System.DayOfWeek?> c, [LuaMarshal(typeof(M))] System.Action d) { } [LuaMember, LuaGeneric(typeof(int)), LuaGeneric(typeof(string))] public void C<T>(System.Func<T, T> c) { } [LuaMetamethod(LuaMetamethod.Call)] public static void D(A a, System.Action<LuaValue> d) { } } public struct M : ILuaMarshaler<System.Action> { public static string Expected => \"\"; public static LuaValue ToLua(LuaEngine engine, System.Action value) => default; public static bool TryFromLua(ref LuaReading reading, LuaValue value, out System.Action result) { result = () => { }; return true; } }")]
+    [InlineData("partial class O { [LuaModule(\"\")] private partial class @class : LuaLibrary { public @class(int self) { _self = self; } readonly int _self; [LuaMember] readonly int @event = 1; [LuaMember] int @is(int self, ref LuaTable? table) => self + _self; [LuaMember] event System.Action? table { add { } remove { } } [LuaMember] string engine(params string[] c) => \"\"; void OnInstall() { } } }")]
+    [InlineData("[LuaModule] public partial class A { [LuaMember] public const string? B = null; [LuaMember] public const System.DayOfWeek C = System.DayOfWeek.Friday; [LuaMember] public static readonly int[] D = [1]; [LuaMember, LuaMarshal(typeof(Hiding))] public readonly Thing E = new(); [LuaMember, System.Obsolete] public void F() { } }")]
+    [InlineData("public interface I { static int B(int x) => x; static readonly int C = 1; } public struct S { public static void D() { } public void E() { } } [LuaModule(Type = typeof(I)), LuaInclude(\"B\"), LuaInclude(\"C\")] public partial class A { } [LuaModule(Type = typeof(S)), LuaInclude(\"D\")] public partial class M { } [LuaModule(Type = null)] public partial class N { }")]
+    [InlineData("[LuaModule] public partial class A { [LuaMember] public A B(A? a) => this; } [LuaBinding(typeof(A))] public partial class C { }")]
+    [InlineData("[LuaModule] public partial class Item { } [LuaModule] public partial class ITEM { }")]
     public void Unusual_code_is_bound(string source)
     {
         var generation = new Generation([Prelude + source]);
@@ -727,6 +779,8 @@ public sealed class GeneratorTests
     [InlineData("[LuaEnum] public class A { } [LuaObject] public enum E { B = Missing, B, } [LuaEnum] public enum F { B = Missing, B, }")]
     [InlineData("[LuaObject(1)] public partial class A { [LuaMember, LuaMarshal(null)] public int B; [LuaMember] public void (int")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public event int B; [LuaMember] public event Missing C; [LuaMember] public void D(System.Action<Missing> d) { } [LuaMember] public event System.Action; }")]
+    [InlineData("[LuaModule(1, Type = typeof(Missing)), LuaInclude(\"X\")] public partial class A : Missing { [LuaMember] public Missing B() => null; partial void OnInstall(Missing x, LuaTable table) { } }")]
+    [InlineData("[LuaModule] public partial class A { partial int OnInstall(LuaEngine x, LuaTable table); [LuaMember] public readonly Missing X; } [LuaModule] public struct B { }")]
     public void Code_that_doesnt_compile_gives_errors_and_no_crash(string source) =>
         Assert.NotEmpty(new Generation([Prelude + source]).CompilerDiagnostics);
 }

@@ -47,6 +47,29 @@ public sealed class LuaBindingAttribute(Type type, string? name = null) : Attrib
 }
 
 /// <summary>
+/// Makes a partial class a <see cref="LuaLibrary"/>: a table with a function for each method marked
+/// <see cref="LuaMemberAttribute"/>, static or not. Give an object of it to <see cref="LuaEngine.Open"/>. Constants and
+/// readonly fields so marked are values in the table, and an event is two functions.
+/// </summary>
+/// <remarks>
+/// The class can have constructors, for what its methods need. To add what isn't generated, such as class objects, write
+/// <c>partial void OnInstall(LuaEngine engine, LuaTable table)</c>.
+/// </remarks>
+/// <param name="name">The global the table is in. By default, the class's name by the assembly's <see cref="LuaNamingAttribute"/>.</param>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class LuaModuleAttribute(string? name = null) : Attribute
+{
+    /// <summary>The module's name, or null for the default.</summary>
+    public string? Name { get; } = name;
+
+    /// <summary>Puts the functions and values in the globals themselves, and makes no table.</summary>
+    public bool Global { get; set; }
+
+    /// <summary>A class whose static methods and constants <see cref="LuaIncludeAttribute"/> adds, such as <c>typeof(MathF)</c>.</summary>
+    public Type? Type { get; set; }
+}
+
+/// <summary>
 /// Lets scripts use a property, field, method, event or constructor. Static members and constructors are on the class object
 /// (<see cref="LuaObjectBinding.ClassObject"/>). An event is two methods, which add and remove a function.
 /// </summary>
@@ -92,7 +115,8 @@ public sealed class LuaEnumAttribute : Attribute;
 
 /// <summary>
 /// Lets scripts use a public member of the class a <see cref="LuaBindingAttribute"/> names: of a method, all overloads.
-/// Static ones are on the class object (<see cref="LuaObjectBinding.ClassObject"/>).
+/// Static ones are on the class object (<see cref="LuaObjectBinding.ClassObject"/>). Or a static one of the class that
+/// <see cref="LuaModuleAttribute.Type"/> names.
 /// </summary>
 /// <param name="member">The member's name in .NET, or <c>new</c> for the constructors.</param>
 /// <param name="name">The name scripts use. By default, the member's by the assembly's <see cref="LuaNamingAttribute"/>.</param>
