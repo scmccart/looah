@@ -5,7 +5,9 @@ using Boss = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Boss;
 using Camp =Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Camp;
 using Caster = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Caster;
 using ElementLua = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.ElementLua;
-using Level = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
+using FloatFunctions = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.FloatFunctions;
+using GameApi = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.GameApi;
+using Level =Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
 using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
 using Shop = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Shop;
 using Spell = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Spell;
@@ -226,6 +228,25 @@ public sealed partial class EmbeddingSampleTests
         }
 
         Assert.Equal(["3", "sample:1: bad argument #1 to 'spawn' (number expected, got string)"], Console.Lines);
+    }
+
+    [Fact]
+    public void Expose_a_library()
+    {
+        var Console = new Output();
+        var spawned = new List<string>();
+        var engine = new LuaEngine();
+        engine.Open(new GameApi(spawned), new FloatFunctions());
+        var chunk = (LuaLoadResult.Loaded)engine.Load(
+            """
+            for i = 1, game.max_players / 4 do game.spawn("orc", i) end
+            return game.distance(3, 4) + float.cbrt(8)
+            """,
+            "=sample");
+        Console.WriteLine(engine.Call(chunk.Function)); // 7
+        Console.WriteLine(string.Join(", ", spawned)); // 1 orc, 2 orc
+
+        Assert.Equal(["7", "1 orc, 2 orc"], Console.Lines);
     }
 
     [Fact]
@@ -527,6 +548,28 @@ public sealed partial class EmbeddingSampleTests
     // The classes of the guide's samples, at the indentation the samples are looked for with.
     public static partial class BindingSamples
     {
+        [LuaModule("game")]
+        public partial class GameApi(List<string> spawned)
+        {
+            [LuaMember]
+            public const int MaxPlayers = 8;
+
+            [LuaMember]
+            public int Spawn(string kind, int count = 1)
+            {
+                spawned.Add($"{count} {kind}");
+                return spawned.Count;
+            }
+
+            [LuaMember]
+            public static double Distance(double x, double y) => Math.Sqrt(x * x + y * y);
+        }
+
+        [LuaModule("float", Type = typeof(MathF))]
+        [LuaInclude("Cbrt")]
+        [LuaInclude("Log")]
+        public partial class FloatFunctions;
+
         [LuaObject]
         public partial class Camp
         {
