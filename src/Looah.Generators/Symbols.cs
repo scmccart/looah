@@ -1,0 +1,170 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Looah.Generators;
+
+/// <summary>Where a type can be named, from the least.</summary>
+internal enum Reach
+{
+    File,
+    ContainingType,
+    Assembly,
+    Everywhere,
+}
+
+/// <summary>What the readers ask of symbols and attributes.</summary>
+internal static class Symbols
+{
+    public static Reach ReachOf(ITypeSymbol type)
+    {
+        if (type is IArrayTypeSymbol array)
+        {
+            return ReachOf(array.ElementType);
+        }
+
+        var reach = type switch
+        {
+            INamedTypeSymbol { IsFileLocal: true } => Reach.File,
+            { DeclaredAccessibility: Accessibility.Public } => Reach.Everywhere,
+            { DeclaredAccessibility: Accessibility.Internal or Accessibility.ProtectedOrInternal } => Reach.Assembly,
+            _ => Reach.ContainingType,
+        };
+        var parts = type is INamedTypeSymbol named ? named.TypeArguments.AsEnumerable() : Enumerable.Empty<ITypeSymbol>();
+        return (type.ContainingType is { } outer ? parts.Append(outer) : parts).Select(ReachOf).Append(reach).Min();
+    }
+
+    /// <summary>Why nothing can be added to a type of this assembly, or null if it can.</summary>
+    /// <param name="type">The type.</param>
+    /// <param name="added">What is added, such as "binding".</param>
+    /// <param name="done">What the type would be, such as "bound".</param>
+    /// <param name="cancel">Cancels.</param>
+    public static string? WhyNotExtend(INamedTypeSymbol type, string added, string done, CancellationToken cancel)
+    {
+        if (type.IsStatic)
+        {
+            return $"'{type.Name}' is static, so there are no objects of it to give to scripts.";
+        }
+
+        for (var outer = type; outer is not null; outer = outer.ContainingType)
+        {
+            if (outer.IsFileLocal)
+            {
+                return $"'{outer.Name}' is local to its file, where generated code can't reach it.";
+            }
+
+            if (outer.IsGenericType)
+            {
+                return $"'{type.Name}' can't be {done}: '{outer.Name}' is generic.";
+            }
+
+            if (!outer.DeclaringSyntaxReferences.Any(r => r.GetSyntax(cancel) is TypeDeclarationSyntax t && t.Modifiers.Any(SyntaxKind.PartialKeyword)))
+            {
+                return $"'{outer.Name}' must be partial, so that the {added} of '{type.Name}' can be added to it.";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Whether a type marked twice, on two parts of it, is being read for the second mark: the compiler's error.</summary>
+    public static bool IsSecondMark(INamedTypeSymbol type, string name, AttributeData attribute) =>
+        Attribute(type, name)?.ApplicationSyntaxReference is { } first
+        && (first.SyntaxTree != attribute.ApplicationSyntaxReference?.SyntaxTree || first.Span != attribute.ApplicationSyntaxReference.Span);
+
+    public static string NamespaceOf(INamedTypeSymbol type) => type.ContainingNamespace.IsGlobalNamespace
+        ? ""
+        : type.ContainingNamespace.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted));
+
+    /// <summary>The declarations a type is nested in, from the outside in.</summary>
+    public static EquatableArray<string> ContainersOf(INamedTypeSymbol type)
+    {
+        var containers = new List<string>();
+        for (var outer = type.ContainingType; outer is not null; outer = outer.ContainingType)
+        {
+            containers.Insert(0, Declaration(outer));
+        }
+
+        return containers.ToEquatable();
+    }
+
+    /// <summary>A type's declaration, such as <c>partial class Player</c>.</summary>
+    public static string Declaration(INamedTypeSymbol type)
+    {
+        var keyword = type.TypeKind switch
+        {
+            TypeKind.Interface => "interface",
+            TypeKind.Struct => type.IsRecord ? "record struct" : "struct",
+            _ => type.IsRecord ? "record" : "class",
+        };
+        return $"partial {keyword} {Escape(type.Name)}";
+    }
+
+    /// <summary>
+    /// A property's accessor, which an override that declares only the other one inherits. Null for one narrower than its
+    /// property: it isn't for users of the class, and so not for scripts.
+    /// </summary>
+    public static IMethodSymbol? Accessor(IPropertySymbol property, Func<IPropertySymbol, IMethodSymbol?> accessor)
+    {
+        for (var current = property; current is not null; current = current.OverriddenProperty)
+        {
+            if (accessor(current) is { } found)
+            {
+                return found.DeclaredAccessibility == current.DeclaredAccessibility ? found : null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>A type's base classes, the nearest first, without <see cref="object"/> and <see cref="ValueType"/>.</summary>
+    public static IEnumerable<INamedTypeSymbol> Bases(INamedTypeSymbol type)
+    {
+        for (var current = type.BaseType; current is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) }; current = current.BaseType)
+        {
+            yield return current;
+        }
+    }
+
+    /// <summary>Whether to use it is an error, which no pragma can suppress.</summary>
+    public static bool IsObsoleteError(ISymbol symbol) => symbol.GetAttributes().Any(a =>
+        a.AttributeClass is { Name: "ObsoleteAttribute", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } && Argument(a, 1) is true);
+
+    public static bool IsRuntimeType(ITypeSymbol type, string name) =>
+        type.Name == name && type.ContainingType is null
+        && type.ContainingNamespace is { Name: RuntimeNames.Namespace, ContainingNamespace.IsGlobalNamespace: true };
+
+    public static AttributeData? Attribute(ISymbol symbol, string name) => symbol.GetAttributes().FirstOrDefault(a => Is(a, name));
+
+    // The name is a full one, whose namespace is the runtime's.
+    public static bool Is(AttributeData attribute, string name) =>
+        attribute.AttributeClass is { } type && name.EndsWith(type.Name, StringComparison.Ordinal)
+        && name.Length == RuntimeNames.Namespace.Length + 1 + type.Name.Length && IsRuntimeType(type, type.Name);
+
+    /// <summary>An argument's value. Null too for one the compiler refuses.</summary>
+    public static object? Argument(AttributeData attribute, int index) =>
+        index < attribute.ConstructorArguments.Length && attribute.ConstructorArguments[index] is { Kind: not TypedConstantKind.Array } argument
+            ? argument.Value
+            : null;
+
+    public static object? Named(AttributeData attribute, string name) => attribute.NamedArguments.FirstOrDefault(a => a.Key == name).Value.Value;
+
+    public static NamingPolicy NamingOf(IAssemblySymbol assembly) =>
+        Attribute(assembly, RuntimeNames.NamingAttribute) is { } attribute && Argument(attribute, 0) is int naming ? (NamingPolicy)naming : NamingPolicy.SnakeCase;
+
+    /// <summary>The name an attribute gives, or the member's by the policy.</summary>
+    public static string LuaName(AttributeData? attribute, int index, string member, NamingPolicy naming) =>
+        attribute is not null && Argument(attribute, index) is string { Length: > 0 } name ? name : Naming.Apply(naming, member);
+
+    public static string FullName(ITypeSymbol type) =>
+        type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+    public static string Display(ISymbol symbol) => symbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+
+    public static string Escape(string name) =>
+        SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
+}

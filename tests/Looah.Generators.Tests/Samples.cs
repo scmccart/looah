@@ -23,7 +23,7 @@ public abstract class PointMarshaler : ILuaMarshaler<Point>
     public static LuaValue ToLua(LuaEngine engine, Point value) =>
         engine.CreateString(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{value.X},{value.Y}"));
 
-    public static bool TryFromLua(LuaEngine engine, LuaValue value, out Point result)
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out Point result)
     {
         result = default;
         if (!value.TryGetString(out var text) || text.ToString().Split(',') is not [var x, var y])
@@ -43,7 +43,7 @@ public abstract class BracketMarshaler : ILuaMarshaler<string>
 
     public static LuaValue ToLua(LuaEngine engine, string value) => engine.CreateString($"[{value}]");
 
-    public static bool TryFromLua(LuaEngine engine, LuaValue value, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out string result)
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out string result)
     {
         result = value.TryGetString(out var text) && text.ToString() is ['[', .. var inner, ']'] ? inner : null;
         return result is not null;
@@ -203,6 +203,123 @@ public sealed partial class MonsterBinding
 [LuaBinding(typeof(Boss), "BigBoss", Extends = typeof(MonsterBinding), Identity = false)]
 [LuaInclude(nameof(Boss.Phase))]
 public sealed partial class BossBinding;
+
+[LuaTable]
+public partial class Stats
+{
+    public int Strength { get; set; } = 1;
+
+    public double? Speed { get; set; }
+
+    public Mood Mood { get; set; } = Mood.Angry;
+}
+
+[LuaTable(UnknownKeys = LuaUnknownKeys.Refuse)]
+public readonly partial record struct Item(string Name, int Count = 1);
+
+[LuaTable]
+public partial class Hero : Stats
+{
+    [LuaMember("tag")]
+    private string? _tag;
+
+    public required string Name { get; init; }
+
+    public string? Title { get; init; }
+
+    public int Level = 5;
+
+    public List<Item> Items { get; set; } = [new("knife")];
+
+    public Dictionary<string, int[]>? Scores { get; set; }
+
+    public Stats? Base { get; set; }
+
+    public Point? Home { get; set; }
+
+    public Player? Owner { get; set; }
+
+    public IReadOnlyList<string?> Notes { get; set; } = [];
+
+    [LuaMember]
+    public int Power => Strength * Level;
+
+    public int Unmarked => 1;
+
+    [LuaIgnore]
+    public object? Cache { get; set; }
+
+    [LuaExtra]
+    public LuaTable? Rest { get; set; }
+
+    public string? Tag => _tag;
+}
+
+/// <summary>Marked for its members: it has no conversion of its own.</summary>
+[LuaTable]
+public abstract class Creature
+{
+    [LuaMember("hp")]
+    public int Health { get; init; } = 3;
+
+    [LuaMarshal(typeof(BracketMarshaler))]
+    public virtual string Kind { get; set; } = "";
+}
+
+[LuaTable]
+public partial class Fish : Creature
+{
+    public Fish(string name)
+    {
+        Name = name;
+        Speed = 5;
+    }
+
+    public required string Name { get; set; }
+
+    public int Speed { get; init; }
+
+    public override string Kind { get; set; } = "cod";
+
+    [Obsolete("Use Speed.", error: true)]
+    public int Knots { get; set; }
+}
+
+[LuaTable]
+public partial record struct Step(int Length)
+{
+    public Step()
+        : this(7)
+    {
+    }
+
+    public int Times { get; init; } = 2;
+}
+
+[LuaBinding(typeof(List<Fish>)), LuaInclude("Count")]
+public partial class ShoalBinding;
+
+[LuaObject]
+public partial class Shop
+{
+    [LuaMember]
+    public List<Fish> Shoal { get; } = [new("a") { Name = "a" }];
+
+    [LuaMember]
+    public List<Item> Stock { get; set; } = [new("rope", 2)];
+
+    [LuaMember]
+    public Item? Featured { get; set; }
+
+    [LuaMember]
+    public Hero? Owner { get; set; }
+
+    [LuaMember]
+    public int CountAll(IReadOnlyList<Item> items, Dictionary<Mood, int>? extra) => items.Sum(i => i.Count) + (extra?.Values.Sum() ?? 0);
+
+    [LuaMember]
+    public Player[] Players(Player one, Player two) => [one, two];
+}
 
 public static partial class Outer
 {

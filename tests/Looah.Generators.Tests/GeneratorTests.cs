@@ -34,15 +34,39 @@ public sealed class GeneratorTests
 
         """;
 
-    [Fact]
-    public void Output_is_as_recorded()
+    private const string Level = """
+        using System.Collections.Generic;
+        using Looah;
+        namespace Game;
+
+        [LuaTable]
+        public partial class Level
+        {
+            public required string Name { get; set; }
+            public int Width { get; set; } = 10;
+            public double? Gravity { get; init; }
+            public List<Spawn> Spawns { get; set; } = new();
+            public Dictionary<string, double[]>? Paths { get; set; }
+            public Item? Prize;
+            [LuaExtra] public LuaTable? Rest { get; set; }
+        }
+
+        [LuaTable(UnknownKeys = LuaUnknownKeys.Refuse)]
+        public readonly partial record struct Spawn(double X, double Y, string? Kind = "orc");
+
+        """;
+
+    [Theory]
+    [InlineData("Player", Player)]
+    [InlineData("Level", Level)]
+    public void Output_is_as_recorded(string name, string source)
     {
-        var actual = new Generation([Player, Item]).Text;
-        var recorded = Path.Combine(AppContext.BaseDirectory, "Snapshots", "Player.txt");
+        var actual = new Generation([source, Item]).Text;
+        var recorded = Path.Combine(AppContext.BaseDirectory, "Snapshots", name + ".txt");
         File.WriteAllText(recorded + ".actual", actual);
         Assert.True(
-            File.ReadAllText(recorded).ReplaceLineEndings("\n") == actual,
-            $"The output changed. If that is intended, copy {recorded}.actual to tests/Looah.Generators.Tests/Snapshots/Player.txt.");
+            File.Exists(recorded) && File.ReadAllText(recorded).ReplaceLineEndings("\n") == actual,
+            $"The output changed. If that is intended, copy {recorded}.actual to tests/Looah.Generators.Tests/Snapshots/{name}.txt.");
     }
 
     // Under the strictest settings a host may have: every warning is an error, and there are no implicit usings.
@@ -52,7 +76,10 @@ public sealed class GeneratorTests
     public void Output_compiles_under_the_hosts_settings(NullableContextOptions nullable)
     {
         var generation = new Generation(
-            [nullable == NullableContextOptions.Enable ? Player : Player.Replace("?", "", StringComparison.Ordinal), Item], nullable);
+            nullable == NullableContextOptions.Enable
+                ? [Player, Item, Level]
+                : [Player.Replace("?", "", StringComparison.Ordinal), Item, Level.Replace("?", "", StringComparison.Ordinal)],
+            nullable);
         Assert.Empty(generation.Refused);
         Assert.Empty(generation.CompilerDiagnostics);
     }
@@ -60,7 +87,7 @@ public sealed class GeneratorTests
     [Fact]
     public void Output_uses_no_banned_type_and_no_reflection()
     {
-        var text = new Generation([Player, Item]).Text;
+        var text = new Generation([Player, Item, Level]).Text;
         foreach (var banned in new[] { "ConditionalWeakTable", "DependentHandle", "System.Reflection", "typeof(", "dynamic", "static readonly" })
         {
             Assert.DoesNotContain(banned, text, StringComparison.Ordinal);
@@ -80,10 +107,11 @@ public sealed class GeneratorTests
     [Theory]
     [InlineData("another file", 2, "class Other { int x; }")]
     [InlineData("above the class", 0, "// a comment\n\n" + Player)]
+    [InlineData("above the table", 3, "// a comment\n\n" + Level)]
     public void An_unrelated_edit_prints_nothing_again(string what, int file, string source)
     {
         _ = what;
-        var generation = new Generation([Player, Item, "class Other { }"]);
+        var generation = new Generation([Player, Item, "class Other { }", Level]);
         var before = generation.Text;
         generation.Edit(file, source);
         Assert.NotEmpty(generation.ModelReasons);
@@ -98,6 +126,29 @@ public sealed class GeneratorTests
         generation.Edit(0, Player.Replace("Heal(", "Cure(", StringComparison.Ordinal));
         Assert.Equal(1, generation.ModelReasons.Count(r => r == IncrementalStepRunReason.Modified));
         Assert.Contains("\"cure\"", generation.Text, StringComparison.Ordinal);
+
+        generation = new Generation([Level, Item]);
+        generation.Edit(0, Level.Replace("Width", "Height", StringComparison.Ordinal));
+        Assert.Equal(1, generation.ModelReasons.Count(r => r == IncrementalStepRunReason.Modified));
+        Assert.Contains("\"height\"", generation.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_element_type_that_gains_a_conversion_in_another_file_is_noticed()
+    {
+        const string plain = "namespace Game; public partial class Item { }";
+        const string bag = "[Looah.LuaTable] public partial class Bag { public System.Collections.Generic.List<Game.Item>? Items; }";
+        var generation = new Generation([bag, plain]);
+        Assert.Single(generation.Refused);
+
+        generation.Edit(1, Item);
+        Assert.Empty(generation.Refused);
+        Assert.Contains("LuaListMarshaler<global::Game.Item, global::Looah.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>", generation.Text, StringComparison.Ordinal);
+
+        generation.Edit(1, "namespace Game; [Looah.LuaTable] public partial class Item { }");
+        Assert.Empty(generation.Refused);
+        Assert.Empty(generation.CompilerDiagnostics);
+        Assert.Contains("LuaListMarshaler<global::Game.Item, global::Game.Item.LuaShape>", generation.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -106,7 +157,7 @@ public sealed class GeneratorTests
         const string plain = "namespace Game; public partial class Item { }";
         var generation = new Generation([Player, plain]);
         Assert.Equal(
-            ["LUA001 at Held: 'Item' has no Lua conversion. Mark the class [LuaObject], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler]."],
+            ["LUA001 at Held: 'Item' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler]."],
             generation.Refused);
 
         generation.Edit(1, "namespace Game; [Looah.LuaObject] public partial class Item { }");
@@ -141,13 +192,13 @@ public sealed class GeneratorTests
         {
             public static string Expected => "";
             public static LuaValue ToLua(LuaEngine engine, int value) => default;
-            public static bool TryFromLua(LuaEngine engine, LuaValue value, out int result) { result = 0; return false; }
+            public static bool TryFromLua(ref LuaReading reading, LuaValue value, out int result) { result = 0; return false; }
         }
-        public abstract class Hiding : ILuaMarshaler<Thing>
+        public struct Hiding : ILuaMarshaler<Thing>
         {
-            public static string Expected => "";
+            static string ILuaMarshaler<Thing>.Expected => "";
             static LuaValue ILuaMarshaler<Thing>.ToLua(LuaEngine engine, Thing value) => default;
-            public static bool TryFromLua(LuaEngine engine, LuaValue value, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out Thing result) { result = null; return false; }
+            static bool ILuaMarshaler<Thing>.TryFromLua(ref LuaReading reading, LuaValue value, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out Thing result) { result = null; return false; }
         }
 
         """;
@@ -162,8 +213,8 @@ public sealed class GeneratorTests
     [InlineData("[LuaBinding(typeof(int[]))] public partial class A { }", "LUA002 at A: 'A' must name the class it binds: [LuaBinding(typeof(...))].")]
     [InlineData("[LuaBinding(typeof(Thing))] public partial class A : Thing { }", "LUA002 at A: 'A' can't have a base class: it becomes a LuaObjectBinding.")]
     [InlineData("[LuaBinding(typeof(Thing), Extends = typeof(Thing))] public partial class A { }", "LUA002 at A: 'A' can't extend 'Thing', which isn't the binding of a base of 'Thing'.")]
-    [InlineData("[LuaObject] public partial class A { [LuaMember] public Thing B { get; set; } = new(); }", "LUA001 at B: 'Thing' has no Lua conversion. Mark the class [LuaObject], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
-    [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(object x) { } }", "LUA001 at B: 'object' has no Lua conversion. Mark the class [LuaObject], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public Thing B { get; set; } = new(); }", "LUA001 at B: 'Thing' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(object x) { } }", "LUA001 at B: 'object' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public int B; [LuaMember(\"b\")] public int C; }", "LUA003 at C: 'A.B' and 'A.C' are both 'b' to scripts. Give one another name; overloads aren't supported.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public void B() { } [LuaMember] public void B(int x) { } }", "LUA003 at B: 'A.B()' and 'A.B(int)' are both 'b' to scripts. Give one another name; overloads aren't supported.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public static int B; }", "LUA004 at B: 'A.B' is static. Only an object's own members can be marked.")]
@@ -184,7 +235,6 @@ public sealed class GeneratorTests
     [InlineData("[LuaBinding(typeof(Thing)), LuaInclude(\"_own\")] public partial class A { }", "LUA006 at LuaInclude(\"_own\"): 'Thing' has no property, field or method '_own' that 'A' can use.")]
     [InlineData("[LuaBinding(typeof(Thing)), LuaInclude(\"Do\")] public partial class A { }", "LUA003 at LuaInclude(\"Do\"): 'Thing.Do()' and 'Thing.Do(int)' are both 'do' to scripts. Give one another name; overloads aren't supported.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember, LuaMarshal(typeof(Wrong))] public string B = \"\"; }", "LUA007 at B: 'Wrong' isn't an ILuaMarshaler<string>, nor a binding of that class.")]
-    [InlineData("[LuaObject] public partial class A { [LuaMember, LuaMarshal(typeof(Hiding))] public Thing B = new(); }", "LUA007 at B: 'Hiding' must implement 'ToLua' as a public member, not explicitly.")]
     [InlineData("[LuaBinding(typeof(Thing))] public partial class A { } [LuaBinding(typeof(Thing))] public partial class B { } [LuaObject] public partial class C { [LuaMember] public Thing D = new(); }", "LUA001 at D: 'Thing' has several bindings in this assembly. Pick one with [LuaMarshal].")]
     [InlineData("file partial class O { [LuaObject] public partial class A { } }", "LUA002 at A: 'O' is local to its file, where generated code can't reach it.")]
     [InlineData("[LuaObject] public partial class A { public int LuaBinding; }", "LUA002 at A: 'A' can't use the name 'LuaBinding', which a generated member has.")]
@@ -201,10 +251,38 @@ public sealed class GeneratorTests
     [InlineData("[LuaObject] public partial class P { [LuaMember] public virtual int B => 0; } public partial class Q : P { } [LuaObject] public partial class A : Q { [LuaMember] public override int B => 1; }", "LUA003 at B: 'A.B' can't replace 'P.B', which is 'b' to scripts: they could still use that one. Give it another name, or don't mark it if it is an override.")]
     [InlineData("public class T : Thing { } [LuaBinding(typeof(Thing)), LuaInclude(\"Size\")] public partial class P { } [LuaBinding(typeof(T), Extends = typeof(P)), LuaInclude(\"Size\", ReadOnly = true)] public partial class A { }", "LUA003 at LuaInclude(\"Size\", ReadOnly = true): 'Thing.Size' can't replace 'P: Size', which is 'size' to scripts: they could still use that one. Give it another name, or don't mark it if it is an override.")]
     [InlineData("public class T : Thing { } [LuaBinding(typeof(Thing))] public partial class P { [LuaProperty(\"x\")] public static int X(Thing t) => 0; } [LuaBinding(typeof(T), Extends = typeof(P))] public partial class A { [LuaMember] public static void X(T t) { } }", "LUA003 at X: 'A.X(T)' can't replace 'P.X(Thing)', which is 'x' to scripts: they could still use that one. Give it another name, or don't mark it if it is an override.")]
-    [InlineData("public class A { [LuaMember] public int B; }", "LUA004 at B: 'A.B' is marked, but 'A' isn't, so scripts can't reach it. Mark the class [LuaObject].")]
+    [InlineData("public class A { [LuaMember] public int B; }", "LUA004 at B: 'A.B' is marked, but 'A' isn't, so scripts can't reach it. Mark the type [LuaObject] or [LuaTable].")]
     [InlineData("[LuaBinding(typeof(Thing))] public partial class A { [LuaProperty(\"b\")] public static string? B(Thing x) => null; [LuaProperty(\"b\")] public static void C(Thing x, int v) { } }", "LUA004 at C: 'A.B(Thing)' and 'A.C(Thing, int)' must have one type, and convert it alike, to be the property 'b'.")]
     [InlineData("[LuaObject] public partial class A { [LuaMetamethod(LuaMetamethod.ToString)] public static explicit operator string(A a) => \"\"; }", "LUA005 at string: 'A.explicit operator string(A)' must be an ordinary method, or an operator such as +, to be __tostring.")]
-    [InlineData("file abstract class F : ILuaMarshaler<int> { public static string Expected => \"\"; public static LuaValue ToLua(LuaEngine e, int v) => default; public static bool TryFromLua(LuaEngine e, LuaValue v, out int r) { r = 0; return false; } } [LuaObject] public partial class A { [LuaMember, LuaMarshal(typeof(F))] public int B; }", "LUA007 at B: 'F' is local to its file, where generated code can't reach it.")]
+    [InlineData("file abstract class F : ILuaMarshaler<int> { public static string Expected => \"\"; public static LuaValue ToLua(LuaEngine e, int v) => default; public static bool TryFromLua(ref LuaReading g, LuaValue v, out int r) { r = 0; return false; } } [LuaObject] public partial class A { [LuaMember, LuaMarshal(typeof(F))] public int B; }", "LUA007 at B: 'F' is local to its file, where generated code can't reach it.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.List<Thing> B = new(); }", "LUA001 at B: 'Thing' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.IList<int> B = null!; }", "LUA001 at B: 'IList<int>' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.Dictionary<int[], int> B = new(); }", "LUA001 at B: 'Dictionary<int[], int>' has no Lua conversion: its keys must be strings, numbers, enums, bool or char.")]
+    [InlineData("[LuaTable] public class A { }", "LUA008 at A: 'A' must be partial, so that the conversion of 'A' can be added to it.")]
+    [InlineData("[LuaTable] public partial class A<T> { }", "LUA008 at A: 'A' can't be converted: 'A' is generic.")]
+    [InlineData("[LuaTable] public abstract class P { } [LuaTable] public partial class A { public P? B { get; set; } }", "LUA001 at B: 'P' is abstract, so no object of it can be made from a table. Convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
+    [InlineData("[LuaTable] public partial struct K { } [LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.Dictionary<K, int> B = new(); }", "LUA001 at B: 'Dictionary<K, int>' has no Lua conversion: its keys must be strings, numbers, enums, bool or char.")]
+    [InlineData("#pragma warning disable CS8714\n[LuaObject] public partial class A { [LuaMember] public System.Collections.Generic.Dictionary<long?, int> B = new(); }", "LUA001 at B: 'Dictionary<long?, int>' has no Lua conversion: its keys must be strings, numbers, enums, bool or char.")]
+    [InlineData("[LuaTable] partial class A { internal required int B { get; set; } }", "LUA008 at B: 'A' can't be made from a table: 'A.B' is required, but isn't read from it. Only a public member is, or one marked [LuaMember], whose accessors are as accessible as itself.")]
+    [InlineData("[LuaTable] partial class A { public required int B { get; internal set; } }", "LUA008 at B: 'A' can't be made from a table: 'A.B' is required, but isn't read from it. Only a public member is, or one marked [LuaMember], whose accessors are as accessible as itself.")]
+    [InlineData("[LuaTable] public partial class A { [LuaMember, System.Obsolete(\"\", true)] public int B { get; set; } }", "LUA004 at B: 'A.B' can't be in a table: using it is an error, as it is obsolete.")]
+    [InlineData("[LuaTable] public ref partial struct A { }", "LUA008 at A: 'A' is a ref struct, which can't be converted.")]
+    [InlineData("[LuaTable, LuaObject] public partial class A { }", "LUA008 at A: 'A' can't be both a [LuaTable], which is copied, and an object.")]
+    [InlineData("[LuaTable] public partial class A { public int LuaShape; }", "LUA008 at A: 'A' can't use the name 'LuaShape', which the conversion has.")]
+    [InlineData("[LuaTable] public partial class A { public Thing B { get; set; } = new(); }", "LUA001 at B: 'Thing' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler], or leave the member out with [LuaIgnore].")]
+    [InlineData("[LuaTable] public partial class A { public int B; [LuaMember(\"b\")] public int C; }", "LUA003 at C: 'A.B' and 'A.C' are both 'b' in the table. Give one another name.")]
+    [InlineData("[LuaTable] public partial class A { [LuaMember] public void B() { } }", "LUA004 at B: 'A.B()' can't be in a table: only an object's own properties and fields can.")]
+    [InlineData("[LuaTable] public partial class A { [LuaMember] public int B { set { } } }", "LUA004 at B: 'A.B' can't be in a table: it can't be read.")]
+    [InlineData("public class P<T> { public int B { get; init; } = 1; } [LuaTable] public partial class A : P<int> { }", "LUA004 at B: 'P<int>.B' would lose its initial value when a table lacks it, as 'init' can't be skipped in a generic class. Make it 'set' or 'required', or leave it out with [LuaIgnore].")]
+    [InlineData("[LuaTable] public partial class A { public A(int b) { } }", "LUA008 at b: 'A' can't be made from a table: 'b' of its constructor has neither a public property or field of that name and type, nor a default.")]
+    [InlineData("[LuaTable] public partial class A { public A(int b) { } public A(string b) { } }", "LUA008 at A: 'A' can't be made from a table: it needs a constructor without parameters, or only one constructor, which takes none by reference.")]
+    [InlineData("[LuaTable] public partial class A { [LuaIgnore] public required int B { get; set; } }", "LUA008 at B: 'A' can't be made from a table: 'A.B' is required, but isn't read from it. Only a public member is, or one marked [LuaMember], whose accessors are as accessible as itself.")]
+    [InlineData("[LuaTable] public partial class A { [LuaExtra] public int B { get; set; } }", "LUA004 at B: 'A.B' must be a LuaTable that can be read and set, to get the other keys.")]
+    [InlineData("[LuaTable(UnknownKeys = LuaUnknownKeys.Refuse)] public partial class A { [LuaExtra] public LuaTable? B { get; set; } }", "LUA004 at B: 'A.B' can't get the other keys: 'A' refuses them.")]
+    [InlineData("[LuaTable] public partial class A { [LuaExtra] public LuaTable? B { get; set; } [LuaExtra] public LuaTable? C { get; set; } }", "LUA004 at C: 'A.B' gets the other keys already.")]
+    [InlineData("public class P { [LuaMember] int b = 1; public int C => b; } [LuaTable] public partial class A : P { }", "LUA004 at b: 'P.b' is marked, but 'P' isn't, so scripts can't reach it. Mark the type [LuaObject] or [LuaTable].")]
+    [InlineData("[LuaTable] public partial class P { [LuaMember] int b = 1; } [LuaTable] public partial class A : P { }", "LUA004 at b: 'P.b' can't be in the table of 'A', which has no access to it. Make it protected.")]
+    [InlineData("[LuaTable] public class T { } [LuaTable] public partial class A { public T B { get; set; } = new(); public System.Collections.Generic.List<T>? C; }", "LUA008 at T: 'T' must be partial, so that the conversion of 'T' can be added to it.")]
     public void What_cant_be_bound_is_an_error_at_its_place(string source, string expected)
     {
         var generation = new Generation([Prelude + source]);
@@ -233,6 +311,15 @@ public sealed class GeneratorTests
     [InlineData("[LuaObject] public partial class Item { } [LuaObject] public partial class ITEM { }")]
     [InlineData("public interface I { int Count { get; } } public interface J { int Count { get; } } public interface K : I, J { } [LuaBinding(typeof(K)), LuaInclude(\"Count\")] public partial class A { }")]
     [InlineData("class T { } [LuaBinding(typeof(T))] partial class A { }")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember, LuaMarshal(typeof(Hiding))] public Thing B = new(); [LuaMember] public Thing?[] C([LuaMarshal(typeof(Hiding))] Thing? t) => new[] { t }; } [LuaBinding(typeof(Thing))] public partial class B { }")]
+    [InlineData("[LuaTable] public partial class A { } [LuaTable] public partial class B : A { public new int GetHashCode; public int @class; public int m0, keys, table, value, result, reading; }")]
+    [InlineData("[LuaTable] partial struct A { public int B; int c; public A(int c) { B = 0; this.c = c; } public int C => c; } class O { }")]
+    [InlineData("[LuaTable] public partial record A(string? B = \"x\\n\", double C = double.NaN, float D = -1.5f, decimal E = 1.1m, long F = long.MinValue, char G = '\\'', System.DayOfWeek H = System.DayOfWeek.Friday, int? I = 3, int? J = null, System.DayOfWeek K = (System.DayOfWeek)(-1), ulong L = ulong.MaxValue);")]
+    [InlineData("[LuaTable] public partial class A { public required string B { get; init; } public string? C { get; init; } public int D { get; init; } public int? E { get; init; } [System.Obsolete] public int F { get; set; } }")]
+    [InlineData("[LuaTable] public partial class A { public A(string name = \"x\") { Name = name; } public required string Name { get; set; } [System.Obsolete(\"\", true)] public int B { get; set; } }")]
+    [InlineData("[LuaTable] partial class A { [System.Diagnostics.CodeAnalysis.SetsRequiredMembers] public A(string name) { Name = name; } public required string Name { get; init; } internal required int B { get; set; } }")]
+    [InlineData("public class P { public int X { get; set; } public int Y { get; set; } } [LuaTable] public partial class A : P { private new string X = \"\"; public new void Y() { X = X + \"\"; } }")]
+    [InlineData("[LuaTable] public abstract class P { [LuaMember(\"hp\")] public int Health { get; set; } } [LuaTable] public partial class A : P { }")]
     public void Unusual_code_is_bound(string source)
     {
         var generation = new Generation([Prelude + source]);

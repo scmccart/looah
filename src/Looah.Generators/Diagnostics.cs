@@ -35,6 +35,7 @@ internal static class Diagnostics
     public static readonly DiagnosticDescriptor Metamethod = Rule("LUA005", "Method doesn't fit its metamethod");
     public static readonly DiagnosticDescriptor Include = Rule("LUA006", "Included member not found");
     public static readonly DiagnosticDescriptor Marshaler = Rule("LUA007", "Marshaler doesn't fit");
+    public static readonly DiagnosticDescriptor Table = Rule("LUA008", "Type can't be converted to a Lua table");
 
     private static DiagnosticDescriptor Rule(string id, string title) =>
         new(id, title, "{0}", "Looah.Interop", DiagnosticSeverity.Error, isEnabledByDefault: true);

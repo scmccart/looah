@@ -228,10 +228,13 @@ public abstract class LuaObjectBinding
         Identities?.MeasureMemory(trace);
     }
 
-    // A key in a message. A script chose it, so only a short one is quoted (engine R4).
+    // Whether a message quotes a key. A script chose it, so only a short one is (engine R4).
+    internal static bool IsQuotable(LuaValue key) => key.IsString && key.StringUnchecked.Length <= 80;
+
+    // A key in a message.
     internal static string KeyText(LuaValue key) =>
         key.IsNumber ? $"[{key}]"
-        : key.IsString && key.StringUnchecked.Length <= 80 ? $"'{key.StringUnchecked}'"
+        : IsQuotable(key) ? $"'{key.StringUnchecked}'"
         : $"a {key.TypeName} key";
 }
 
@@ -398,8 +401,8 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
     protected virtual LuaValue GetProperty(T self, int id) => throw NoAccessor(id);
 
     /// <summary>
-    /// Assigns to the property defined with <paramref name="id"/>. <see cref="LuaAssignment.Convert"/> gives the value, or
-    /// raises an error that names the property.
+    /// Assigns to the property defined with <paramref name="id"/>. <see cref="LuaAssignment.Convert{TValue}()"/> gives the
+    /// value, or raises an error that names the property.
     /// </summary>
     protected virtual void SetProperty(T self, int id, LuaAssignment value) => throw NoAccessor(id);
 
@@ -537,10 +540,39 @@ public readonly ref struct LuaAssignment
     {
         if (!LuaConvert<TValue>.TryFromLua(_binding.Engine, Value, out var result))
         {
-            TypeError(LuaConvert<TValue>.Expected(_binding.Engine));
+            Fail(LuaConvert<TValue>.Explain(_binding.Engine, Value), LuaConvert<TValue>.Expected(_binding.Engine));
         }
 
         return result;
+    }
+
+    /// <summary>The value converted by a marshaler, for generated code. An error in a table names the place in it.</summary>
+    /// <exception cref="LuaException">"'spawn.items[3]' of Level can't be a string: a number was expected".</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TValue Convert<TValue, TMarshaler>()
+        where TMarshaler : ILuaMarshaler<TValue>
+    {
+        var reading = new LuaReading(_binding.Engine);
+        if (!TMarshaler.TryFromLua(ref reading, Value, out var result))
+        {
+            Fail(reading.Failure, TMarshaler.Expected);
+        }
+
+        return result;
+    }
+
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    private void Fail(ReadingFailure? failure, string expected)
+    {
+        if (failure is null or { IsInside: false })
+        {
+            TypeError(failure?.Expected ?? expected);
+        }
+
+        var key = LuaObjectBinding.IsQuotable(_key) ?_key.StringUnchecked.ToString() : LuaObjectBinding.KeyText(_key);
+        LuaErrors.Run(_thread, failure.Reason is null
+            ? $"'{failure.PathFrom(key)}' of {_binding.TypeName} can't be {LuaConversion.Describe(failure.Value)}: {failure.Expected} was expected"
+            : $"{LuaObjectBinding.KeyText(_key)} of {_binding.TypeName} can't be assigned: {failure.Describe(failure.Path.Count > 0 ? key : "")}");
     }
 
     /// <summary>Raises the error of a value that isn't what is wanted, such as <c>a number from 0 to 1</c>.</summary>

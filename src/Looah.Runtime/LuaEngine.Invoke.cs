@@ -24,14 +24,28 @@ public sealed partial class LuaEngine
             throw new ArgumentException($"{typeof(T).Name} converts without registration; its conversion can't be replaced.", nameof(converter));
         }
 
-        var index = LuaConverterSlot<T>.Index;
-        if (index >= _converters.Length)
+        SetSlot(ref _converters, LuaConverterSlot<T>.Index, converter);
+    }
+
+    /// <summary>Stores what an engine has for a type at the type's index, making room for it.</summary>
+    private static void SetSlot<T>(ref T[] slots, int index, T value)
+    {
+        if (index >= slots.Length)
         {
-            Array.Resize(ref _converters, Math.Max(index + 1, _converters.Length * 2));
+            Array.Resize(ref slots, Math.Max(index + 1, slots.Length * 2));
         }
 
-        _converters[index] = converter;
+        slots[index] = value;
     }
+
+    /// <summary>
+    /// Makes <typeparamref name="T"/> convert with <typeparamref name="TMarshaler"/> in typed calls and
+    /// <see cref="LuaConvert{T}"/>: the <c>LuaShape</c> generated for a type marked <see cref="LuaTableAttribute"/>, a
+    /// marshaler of a collection such as <see cref="LuaListMarshaler{T, TMarshaler}"/>, or a host's own.
+    /// </summary>
+    /// <exception cref="ArgumentException"><typeparamref name="T"/> is built in (<see cref="LuaConvert{T}"/> lists them).</exception>
+    public void RegisterMarshaler<T, TMarshaler>()
+        where TMarshaler : ILuaMarshaler<T> => RegisterConversion(new MarshalerConverter<T, TMarshaler>());
 
     /// <summary>The converter registered for <typeparamref name="T"/>, or null.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -364,8 +378,13 @@ public sealed partial class LuaEngine
 
     // The script returned the wrong thing, so this is a Lua error (design D7).
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private LuaException ResultError<T>(LuaValue function, int index, LuaValue value) =>
-        new($"result #{index + 1} of {FunctionName(function)} is {LuaConversion.Describe(value)} where {LuaConvert<T>.Expected(this)} was expected");
+    private LuaException ResultError<T>(LuaValue function, int index, LuaValue value)
+    {
+        var failure = LuaConvert<T>.Explain(this, value);
+        return failure is { IsInside: true }
+            ? new($"result #{index + 1} of {FunctionName(function)}: {failure.Describe("")}")
+            : new($"result #{index + 1} of {FunctionName(function)} is {LuaConversion.Describe(value)} where {failure?.Expected ?? LuaConvert<T>.Expected(this)} was expected");
+    }
 
     /// <summary>
     /// How a message names a function called from .NET, which no call instruction names: a global that holds it, as

@@ -17,16 +17,24 @@ internal static class RuntimeNames
     public const string MarshalAttribute = "Looah.LuaMarshalAttribute";
     public const string MarshalerAttribute = "Looah.LuaMarshalerAttribute";
     public const string NamingAttribute = "Looah.LuaNamingAttribute";
+    public const string TableAttribute = "Looah.LuaTableAttribute";
+    public const string IgnoreAttribute = "Looah.LuaIgnoreAttribute";
+    public const string ExtraAttribute = "Looah.LuaExtraAttribute";
     public const string MarshalerInterface = "ILuaMarshaler";
     public const string CallContextType = "LuaCallContext";
+    public const string TableType = "LuaTable";
 
     // Named arguments of the attributes.
     public const string Identity = "Identity";
     public const string Extends = "Extends";
     public const string ReadOnly = "ReadOnly";
+    public const string UnknownKeys = "UnknownKeys";
 
     /// <summary>The nested class generated for a class the host owns.</summary>
     public const string NestedBinding = "LuaBinding";
+
+    /// <summary>The nested struct generated for a type that converts to a table.</summary>
+    public const string NestedShape = "LuaShape";
 
     // Types in the output.
     public const string Engine = "global::Looah.LuaEngine";
@@ -37,6 +45,25 @@ internal static class RuntimeNames
     public const string ObjectBinding = "global::Looah.LuaObjectBinding";
     public const string BindingInterface = "global::Looah.ILuaBinding";
     public const string ObjectInterface = "global::Looah.ILuaObject";
+    public const string Marshal = "global::Looah.LuaMarshal";
+    public const string Reading = "global::Looah.LuaReading";
+    public const string Table = "global::Looah.LuaTable";
+    public const string Marshaler = "global::Looah.ILuaMarshaler";
+    public const string TableKeys = "global::Looah.ILuaTableKeys";
+    public const string ValueMarshaler = "global::Looah.LuaValueMarshaler";
+    public const string StringMarshaler = "global::Looah.LuaStringMarshaler";
+    public const string BindingMarshaler = "global::Looah.LuaBindingMarshaler";
+    public const string NullableMarshaler = "global::Looah.LuaNullableMarshaler";
+    public const string OptionalMarshaler = "global::Looah.LuaOptionalMarshaler";
+
+    /// <summary>The marshaler of an array, written <c>T[]</c>, or of a type of <c>System.Collections.Generic</c>, or null.</summary>
+    public static string? CollectionMarshaler(string metadataName) => metadataName switch
+    {
+        "T[]" or "IReadOnlyList`1" => "global::Looah.LuaArrayMarshaler",
+        "List`1" => "global::Looah.LuaListMarshaler",
+        "Dictionary`2" or "IReadOnlyDictionary`2" => "global::Looah.LuaDictionaryMarshaler",
+        _ => null,
+    };
 
     /// <summary>The runtime's own types that <c>LuaConvert</c> converts.</summary>
     public static bool IsConvertible(string typeName) => typeName is
