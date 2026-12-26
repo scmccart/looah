@@ -103,7 +103,7 @@ The system SHALL refuse to gather more source in `load`, or to print a longer li
 - **THEN** the call fails with that error once the pieces pass the limit
 
 ### Requirement: Collection requests are answered
-The system SHALL make `collectgarbage("collect")` run a full collection after which unreachable weak entries are gone, and `collectgarbage("count")` return the managed heap's size in KB. Tuning options SHALL be accepted without effect.
+The system SHALL make `collectgarbage("collect")` run a full collection after which unreachable weak entries are gone, and then the finalizers of the userdata it found unreachable, whose error it raises. `collectgarbage("count")` SHALL return the managed heap's size in KB. Tuning options SHALL be accepted without effect.
 
 #### Scenario: Weak entry
 - **WHEN** a script drops the last reference to a weak table's key and calls `collectgarbage()`
@@ -112,6 +112,10 @@ The system SHALL make `collectgarbage("collect")` run a full collection after wh
 #### Scenario: Unknown option
 - **WHEN** `collectgarbage("bad")` is called
 - **THEN** the message contains `invalid option 'bad'`
+
+#### Scenario: A finalizer fails
+- **WHEN** the `__gc` of an unreachable userdata raises an error during `pcall(collectgarbage)`
+- **THEN** `pcall` returns false and the error
 
 ### Requirement: A reader's chunk is compiled as it is read
 The system SHALL compile the pieces a reader function gives `load` as they arrive, call it no more after the first syntax error, and return nil and the error when the reader raises one, yields or gives something that isn't a string.
