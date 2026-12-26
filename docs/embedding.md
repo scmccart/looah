@@ -285,8 +285,7 @@ Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 8
   class with a binding, or something [copied to a table](#exchange-tables). For others, write an `ILuaMarshaler<T>` and name it in `[LuaMarshal(typeof(...))]` on the member or
   parameter, or in `[assembly: LuaMarshaler(typeof(...))]`.
 - **A method can take `ref LuaCallContext`** alone and return its number of results, to read any arguments itself.
-- **What can't be bound is a build error** at the member. That includes overloads, and optional, `params`, `ref` and `out`
-  parameters, for now.
+- **What can't be bound is a build error** at the member. That includes generic methods, constructors and events, for now.
 
 For a class you can't change, mark a partial class as its binding:
 
@@ -307,6 +306,63 @@ public sealed partial class VersionBinding
 `Extends = typeof(...)` names the binding of a base class, whose members this one then adds to. To **hide** members from some
 scripts, use a second binding that extends nothing: a binding accepts the objects of those that extend it, so a script could
 get back what one of them left out.
+
+### Overloads and other parameters
+
+Marked methods of one name are overloads, and scripts can use optional, `params`, `ref`, `out` and span parameters:
+
+```csharp
+[LuaObject]
+public partial class Shop
+{
+    private readonly Dictionary<string, double> _prices = new() { ["rope"] = 1.5 };
+
+    [LuaMember]
+    public string Find(int shelf) => $"shelf {shelf}";
+
+    [LuaMember]
+    public string Find(string name, int count = 1) => $"{count} {name}";
+
+    [LuaMember]
+    public bool TryGetPrice(string name, out double price) => _prices.TryGetValue(name, out price);
+
+    [LuaMember]
+    public string Pack(string box, params ReadOnlySpan<string> items) => $"{box}: {string.Join("+", items)}";
+
+    [LuaMember]
+    public void Sort(Span<double> prices) => prices.Sort(); // the script's table is sorted
+}
+```
+
+```csharp
+var engine = new LuaEngine();
+engine.Globals[engine.CreateString("shop")] = engine.Binding<Shop.LuaBinding>().ToLua(new Shop());
+var chunk = (LuaLoadResult.Loaded)engine.Load(
+    """
+    local found, price = shop:try_get_price("rope")
+    local prices = { 3, 1, 2 }
+    shop:sort(prices)
+    return shop:find(2) .. ", " .. shop:find("rope") .. ", " .. price .. ", " .. shop:pack("box", "a", "b") .. ", " .. prices[1]
+    """,
+    "=sample");
+Console.WriteLine(engine.Call(chunk.Function).AsString()); // shelf 2, 1 rope, 1.5, box: a+b, 1
+```
+
+- **The narrowest overload that takes the arguments is called,** wherever it is declared: `int` before `long` before
+  `double`, `char` before `string`, a class before its base, a `[LuaTable]` type before a list, a dictionary and `LuaTable`,
+  and `LuaValue` last. Earlier parameters decide before later ones. As elsewhere, `"10"` isn't a number.
+- **Two overloads that a call can't tell apart are a build error,** such as `Give(float)` and `Give(double)`. Give one another name.
+- **If none fits,** the script gets an error such as `no overload of 'find' takes (boolean): expected (integer) or
+  (string [, integer])`.
+- **An `[LuaMarshaler]` of your own is tried before all else.** One that takes any value hides the overloads after it.
+- **Nil or no argument gives an optional parameter its default.** Trailing nils don't count as arguments, so an overload
+  isn't picked by them.
+- **`out` and `ref` parameters are further results,** after the method's own. An `out` parameter takes no argument.
+- **A span is a buffer for the call,** so it makes no garbage for numbers. A `Span<T>` is written back to the script's table when
+  the method returns, and not if it throws. `ReadOnlySpan<char>` and `ReadOnlySpan<byte>` take a string.
+- **`params` can be an array or a `ReadOnlySpan<T>`.** An array is new at each call.
+- **`[LuaInclude]` takes all of a method's overloads.** To pick one, list its types:
+  `[LuaInclude("Parse", Parameters = new[] { typeof(string) })]`.
 
 ### What scripts see
 

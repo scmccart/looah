@@ -130,7 +130,7 @@ internal static class Symbols
     }
 
     /// <summary>A type's base classes, the nearest first, without <see cref="object"/> and <see cref="ValueType"/>.</summary>
-    public static IEnumerable<INamedTypeSymbol> Bases(INamedTypeSymbol type)
+    public static IEnumerable<INamedTypeSymbol> Bases(ITypeSymbol type)
     {
         for (var current = type.BaseType; current is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) }; current = current.BaseType)
         {
@@ -160,6 +160,12 @@ internal static class Symbols
             : null;
 
     public static object? Named(AttributeData attribute, string name) => attribute.NamedArguments.FirstOrDefault(a => a.Key == name).Value.Value;
+
+    /// <summary>The types a named argument lists, or null if it isn't given.</summary>
+    public static ITypeSymbol?[]? NamedTypes(AttributeData attribute, string name) =>
+        attribute.NamedArguments.FirstOrDefault(a => a.Key == name).Value is { Kind: TypedConstantKind.Array, IsNull: false } types
+            ? types.Values.Select(v => v.Value as ITypeSymbol).ToArray()
+            : null;
 
     public static NamingPolicy NamingOf(IAssemblySymbol assembly) =>
         Attribute(assembly, RuntimeNames.NamingAttribute) is { } attribute && Argument(attribute, 0) is int naming ? (NamingPolicy)naming : NamingPolicy.SnakeCase;

@@ -70,6 +70,17 @@ internal sealed record Conversion(ConversionKind Kind, string Type, string Displ
     /// <summary>Whether the host asked for this conversion, so that a binding of the type doesn't replace it.</summary>
     public bool IsChosen { get; init; }
 
+    /// <summary>The values it takes, but for nil.</summary>
+    public LuaForm Takes { get; init; }
+
+    /// <summary>
+    /// How it is taken if a binding converts it. A class has a lower level than its bases and interfaces.
+    /// </summary>
+    public LuaForm TakesBound { get; init; }
+
+    /// <summary>Whether it takes any value, nil too.</summary>
+    public bool TakesAll => Kind == ConversionKind.BuiltIn && Type == RuntimeNames.Value;
+
     /// <summary>
     /// Whether nothing can be done with the type's default value: a struct that is a view of a table. A table that lacks one
     /// has to be refused at once, or the host finds out only at its first use, and not as a script's error.
@@ -127,34 +138,6 @@ internal sealed record PropertyModel(string Name, string Display, Conversion Con
 
 /// <summary>The text around the value in the statement that assigns it: <c>self.X = </c>, or <c>SetX(self, </c> and <c>)</c>.</summary>
 internal sealed record Setter(string Before, string After);
-
-/// <param name="Name">What scripts call it, or a metamethod's event.</param>
-/// <param name="Display">What the host calls it, for messages.</param>
-/// <param name="Target">What to call: <c>self.Heal</c>, a static method's full name, or an operator.</param>
-/// <param name="Self">How it gets the object.</param>
-/// <param name="Parameters">How the arguments cross, without the object's.</param>
-/// <param name="Result">How the result crosses, or null for void.</param>
-/// <param name="Place">Where it is declared.</param>
-internal sealed record MethodModel(
-    string Name, string Display, string Target, SelfForm Self, EquatableArray<Conversion> Parameters, Conversion? Result, SourcePlace Place);
-
-internal enum SelfForm
-{
-    /// <summary>The object is what the method is called on.</summary>
-    Instance,
-
-    /// <summary>The object is a static method's first argument.</summary>
-    FirstArgument,
-
-    /// <summary>All of Lua's arguments are parameters, as in a metamethod, either operand of which can be the object.</summary>
-    None,
-
-    /// <summary>As <see cref="None"/>, but the target is a C# operator, which can't be called by name.</summary>
-    Operator,
-
-    /// <summary>The method takes the call context and reads the arguments itself.</summary>
-    Context,
-}
 
 /// <summary>A type to add code to: everything the output depends on, and no symbols (pure-core R5).</summary>
 /// <param name="Namespace">Its namespace, or empty.</param>

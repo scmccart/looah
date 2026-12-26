@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 
 namespace Looah.Generators;
@@ -26,22 +27,26 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
             Open($"{model.Declaration} : {bases}");
         }
 
-        Constructor(name);
+        // Those of one name are overloads, in the order to try them.
+        var methods = model.Methods.GroupBy(m => m.Name).Select(g => g.ToList()).ToList();
+        var metamethods = model.Metamethods.GroupBy(m => m.Name).Select(g => g.ToList()).ToList();
+        Constructor(name, methods, metamethods);
         Line();
         Line($"public static {name} Create({RuntimeNames.Engine} engine) => new {name}(engine);");
         Properties();
-        for (var i = 0; i < model.Methods.Count; i++)
+        for (var i = 0; i < methods.Count; i++)
         {
-            Method(model.Methods[i], "LuaMethod" + Number(i));
+            Methods(methods[i], "LuaMethod" + Number(i), counted: true);
         }
 
-        for (var i = 0; i < model.Metamethods.Count; i++)
+        for (var i = 0; i < metamethods.Count; i++)
         {
-            Method(model.Metamethods[i], "LuaMetamethod" + Number(i));
+            // An operator always gets its operands, whatever they are.
+            Methods(metamethods[i], "LuaMetamethod" + Number(i), counted: metamethods[i][0].Name == "__call");
         }
     }
 
-    private void Constructor(string name)
+    private void Constructor(string name, List<List<MethodModel>> methods, List<List<MethodModel>> metamethods)
     {
         Line($"private {name}({RuntimeNames.Engine} engine)");
         Line($"    : base(engine, {Literal(model.LuaName)}{(model.Identity ? "" : ", identity: false")}{(model.Extends is null ? "" : $", extends: engine.Binding<{model.Extends}>()")})");
@@ -52,14 +57,14 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
             Line($"base.DefineProperty({Literal(property.Name)}, {Number(i)}{(property.Get is null ? ", canRead: false" : "")}{(property.Set is null ? "" : ", canWrite: true")});");
         }
 
-        for (var i = 0; i < model.Methods.Count; i++)
+        for (var i = 0; i < methods.Count; i++)
         {
-            Line($"base.DefineMethod({Literal(model.Methods[i].Name)}, LuaMethod{Number(i)});");
+            Line($"base.DefineMethod({Literal(methods[i][0].Name)}, LuaMethod{Number(i)});");
         }
 
-        for (var i = 0; i < model.Metamethods.Count; i++)
+        for (var i = 0; i < metamethods.Count; i++)
         {
-            Line($"base.DefineMetamethod({Literal(model.Metamethods[i].Name)}, LuaMetamethod{Number(i)});");
+            Line($"base.DefineMetamethod({Literal(metamethods[i][0].Name)}, LuaMetamethod{Number(i)});");
         }
 
         Close();
@@ -109,9 +114,11 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         }
     }
 
-    private void Method(MethodModel method, string name)
+    // The function of one method, or of its overloads.
+    private void Methods(List<MethodModel> overloads, string name, bool counted)
     {
         Line();
+        var method = overloads[0];
         if (method.Self == SelfForm.Context)
         {
             Line($"private int {name}(ref {RuntimeNames.CallContext} c) => {method.Target}(ref c);");
@@ -119,45 +126,227 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         }
 
         Open($"private int {name}(ref {RuntimeNames.CallContext} c)");
-        var first = method.Self is SelfForm.Instance or SelfForm.FirstArgument ? 1 : 0;
-        if (first > 0)
+        if (method.First > 0)
         {
             Line("var self = base.Self(ref c);");
         }
 
-        for (var i = 0; i < method.Parameters.Count; i++)
+        if (overloads.Count == 1)
         {
-            var parameter = method.Parameters[i];
-            Line($"{parameter.DeclaredType} a{Number(i + first)} = {Argument(parameter, Number(i + first))};");
-        }
-
-        var arguments = Enumerable.Range(first, method.Parameters.Count).Select(i => "a" + Number(i));
-        var call = method.Self switch
-        {
-            SelfForm.Operator => method.Parameters.Count == 1 ? $"({method.Target}a0)" : $"(a0 {method.Target} a1)",
-            SelfForm.FirstArgument => $"{method.Target}({string.Join(", ", arguments.Prepend("self"))})",
-            _ => $"{method.Target}({string.Join(", ", arguments)})",
-        };
-        if (method.Result is null)
-        {
-            Line(call + ";");
-            Line("return 0;");
+            Arguments(method);
+            Call(method);
         }
         else
         {
-            Line($"return c.Return({ToLua(method.Result, call)});");
+            if (counted)
+            {
+                Line("var given = c.GivenCount;");
+            }
+
+            foreach (var overload in overloads)
+            {
+                Open(counted ? $"if ({Takes(overload)})" : "");
+                if (counted && Overloads.IsAlone(overload, overloads))
+                {
+                    Arguments(overload);
+                    Call(overload);
+                }
+                else
+                {
+                    Try(overload);
+                }
+
+                Close();
+                Line();
+            }
+
+            Line($"return c.NoOverload({Literal(method.Name)}, {Number(method.First)}, {Literal(Overloads.Describe(overloads))});");
         }
 
         Close();
     }
 
-    // The converted argument n.
-    private string Argument(Conversion conversion, string n) => conversion.Kind switch
+    // Whether an overload takes as many arguments as are given.
+    private static string Takes(MethodModel method)
     {
-        ConversionKind.BuiltIn => OrNull(conversion, $"c[{n}]", $"c.Argument<{conversion.Type}>({n})"),
-        ConversionKind.Binding => OrNull(conversion, $"c[{n}]", $"{Binding(conversion)}.Argument(ref c, {n})"),
-        _ => $"c.Argument<{conversion.DeclaredType}, {conversion.Marshaler}>({n})",
+        var least = Number(method.Min + method.First);
+        return method.Max == int.MaxValue ? $"given >= {least}"
+            : method.Min == method.Max ? $"given == {least}"
+            : $"given >= {least} && given <= {Number(method.Max + method.First)}";
+    }
+
+    // The arguments converted, or the error of the first that doesn't.
+    private void Arguments(MethodModel method)
+    {
+        var arguments = method.Arguments;
+        for (var i = 0; i < arguments.Length; i++)
+        {
+            var argument = arguments[i];
+            var n = Number(i + method.First);
+            Line($"{Declaration(argument)} a{n} = {(NilValue(argument) is { } value ? $"c[{n}].IsNil ? {value} : " : "")}{Argument(argument, n)};");
+        }
+    }
+
+    // Calls an overload if the arguments convert.
+    private void Try(MethodModel method)
+    {
+        // First those that cost least, and allocate nothing (D-091).
+        var arguments = method.Arguments.Select((a, i) => (Argument: a, N: Number(i + method.First))).OrderBy(a => CostOf(a.Argument)).ToList();
+        foreach (var (argument, n) in arguments)
+        {
+            if (NilValue(argument) is { } value)
+            {
+                Line($"{(argument.IsList ? Buffer(argument) : argument.Conversion.DeclaredType)} {Converted(argument, n)} = {value};");
+            }
+        }
+
+        if (arguments.Count > 0)
+        {
+            Open($"if ({string.Join(" && ", arguments.Select(a => TryArgument(a.Argument, a.N)))})");
+        }
+
+        foreach (var (argument, n) in arguments.Where(a => Converted(a.Argument, a.N) != "a" + a.N))
+        {
+            Line($"using var a{n} = {Converted(argument, n)};");
+        }
+
+        Call(method);
+        if (arguments.Count > 0)
+        {
+            Close();
+        }
+    }
+
+    private static int CostOf(ParameterModel argument) =>
+        argument.IsRest || argument.IsList || argument.Conversion.Kind is not (ConversionKind.BuiltIn or ConversionKind.Binding) ? 2
+        : argument.Conversion.Type == "string" ? 1
+        : 0;
+
+    // What nil is without a conversion, or null if nil is converted.
+    private static string? NilValue(ParameterModel argument) =>
+        argument.Default ?? (argument.Passing is not (Passing.Rest or Passing.RestSpan) && !argument.IsList
+            && argument.Conversion is { Kind: ConversionKind.BuiltIn or ConversionKind.Binding, Null: not NullForm.None } ? "null" : null);
+
+    // The variable an attempt converts to. A buffer is given back only by the overload that is called: one that another
+    // argument rules out is left to the garbage collector.
+    private static string Converted(ParameterModel argument, string n) => (argument.IsList || argument.Passing == Passing.RestSpan ? "s" : "a") + n;
+
+    private static string Buffer(ParameterModel argument) =>
+        $"{RuntimeNames.SpanArgument}<{argument.Conversion.DeclaredType}, {argument.Conversion.Marshaler}>";
+
+    private static string Declaration(ParameterModel argument) => argument.Passing switch
+    {
+        Passing.Rest => "var",
+        Passing.RestSpan => "using var",
+        _ => argument.IsList ? "using " + Buffer(argument) : argument.Conversion.DeclaredType,
     };
+
+    private void Call(MethodModel method)
+    {
+        var next = method.First;
+        var arguments = method.Parameters.Select((p, i) => p.IsArgument ? Pass(p, "a" + Number(next++)) : $"out {p.Conversion.DeclaredType} o{Number(i)}").ToList();
+        var call = method.Self switch
+        {
+            SelfForm.Operator => method.Parameters.Count == 1 ? $"({method.Target}a0)" : $"(a0 {method.Target} a1)",
+            SelfForm.FirstArgument => $"{method.Target}({string.Join(", ", arguments.Prepend(method.SelfArgument))})",
+            _ => $"{method.Target}({string.Join(", ", arguments)})",
+        };
+
+        // What is done with a result once the method has returned.
+        next = method.First;
+        var stored = new List<string>();
+        var others = new List<string>();
+        for (var i = 0; i < method.Parameters.Count; i++)
+        {
+            var parameter = method.Parameters[i];
+            var name = parameter.IsArgument ? "a" + Number(next++) : "o" + Number(i);
+            if (parameter.Passing == Passing.Span)
+            {
+                stored.Add(name + ".Store();");
+            }
+
+            if (parameter.IsResult)
+            {
+                others.Add(ToLua(parameter.Conversion, name));
+            }
+        }
+
+        if (method.Result is not null)
+        {
+            var isLast = stored.Count == 0 && others.Count == 0;
+            others.Insert(0, ToLua(method.Result, isLast ? call : "result"));
+            call = isLast ? "" : "var result = " + call;
+        }
+
+        if (call.Length > 0)
+        {
+            Line(call + ";");
+        }
+
+        stored.ForEach(Line);
+        if (others.Count == 1)
+        {
+            Line($"return c.Return({others[0]});");
+            return;
+        }
+
+        others.ForEach(o => Line($"c.Push({o});"));
+        Line($"return {Number(others.Count)};");
+    }
+
+    // An argument, of exactly the parameter's type.
+    private static string Pass(ParameterModel parameter, string name) => parameter.Passing switch
+    {
+        Passing.In => "in " + name,
+        Passing.Ref => "ref " + name,
+        Passing.RestSpan or Passing.ReadOnlySpan => $"(global::System.ReadOnlySpan<{parameter.Conversion.DeclaredType}>){name}.Span",
+        Passing.Span => name + ".Span",
+        Passing.Characters => $"(global::System.ReadOnlySpan<char>){name}",
+        Passing.Bytes => name + ".AsSpan()",
+        _ => name,
+    };
+
+    // Argument n converted, which isn't nil if NilValue says what nil is.
+    private string Argument(ParameterModel argument, string n)
+    {
+        var conversion = argument.Conversion;
+        var types = $"<{conversion.DeclaredType}, {conversion.Marshaler}>";
+        return argument.Passing switch
+        {
+            Passing.Rest => $"c.Rest{types}({n})",
+            Passing.RestSpan => $"c.RestSpan{types}({n})",
+            Passing.Span => $"c.SpanArgument{types}({n}, stored: true)",
+            Passing.ReadOnlySpan => $"c.SpanArgument{types}({n})",
+            _ => conversion.Kind switch
+            {
+                ConversionKind.BuiltIn => $"c.Argument<{conversion.Type}>({n})",
+                ConversionKind.Binding => $"{Binding(conversion)}.Argument(ref c, {n})",
+                _ => $"c.Argument{types}({n})",
+            },
+        };
+    }
+
+    // Whether argument n converts, and the variable it gives.
+    private string TryArgument(ParameterModel argument, string n)
+    {
+        var conversion = argument.Conversion;
+        var types = $"<{conversion.DeclaredType}, {conversion.Marshaler}>";
+        var hasNil = NilValue(argument) is not null;
+        var result = $"out {(hasNil ? "" : "var ")}{Converted(argument, n)}";
+        var converts = argument.Passing switch
+        {
+            Passing.Rest => $"c.TryRest{types}({n}, {result})",
+            Passing.RestSpan => $"c.TryRestSpan{types}({n}, {result})",
+            Passing.Span or Passing.ReadOnlySpan => $"c.TrySpanArgument{types}({n}, stored: {(argument.Passing == Passing.Span ? "true" : "false")}, {result})",
+            _ => conversion.Kind switch
+            {
+                ConversionKind.BuiltIn => $"c.TryArgument<{conversion.Type}>({n}, {result})",
+                ConversionKind.Binding => $"{Binding(conversion)}.TryArgument(ref c, {n}, {result})",
+                _ => $"c.TryArgument{types}({n}, {result})",
+            },
+        };
+        return hasNil ? $"(c[{n}].IsNil || {converts})" : converts;
+    }
 
     // The value a script assigns.
     private string Assigned(Conversion conversion) => conversion.Kind switch

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace Looah.Generators;
@@ -89,7 +90,7 @@ internal static class BindingResolver
         var bindings = bound.Where(b => b.Type == conversion.Type && !conversion.IsChosen).ToList();
         if (bindings.Count == 1)
         {
-            return conversion with { Kind = ConversionKind.Binding, Target = bindings[0].Binding };
+            return conversion with { Kind = ConversionKind.Binding, Target = bindings[0].Binding, Takes = conversion.TakesBound };
         }
 
         if (hasParts && bindings.Count == 0)
@@ -119,14 +120,16 @@ internal static class BindingResolver
         {
             if (names.TryGetValue(name, out var first))
             {
-                problems.Add(new(Diagnostics.NameClash, place,
-                    $"'{first}' and '{display}' are both '{name}' to scripts. Give one another name; overloads aren't supported."));
+                Clash(first, display, name, place, "");
                 return false;
             }
 
             names.Add(name, display);
             return true;
         }
+
+        void Clash(string first, string second, string name, SourcePlace place, string why) =>
+            problems.Add(new(Diagnostics.NameClash, place, $"'{first}' and '{second}' are both '{name}' to scripts{why}. Give one another name."));
 
         // The base's binding accepts this one's objects, so a script could always use its member instead (D-086).
         bool TakeMember(string name, string display, SourcePlace place)
@@ -144,22 +147,62 @@ internal static class BindingResolver
         EquatableArray<MethodModel> ResolveAll(EquatableArray<MethodModel> methods, Func<string, string, SourcePlace, bool> take)
         {
             var resolved = new List<MethodModel>();
-            foreach (var method in methods)
+            foreach (var group in methods.GroupBy(m => m.Name))
             {
-                if (!take(method.Name, method.Display, method.Place))
+                var first = group.First();
+                if (!take(first.Name, first.Display, first.Place))
                 {
                     continue;
                 }
 
-                var parameters = method.Parameters.Select(p => Convert(p, method.Place, bound, problems)).ToList();
-                var result = method.Result is null ? null : Convert(method.Result, method.Place, bound, problems);
-                if (!parameters.Contains(null) && (method.Result is null || result is not null))
+                var overloads = new List<MethodModel>();
+                foreach (var method in group)
                 {
-                    resolved.Add(method with { Parameters = parameters.Select(p => p!).ToEquatable(), Result = result });
+                    if (ResolveMethod(method) is { } known && !Clashes(known, overloads))
+                    {
+                        overloads.Add(known);
+                    }
+                }
+
+                if (overloads.Count > 0)
+                {
+                    resolved.AddRange(Overloads.InOrder(overloads));
                 }
             }
 
             return resolved.ToEquatable();
+        }
+
+        MethodModel? ResolveMethod(MethodModel method)
+        {
+            var parameters = method.Parameters
+                .Select(p => Convert(p.Conversion, method.Place, bound, problems) is { } conversion ? p with { Conversion = conversion } : null)
+                .ToList();
+            var result = method.Result is null ? null : Convert(method.Result, method.Place, bound, problems);
+            return parameters.Contains(null) || (method.Result is not null && result is null)
+                ? null
+                : method with { Parameters = parameters.Select(p => p!).ToEquatable(), Result = result };
+        }
+
+        bool Clashes(MethodModel method, List<MethodModel> others)
+        {
+            foreach (var other in others)
+            {
+                if (method.Self == SelfForm.Context || other.Self == SelfForm.Context)
+                {
+                    Clash(other.Display, method.Display, method.Name, method.Place, ", and one that takes the call context can't have overloads");
+                    return true;
+                }
+
+                if (Overloads.Ambiguity(other, method) is { } count)
+                {
+                    var arguments = count switch { 0 => "no arguments", 1 => "1 argument", _ => $"{count.ToString(CultureInfo.InvariantCulture)} arguments" };
+                    Clash(other.Display, method.Display, method.Name, method.Place, $", and a call with {arguments} can't tell which it means");
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         var properties = new List<PropertyModel>();

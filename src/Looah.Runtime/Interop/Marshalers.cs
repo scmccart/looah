@@ -317,7 +317,11 @@ internal static class LuaSequence
     }
 
     /// <summary>Starts to read a list, and counts and charges the storage for its items, which the caller allocates.</summary>
-    public static bool TryEnter<T>(ref LuaReading reading, LuaValue value, [NotNullWhen(true)] out LuaTable? table, out int count)
+    public static bool TryEnter<T>(ref LuaReading reading, LuaValue value, [NotNullWhen(true)] out LuaTable? table, out int count) =>
+        TryEnter(ref reading, value, out table, out count) && TryTake<T>(ref reading, count);
+
+    /// <summary>Starts to read a list, for a caller that counts its items.</summary>
+    public static bool TryEnter(ref LuaReading reading, LuaValue value, [NotNullWhen(true)] out LuaTable? table, out int count)
     {
         count = 0;
         if (!reading.TryEnter(value, out table))
@@ -348,9 +352,7 @@ internal static class LuaSequence
         }
 
         // A border can be far past the entries (t[2^30] = 1), and storage of that length is not to be allocated.
-        return count <= table.Capacity
-            ? TryTake<T>(ref reading, count)
-            : reading.Refuse("table too sparse to be a list");
+        return count <= table.Capacity || reading.Refuse("table too sparse to be a list");
     }
 
     /// <summary>
@@ -405,11 +407,15 @@ internal static class LuaSequence
     public static bool TryShareItem<T>(ref LuaReading reading, T item) =>
         reading.TryAdd(ViewElement<T>.SizeOf(item) ?? 0) && (!ViewElement<T>.IsLua || !reading.Holds || reading.Hold(ViewElement<T>.ToLua(reading.Engine, item)));
 
-    private static bool TryTake<T>(ref LuaReading reading, int count) => reading.TryTake(count) && reading.TryCharge<T>(count);
+    public static bool TryTake<T>(ref LuaReading reading, int count) =>reading.TryTake(count) && reading.TryCharge<T>(count);
 
+    /// <param name="reading">The conversion.</param>
+    /// <param name="table">The list.</param>
+    /// <param name="items">Gets its items.</param>
+    /// <param name="apart">Whether to count each item for as long as the host keeps it, as <paramref name="items"/> isn't kept.</param>
     // Not inlined, so that the JIT's budget for inlining goes to the loop: twice as fast.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static bool TryFill<T, TMarshaler>(ref LuaReading reading, LuaTable table, Span<T> items)
+    public static bool TryFill<T, TMarshaler>(ref LuaReading reading, LuaTable table, Span<T> items, bool apart = false)
         where TMarshaler : ILuaMarshaler<T>
     {
         // Most lists are in the array part alone. If a host's marshaler changes the table, this is what it was.
@@ -417,9 +423,15 @@ internal static class LuaSequence
         for (var i = 0; i < items.Length; i++)
         {
             var value = i < values.Length ? values[i] : table.RawGet(i + 1);
+            var start = typeof(T).IsValueType ? 0 : reading.Uncounted;
             if (!TMarshaler.TryFromLua(ref reading, value, out items[i]!))
             {
                 return reading.Fail<T, TMarshaler>(value, i + 1, out _);
+            }
+
+            if (!typeof(T).IsValueType && apart)
+            {
+                reading.KeepResult(items[i], start);
             }
         }
 
