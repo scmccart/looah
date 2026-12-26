@@ -31,6 +31,11 @@ public class HostileSourceTests
         "deep-closures", "deep-mixed",
         "too-deep-parens", "too-deep-unary", "too-deep-concat", "too-deep-pow", "too-deep-functions",
         "too-long-and-chain", "too-many-returns", "too-many-loop-locals",
+
+        // LuaJIT 3's syntax (add-luajit-3-syntax D12).
+        "safe-chain", "coalesce-chain", "bor-chain", "continues", "constants", "directives", "semicolons",
+        "deep-conditional", "deep-conditional-middle", "deep-short-functions", "too-long-safe-chain", "too-deep-conditional",
+        "too-deep-conditional-middle", "too-deep-short-functions", "too-deep-bnot",
     ];
 
     /// <summary>The cases PUC-Rio 5.1.5 rejects too, with the text its message starts with after the position.</summary>
@@ -43,6 +48,11 @@ public class HostileSourceTests
         ["too-deep-functions"] = "chunk has too many syntax levels",
         ["too-long-and-chain"] = "control structure too long",
         ["too-many-returns"] = "function or expression too complex",
+        ["too-long-safe-chain"] = "control structure too long",
+        ["too-deep-conditional"] = "chunk has too many syntax levels",
+        ["too-deep-conditional-middle"] = "chunk has too many syntax levels",
+        ["too-deep-short-functions"] = "chunk has too many syntax levels",
+        ["too-deep-bnot"] = "chunk has too many syntax levels",
         ["too-many-loop-locals"] = "main function has more than 200 local variables",
     };
 
@@ -121,7 +131,6 @@ public class HostileSourceTests
     private static string Source(string name) => name switch
     {
         "add-chain" => "x = " + Join("a", " + ", Links),
-        // Each 'and' or 'or' joins a jump list by walking it, as PUC-Rio does, so long ones are quadratic in both.
         "and-chain" => "x = " + Join("a", " and ", 30_000),
         "or-chain" => "x = " + Join("a", " or ", 30_000),
         "too-long-and-chain" => "x = " + Join("a", " and ", 50_000),
@@ -155,6 +164,22 @@ public class HostileSourceTests
         "too-many-loop-locals" => Repeat("for i = 1, 2 do ", 65) + Repeat(" end", 65),   // four locals per loop
         "deep-closures" => Repeat("local x = 1; f(function() ", DeepestAccepted / 2) + "return x" + Repeat(" end)", DeepestAccepted / 2),
         "deep-mixed" => "x = " + Repeat("{ f(a[(- ", DeepestAccepted / 5) + "1" + Repeat(")]) }", DeepestAccepted / 5),
+        "safe-chain" => "x = a" + Repeat("?.b", 40_000),
+        "too-long-safe-chain" => "x = a" + Repeat("?.b", Links),
+        "coalesce-chain" => "x = " + Join("a", " ?? ", Links),
+        "bor-chain" => "x = " + Join("a", " | ", Links),
+        "continues" => "while a do " + Repeat("if a then continue end ", 10_000) + "end",
+        // Each function's parameter is looked up among the constants in scope.
+        "constants" => string.Concat(Enumerable.Range(0, 190).Select(i => $"const c{i} = 1 ")) + Repeat("f(x -> x) ", 50_000),
+        "directives" => Repeat("\n# 1 \"n\"", Links) + "\nx = 1",
+        "semicolons" => Repeat(";", Links),
+        "deep-conditional" => "x = " + Repeat("a ? b : ", DeepestAccepted) + "c",
+        "deep-conditional-middle" => "x = " + Repeat("a ? (", DeepestAccepted / 2) + "b" + Repeat(") : c", DeepestAccepted / 2),
+        "deep-short-functions" => "x = " + Repeat("a -> ", DeepestAccepted / 2) + "a",
+        "too-deep-conditional" => "x = " + Repeat("a ? b : ", Links) + "c",
+        "too-deep-conditional-middle" => "x = " + Repeat("a ? (", Links),
+        "too-deep-short-functions" => "x = " + Repeat("a -> ", Links) + "a",
+        "too-deep-bnot" => "x = " + Repeat("~", Links) + "a",
         "too-deep-parens" => "x = " + Repeat("(", Links) + "a" + Repeat(")", Links),
         "too-deep-unary" => "x = " + Repeat("not ", Links) + "a",
         "too-deep-concat" => "x = " + Join("a", " .. ", Links),

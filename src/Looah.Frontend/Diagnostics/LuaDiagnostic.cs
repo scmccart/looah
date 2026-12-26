@@ -81,14 +81,29 @@ internal enum LuaDiagnosticKind
     /// <summary>A malformed <c>\x</c>, <c>\u{}</c> escape (LuaJIT's message).</summary>
     InvalidEscapeSequence,
 
-    /// <summary>A <c>goto</c> names no visible label (<see cref="LuaDiagnostic.Label"/>).</summary>
+    /// <summary>A <c>goto</c> names no visible label (<see cref="LuaDiagnostic.Named"/>).</summary>
     UndefinedLabel,
 
-    /// <summary>A label repeats one of the same block (<see cref="LuaDiagnostic.Label"/>).</summary>
+    /// <summary>A label repeats one of the same block (<see cref="LuaDiagnostic.Named"/>).</summary>
     DuplicateLabel,
 
-    /// <summary>A <c>goto</c> jumps forward into the scope of a local (<see cref="LuaDiagnostic.Label"/>).</summary>
+    /// <summary>A <c>goto</c> jumps forward into the scope of a local (<see cref="LuaDiagnostic.Named"/>).</summary>
     JumpIntoScope,
+
+    /// <summary><c>continue</c> in <c>repeat</c> jumps past a local that the condition can see (<see cref="LuaDiagnostic.Named"/>).</summary>
+    ContinueIntoScope,
+
+    /// <summary><c>continue</c> outside a loop.</summary>
+    NoLoopToContinue,
+
+    /// <summary>An assignment to a <c>const</c> (<see cref="LuaDiagnostic.Named"/>).</summary>
+    ConstAssignment,
+
+    /// <summary>A declaration of a name that is a <c>const</c> here (<see cref="LuaDiagnostic.Named"/>).</summary>
+    ConstRedeclaration,
+
+    /// <summary>A line <c># 12 "name"</c> that is not well formed, or whose number is too large.</summary>
+    MalformedLineDirective,
 
     /// <summary>Compiling the source would pass the caller's memory limit (<see cref="CompileMeter"/>).</summary>
     NotEnoughMemory,
@@ -114,11 +129,17 @@ internal abstract record LuaDiagnostic
     /// <summary>What went wrong.</summary>
     public abstract LuaDiagnosticKind Kind { get; }
 
-    /// <summary>The chunk name the source was compiled with.</summary>
+    /// <summary>The chunk name the message shows: the one the source was compiled with, or the one its last line directive gave.</summary>
     public string ChunkName { get; }
 
-    /// <summary>The line PUC-Rio reports: where the offending token ends.</summary>
+    /// <summary>The line the message shows, which PUC-Rio takes from where the offending token ends. Line directives change it.</summary>
     public int Line { get; }
+
+    /// <summary>
+    /// The same line counted in the source itself, whatever its line directives say; 0 if that isn't known, which it always
+    /// is in a source without them.
+    /// </summary>
+    public int PhysicalLine { get; init; }
 
     /// <summary>The 1-based byte column where the offending token starts.</summary>
     public int Column { get; }
@@ -223,15 +244,19 @@ internal abstract record LuaDiagnostic
     /// <summary>The message without position, as bytes; ASCII unless it names something from the source.</summary>
     private protected virtual byte[] TextBytes() => Encoding.ASCII.GetBytes(Text());
 
-    /// <summary>A <c>goto</c> or label error, naming a label and perhaps a local, with LuaJIT 2.1's text and no token.</summary>
-    public sealed record Label : LuaDiagnostic
+    private static bool HasName(LuaDiagnosticKind kind) =>
+        kind is LuaDiagnosticKind.UndefinedLabel or LuaDiagnosticKind.DuplicateLabel or LuaDiagnosticKind.JumpIntoScope
+            or LuaDiagnosticKind.ContinueIntoScope or LuaDiagnosticKind.ConstAssignment or LuaDiagnosticKind.ConstRedeclaration;
+
+    /// <summary>An error that names a label or a local instead of quoting a token, with LuaJIT 2.1's text.</summary>
+    public sealed record Named : LuaDiagnostic
     {
-        public Label(LuaDiagnosticKind kind, string name, string? local, string chunkName, int line, int column)
+        public Named(LuaDiagnosticKind kind, string name, string? local, string chunkName, int line, int column)
             : base(chunkName, line, column, null)
         {
-            if (kind is not (LuaDiagnosticKind.UndefinedLabel or LuaDiagnosticKind.DuplicateLabel or LuaDiagnosticKind.JumpIntoScope))
+            if (!HasName(kind))
             {
-                throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a label error.");
+                throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not an error that names something.");
             }
 
             Kind = kind;
@@ -242,42 +267,37 @@ internal abstract record LuaDiagnostic
         /// <inheritdoc/>
         public override LuaDiagnosticKind Kind { get; }
 
-        /// <summary>The label's name, as the IR holds names (ByteText.DecodeName).</summary>
+        /// <summary>The name of the label, the constant or, for a jump, the <c>goto</c>'s label or <c>continue</c>, as the IR holds names (ByteText.DecodeName).</summary>
         public string Name { get; }
 
-        /// <summary>For <see cref="LuaDiagnosticKind.JumpIntoScope"/>, the local whose scope the jump enters.</summary>
+        /// <summary>For a jump into a scope, the local whose scope it enters.</summary>
         public string? Local { get; }
 
         private protected override string Text() => ByteText.FromUtf8(TextBytes());
 
         private protected override byte[] TextBytes()
         {
-            var name = ByteText.NameBytes(Name);
-            var result = new List<byte>(64);
-            switch (Kind)
+            var (before, after) = Kind switch
             {
-                case LuaDiagnosticKind.UndefinedLabel:
-                    Add("undefined label '");
-                    result.AddRange(name);
-                    Add("'");
-                    break;
-                case LuaDiagnosticKind.DuplicateLabel:
-                    Add("duplicate label '");
-                    result.AddRange(name);
-                    Add("'");
-                    break;
-                default:
-                    Add("<goto ");
-                    result.AddRange(name);
-                    Add("> jumps into the scope of local '");
-                    result.AddRange(ByteText.NameBytes(Local!));
-                    Add("'");
-                    break;
+                LuaDiagnosticKind.UndefinedLabel => ("undefined label '", "'"),
+                LuaDiagnosticKind.DuplicateLabel => ("duplicate label '", "'"),
+                LuaDiagnosticKind.JumpIntoScope => ("<goto ", "> jumps into the scope of local '"),
+                LuaDiagnosticKind.ContinueIntoScope => ("<", "> jumps into the scope of local '"),
+                LuaDiagnosticKind.ConstAssignment => ("attempt to assign to const variable '", "'"),
+                LuaDiagnosticKind.ConstRedeclaration => ("attempt to re-declare const variable '", "'"),
+                _ => throw new System.Diagnostics.UnreachableException(),
+            };
+            var result = new List<byte>(64);
+            result.AddRange(Encoding.ASCII.GetBytes(before));
+            result.AddRange(ByteText.NameBytes(Name));
+            result.AddRange(Encoding.ASCII.GetBytes(after));
+            if (Local is not null)
+            {
+                result.AddRange(ByteText.NameBytes(Local));
+                result.Add((byte)'\'');
             }
 
             return [.. result];
-
-            void Add(string ascii) => result.AddRange(Encoding.ASCII.GetBytes(ascii));
         }
     }
 
@@ -287,8 +307,7 @@ internal abstract record LuaDiagnostic
         public Fixed(LuaDiagnosticKind kind, string chunkName, int line, int column, byte[]? near)
             : base(chunkName, line, column, near)
         {
-            if (kind is LuaDiagnosticKind.Expected or LuaDiagnosticKind.ExpectedToClose or LuaDiagnosticKind.LimitExceeded
-                or LuaDiagnosticKind.UndefinedLabel or LuaDiagnosticKind.DuplicateLabel or LuaDiagnosticKind.JumpIntoScope)
+            if (kind is LuaDiagnosticKind.Expected or LuaDiagnosticKind.ExpectedToClose or LuaDiagnosticKind.LimitExceeded || HasName(kind))
             {
                 throw new ArgumentOutOfRangeException(nameof(kind), kind, "This kind carries data; use its own record.");
             }
@@ -324,9 +343,8 @@ internal abstract record LuaDiagnostic
             LuaDiagnosticKind.TooManyLocalVariables => "too many local variables",
             LuaDiagnosticKind.InvalidEscapeSequence => "invalid escape sequence",
             LuaDiagnosticKind.NotEnoughMemory => "not enough memory",
-            LuaDiagnosticKind.Expected or LuaDiagnosticKind.ExpectedToClose or LuaDiagnosticKind.LimitExceeded
-                or LuaDiagnosticKind.UndefinedLabel or LuaDiagnosticKind.DuplicateLabel or LuaDiagnosticKind.JumpIntoScope
-                => throw new System.Diagnostics.UnreachableException(),
+            LuaDiagnosticKind.NoLoopToContinue => "no loop to continue",
+            LuaDiagnosticKind.MalformedLineDirective => "malformed line number directive",
             _ => throw new System.Diagnostics.UnreachableException(),
         };
     }
@@ -357,17 +375,17 @@ internal abstract record LuaDiagnostic
     }
 
     /// <summary>A function exceeds one of Lua 5.1's limits.</summary>
-    /// <param name="FunctionLine">The line the function is defined on; 0 for the main chunk.</param>
+    /// <param name="FunctionLine">The line the function is defined on; null for the main chunk.</param>
     /// <param name="Max">The limit.</param>
     /// <param name="What">What is limited, such as <c>local variables</c>.</param>
-    public sealed record LimitExceeded(int FunctionLine, int Max, string What, string ChunkName, int Line, int Column)
+    public sealed record LimitExceeded(int? FunctionLine,int Max, string What, string ChunkName, int Line, int Column)
         : LuaDiagnostic(ChunkName, Line, Column, null)
     {
         /// <inheritdoc/>
         public override LuaDiagnosticKind Kind => LuaDiagnosticKind.LimitExceeded;
 
         private protected override string Text() =>
-            (FunctionLine == 0 ? "main function" : "function at line " + FunctionLine.ToString(CultureInfo.InvariantCulture))
+            (FunctionLine is { } line ? "function at line " + line.ToString(CultureInfo.InvariantCulture) : "main function")
             + " has more than " + Max.ToString(CultureInfo.InvariantCulture) + " " + What;
     }
 }

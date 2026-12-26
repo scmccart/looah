@@ -31,7 +31,7 @@ internal static class Instruction
     public const int FieldsPerFlush = 50;
 
     /// <summary>The number of opcodes.</summary>
-    public const int OpCodeCount = (int)OpCode.VarArg + 1;
+    public const int OpCodeCount = (int)OpCode.BNot + 1;
 
     private const int PosA = 6;
     private const int PosC = 14;
@@ -47,7 +47,8 @@ internal static class Instruction
             or OpCode.SetTable or OpCode.NewTable or OpCode.Self or OpCode.Add or OpCode.Sub or OpCode.Mul or OpCode.Div
             or OpCode.Mod or OpCode.Pow or OpCode.Unm or OpCode.Not or OpCode.Len or OpCode.Concat or OpCode.Eq
             or OpCode.Lt or OpCode.Le or OpCode.Test or OpCode.TestSet or OpCode.Call or OpCode.TailCall
-            or OpCode.Return or OpCode.TForLoop or OpCode.SetList or OpCode.Close or OpCode.VarArg => OpMode.Abc,
+            or OpCode.Return or OpCode.TForLoop or OpCode.SetList or OpCode.Close or OpCode.VarArg
+            or OpCode.BAnd or OpCode.BOr or OpCode.BXor or OpCode.Shl or OpCode.Shr or OpCode.Sar or OpCode.BNot => OpMode.Abc,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, null),
     };
 

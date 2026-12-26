@@ -89,6 +89,17 @@ public readonly struct LuaCallLevel
         _ => LuaFunction.HostSource,
     };
 
+    /// <summary>
+    /// The name the function's chunk was loaded with, as <see cref="LuaFunction.ChunkName"/>, which a script can't change;
+    /// <c>=(tail call)</c> for a tail call.
+    /// </summary>
+    public string ChunkName => Check() switch
+    {
+        LevelKind.Frame => Frame().Function.ChunkName,
+        LevelKind.TailCall => "=(tail call)",
+        _ => LuaFunction.HostSource,
+    };
+
     /// <summary>The chunk name as messages print it, as <see cref="LuaFunction.ShortSource"/>; <c>(tail call)</c> for a tail call.</summary>
     public string ShortSource => Check() switch
     {

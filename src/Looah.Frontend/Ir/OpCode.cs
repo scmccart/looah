@@ -1,7 +1,7 @@
 namespace Looah.Frontend.Ir;
 
 /// <summary>
-/// The register IR's instructions: Lua 5.1's set, in Lua 5.1's order (design D3, D-017).
+/// The register IR's instructions: Lua 5.1's set, in Lua 5.1's order (design D3, D-017), and then the bit operators.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -152,6 +152,30 @@ internal enum OpCode : byte
     /// Only in a function whose <see cref="Proto.Varargs"/> is not <see cref="VarargKind.None"/>.
     /// </summary>
     VarArg,
+
+    // LuaJIT's bit operators (add-luajit-3-syntax D10), after Lua 5.1's instructions, which keep their numbers. Their
+    // operands must be numbers: a string isn't converted, and no metamethod is looked up.
+
+    /// <summary><c>R(A) = RK(B) &amp; RK(C)</c>.</summary>
+    BAnd,
+
+    /// <summary><c>R(A) = RK(B) | RK(C)</c>.</summary>
+    BOr,
+
+    /// <summary><c>R(A) = RK(B) ~ RK(C)</c>, exclusive or.</summary>
+    BXor,
+
+    /// <summary><c>R(A) = RK(B) &lt;&lt; RK(C)</c>.</summary>
+    Shl,
+
+    /// <summary><c>R(A) = RK(B) &gt;&gt; RK(C)</c>, shifting in zeros.</summary>
+    Shr,
+
+    /// <summary><c>R(A) = RK(B) ~&gt;&gt; RK(C)</c>, shifting in the sign.</summary>
+    Sar,
+
+    /// <summary><c>R(A) = ~R(B)</c>.</summary>
+    BNot,
 }
 
 /// <summary>How an instruction's operands are laid out.</summary>

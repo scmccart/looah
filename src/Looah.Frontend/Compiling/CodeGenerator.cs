@@ -11,19 +11,19 @@ namespace Looah.Frontend.Compiling;
 /// </summary>
 internal sealed class CodeGenerator
 {
-    private readonly string _chunkName;
+    private readonly bool _hasDirectives;
     private FuncState _fs = null!;
     private int _depth;
 
-    private CodeGenerator(string chunkName) => _chunkName = chunkName;
+    private CodeGenerator(bool hasDirectives) => _hasDirectives = hasDirectives;
 
     /// <exception cref="Diagnostics.CompileError">A function exceeds what the IR can encode.</exception>
-    public static Proto Compile(FunctionNode main, string chunkName) => new CodeGenerator(chunkName).Function(main);
+    public static Proto Compile(FunctionNode main) => new CodeGenerator(main.HasDirectives).Function(main);
 
     private Proto Function(FunctionNode node)
     {
         var parent = _fs;
-        _fs = new FuncState(node, _chunkName) { Line = node.LineDefined == 0 ? 1 : node.LineDefined };
+        _fs = new FuncState(node, _hasDirectives) { Line = node.IsMain ? 1 : node.LineDefined };
         _fs.ActivateLocals(0, node.ActiveParams);
         _fs.ReserveRegs(_fs.NActVars);
         Statements(node.Body);
@@ -68,10 +68,12 @@ internal sealed class CodeGenerator
             case LocalFunctionStmt s: LocalFunction(s); break;
             case FunctionStmt s: FunctionStatement(s); break;
             case AssignStmt s: Assign(s); break;
+            case CompoundAssignStmt s: CompoundAssign(s); break;
             case CallStmt s:
             {
-                var e = Expression(s.Call);
+                var e = Suffixed(s.Call, out var skip);
                 _fs.SetCode(e.Info, Instruction.WithC(_fs.GetCode(e.Info), 1));   // no results
+                _fs.PatchExits(skip);
                 break;
             }
 
@@ -96,7 +98,7 @@ internal sealed class CodeGenerator
     {
         if (++_depth > StackGuard.UncheckedLevels && !StackGuard.HasRoom())
         {
-            throw new CompileError(new LuaDiagnostic.Fixed(LuaDiagnosticKind.TooManySyntaxLevels, _chunkName, _fs.Line, 0, null));
+            throw _fs.Overflow(LuaDiagnosticKind.TooManySyntaxLevels);
         }
     }
 
@@ -160,12 +162,35 @@ internal sealed class CodeGenerator
         _fs.FixLine(s.Line);   // the definition happens on the line of 'function'
     }
 
+    /// <summary>The target of an assignment, which <see cref="FuncState.StoreVar"/> takes.</summary>
+    /// <param name="skip">The jumps of a chain with <c>?.</c>, to patch to the statement's end: nothing is evaluated then.</param>
+    private ExpDesc Target(Expr target, out int skip)
+    {
+        skip = ExpDesc.NoJump;
+        return target is SuffixedExpr s ? Suffixed(s, out skip) : Expression(target);
+    }
+
+    private void CompoundAssign(CompoundAssignStmt s)
+    {
+        var target = Target(s.Target, out var skip);
+        _fs.Line = s.OpLine;
+        var e = _fs.OldValue(in target);
+        _fs.Infix(s.Op, ref e);
+        var value = Expression(s.Value);
+        _fs.Line = s.AdjustLine;
+        _fs.Postfix(s.Op, ref e, ref value);
+        _fs.StoreVar(in target, ref e);
+        _fs.PatchExits(skip);
+    }
+
     private void Assign(AssignStmt s)
     {
         var targets = new ExpDesc[s.Targets.Length];
+        var skip = ExpDesc.NoJump;   // the parser allows ?. in a single target only
         for (var i = 0; i < targets.Length; i++)
         {
-            targets[i] = Expression(s.Targets[i]);
+            System.Diagnostics.Debug.Assert(skip == ExpDesc.NoJump);
+            targets[i] = Target(s.Targets[i], out skip);
             if (i > 0 && targets[i].Kind == ExpKind.Local)
             {
                 _fs.Line = s.Targets[i].EndLine;
@@ -198,6 +223,8 @@ internal sealed class CodeGenerator
             var top = ExpDesc.Of(ExpKind.NonRelocatable, _fs.FreeReg - 1);
             _fs.StoreVar(in targets[i], ref top);
         }
+
+        _fs.PatchExits(skip);
     }
 
     /// <summary>
@@ -240,7 +267,7 @@ internal sealed class CodeGenerator
     private void AdjustAssign(int nvars, int nexps, ref ExpDesc e)
     {
         var extra = nvars - nexps;
-        if (e.HasMultipleResults)
+        if (e.HasMultipleResults || e.Kind == ExpKind.SafeCall)   // one of the places where a?.b() gives all results
         {
             extra++;
             if (extra < 0)
@@ -286,6 +313,7 @@ internal sealed class CodeGenerator
     private void While(WhileStmt s)
     {
         var start = _fs.GetLabel();
+        ContinueLabel(s.ContinueLabel);
         var exit = Condition(s.Condition);
         EnterBlock(hasUpval: false, isBreakable: true);
         Block(s.Body);
@@ -295,12 +323,22 @@ internal sealed class CodeGenerator
         _fs.PatchToHere(exit);
     }
 
+    /// <summary>Puts the hidden label of a loop's <c>continue</c>s here, if it has any.</summary>
+    private void ContinueLabel(int label)
+    {
+        if (label >= 0)
+        {
+            _fs.Label(label, 1);
+        }
+    }
+
     private void Repeat(RepeatStmt s)
     {
         var start = _fs.GetLabel();
         var loop = EnterBlock(hasUpval: false, isBreakable: true);
         EnterBlock(s.Body.HasUpval, isBreakable: false);
         Statements(s.Body.Statements);
+        ContinueLabel(s.ContinueLabel);
         var exit = Condition(s.Condition);
         if (!s.Body.HasUpval)
         {
@@ -311,7 +349,7 @@ internal sealed class CodeGenerator
         {
             // Leave through a break so the captured locals are closed on every iteration.
             _fs.CodeAbc(OpCode.Close, loop.NActVar, 0, 0);
-            _fs.Concat(ref loop.BreakList, _fs.Jump());
+            _fs.Prepend(ref loop.BreakList, _fs.Jump());
             _fs.PatchToHere(exit);
             LeaveBlock();
             _fs.PatchList(_fs.Jump(), start);
@@ -327,7 +365,7 @@ internal sealed class CodeGenerator
         for (var i = 1; i < s.Clauses.Length; i++)
         {
             _fs.Line = s.Clauses[i - 1].Then.LastLine;
-            _fs.Concat(ref escape, _fs.Jump());
+            _fs.Prepend(ref escape, _fs.Jump());
             _fs.PatchToHere(falseList);
             falseList = TestThenBlock(s.Clauses[i]);
         }
@@ -335,13 +373,13 @@ internal sealed class CodeGenerator
         if (s.Else is not null)
         {
             _fs.Line = s.Clauses[s.Clauses.Length - 1].Then.LastLine;
-            _fs.Concat(ref escape, _fs.Jump());
+            _fs.Prepend(ref escape, _fs.Jump());
             _fs.PatchToHere(falseList);
             Block(s.Else);
         }
         else
         {
-            _fs.Concat(ref escape, falseList);
+            _fs.Prepend(ref escape, falseList);
         }
 
         _fs.PatchToHere(escape);
@@ -371,7 +409,7 @@ internal sealed class CodeGenerator
             _fs.ReserveRegs(1);
         }
 
-        ForBody(s.FirstLocal, baseReg, s.ForLine, 1, isNumeric: true, s.DoLine, s.ScopeHasUpval, s.Body);
+        ForBody(s.FirstLocal, baseReg, s.ForLine, 1, isNumeric: true, s.DoLine, s.ScopeHasUpval, s.Body, s.ContinueLabel);
         LeaveBlock();
     }
 
@@ -383,11 +421,12 @@ internal sealed class CodeGenerator
         _fs.Line = s.AdjustLine;
         AdjustAssign(3, count, ref e);
         _fs.CheckStack(3);   // room to call the generator
-        ForBody(s.FirstLocal, baseReg, s.InLine, s.VarCount, isNumeric: false, s.DoLine, s.ScopeHasUpval, s.Body);
+        ForBody(s.FirstLocal, baseReg, s.InLine, s.VarCount, isNumeric: false, s.DoLine, s.ScopeHasUpval, s.Body, s.ContinueLabel);
         LeaveBlock();
     }
 
-    private void ForBody(int firstLocal, int baseReg, int line, int nvars, bool isNumeric, int doLine, bool scopeHasUpval, Block body)
+    private void ForBody(
+        int firstLocal, int baseReg, int line, int nvars, bool isNumeric, int doLine, bool scopeHasUpval, Block body, int continueLabel)
     {
         _fs.ActivateLocals(firstLocal, 3);
         _fs.Line = doLine;
@@ -398,6 +437,7 @@ internal sealed class CodeGenerator
         Block(body);
         _fs.Line = body.LastLine;
         LeaveBlock();
+        ContinueLabel(continueLabel);
         _fs.PatchToHere(prep);
         var endFor = isNumeric
             ? _fs.CodeAsBx(OpCode.ForLoop, baseReg, ExpDesc.NoJump)
@@ -459,7 +499,7 @@ internal sealed class CodeGenerator
             _fs.CodeAbc(OpCode.Close, bl.NActVar, 0, 0);
         }
 
-        _fs.Concat(ref bl.BreakList, _fs.Jump());
+        _fs.Prepend(ref bl.BreakList, _fs.Jump());
     }
 
     // ---- Expressions ----
@@ -544,9 +584,38 @@ internal sealed class CodeGenerator
                 return e;
             }
 
-            case SuffixedExpr s: return Suffixed(s);
+            case ConditionalExpr c: return Conditional(c);
+            case SuffixedExpr s:
+            {
+                var e = Suffixed(s, out var exits);
+                if (exits != ExpDesc.NoJump)
+                {
+                    _fs.Line = s.EndLine;
+                    _fs.EndSafeChain(ref e, exits);
+                }
+
+                return e;
+            }
+
             default: throw new System.Diagnostics.UnreachableException();
         }
+    }
+
+    /// <summary>Both operands go to the first free register, and there the result is.</summary>
+    private ExpDesc Conditional(ConditionalExpr c)
+    {
+        var otherwise = Condition(c.Condition);
+        var result = Expression(c.Then);
+        _fs.Line = c.Then.EndLine;
+        _fs.ToNextRegister(ref result);
+        var end = _fs.Jump();
+        _fs.PatchToHere(otherwise);
+        _fs.FreeExp(ref result);
+        result = Expression(c.Else);
+        _fs.Line = c.EndLine;
+        _fs.ToNextRegister(ref result);
+        _fs.PatchToHere(end);
+        return result;
     }
 
     private ExpDesc Name(NameExpr n) => n.Var switch
@@ -557,11 +626,23 @@ internal sealed class CodeGenerator
         _ => throw new System.Diagnostics.UnreachableException(),
     };
 
-    private ExpDesc Suffixed(SuffixedExpr s)
+    /// <param name="exits">
+    /// The jumps that skip the rest of a chain with <c>?.</c>, taken with nil in the first register that was free before
+    /// it. Every step leaves its result there, so that is where each <c>?.</c> tests it (add-luajit-3-syntax D4).
+    /// </param>
+    private ExpDesc Suffixed(SuffixedExpr s, out int exits)
     {
+        exits = ExpDesc.NoJump;
         var v = Expression(s.Primary);
         foreach (var suffix in s.Suffixes)
         {
+            if (suffix.IsSafe)
+            {
+                _fs.Line = suffix.PrevLine;
+                _fs.ToNextRegister(ref v);
+                _fs.ExitIfNil(v.Info, ref exits);
+            }
+
             switch (suffix)
             {
                 case FieldSuffix f:
@@ -584,6 +665,11 @@ internal sealed class CodeGenerator
                     _fs.Line = m.NameLine;
                     var key = ExpDesc.Of(ExpKind.Constant, _fs.NameConstant(m.Name));
                     _fs.Self(ref v, ref key);
+                    if (m.IsSafeCall)
+                    {
+                        _fs.ExitIfNil(v.Info, ref exits);
+                    }
+
                     Call(ref v, m.Args);
                     break;
                 }

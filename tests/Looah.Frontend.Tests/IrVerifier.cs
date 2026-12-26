@@ -192,8 +192,15 @@ internal static class IrVerifier
                 case OpCode.Div:
                 case OpCode.Mod:
                 case OpCode.Pow:
+                case OpCode.BAnd:
+                case OpCode.BOr:
+                case OpCode.BXor:
+                case OpCode.Shl:
+                case OpCode.Shr:
+                case OpCode.Sar:
                     Reg(a, "A"); RK(b, "B"); RK(c, "C");
                     break;
+                case OpCode.BNot:
                 case OpCode.Unm:
                 case OpCode.Not:
                 case OpCode.Len:

@@ -66,6 +66,25 @@ internal static class LuaCompiler
         return CompileFrom(reader, default, chunkName, meter);
     }
 
+    /// <summary>
+    /// Whether the first line of <paramref name="source"/>, after a byte-order mark if there is one, is a well-formed line
+    /// directive (add-luajit-3-syntax D9). A loader of files skips any other first line that starts with <c>#</c>.
+    /// </summary>
+    public static bool StartsWithLineDirective(ReadOnlyMemory<byte> source)
+    {
+        var length = source.Span.IndexOfAny((byte)'\n', (byte)'\r');
+        var lexer = new Lexer(length < 0 ? source : source.Slice(0, length), "=");
+        try
+        {
+            lexer.Next();
+            return lexer.Directives == 1;
+        }
+        catch (CompileError)
+        {
+            return false;
+        }
+    }
+
     // Compiles what reader gives, or without one source.
     private static CompileResult CompileFrom(SourceReader? reader, ReadOnlyMemory<byte> source, string chunkName, CompileMeter? meter)
     {
@@ -73,7 +92,7 @@ internal static class LuaCompiler
         {
             // Inside the try: a piece lexer reads the first piece at once, which may pass the meter's limit.
             var lexer = reader is null ? new Lexer(source, chunkName) { Meter = meter } : new PieceLexer(reader, chunkName, meter);
-            return new CompileResult.Compiled(CodeGenerator.Compile(Parser.ParseChunk(lexer), chunkName));
+            return new CompileResult.Compiled(CodeGenerator.Compile(Parser.ParseChunk(lexer)));
         }
         catch (CompileError e)
         {

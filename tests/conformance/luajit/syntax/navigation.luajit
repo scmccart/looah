@@ -1,0 +1,47 @@
+-- LuaJIT 2.1.1795877850
+1	1	three	4	s	s	s	5	true	true	8	9
+nil	nil	nil	nil	nil	nil	nil	nil	nil	nil	nil
+2	2	nil	nil	true	nil	2	1	3	nil
+navigation.lua:18: attempt to index a boolean value
+navigation.lua:19: attempt to index field 'b' (a nil value)
+navigation.lua:20: attempt to call local 'a' (a boolean value)
+navigation.lua:21: attempt to index local 'a' (a number value)
+navigation.lua:22: attempt to index field 'x' (a nil value)
+nil	nil	nil	nil
+
+1	1	true	nil
+key arg method base
+navigation.lua:29: attempt to index a nil value
+navigation.lua:30: attempt to concatenate a nil value
+true	true	4	-5
+1	2	3	nil
+nil	nil	nil
+0	1
+0	7	8
+1
+1	nil
+9	nil	nil
+1	2	3
+nil	nil	nil
+0	1	2
+1	1
+1
+1a 2b 1c 
+navigation.lua:53: attempt to call a nil value
+1	1	2	2	1	2
+1	1
+1	2	false
+true
+
+arg value value value	1	2	4	nil
+key value arg	6
+set p get q get s
+1	2	false	3	false	nil
+1	3	4
+a c d e f g
+5	5	5	6	6	true	1	1	5
+7	7
+default	1	true	1
+then
+true	2	3	one
+found	true

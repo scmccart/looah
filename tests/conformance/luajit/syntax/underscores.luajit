@@ -1,0 +1,40 @@
+-- LuaJIT 2.1.1795877850
+1000	10	16	255	255	10000000000	10000000000	1.5	1.5	0.55	100	100	100	16	16	16	0	1	1020
+true	-10	1024	10	5
+_1	nil
+1_x	n:1: malformed number near '1x'
+1_e	n:1: malformed number near '1e'
+0x_	n:1: malformed number near '0x'
+0_xg	n:1: malformed number near '0xg'
+1_0_z	n:1: malformed number near '10z'
+1._	1
+._1	n:1: unexpected symbol near '.'
+1.._1	n:1: malformed number near '1..1'
+1_..1	n:1: malformed number near '1..1'
+1.5.5	n:1: malformed number near '1.5.5'
+1.5_.5	n:1: malformed number near '1.5.5'
+1_0 1_1	n:1: '<eof>' expected near '11'
+1_000L	n:1: malformed number near '1000L'
+0x1p_	n:1: malformed number near '0x1p'
+1_2_3_4_5	12345
+1e5_	100000
+0_0_7	7
+nil	nil	nil	false	underscores.lua:13: attempt to perform arithmetic on a string value
+after three
+then
+1	nil
+not a call of what is before it
+1;;	1
+;	nil
+1; x = 1	n:1: '<eof>' expected near 'x'
+1; end	n:1: '<eof>' expected near 'end'
+while 1 do break; x = 1 end	s:1: 'end' expected near 'x'
+while 1 do continue; x = 1 end	s:1: 'end' expected near 'x'
+x = ; 1	s:1: unexpected symbol near ';'
+local ; x	s:1: '<name>' expected near ';'
+;	compiles
+	compiles
+f(;)	s:1: unexpected symbol near ';'
+x = {;}	s:1: unexpected symbol near ';'
+x = {1;;}	s:1: unexpected symbol near ';'
+do return;; end x = 1	compiles

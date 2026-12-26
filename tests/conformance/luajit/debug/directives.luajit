@@ -1,0 +1,22 @@
+-- LuaJIT 2.1.1795877850
+1	Lua	1	1	=chunk	chunk
+2	Lua	2	4	=chunk	chunk
+1	Lua	10	10	=chunk	chunk
+2	Lua	11	13	=chunk	chunk
+1	Lua	10	10	@a.lua	a.lua
+2	Lua	11	13	@a.lua	a.lua
+1	Lua	1	2	=chunk	chunk
+2	Lua	10	10	@a.lua	a.lua
+1	Lua	1	10	@a.lua	a.lua
+2	Lua	10	10	@a.lua	a.lua
+1	Lua	2	4	=chunk	chunk
+1	Lua	1	50	=chunk	chunk
+1	Lua	3	5	=chunk	chunk
+1	Lua	5	10	=chunk	chunk
+2	Lua	5	100	=chunk	chunk
+1	Lua	10	30	@c	c
+41	=chunk	main
+41	@b.lua	b.lua
+30 10 11 5 100 101
+	inner:20: in function 'f'
+	outer:30: in main chunk

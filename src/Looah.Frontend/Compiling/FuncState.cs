@@ -30,13 +30,13 @@ internal sealed class FuncState
     private readonly int[] _gotoPcs;    // the pc of each goto's JMP, by id
     private int[] _actVar = new int[16];   // grows up to the 200-local limit
     private Dictionary<string, int>? _nameConstants;
-    private readonly string _chunkName;
+    private readonly bool _chunkHasDirectives;
     private int _lastTarget = -1;
 
-    public FuncState(FunctionNode node, string chunkName)
+    public FuncState(FunctionNode node, bool chunkHasDirectives)
     {
         Node = node;
-        _chunkName = chunkName;
+        _chunkHasDirectives = chunkHasDirectives;
         _startPc = new int[node.LocalNames.Length];
         _endPc = new int[node.LocalNames.Length];
         _labelPcs = node.LabelCount == 0 ? [] : new int[node.LabelCount];
@@ -74,8 +74,19 @@ internal sealed class FuncState
             locals[i] = new LocalVarInfo(Node.LocalNames[i], _startPc[i], _endPc[i]);
         }
 
+        // Without directives the lines go up from the first to the last. LuaJIT gives the smallest and largest.
+        var (first, last) = (Node.LineDefined, Node.LastLineDefined);
+        if (Node is { HasDirectives: true, IsMain: false })
+        {
+            (first, last) = (Math.Min(first, last), Math.Max(first, last));
+            foreach (var line in _lines)
+            {
+                (first, last) = (Math.Min(first, line), Math.Max(last, line));
+            }
+        }
+
         return new Proto(
-            _chunkName, Node.LineDefined, Node.LastLineDefined, Node.NumParams, Node.Varargs, MaxStackSize,
+            Node.Source, Node.IsMain, first, last, Node.NumParams, Node.Varargs, MaxStackSize,
             [.. _code], [.. _lines], [.. _constants], [.. _protos], [.. Node.Upvalues], locals);
     }
 
@@ -204,6 +215,52 @@ internal sealed class FuncState
         }
     }
 
+    /// <summary>
+    /// Leaves a chain with <c>?.</c> if the value in <paramref name="register"/> is nil, adding the jump to
+    /// <paramref name="exits"/>. Equality with nil runs no metamethod: 5.1 looks for one only for two values of a type.
+    /// </summary>
+    public void ExitIfNil(int register, ref int exits)
+    {
+        Prepend(ref exits, JumpOnNil(register, isNil: true));
+    }
+
+    /// <summary>Points the jumps of a chain with <c>?.</c> here.</summary>
+    public void PatchExits(int exits)
+    {
+        if (exits != ExpDesc.NoJump)
+        {
+            PatchToHere(exits);
+        }
+    }
+
+    /// <summary>
+    /// Ends a chain with <c>?.</c>, whose <paramref name="exits"/> jump with nil in the register its value goes to. If it
+    /// ends in a call, how many results it gives is still open.
+    /// </summary>
+    public void EndSafeChain(ref ExpDesc e, int exits)
+    {
+        if (e.Kind == ExpKind.Call)
+        {
+            e.Kind = ExpKind.SafeCall;
+            e.Aux = exits;
+        }
+        else
+        {
+            ToNextRegister(ref e);
+            PatchToHere(exits);
+        }
+    }
+
+    // Tests a register, which is freed for what comes after the jump if it is a temporary one. The runtime's
+    // LuaErrors.LastSetter recognises these two instructions, to name variables in errors: change them together.
+    private int JumpOnNil(int register, bool isNil)
+    {
+        var nil = ExpDesc.Of(ExpKind.Nil);
+        var operand = ToRK(ref nil);
+        FreeExp(ref nil);
+        return CondJump(OpCode.Eq, isNil ? 1 : 0, register, operand);
+    }
+
     public void Ret(int first, int nret) => CodeAbc(OpCode.Return, first, nret + 1, 0);
 
     private int CondJump(OpCode op, int a, int b, int c)
@@ -313,7 +370,17 @@ internal sealed class FuncState
         Jpc = jpc;
     }
 
-    public void Concat(ref int l1, int l2)
+    /// <summary>
+    /// Adds a jump to a list, in front: a construct that adds one for each of its parts then doesn't walk its list again
+    /// each time, as PUC-Rio does, which would take time quadratic in the source. The order in a list is not observable.
+    /// </summary>
+    public void Prepend(ref int list, int jump)
+    {
+        Concat(ref jump, list);
+        list = jump;
+    }
+
+    private void Concat(ref int l1, int l2)
     {
         if (l2 == ExpDesc.NoJump)
         {
@@ -435,6 +502,23 @@ internal sealed class FuncState
             _code[e.Info] = Instruction.WithA(Instruction.WithB(_code[e.Info], nresults + 1), FreeReg);
             ReserveRegs(1);
         }
+        else if (e.Kind == ExpKind.SafeCall && nresults != MultipleReturns)   // as an open last operand it gives one
+        {
+            _code[e.Info] = Instruction.WithC(_code[e.Info], nresults + 1);
+            if (nresults <= 1)
+            {
+                PatchToHere(e.Aux);
+                return;
+            }
+
+            // The first result's register is nil already where the exits come from; the others aren't.
+            var first = Instruction.GetA(_code[e.Info]);
+            CheckStack(nresults - 1);
+            var end = Jump();
+            PatchToHere(e.Aux);
+            Nil(first, nresults);
+            PatchToHere(end);
+        }
     }
 
     public void SetMultipleReturns(ref ExpDesc e) => SetReturns(ref e, MultipleReturns);
@@ -445,6 +529,12 @@ internal sealed class FuncState
         {
             e.Kind = ExpKind.NonRelocatable;
             e.Info = Instruction.GetA(_code[e.Info]);
+        }
+        else if (e.Kind == ExpKind.SafeCall)
+        {
+            e.Kind = ExpKind.NonRelocatable;
+            e.Info = Instruction.GetA(_code[e.Info]);
+            PatchToHere(e.Aux);
         }
         else if (e.Kind == ExpKind.Vararg)
         {
@@ -476,6 +566,7 @@ internal sealed class FuncState
                 break;
             case ExpKind.Vararg:
             case ExpKind.Call:
+            case ExpKind.SafeCall:
                 SetOneReturn(ref e);
                 break;
         }
@@ -665,6 +756,14 @@ internal sealed class FuncState
         FreeExp(ref value);
     }
 
+    /// <summary>
+    /// The value of a variable that is about to be stored to, as an operand. A field is read into a new register, so its
+    /// table and key stay where <see cref="StoreVar"/> needs them; anything else is as in <c>a = a op b</c>.
+    /// </summary>
+    public ExpDesc OldValue(in ExpDesc target) => target.Kind == ExpKind.Indexed
+        ? ExpDesc.Of(ExpKind.Relocatable, CodeAbc(OpCode.GetTable, 0, target.Info, target.Aux))
+        : target;
+
     public void Self(ref ExpDesc e, ref ExpDesc key)
     {
         ToAnyRegister(ref e);
@@ -727,7 +826,7 @@ internal sealed class FuncState
                 throw new System.Diagnostics.UnreachableException(e.Kind.ToString());   // variables were discharged
         }
 
-        Concat(ref e.False, pc);
+        Prepend(ref e.False, pc);
         PatchToHere(e.True);
         e.True = ExpDesc.NoJump;
     }
@@ -756,7 +855,7 @@ internal sealed class FuncState
                 throw new System.Diagnostics.UnreachableException(e.Kind.ToString());   // variables were discharged
         }
 
-        Concat(ref e.True, pc);
+        Prepend(ref e.True, pc);
         PatchToHere(e.False);
         e.False = ExpDesc.NoJump;
     }
@@ -833,6 +932,13 @@ internal sealed class FuncState
                 break;
             case OpCode.Pow: r = LuaArithmetic.Pow(v1, v2); break;
             case OpCode.Unm: r = -v1; break;
+            case OpCode.BAnd: r = LuaArithmetic.BAnd(v1, v2); break;
+            case OpCode.BOr: r = LuaArithmetic.BOr(v1, v2); break;
+            case OpCode.BXor: r = LuaArithmetic.BXor(v1, v2); break;
+            case OpCode.Shl: r = LuaArithmetic.Shl(v1, v2); break;
+            case OpCode.Shr: r = LuaArithmetic.Shr(v1, v2); break;
+            case OpCode.Sar: r = LuaArithmetic.Sar(v1, v2); break;
+            case OpCode.BNot: r = LuaArithmetic.BNot(v1); break;
             case OpCode.Len: return false;   // # is not folded
             default: throw new System.Diagnostics.UnreachableException(op.ToString());
         }
@@ -853,7 +959,7 @@ internal sealed class FuncState
             return;
         }
 
-        var o2 = op is not OpCode.Unm and not OpCode.Len ? ToRK(ref e2) : 0;
+        var o2 = op is not (OpCode.Unm or OpCode.Len or OpCode.BNot) ? ToRK(ref e2) : 0;
         var o1 = ToRK(ref e1);
         if (o1 > o2)
         {
@@ -892,12 +998,13 @@ internal sealed class FuncState
         switch (op)
         {
             case UnaryOp.Minus:
+            case UnaryOp.BNot:
                 if (!e.IsNumeral)
                 {
                     ToAnyRegister(ref e);   // no folding on non-numeric constants
                 }
 
-                CodeArith(OpCode.Unm, ref e, ref e2);
+                CodeArith(op == UnaryOp.Minus ? OpCode.Unm : OpCode.BNot, ref e, ref e2);
                 break;
             case UnaryOp.Not:
                 CodeNot(ref e);
@@ -930,6 +1037,12 @@ internal sealed class FuncState
             case BinaryOp.Div:
             case BinaryOp.Mod:
             case BinaryOp.Pow:
+            case BinaryOp.BAnd:
+            case BinaryOp.BOr:
+            case BinaryOp.BXor:
+            case BinaryOp.Shl:
+            case BinaryOp.Shr:
+            case BinaryOp.Sar:
                 if (!v.IsNumeral)
                 {
                     ToRK(ref v);
@@ -943,6 +1056,12 @@ internal sealed class FuncState
             case BinaryOp.Gt:
             case BinaryOp.Ge:
                 ToRK(ref v);
+                break;
+            case BinaryOp.Coalesce:
+                // The left value stays in its register if it isn't nil; if it is, the right one goes there too.
+                ToNextRegister(ref v);
+                v.Aux = JumpOnNil(v.Info, isNil: false);
+                FreeExp(ref v);
                 break;
             default:
                 throw new System.Diagnostics.UnreachableException(op.ToString());
@@ -979,6 +1098,17 @@ internal sealed class FuncState
                 }
 
                 break;
+            case BinaryOp.Coalesce:
+                ToNextRegister(ref e2);
+                PatchToHere(e1.Aux);
+                e1 = e2;
+                break;
+            case BinaryOp.BAnd: CodeArith(OpCode.BAnd, ref e1, ref e2); break;
+            case BinaryOp.BOr: CodeArith(OpCode.BOr, ref e1, ref e2); break;
+            case BinaryOp.BXor: CodeArith(OpCode.BXor, ref e1, ref e2); break;
+            case BinaryOp.Shl: CodeArith(OpCode.Shl, ref e1, ref e2); break;
+            case BinaryOp.Shr: CodeArith(OpCode.Shr, ref e1, ref e2); break;
+            case BinaryOp.Sar: CodeArith(OpCode.Sar, ref e1, ref e2); break;
             case BinaryOp.Add: CodeArith(OpCode.Add, ref e1, ref e2); break;
             case BinaryOp.Sub: CodeArith(OpCode.Sub, ref e1, ref e2); break;
             case BinaryOp.Mul: CodeArith(OpCode.Mul, ref e1, ref e2); break;
@@ -1014,8 +1144,8 @@ internal sealed class FuncState
 
     // These limits are found while generating code, after parsing, so the token PUC-Rio would quote is not known: the
     // message names none, and the line is that of the code being generated.
-    private CompileError Overflow(LuaDiagnosticKind kind) =>
-        new(new LuaDiagnostic.Fixed(kind, _chunkName, Line, 0, null));
+    public CompileError Overflow(LuaDiagnosticKind kind) =>
+        new(new LuaDiagnostic.Fixed(kind, Node.Source, Line, 0, null) { PhysicalLine = _chunkHasDirectives ? 0 : Line });
 
     /// <summary>A block being compiled.</summary>
     internal sealed class BlockState(BlockState? previous, int nactvar, bool hasUpval, bool isBreakable)

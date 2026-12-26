@@ -112,7 +112,7 @@ A 5.1 statement that starts with a name continues with `=`, `,`, `.`, `[`, `:`, 
 
 `target op= expr` takes one target and one expression, and is a statement.
 
-- **The operator and `=` must touch:** `a + = 3` is rejected. The parser asks the lexer whether the byte after the operator is `=`, so there are no new tokens.
+- **The operator and `=` must touch:** `a + = 3` is rejected. The parser asks the lexer whether the byte after the operator is `=`, so there are no new tokens. LuaJIT then skips a whole token that starts with `=`, so `a +== 1` adds 1; looah does the same.
 - **Single evaluation:** the table and key of an indexed target are evaluated once. With tracing functions, `b()[k()] += v()` runs base, key, get, value, set.
 - **When the old value is read:** before the right-hand side, except that a local is used in place, exactly as in `a = a + f()`.
   - If `f` sets a local `a` to 10 and returns 1, `a += f()` → 11.
@@ -127,7 +127,7 @@ It ends its block, as `break` does, and jumps to the innermost loop's next step:
 
 - **It is a forward jump to a hidden label,** so it uses the rules `goto` already has (D-076). It closes captured locals through `JMP`'s A field. In `repeat … until`, jumping past a `local` that the condition can see is `<continue> jumps into the scope of local 'x'`.
 - **Pending `continue`s are kept per loop, apart from the function's labels.** A function with labels compiles its breaks more conservatively (D-076), and `continue` must not trigger that. It can't reach a `break` after a later capture: it starts a new iteration, whose locals are new.
-- **Outside a loop,** the message is `no loop to continue`. LuaJIT reports it at the end of the function, so an earlier syntax error wins. looah reports undefined labels at the same point.
+- **Outside a loop,** the message is `no loop to continue`, found at the end of the function, so an earlier syntax error wins. Its line is that of the token after `continue`. looah reports undefined labels at the same point.
 
 ### D7. `const`
 
@@ -135,7 +135,7 @@ It ends its block, as `break` does, and jumps to the innermost loop's next step:
 
 - **Assignment** through any form (`=`, `op=`, `function x()`), also from a nested function: `attempt to assign to const variable 'x'`. Fields of a constant table can be assigned.
 - **Redeclaration** while the constant is in scope, by a local, constant, parameter or loop variable, also in nested functions: `attempt to re-declare const variable 'x'`. This includes the `self` of a method.
-- **5.1's hidden `arg` is exempt.** looah gives each vararg function a local `arg`, as PUC-Rio does; LuaJIT doesn't. `const arg = 1` followed by a vararg function must compile, so the hidden local is not checked.
+- **5.1's hidden `arg` is exempt.** looah gives each vararg function a local `arg`, as PUC-Rio does; LuaJIT doesn't. `const arg = 1` followed by a vararg function must compile, so the hidden local is not checked. It is another variable, so the function may assign it, where LuaJIT finds the constant.
 - **How it is checked:** each active local carries a const flag, which name resolution returns for upvalues too. Redeclaration looks up a count of visible constants by name. Walking the enclosing scopes for every new local instead would let a script make compilation quadratic.
 
 ### D8. Short functions
@@ -193,7 +193,7 @@ New opcodes after `VARARG`, numbered 38 to 44: `BAND`, `BOR`, `BXOR`, `SHL`, `SH
 
 **The interpreter loop changes, so engine R14 applies.** Seven cases in a large `switch` can shift the JIT's layout and register choices for the others.
 - `ScriptBenchmarks` runs before and after with a full job.
-- If any script slows by more than the ±3% noise D-076 measured, the seven cases become one that calls a non-inlined helper, and both forms are measured.
+- If any script slows by more than the ±3% noise D-076 measured, the seven cases become one that calls a non-inlined helper, and both forms are measured. (nbody and strings did, so it is the helper: D-098.)
 - A new `bitops.lua` compares the operators with `bit.*` calls.
 
 ### D11. Everything else uses existing opcodes
@@ -203,7 +203,7 @@ New opcodes after `VARARG`, numbered 38 to 44: `BAND`, `BOR`, `BXOR`, `SHL`, `SH
 | `!` `&&` `\|\|` `!=` | as `not`, `and`, `or`, `~=` |
 | `a ? b : c` | condition as in `if`; `b` to register r; `JMP`; `c` to r |
 | `a ?? b` | `a` to r; `EQ r nil` and `JMP` past `b` when not nil; `b` to r |
-| `?.` in an expression | `EQ r nil` and `JMP` to a shared exit; after the chain, `JMP` over the exit's `LOADNIL` |
+| `?.` in an expression | each guarded value goes to the chain's first register r; `EQ r nil` and `JMP` past the chain, where r holds the result, or still the nil |
 | `?.` in a statement | the same tests, jumping to the end of the statement |
 | `t[k] op= e` | `GETTABLE` to a temporary, the operation, `SETTABLE` on the same table and key registers |
 | `continue` | `JMP`, with A set when it leaves captured locals |
@@ -211,18 +211,19 @@ New opcodes after `VARARG`, numbered 38 to 44: `BAND`, `BOR`, `BXOR`, `SHL`, `SH
 | short function | `CLOSURE` |
 
 - **`EQ` with a nil constant is exact.** Lua 5.1 looks up `__eq` only for two values of the same type, so comparing with nil never runs a script's code.
-- **`ExpKind` gains `SafeCall`,** a call whose nil exit follows it. Only the three contexts of D4 widen it to several results, by adjusting both the `CALL` and the `LOADNIL`.
+- **`ExpKind` gains `SafeCall`,** a call whose nil exit follows it. Only the three contexts of D4 widen it to several results. The exits then need a `LOADNIL` for the results after the first, and the call a `JMP` over it.
 - **Alternative:** a `TESTNIL` opcode. It would save one constant operand per test, but every tier would carry it. It waits for a benchmark that needs it.
-- **New tree nodes:** `ConditionalExpr`, `CompoundAssignStmt`, `ContinueStmt`; new `BinaryOp` and `UnaryOp` members; a "safe" flag on suffixes. All immutable (pure-core R3).
+- **New tree nodes:** `ConditionalExpr` and `CompoundAssignStmt`; new `BinaryOp` and `UnaryOp` members; a "safe" flag on suffixes; a hidden label on loops, to which `continue` is a `GotoStmt`. All immutable (pure-core R3).
+- **Names in run-time errors:** 5.1's search for what set a register follows forward jumps. After `a ?? b` it must not skip `b`, which is what LuaJIT names, and after a chain with `?.` it names nothing, as LuaJIT does. `LuaErrors.LastSetter` knows both by their test of that register for nil, with nothing after the jump that sets it again. After 5.1's operators something does.
 
 ### D12. Limits, and time linear in the source
 
 - **Nesting:** each `?:` and each short function is a level. LuaJIT stops at 197 nested conditionals or parentheses. looah keeps its limit of 198 (D-046) and counts the same constructs.
-- **Stack:** new recursive productions go through `EnterLevel` and `CodeGenerator.Enter`, so `StackGuard` covers them on small threads.
+- **Stack:** new recursive productions go through `EnterLevel` and `CodeGenerator.Enter`, so `StackGuard` covers them on small threads. `LuaErrors.LastSetter` (D11) scans in a loop: the limit on nesting doesn't bound how many jumps it meets, since `a == nil and a == nil and ...` is flat in the source.
 - **Registers and jumps:** existing checks apply. looah's jumps reach 131,071 instructions, so it accepts longer chains than LuaJIT (10,922 `?.` links).
-- **Safe-navigation exits are added at the front of their jump list.** Appending walks the list. LuaJIT appends, and its compile time grows fourfold per doubling: 4,000 links take 17 ms, 8,000 take 64 ms, 16,000 take 285 ms.
+- **Jumps are added at the front of their jump lists:** the exits of `?.`, and those of `and` (`&&`), `or` (`||`), `if` and `break`, which PUC-Rio appends too. Appending walks the list. LuaJIT appends the exits of `?.`, and its compile time grows fourfold per doubling: 4,000 links take 17 ms, 8,000 take 64 ms, 16,000 take 285 ms.
 - **`continue` jumps** are resolved as `goto`s are, each once.
-- **Chunk names:** `LuaProto.Load` shortens the name once per chunk. With directives, functions can have different names, so it caches by name reference. Otherwise a one-megabyte name and many functions would cost their product.
+- **Chunk names:** `LuaProto.Load` shortens the name once per chunk. With directives, functions can have different names, so it keeps the last one: functions with the same name follow each other in the order in which they end. Otherwise a one-megabyte name and many functions would cost their product.
 
 ### D13. Line directives and what a host can trust
 
@@ -237,7 +238,7 @@ An untrusted script can use a directive to report any file and line: `# 1 "host/
 - `LuaFunction.ChunkName` and `LuaCallLevel.ChunkName` return the name the chunk was loaded with. `Source`, `ShortSource`, messages and tracebacks show the directive's.
 - `LuaLoadResult.Rejected.ChunkName` already returns the host's name, and stays so.
 - `docs/embedding.md` says: attribute scripts by `ChunkName`, treat messages and tracebacks as text the script controls, and escape control characters before logging.
-- Each prototype gains one reference.
+- The name is kept once, in the runtime's `LuaChunk`; `Proto` has only the one the source gives.
 
 **Alternatives:**
 - *Ignore names in directives unless the host opts in.* Safer for hosts that parse messages, but it differs from LuaJIT by default, breaks preprocessors, and doesn't make messages trustworthy.
@@ -266,17 +267,17 @@ An untrusted script can use a directive to report any file and line: `# 1 "host/
 - [The new cases slow the interpreter loop] → D10's measurement and fallback.
 - [The backport is five months old and still being fixed] → The pin holds behaviour still, and every rule has a recorded script. Moving the pin is its own change, and re-recording shows each difference.
 - [Surprising rules users may report as looah bugs: numeric strings refused by `|`, one result from `return f?.()`, nested conditionals needing parentheses] → `docs/embedding.md` lists them as LuaJIT's.
-- [Variable names in run-time errors after `?:` and `??`. LuaJIT names nothing for `(true ? a.x : 1)()`, while looah's 5.1-style search may find a name on one branch] → A recorded script covers the cases, and the search stops at a value set on two paths.
+- [Variable names in run-time errors after `?:` and `??`. LuaJIT names the variable written last, which may not be the one the value came from] → A recorded script covers the cases, and looah names the same (D11).
 - [A chunk with directives has lines that go backwards] → Line hooks and `activelines` already handle any order. A recorded script covers it.
 
 ## Open Questions
 
-None blocks the work. Each has a default the tasks follow.
+All are settled, or have a default that the tasks follow. D-098 in the decision log has the answers.
 
 1. **Directive names in chunks the host loads: settled.** The owner confirmed on 2026-12-23 that looah matches LuaJIT, so D13 stands: directives are honoured by default, and `ChunkName` keeps the host's name.
 2. **Numeric strings and the bit operators.** LuaJIT's documentation and binary disagree (D10). Is it a bug? Ask upstream. looah follows the pinned binary until it moves.
-3. **Cases not probed,** to settle by recording when their task is done:
-   - a method call in a short function's body in the middle of `?:` (`a ? || -> o:m() : c`), and `|| -> n += 1`;
-   - the largest line number a directive accepts, and the "too many lines" error after one;
-   - `goto` past a `const`, and `const` with `(3)` on the next line;
-   - on PUC-Rio 5.1, that D2's exception runs without an error once numbers have a `__len`. This is read from the manual.
+3. **Cases not probed: settled by recording** (`luajit/syntax/forms.lua`).
+   - `a ? || -> o:m() : c` is rejected: the restriction passes into a short function's expression body. `|| -> n += 1` is rejected near `=`: a body is an expression.
+   - The largest line a directive accepts is 2147483379, and line 2147483392 is `chunk has too many lines`.
+   - `goto` past a `const` is a jump into a local's scope. `const` with `(3)` on the next line keeps 5.1's ambiguous-syntax error (D2); LuaJIT accepts it.
+   - Not checked: that D2's exception runs without an error on PUC-Rio 5.1 once numbers have a `__len`.

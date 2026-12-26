@@ -37,7 +37,8 @@ internal sealed record FunctionExpr(FunctionNode Function, int EndLine) : Expr(E
 internal sealed record TableExpr(int NewTableLine, TableItem[] Items, int EndLine) : Expr(EndLine);
 
 /// <summary>A variable name, resolved.</summary>
-internal sealed record NameExpr(VarRef Var, int EndLine) : Expr(EndLine);
+/// <param name="ConstName">The name if it is a <c>const</c>, which the parser refuses to assign; otherwise null.</param>
+internal sealed record NameExpr(VarRef Var, string? ConstName, int EndLine) : Expr(EndLine);
 
 /// <summary>A parenthesized expression, which keeps one value.</summary>
 internal sealed record ParenExpr(Expr Inner, int EndLine) : Expr(EndLine);
@@ -55,12 +56,19 @@ internal sealed record BinaryExpr(Expr First, BinaryTerm[] Rest, int EndLine) : 
 /// <param name="OpLine">The operator's line, where the left operand is prepared.</param>
 internal sealed record BinaryTerm(BinaryOp Op, int OpLine, Expr Right);
 
+/// <summary><c>cond ? a : b</c>, which gives one value (LuaJIT 3, add-luajit-3-syntax D3).</summary>
+internal sealed record ConditionalExpr(Expr Condition, Expr Then, Expr Else, int EndLine) : Expr(EndLine);
+
 /// <summary>A name or parenthesized expression followed by fields, indexes and calls, stored as a list (design D2).</summary>
 internal sealed record SuffixedExpr(Expr Primary, Suffix[] Suffixes, int EndLine) : Expr(EndLine);
 
 /// <summary>A suffix of a <see cref="SuffixedExpr"/>.</summary>
 /// <param name="PrevLine">The line before the suffix's first token.</param>
-internal abstract record Suffix(int PrevLine);
+internal abstract record Suffix(int PrevLine)
+{
+    /// <summary>Whether it follows <c>?.</c>: a nil before it makes the whole chain nil (LuaJIT 3, add-luajit-3-syntax D4).</summary>
+    public bool IsSafe { get; init; }
+}
 
 /// <summary><c>.name</c>.</summary>
 internal sealed record FieldSuffix(string Name, int PrevLine, int NameLine) : Suffix(PrevLine);
@@ -69,7 +77,8 @@ internal sealed record FieldSuffix(string Name, int PrevLine, int NameLine) : Su
 internal sealed record IndexSuffix(Expr Key, int PrevLine, int CloseLine) : Suffix(PrevLine);
 
 /// <summary><c>:name args</c>.</summary>
-internal sealed record MethodSuffix(string Name, int PrevLine, int NameLine, CallArgs Args) : Suffix(PrevLine);
+/// <param name="IsSafeCall">Whether <c>?.</c> is before the arguments, <c>:name?.()</c>, and so tests the method.</param>
+internal sealed record MethodSuffix(string Name, int PrevLine, int NameLine, bool IsSafeCall, CallArgs Args) : Suffix(PrevLine);
 
 /// <summary>A call's arguments.</summary>
 internal sealed record CallSuffix(CallArgs Args, int PrevLine) : Suffix(PrevLine);
@@ -131,18 +140,22 @@ internal enum UnaryOp : byte
     /// <summary><c>-</c></summary>
     Minus,
 
-    /// <summary><c>not</c></summary>
+    /// <summary><c>not</c> or <c>!</c></summary>
     Not,
 
     /// <summary><c>#</c></summary>
     Len,
+
+    /// <summary><c>~</c></summary>
+    BNot,
 }
 
-/// <summary>Binary operators, in PUC-Rio's order.</summary>
+/// <summary>Binary operators, in PUC-Rio's order, then LuaJIT 3's: <c>&amp; | ~ &lt;&lt; &gt;&gt; ~&gt;&gt; ??</c>.</summary>
 internal enum BinaryOp : byte
 {
 #pragma warning disable CS1591
     Add, Sub, Mul, Div, Mod, Pow, Concat, Ne, Eq, Lt, Le, Gt, Ge, And, Or,
+    BAnd, BOr, BXor, Shl, Shr, Sar, Coalesce,
 #pragma warning restore CS1591
 }
 
@@ -164,17 +177,26 @@ internal sealed record FunctionStmt(NameExpr Base, FieldSuffix[] Path, FunctionN
 /// <summary><c>a, b.c = x, y</c>. Each target is a <see cref="NameExpr"/> or a <see cref="SuffixedExpr"/> ending in a field or index.</summary>
 internal sealed record AssignStmt(Expr[] Targets, ExprList Values, int AdjustLine) : Stmt;
 
+/// <summary><c>target op= value</c>, which evaluates the target's table and key once (LuaJIT 3, add-luajit-3-syntax D5).</summary>
+/// <param name="Target">As in <see cref="AssignStmt"/>.</param>
+/// <param name="OpLine">The line of the operator, where the old value is read.</param>
+/// <param name="AdjustLine">Where the new value is stored.</param>
+internal sealed record CompoundAssignStmt(Expr Target, BinaryOp Op, int OpLine, Expr Value, int AdjustLine) : Stmt;
+
 /// <summary>A call used as a statement.</summary>
 internal sealed record CallStmt(SuffixedExpr Call) : Stmt;
 
 /// <summary><c>do ... end</c>.</summary>
 internal sealed record DoStmt(Block Body) : Stmt;
 
+// A loop's ContinueLabel is the label its `continue`s jump to, or -1 if it has none. It comes before the condition of
+// while and repeat, and before the step of for.
+
 /// <summary><c>while cond do ... end</c>.</summary>
-internal sealed record WhileStmt(Expr Condition, Block Body) : Stmt;
+internal sealed record WhileStmt(Expr Condition, Block Body, int ContinueLabel) : Stmt;
 
 /// <summary><c>repeat ... until cond</c>. The body's locals are visible in the condition.</summary>
-internal sealed record RepeatStmt(Block Body, Expr Condition) : Stmt;
+internal sealed record RepeatStmt(Block Body, Expr Condition, int ContinueLabel) : Stmt;
 
 /// <summary><c>if ... elseif ... else ... end</c>.</summary>
 internal sealed record IfStmt(IfClause[] Clauses, Block? Else) : Stmt;
@@ -186,13 +208,15 @@ internal sealed record IfClause(Expr Condition, Block Then);
 /// <param name="FirstLocal">The first of four locals: index, limit, step and the loop variable.</param>
 /// <param name="ScopeHasUpval">Whether a closure captures the loop variable.</param>
 internal sealed record NumericForStmt(
-    int FirstLocal, Expr Start, Expr Limit, Expr? Step, int DoLine, bool ScopeHasUpval, Block Body, int ForLine) : Stmt;
+    int FirstLocal, Expr Start, Expr Limit, Expr? Step, int DoLine, bool ScopeHasUpval, Block Body, int ForLine,
+    int ContinueLabel) : Stmt;
 
 /// <summary><c>for a, b in f, s, c do ... end</c>.</summary>
 /// <param name="FirstLocal">The first of the locals: generator, state, control and the <paramref name="VarCount"/> variables.</param>
 /// <param name="InLine">The line after <c>in</c>, which the loop instruction gets.</param>
 internal sealed record GenericForStmt(
-    int FirstLocal, int VarCount, ExprList Values, int AdjustLine, int InLine, int DoLine, bool ScopeHasUpval, Block Body) : Stmt;
+    int FirstLocal, int VarCount, ExprList Values, int AdjustLine, int InLine, int DoLine, bool ScopeHasUpval, Block Body,
+    int ContinueLabel) : Stmt;
 
 /// <summary><c>return a, b</c>.</summary>
 internal sealed record ReturnStmt(ExprList Values, int Line) : Stmt;
@@ -205,7 +229,10 @@ internal sealed record ReturnStmt(ExprList Values, int Line) : Stmt;
 /// </param>
 internal sealed record BreakStmt(int Line, bool NeedsClose, bool FollowsLabel) : Stmt;
 
-/// <summary><c>goto name</c> (LuaJIT, add-luajit-extensions D2), resolved by the parser.</summary>
+/// <summary>
+/// <c>goto name</c> (LuaJIT, add-luajit-extensions D2), resolved by the parser, or <c>continue</c>, a jump to its loop's
+/// hidden label (LuaJIT 3, add-luajit-3-syntax D6).
+/// </summary>
 /// <param name="Id">An index into <see cref="FunctionNode.Gotos"/>, which says where it goes and what it closes.</param>
 /// <param name="Line">The line of the label's name, which the jump gets.</param>
 internal sealed record GotoStmt(int Id, int Line) : Stmt;
@@ -226,12 +253,17 @@ internal readonly record struct GotoTarget(int Label, int Close);
 internal sealed record Block(Stmt[] Statements, bool HasUpval, int LastLine);
 
 /// <summary>A function: the main chunk or a function body.</summary>
+/// <param name="Source">The chunk name in force where the function ends.</param>
+/// <param name="HasDirectives">Whether the chunk has a line directive so far, so that the lines may not go up.</param>
 /// <param name="ActiveParams">Locals active on entry: <c>self</c>, the parameters and the compatibility <c>arg</c>.</param>
 /// <param name="LocalNames">Every local in declaration order.</param>
 /// <param name="EndLine">The line of the final return: the <c>end</c>, or the main chunk's last token.</param>
 /// <param name="Gotos">For each <see cref="GotoStmt"/>, by id, its resolved target.</param>
 /// <param name="LabelCount">How many labels the function has.</param>
 internal sealed record FunctionNode(
+    string Source,
+    bool HasDirectives,
+    bool IsMain,
     int LineDefined,
     int LastLineDefined,
     int NumParams,

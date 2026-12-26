@@ -151,6 +151,16 @@ public sealed class EngineTests
         Assert.True(results[0] == 1001);
     }
 
+    // Lua 5.1's local arg, which a vararg function that doesn't use ... has, isn't one the script declares (add-luajit-3-syntax D7).
+    [Fact]
+    public void A_constant_named_arg_does_not_mind_the_hidden_one() =>
+        Assert.Equal("1\t2", TestLua.Engine().Eval("const arg = 1 local function f(...) return arg.n end return arg, f(3, 4)"));
+
+    // LuaJIT loses the 9 (D-098), so no recorded script has this.
+    [Fact]
+    public void A_safe_call_at_the_end_of_an_assignment_leaves_the_other_values() =>
+        Assert.Equal("9\tnil\t9\t1",TestLua.Engine().Eval("local a, b, c, d, f a, b = 9, f?.() f = function() return 1, 2 end c, d = 9, f?.() return a, b, c, d"));
+
     [Fact]
     public void Lua_code_calling_a_host_function_allocates_nothing()
     {

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using Looah.Frontend;
 using Looah.Frontend.Ir;
 
 namespace Looah;
@@ -1536,6 +1537,35 @@ internal static class Interpreter
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int RegisterOf(int rk) => Instruction.IsConstant(rk) ? -1 : rk;
 
+    // LuaJIT's bit operators (add-luajit-3-syntax D10). Outside the loop, because their code in it made scripts that
+    // don't use them up to 7% slower (D-098). They run no metamethod, so the frame and the stack stay where they are.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Bits(LuaThread th, uint i, ref LuaValue regs, LuaValue[] k)
+    {
+        var op = Instruction.GetOp(i);
+        var b = Instruction.GetB(i);
+        var c = op == OpCode.BNot ? b : Instruction.GetC(i);   // so that both operands are the only one
+        ref readonly var rb = ref RK(ref regs, k, b);
+        ref readonly var rc = ref RK(ref regs, k, c);
+        if (!rb.IsNumber || !rc.IsNumber)
+        {
+            LuaErrors.BitOperand(th, rb, RegisterOf(b), rc, RegisterOf(c));
+        }
+
+        var (x, y) = (rb.NumberUnchecked, rc.NumberUnchecked);
+        var result = op switch
+        {
+            OpCode.BAnd => LuaArithmetic.BAnd(x, y),
+            OpCode.BOr => LuaArithmetic.BOr(x, y),
+            OpCode.BXor => LuaArithmetic.BXor(x, y),
+            OpCode.Shl => LuaArithmetic.Shl(x, y),
+            OpCode.Shr => LuaArithmetic.Shr(x, y),
+            OpCode.Sar => LuaArithmetic.Sar(x, y),
+            _ => LuaArithmetic.BNot(x),
+        };
+        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, Instruction.GetA(i)), result);
+    }
+
     // The loop. Runs the frame at the thread's depth, and the frames it pushes, until the frame at stopDepth returns.
     // THooks.Enabled is a constant in each instantiation: HooksOff's tests fold away (design D6).
     [SkipLocalsInit]
@@ -2355,6 +2385,17 @@ internal static class Interpreter
 
                     break;
                 }
+
+                case OpCode.BAnd:
+                case OpCode.BOr:
+                case OpCode.BXor:
+                case OpCode.Shl:
+                case OpCode.Shr:
+                case OpCode.Sar:
+                case OpCode.BNot:
+                    ci.Pc = pc;
+                    Bits(th, i, ref regs, k);
+                    break;
 
                 default:
                     throw new System.Diagnostics.UnreachableException($"Unknown opcode {Instruction.GetOp(i)}.");
