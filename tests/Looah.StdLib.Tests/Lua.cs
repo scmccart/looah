@@ -15,6 +15,9 @@ internal sealed class Lua
 
     public LuaEngine Engine { get; }
 
+    /// <summary>Sets a global variable.</summary>
+    public void Set(string name, LuaValue value) => Engine.Globals[Engine.CreateString(name)] = value;
+
     /// <summary>What <c>print</c> has written so far.</summary>
     public string Output => Encoding.UTF8.GetString(_output.ToArray());
 

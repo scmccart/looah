@@ -35,6 +35,7 @@ internal static class RuntimeNames
     public const string Extends = "Extends";
     public const string ReadOnly = "ReadOnly";
     public const string UnknownKeys = "UnknownKeys";
+    public const string Parameters = "Parameters";
 
     /// <summary>The nested class generated for a class the host owns.</summary>
     public const string NestedBinding = "LuaBinding";
@@ -51,6 +52,8 @@ internal static class RuntimeNames
     // Types in the output.
     public const string Engine = "global::Looah.LuaEngine";
     public const string Value = "global::Looah.LuaValue";
+    public const string String = "global::Looah.LuaString";
+    public const string SpanArgument = "global::Looah.LuaSpanArgument";
     public const string Convert = "global::Looah.LuaConvert";
     public const string CallContext = "global::Looah.LuaCallContext";
     public const string Assignment = "global::Looah.LuaAssignment";

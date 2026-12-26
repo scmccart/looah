@@ -174,13 +174,14 @@ These change how far the numbers in the results files can be trusted.
 - **Revisit if:** the M1 VM shortens the index path (cached `__index`, typed accessors) enough that key matching shows up; then rerun `DispatchBenchmarks` with a full job.
 
 ### D-029 Overloads ranked at generation time; ambiguity is a build error
+- **Built in M3** (D-091), but for generic methods, which come with class tables. D-091 changes some of it: all overloads have one order, trailing nils don't count as arguments, and arguments are converted rather than tested first.
 - **Decided:** generated stubs pick an overload by argument count (an arity range, widened by optional parameters and `params`), then by refined tag tests in a fixed specificity order: `int` < `long` < `float`/`double`; `char` < `string`; table shape < collection < `LuaTable`; fixed arity before `params`. A failed shape or collection conversion falls through to the next candidate. Two overloads that accept the same tags at some argument count are `LUA003`. Generic methods are closed by `[LuaGeneric(typeof(...))]` and selected by a leading type argument (`LUA102` without one). `ref`/`out` come back as extra results, `params ReadOnlySpan<T>` and span parameters use pooled buffers (with copy-back for `Span<T>`), `params T[]` allocates, and `nil` or a missing argument gets the optional default.
 - **Alternatives:** trying each overload's full conversion in order, as the reflection baseline does (slower, order-dependent); runtime scoring of candidates, as reflective binders do (slower, allocates, reports nothing at build time). Also D1's `float`-before-`double` and `string`-before-`char` orders, which would make the second overload of each pair unreachable.
 - **Evidence:** `spikes/generated-marshalers/RESULTS-coverage.md`. `OverloadTests`, `ParameterShapeTests`, `SpanTests`, `GenericTests` and `GeneratorTests.Coverage_diagnostics_*`; the first marshalers spike's `View_overloads_dispatch_on_arity_and_argument_type` and `Non_partial_type_is_LUA002_and_ambiguous_overloads_LUA003`. Dispatch over 12 overloads costs 31 ns against 2 ns for one hand-written stub, with 0 B allocated (asserted).
 - **Revisit if:** overload walks show up in profiles (switch on the Lua type first), or users hit the hash-only-table-as-empty-list case (add `[LuaPreferred]`).
 
 ### D-030 Collections copy by default; views are opt-in userdata
-- **Copies built in M3** (D-087), and so are views and the warning (D-088). Class tables, enums and events with `add-generated-method-shapes`.
+- **Copies built in M3** (D-087), and so are views and the warning (D-088). Class tables, enums and events follow in changes of their own.
 - **Decided:** `List<T>`, `T[]` and `Dictionary<string, T>` cross as copied tables. `[LuaCollectionView]`, or an interface type (`IList<T>`, `IDictionary<string, T>`), makes a live userdata view: 1-based indexing, `#`, appending only at `#v + 1`, and `v:iter()` for a generic `for`. Views are generic over a generated `ILuaElement<T>`, so they need no reflection, and they are identity-cached. Static members, constructors and `[LuaEnum]` enums live on class tables (`Type.LuaClass`, with `__type`). Events become `add_<name>`/`remove_<name>`, and a per-function delegate cache makes removal work.
 - **Alternatives:** views by default (Lua code expects tables, and views let Lua mutate host state invisibly); proxy tables with `__index` (no `#` on tables in 5.1, and they cost the same as userdata).
 - **Evidence:** `CollectionTests`, `ClassTableTests` and `EventTests` in `RESULTS-coverage.md`.
@@ -1052,7 +1053,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **A derived class's binding extends its base's.** It offers the base's members, and the base's binding accepts its objects.
   - **An object crosses under its own class's binding,** whatever type a member declares: the generated `ILuaObject.GetLuaBinding` says which. It is then one value and one table key.
   - **A binding can't redefine a member it inherits,** and one that extends another refuses an object whose own binding shares a base with it. In both cases a script could otherwise pass the object through the base's binding and get what the first one hides. They are build errors where the build can tell, and exceptions otherwise. To hide members, a binding extends nothing.
-  - **What can't be bound is an error at its place,** LUA001 to LUA007. Overloads and optional, `params`, `ref` and `out` parameters are refused until `add-generated-method-shapes`.
+  - **What can't be bound is an error at its place,** LUA001 to LUA007. Overloads and optional, `params`, `ref` and `out` parameters were refused until D-091.
 - **Alternatives:** names as declared, or camelCase; generating inherited members again in each class, which can't reach a base's private ones; the declared type's binding, which gives one object two identities; letting a derived binding redefine members and documenting that this is no restriction.
 - **Evidence:** `MemberDispatchBenchmarks` and `MemberComparisonBenchmarks`; AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores, with other work on the machine. A script loop that uses a member 1,000 times:
 
@@ -1189,3 +1190,43 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - A bound object counts as 64 bytes, and a struct leaves out up to 256 bytes for each member. What a host stores of many short strings or small arrays, or reads with `c[0]` or `Check…`, is still for it to report.
   - The storage of a copied list is charged twice, so an engine is measured a little more often.
 - **Revisit if:** a host passes so many new tables that 65 ns each matter, or .NET offers a cheaper way to learn that an object is gone.
+
+### D-091 Overloads are tried in one order fixed at build time, by converting their arguments
+- **Decided:** marked methods of one name are overloads. This builds D-029, with these changes and additions:
+  - **Trailing nils don't count as arguments,** as Lua rarely tells them from missing ones. An overload is tried if it takes the number of arguments that is left.
+  - **One order for all calls,** compared by parameters from left to right, narrower first. A host's own marshaler comes first and `LuaValue` last. It doesn't depend on the order of declaration.
+  - **Trying is converting:** the first overload whose arguments all convert is called, so nothing is converted twice. Scalars and objects are converted before strings, and strings before tables.
+  - **`float` and `double` can't be told apart,** nor can any pair that takes the same values at some number of arguments: LUA003 at the later one.
+  - **If none fits,** the error lists what each takes, and is raised without a .NET exception. If no other overload takes as many arguments, the error names the wrong argument.
+  - **Results:** the return value, then `ref` and `out` parameters in order. After a `false`, the `out` value is still there, as the generator can't know what the method means by it.
+  - **Spans** of numbers and other plain values use .NET's shared pool up to 16 KB. The memory limit doesn't see those, so nested calls can hold 3 MB more. Longer ones, and those of strings and objects, are arrays that count for as long as the call uses them. In a first version that counted less, a script held 616 MB under a limit of 64 MB by nesting calls.
+  - **A `Span<T>` is stored back** only if the method returns. One of shapes or collections is refused, as storing copies would replace the script's own tables.
+  - **The marked method is the one that is called:** C# can prefer a sibling in a class further down, so the object is then cast to the class that first declared the method. Where a cast doesn't help, it is a build error: a protected or covariant override, an obsolete base method, or a sibling with `[OverloadResolutionPriority]`, each with a sibling that takes the same arguments.
+  - **A table view comes after lists and dictionaries,** as it takes any table.
+  - **`[LuaInclude]` takes all of a method's overloads,** or with `Parameters` one. One that can't be bound is an error and isn't left out silently.
+- **Alternatives:** the order of declaration, which changes with a refactoring; scoring candidates at each call; testing tags before converting (D-029), which does the work twice for the overload that is called; C#'s own rules, which rest on static types.
+- **Evidence:** `MethodShapeBenchmarks`, per call from a script's loop, loop included. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores, with other work on the machine:
+
+  | Call | Time | Allocated |
+  |---|---:|---:|
+  | one method, a number | 40.1 ns | 0 |
+  | two overloads, told apart by hand | 44.1 ns | 0 |
+  | two overloads, generated | 42.8 ns | 0 |
+  | twelve overloads, called with an integer and with a function | 46.1 and 50.4 ns | 0 |
+  | a missing optional argument | 37.9 ns | 0 |
+  | an `out` parameter and a result | 45.5 ns | 0 |
+  | 16 numbers read by hand | 60.1 ns | 0 |
+  | 16 numbers as a `ReadOnlySpan<double>` | 72.0 ns | 0 |
+  | the same as a `Span<double>`, stored back | 109.2 ns | 0 |
+  | the same as a `double[]` | 72.2 ns | 152 B |
+  | three numbers as `params ReadOnlySpan<double>`, and as `params double[]` | 62.3 and 58.6 ns | 0 and 48 B |
+
+  What existed costs the same within the spread: 1,000 calls of a method without overloads take 39.1 µs before and 39.0 µs after, passing 100 numbers as an array 217 and 205 ns, and copying 1,000 numbers from a table 0.99 µs both times.
+- **Costs:**
+  - A host's marshaler that takes any value hides the overloads after it, which can't be known at build time. So does a `[LuaTable]` type without required members, for tables.
+  - `F(Monster?)` and `F(Boss?)` are refused, as nil could mean either, though `Boss` derives from `Monster`.
+  - A method that stores strings from a span over a script's view of a list isn't charged for them once the list has let go of them, as with an array.
+  - Generated code that uses a member with an `[Obsolete]` or `[Experimental]` diagnostic ID of its own reports that ID, as before.
+  - An overload that converts a list and then fails on a later argument has done that work for nothing. Tables are converted last to make that rare.
+  - A rented buffer isn't returned if a later argument of the same overload doesn't fit. The collector takes it.
+- **Revisit if:** a host needs an overload that ambiguity forbids and can't rename it (add `[LuaPreferred]`), or a long walk over overloads shows up in a profile.

@@ -58,7 +58,9 @@ public sealed class LuaMemberAttribute(string? name = null) : Attribute
     public bool ReadOnly { get; set; }
 }
 
-/// <summary>Lets scripts use a public member of the class a <see cref="LuaBindingAttribute"/> names.</summary>
+/// <summary>
+/// Lets scripts use a public member of the class a <see cref="LuaBindingAttribute"/> names: of a method, all overloads.
+/// </summary>
 /// <param name="member">The member's name in .NET.</param>
 /// <param name="name">The name scripts use. By default, the member's by the assembly's <see cref="LuaNamingAttribute"/>.</param>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
@@ -72,6 +74,12 @@ public sealed class LuaIncludeAttribute(string member, string? name = null) : At
 
     /// <inheritdoc cref="LuaMemberAttribute.ReadOnly"/>
     public bool ReadOnly { get; set; }
+
+    /// <summary>
+    /// The types of a method's parameters, to include that overload and not the others: <c>new[] { typeof(int) }</c>. For one
+    /// by reference, the type it refers to.
+    /// </summary>
+    public Type[]? Parameters { get; set; }
 }
 
 /// <summary>

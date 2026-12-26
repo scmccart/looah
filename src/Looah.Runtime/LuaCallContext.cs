@@ -21,7 +21,7 @@ public delegate int LuaHostFunction(ref LuaCallContext context);
 /// The checking methods raise Lua errors worded as PUC-Rio's auxiliary library words them, such as
 /// <c>bad argument #1 to 'spawn' (number expected, got string)</c>.
 /// </remarks>
-public ref struct LuaCallContext
+public ref partial struct LuaCallContext
 {
     private readonly LuaThread _thread;
     private readonly int _args;

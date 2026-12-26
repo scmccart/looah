@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -130,7 +131,7 @@ internal static class Symbols
     }
 
     /// <summary>A type's base classes, the nearest first, without <see cref="object"/> and <see cref="ValueType"/>.</summary>
-    public static IEnumerable<INamedTypeSymbol> Bases(INamedTypeSymbol type)
+    public static IEnumerable<INamedTypeSymbol> Bases(ITypeSymbol type)
     {
         for (var current = type.BaseType; current is { SpecialType: not (SpecialType.System_Object or SpecialType.System_ValueType) }; current = current.BaseType)
         {
@@ -161,6 +162,12 @@ internal static class Symbols
 
     public static object? Named(AttributeData attribute, string name) => attribute.NamedArguments.FirstOrDefault(a => a.Key == name).Value.Value;
 
+    /// <summary>The types a named argument lists, or null if it isn't given.</summary>
+    public static ITypeSymbol?[]? NamedTypes(AttributeData attribute, string name) =>
+        attribute.NamedArguments.FirstOrDefault(a => a.Key == name).Value is { Kind: TypedConstantKind.Array, IsNull: false } types
+            ? types.Values.Select(v => v.Value as ITypeSymbol).ToArray()
+            : null;
+
     public static NamingPolicy NamingOf(IAssemblySymbol assembly) =>
         Attribute(assembly, RuntimeNames.NamingAttribute) is { } attribute && Argument(attribute, 0) is int naming ? (NamingPolicy)naming : NamingPolicy.SnakeCase;
 
@@ -172,6 +179,26 @@ internal static class Symbols
         type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
     public static string Display(ISymbol symbol) => symbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+
+    /// <summary>A constant as C#, but for its type: an enum is a number. Null for what no constant is.</summary>
+    public static string? Constant(object value) => value switch
+    {
+        string s => SymbolDisplay.FormatLiteral(s, quote: true),
+        char c => SymbolDisplay.FormatLiteral(c, quote: true),
+        bool b => b ? "true" : "false",
+        double.NaN => "double.NaN",
+        float.NaN => "float.NaN",
+        double.PositiveInfinity => "double.PositiveInfinity",
+        double.NegativeInfinity => "double.NegativeInfinity",
+        float.PositiveInfinity => "float.PositiveInfinity",
+        float.NegativeInfinity => "float.NegativeInfinity",
+        double d => d.ToString("R", CultureInfo.InvariantCulture) + "D",
+        float f => f.ToString("R", CultureInfo.InvariantCulture) + "F",
+        decimal m => m.ToString(CultureInfo.InvariantCulture) + "M",
+        DateTime t => $"new global::System.DateTime({t.Ticks.ToString(CultureInfo.InvariantCulture)}L)", // by an attribute
+        IFormattable number => number.ToString(null, CultureInfo.InvariantCulture),
+        _ => null,
+    };
 
     public static string Escape(string name) =>
         SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None ? "@" + name : name;

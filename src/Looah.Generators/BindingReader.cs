@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -134,8 +135,8 @@ internal sealed class BindingReader
             Named(attribute, RuntimeNames.Identity) is not false,
             extends,
             _properties.ToEquatable(),
-            _methods.ToEquatable(),
-            _metamethods.ToEquatable());
+            _methods.GroupBy(m => m.Name).Select(g => new MethodGroup(g.Key, IsCounted: true, g.ToEquatable())).ToEquatable(),
+            _metamethods.GroupBy(m => m.Name).Select(g => new MethodGroup(g.Key, IsCounted: g.Key == "__call", g.ToEquatable())).ToEquatable());
 
         // A binding that others can't name is a private matter, for [LuaMarshal] to pick.
         var offered = !_isObject && ReachOf(_class) >= Reach.Assembly ? new BoundType(model.BoundType, model.Binding) : null;
@@ -291,24 +292,52 @@ internal sealed class BindingReader
             return;
         }
 
-        var found = SelfAndBases(_bound)
-            .Select(t => t.GetMembers(name)
-                .Where(m => !m.IsStatic && Accessible(m)
-                    && m is IPropertySymbol { IsIndexer: false } or IFieldSymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary })
-                .ToList())
-            .FirstOrDefault(m => m.Count > 0);
-        if (found is null)
+        var found = MembersNamed(name);
+        var parameters = NamedTypes(attribute, RuntimeNames.Parameters);
+        if (parameters is not null)
         {
-            Report(Diagnostics.Include, place, $"'{Display(_bound)}' has no property, field or method '{name}' that '{_class.Name}' can use.");
+            found.RemoveAll(m => m is not IMethodSymbol method || !method.Parameters.Select(p => p.Type).SequenceEqual(parameters, SymbolEqualityComparer.Default));
+        }
+
+        if (found.Count == 0)
+        {
+            var wanted = parameters is null
+                ? $"property, field or method '{name}'"
+                : $"method '{name}({string.Join(", ", parameters.Select(p => p is null ? "null" : Display(p)))})'";
+            Report(Diagnostics.Include, place, $"'{Display(_bound)}' has no {wanted} that '{_class.Name}' can use.");
             return;
         }
 
-        // Overloads clash by name, which the resolver reports.
         foreach (var member in found)
         {
             Add(member, LuaName(attribute, 1, name, _naming), Named(attribute, RuntimeNames.ReadOnly) is true, place);
         }
     }
+
+    // The bound class's own and inherited members of a name: one property or field, or methods, without those that one of a
+    // class further down overrides or hides.
+    private List<ISymbol> MembersNamed(string name)
+    {
+        var found = new List<ISymbol>();
+        foreach (var member in SelfAndBases(_bound).SelectMany(t => t.GetMembers(name)).Where(m => !m.IsStatic && Accessible(m)))
+        {
+            if (member is IPropertySymbol { IsIndexer: false } or IFieldSymbol)
+            {
+                return found.Count > 0 ? found : new List<ISymbol> { member };
+            }
+
+            if (member is IMethodSymbol { MethodKind: MethodKind.Ordinary } method && !found.Any(f => HaveOneSignature((IMethodSymbol)f, method)))
+            {
+                found.Add(member);
+            }
+        }
+
+        return found;
+    }
+
+    private static bool HaveOneSignature(IMethodSymbol a, IMethodSymbol b) =>
+        a.Arity == b.Arity && a.Parameters.Length == b.Parameters.Length
+        && a.Parameters.Zip(b.Parameters, (p, q) => (p.RefKind == RefKind.None) == (q.RefKind == RefKind.None) && SymbolEqualityComparer.Default.Equals(p.Type, q.Type)).All(same => same);
 
     private static IEnumerable<INamedTypeSymbol> SelfAndBases(INamedTypeSymbol type)
     {
@@ -353,10 +382,83 @@ internal sealed class BindingReader
     }
 
     // A member of an object. An interface can inherit one name from two others, so the one meant is said.
-    private string On(string self, ISymbol member) =>
-        (_bound.TypeKind == TypeKind.Interface && !SymbolEqualityComparer.Default.Equals(member.ContainingType, _bound)
-            ? $"(({FullName(member.ContainingType)}){self})"
-            : self) + "." + Escape(member.Name);
+    private string On(string self, ISymbol member)
+    {
+        var from = member is IMethodSymbol method ? DeclaringType(method)
+            : _bound.TypeKind == TypeKind.Interface ? member.ContainingType
+            : _bound;
+        return (SymbolEqualityComparer.Default.Equals(from, _bound) ? self : $"(({FullName(from)}){self})") + "." + Escape(member.Name);
+    }
+
+    // The class to call a method on, so that C# can't prefer another. It ignores an override, and a method of a base class,
+    // if a class further down has one of the same name that fits. Among those of one class, the types of the arguments
+    // are exactly the marked one's.
+    private INamedTypeSymbol DeclaringType(IMethodSymbol method)
+    {
+        var root = Root(method);
+        return _bound.TypeKind == TypeKind.Interface || (Below(root).Any() && IsCallable(root, method)) ? root.ContainingType : _bound;
+    }
+
+    // The method that the marked one overrides, from the class that first declared it.
+    private static IMethodSymbol Root(IMethodSymbol method)
+    {
+        while (method.OverriddenMethod is { } overridden)
+        {
+            method = overridden;
+        }
+
+        return method;
+    }
+
+    // What has the name of a method in the classes further down than the one that declares it.
+    private IEnumerable<ISymbol> Below(IMethodSymbol root) => SelfAndBases(_bound)
+        .TakeWhile(t => !SymbolEqualityComparer.Default.Equals(t, root.ContainingType))
+        .SelectMany(t => t.GetMembers(root.Name))
+        .Where(m => m is not IMethodSymbol { IsOverride: true });
+
+    // Whether the marked method can be called as the one it overrides. Not if that is protected, which C# lets nobody call on
+    // a base class, if to use it is an error, or if it returns another type.
+    private bool IsCallable(IMethodSymbol root, IMethodSymbol method) =>
+        !IsObsoleteError(root) && _compilation.IsSymbolAccessibleWithin(root, _class, root.ContainingType)
+        && SymbolEqualityComparer.Default.Equals(root.ReturnType, method.ReturnType);
+
+    // Whether C# would call another method with the marked one's arguments, and nothing generated code can write prevents it.
+    // That is an error, as scripts would reach a method that isn't marked.
+    private bool IsHidden(IMethodSymbol method, SourcePlace place)
+    {
+        var root = Root(method);
+        var rivals = root.ContainingType.GetMembers(method.Name).Where(m => m is IMethodSymbol other && PriorityOf(other) > PriorityOf(root));
+        if (!method.IsStatic && _bound.TypeKind != TypeKind.Interface && !IsCallable(root, method))
+        {
+            rivals = rivals.Concat(Below(root));
+        }
+
+        if (rivals.FirstOrDefault(r => Accessible(r) && Fits(r, method)) is not { } rival)
+        {
+            return false;
+        }
+
+        Report(Diagnostics.Member, place, $"'{Display(method)}' can't be bound: C# would call '{Display(rival)}' for it. Rename one, or bind a method of another name that calls it.");
+        return true;
+    }
+
+    // Whether a call with a method's arguments could be one of another member. If in doubt, it could.
+    private bool Fits(ISymbol member, IMethodSymbol method) =>
+        member is not IMethodSymbol { IsGenericMethod: false } other
+        || other.Parameters.Any(p => p.IsParams)
+        || (other.Parameters.Length >= method.Parameters.Length
+            && other.Parameters.Skip(method.Parameters.Length).All(p => p.IsOptional)
+            && method.Parameters.Zip(other.Parameters, (from, to) => _compilation.ClassifyConversion(from.Type, to.Type).IsImplicit).All(fits => fits));
+
+    private static int PriorityOf(IMethodSymbol method) => Root(method).GetAttributes().FirstOrDefault(a => a.AttributeClass is
+    {
+        Name: "OverloadResolutionPriorityAttribute",
+        ContainingNamespace: { Name: "CompilerServices", ContainingNamespace: { Name: "Runtime", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } },
+    }) is { } attribute && Argument(attribute, 0) is int priority ? priority : 0;
+
+    // The object as the first argument of a static method: of exactly the parameter's type.
+    private string SelfFor(IMethodSymbol method) =>
+        SymbolEqualityComparer.Default.Equals(method.Parameters[0].Type, _bound) ? "self" : $"({FullName(method.Parameters[0].Type)})self";
 
     private IMethodSymbol? Usable(IPropertySymbol property, Func<IPropertySymbol, IMethodSymbol?> accessor) =>
         Accessor(property, accessor) is { } found && (_isObject || Accessible(found)) ? found : null;
@@ -396,6 +498,11 @@ internal sealed class BindingReader
             return;
         }
 
+        if (IsHidden(method, place))
+        {
+            return;
+        }
+
         var conversion = isGetter
             ? Convert(method.ReturnType, method.GetReturnTypeAttributes(), place)
             : Convert(method.Parameters[1].Type, method.Parameters[1].GetAttributes(), place);
@@ -404,7 +511,7 @@ internal sealed class BindingReader
             return;
         }
 
-        var call = FullName(_class) + "." + Escape(method.Name) + "(self";
+        var call = FullName(_class) + "." + Escape(method.Name) + "(" + SelfFor(method);
         var added = new PropertyModel(name, Display(method), conversion, isGetter ? call + ")" : null, isGetter ? null : new(call + ", ", ")"), place);
         var index = _properties.FindIndex(p => p.Name == name);
         if (index < 0 || (_properties[index].Get is null) == (added.Get is null))
@@ -448,6 +555,12 @@ internal sealed class BindingReader
             return;
         }
 
+        if (!isCall && method.Parameters.FirstOrDefault(p => p.RefKind is RefKind.Ref or RefKind.Out || p.IsParams) is { } odd)
+        {
+            Report(Diagnostics.Metamethod, place, $"'{Display(method)}': parameter '{odd.Name}' can't be ref, out or params, as {metamethod.Event} gets its operands and gives one result.");
+            return;
+        }
+
         if (ReadMethod(method, metamethod.Event, place, SelfForm.None) is { } model)
         {
             _metamethods.Add(OperatorOf(method) is { } symbol ? model with { Self = SelfForm.Operator, Target = symbol } : model);
@@ -479,7 +592,18 @@ internal sealed class BindingReader
             return null;
         }
 
-        if (self != SelfForm.None && method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.Ref
+        if (method.IsVararg)
+        {
+            Report(Diagnostics.Member, place, $"'{Display(method)}' takes __arglist, which isn't supported.");
+            return null;
+        }
+
+        if (IsHidden(method, place))
+        {
+            return null;
+        }
+
+        if (self !=SelfForm.None && method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.Ref
             && IsRuntimeType(method.Parameters[0].Type, RuntimeNames.CallContextType))
         {
             if (method.ReturnType.SpecialType != SpecialType.System_Int32)
@@ -497,33 +621,79 @@ internal sealed class BindingReader
             return null;
         }
 
-        var ok = true;
-        var parameters = new List<Conversion>();
-        foreach (var parameter in method.Parameters.Skip(self == SelfForm.FirstArgument ? 1 : 0))
+        // All of them, so that each that can't be converted is reported.
+        var parameters = method.Parameters.Skip(self == SelfForm.FirstArgument ? 1 : 0).Select(p => ReadParameter(p, place)).ToList();
+        var result = method.ReturnsVoid ? null : Convert(method.ReturnType, method.GetReturnTypeAttributes(), place);
+        return !parameters.Contains(null) && (method.ReturnsVoid || result is not null)
+            ? new(name, Display(method), Target("self"), self, parameters.Select(p => p!).ToEquatable(), result, place)
+            {
+                SelfArgument = self == SelfForm.FirstArgument ? SelfFor(method) : "self",
+            }
+            : null;
+    }
+
+    private ParameterModel? ReadParameter(IParameterSymbol parameter, SourcePlace place)
+    {
+        var span = parameter.Type is INamedTypeSymbol { Name: "Span" or "ReadOnlySpan", Arity: 1, ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } type ? type : null;
+        var item = span?.TypeArguments[0];
+        var isReadOnly = span?.Name == "ReadOnlySpan";
+        Passing? passing;
+        if (parameter.IsParams)
         {
-            var kind = parameter.RefKind != RefKind.None ? "by reference"
-                : parameter.IsParams ? "params"
-                : parameter.IsOptional ? "optional"
-                : null;
-            if (kind is not null)
+            item ??= (parameter.Type as IArrayTypeSymbol)?.ElementType;
+            passing = isReadOnly ? Passing.RestSpan : span is null && item is not null ? Passing.Rest : null;
+        }
+        else if (span is not null)
+        {
+            var isText = isReadOnly && !parameter.GetAttributes().Any(a => Is(a, RuntimeNames.MarshalAttribute));
+            passing = parameter.RefKind != RefKind.None ? null
+                : isText && item!.SpecialType == SpecialType.System_Char ? Passing.Characters
+                : isText && item!.SpecialType == SpecialType.System_Byte ? Passing.Bytes
+                : isReadOnly ? Passing.ReadOnlySpan
+                : Passing.Span;
+        }
+        else
+        {
+            passing = parameter.RefKind switch
             {
-                Report(Diagnostics.Member, place, $"'{Display(method)}': parameter '{parameter.Name}' is {kind}, which isn't supported.");
-                ok = false;
-            }
-            else if (Convert(parameter.Type, parameter.GetAttributes(), place) is { } conversion)
-            {
-                parameters.Add(conversion);
-            }
-            else
-            {
-                ok = false;
-            }
+                RefKind.None => Passing.Value,
+                RefKind.Ref => Passing.Ref,
+                RefKind.Out => Passing.Out,
+                _ => Passing.In,
+            };
         }
 
-        var result = method.ReturnsVoid ? null : Convert(method.ReturnType, method.GetReturnTypeAttributes(), place);
-        return ok && (method.ReturnsVoid || result is not null)
-            ? new(name, Display(method), Target("self"), self, parameters.ToEquatable(), result, place)
-            : null;
+        if (passing is not { } known)
+        {
+            Report(Diagnostics.Member, place, parameter.IsParams
+                ? $"'{Display(parameter.ContainingSymbol)}': parameter '{parameter.Name}' is params, which only an array or a ReadOnlySpan<T> can be."
+                : $"'{Display(parameter.ContainingSymbol)}': parameter '{parameter.Name}' is a span by reference, which isn't supported.");
+            return null;
+        }
+
+        var conversion = known is Passing.Characters or Passing.Bytes
+            ? ConversionReader.OfText(known == Passing.Bytes)
+            : Convert(item ?? parameter.Type, parameter.GetAttributes(), place);
+        return conversion is null ? null : new(conversion, known, parameter.IsOptional ? Default(parameter, known) : null);
+    }
+
+    // The default of an optional parameter, as an expression of the type its argument is converted to.
+    private static string Default(IParameterSymbol parameter, Passing passing)
+    {
+        switch (passing)
+        {
+            case Passing.Characters:
+                return "\"\"";
+            case Passing.Bytes:
+                return $"{RuntimeNames.String}.Create(default(global::System.ReadOnlySpan<byte>))";
+        }
+
+        if (!parameter.HasExplicitDefaultValue || parameter.ExplicitDefaultValue is not { } value || Constant(value) is not { } text)
+        {
+            return "default";
+        }
+
+        return value is string or bool or char && parameter.Type.SpecialType != SpecialType.None ? text : $"({FullName(parameter.Type)})({text})";
     }
 
     private bool TakesObject(IMethodSymbol method) =>

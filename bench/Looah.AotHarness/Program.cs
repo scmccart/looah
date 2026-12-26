@@ -164,6 +164,8 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
     Console.WriteLine($"bound typed {engine.Invoke<HarnessPlayer, double>(engine.Compile("return (...).health"), player):R}");
     engine.Globals[engine.CreateString("m")] = binding.ToLua(new HarnessMage { Health = 1, Friend = player });
     Console.WriteLine("bound derived " + engine.Eval("m:heal(3) m.mana = 4 return m.health, m.mana, m.friend == p, p.mana, pcall(function() m.friend = 1 end)"));
+    Console.WriteLine("bound methods " + engine.Eval("local v = {1, 2, 3} return p:give(1), p:give('x'), p:give(m), p:give(v), v[1], p:join('-', 'a', nil, 'c'), pcall(p.give, p, true)"));
+    Console.WriteLine("bound out " + engine.Eval("return p:try_find('rope', 1)"));
 }
 
 // Generated table conversions (add-generated-tables): a shape with collections of value and reference types, init members set
@@ -296,6 +298,32 @@ internal partial class HarnessPlayer
 
     [LuaMember]
     public void Heal(double amount) => Health += amount;
+
+    [LuaMember]
+    public string Give(int id) => "id " + id;
+
+    [LuaMember]
+    public string Give(string name, int count = 2) => name + " x" + count;
+
+    [LuaMember]
+    public string Give(HarnessPlayer to) => "to " + to.Health;
+
+    [LuaMember]
+    public int Give(Span<double> amounts)
+    {
+        amounts.Reverse();
+        return amounts.Length;
+    }
+
+    [LuaMember]
+    public bool TryFind(string name, out double price, ref int tries)
+    {
+        tries++;
+        return Stock.TryGetValue(name, out price);
+    }
+
+    [LuaMember]
+    public string Join(string separator, params ReadOnlySpan<string?> parts) => string.Join(separator, parts);
 }
 
 [LuaTable]

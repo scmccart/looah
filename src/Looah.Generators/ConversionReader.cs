@@ -112,7 +112,7 @@ internal sealed class ConversionReader
         {
             return TableViewReader.IsRefused(overTable, _compilation)
                 ? null
-                : ByNested(overTable, RuntimeNames.NestedView) with { IsUselessByDefault = overTable.IsValueType };
+                : ByNested(overTable, RuntimeNames.NestedView) with { IsUselessByDefault = overTable.IsValueType, Takes = LuaForm.AnyTable };
         }
 
         if (IsBuiltIn(type) || (value is not null && IsBuiltIn(value) && value.ContainingNamespace?.Name != RuntimeNames.Namespace))
@@ -132,8 +132,12 @@ internal sealed class ConversionReader
 
         // By the marshaler generated in the type, or in the one that it is the nullable form of.
         Conversion ByNested(INamedTypeSymbol marked, string marshaler) =>
-            Make(ConversionKind.Marshaler, marked, FullName(marked) + "." + marshaler, value is null ? NullForm.None : NullForm.Value);
+            Make(ConversionKind.Marshaler, marked, FullName(marked) + "." + marshaler, value is null ? NullForm.None : NullForm.Value) with { Takes = LuaForm.Shape };
     }
+
+    /// <summary>The conversion of a string for a span: of a <c>string</c>, or of a <c>LuaString</c> for its bytes.</summary>
+    public static Conversion OfText(bool bytes) =>
+        new(ConversionKind.BuiltIn, bytes ? RuntimeNames.String : "string", "string", TypeForm.Reference, NullForm.None, "") { Takes = new(LuaFamily.String, 1) };
 
     private static bool IsViewInterface(ITypeSymbol type) =>
         type.TypeKind == TypeKind.Interface && RuntimeNames.ViewMarshaler(type.MetadataName) is not null && IsGenericCollection(type);
@@ -176,7 +180,8 @@ internal sealed class ConversionReader
             conversions.Add(conversion);
         }
 
-        return Make(kind, type, marshaler) with { Parts = conversions.ToEquatable() };
+        // A dictionary comes after a list, which refuses a table that isn't one.
+        return Make(kind, type, marshaler) with { Parts = conversions.ToEquatable(), Takes = new(LuaFamily.Table, conversions.Count) };
     }
 
     private static string? CollectionOf(ITypeSymbol type, out ITypeSymbol[] parts)
@@ -190,10 +195,49 @@ internal sealed class ConversionReader
         return parts.Length == 0 ? null : RuntimeNames.CollectionMarshaler(type is IArrayTypeSymbol ? "T[]" : type.MetadataName);
     }
 
-    private static Conversion Make(ConversionKind kind, ITypeSymbol type, string target, NullForm nullForm = NullForm.None) => new(
-        kind, FullName(type), Display(type.WithNullableAnnotation(NullableAnnotation.None)),
-        type.IsReferenceType ? TypeForm.Reference : type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ? TypeForm.NullableValue : TypeForm.Value,
-        type is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } ? NullForm.Reference : nullForm, target);
+    private static Conversion Make(ConversionKind kind, ITypeSymbol type, string target, NullForm nullForm = NullForm.None)
+    {
+        var form = type.IsReferenceType ? TypeForm.Reference
+            : type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ? TypeForm.NullableValue
+            : TypeForm.Value;
+
+        // More than any base or interface of the type has.
+        var above = Bases(type).Count() + type.AllInterfaces.Length + (type.TypeKind == TypeKind.Class ? 1 : 0);
+        var bound = new LuaForm(LuaFamily.Object, -above);
+        return new(
+            kind, FullName(type), Display(type.WithNullableAnnotation(NullableAnnotation.None)), form,
+            type is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } ? NullForm.Reference : nullForm, target)
+        {
+            Takes = kind == ConversionKind.Binding ? bound
+                : kind == ConversionKind.BuiltIn ? BuiltInForm(form == TypeForm.NullableValue ? ((INamedTypeSymbol)type).TypeArguments[0] : type)
+                : default,
+            TakesBound = bound,
+        };
+    }
+
+    private static LuaForm BuiltInForm(ITypeSymbol type)
+    {
+        var plain = type is INamedTypeSymbol { EnumUnderlyingType: { } underlying } ? underlying : type;
+        return plain.SpecialType switch
+        {
+            SpecialType.System_Boolean => new(LuaFamily.Boolean, 0),
+            SpecialType.System_Char => new(LuaFamily.String, 0),
+            SpecialType.System_String => new(LuaFamily.String, 1),
+            SpecialType.System_Double or SpecialType.System_Single or SpecialType.System_Decimal => new(LuaFamily.Number, NumberLevel.Fraction),
+            SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr => new(LuaFamily.Number, NumberLevel.LongInteger),
+            not SpecialType.None => new(LuaFamily.Number, NumberLevel.Integer),
+            _ => type.Name switch
+            {
+                "LuaString" => new(LuaFamily.String, 1),
+                "LuaTable" => LuaForm.AnyTable,
+                "LuaFunction" => new(LuaFamily.Function, 0),
+                "LuaThread" => new(LuaFamily.Thread, 0),
+                "LuaUserdata" => new(LuaFamily.Object, LuaForm.AnyObject),
+                "LuaObject" => new(LuaFamily.Any, 0),
+                _ => new(LuaFamily.Any, 1),
+            },
+        };
+    }
 
     private Conversion? FromMarshaler(INamedTypeSymbol marshaler, ITypeSymbol type, NullForm nullForm, SourcePlace place)
     {

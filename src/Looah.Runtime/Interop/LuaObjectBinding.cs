@@ -384,6 +384,19 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
         return result;
     }
 
+    /// <summary>The same, or false if the argument is no object of this binding: to choose an overload.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool TryArgument(ref LuaCallContext c, int index, [NotNullWhen(true)] out T? result)
+    {
+        if (!TryFromLua(c[index], out result))
+        {
+            return false;
+        }
+
+        Engine.KeepBound(result);
+        return true;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private T Checked(ref LuaCallContext c, int index)
     {

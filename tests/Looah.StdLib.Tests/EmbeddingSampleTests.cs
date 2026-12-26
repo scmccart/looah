@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Camp = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Camp;
 using Level = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
 using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
+using Shop = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Shop;
 using UnitView = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.UnitView;
 
 namespace Looah.StdLib.Tests;
@@ -392,6 +393,28 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void Call_overloads()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        engine.Globals[engine.CreateString("shop")] = engine.Binding<Shop.LuaBinding>().ToLua(new Shop());
+        var chunk = (LuaLoadResult.Loaded)engine.Load(
+            """
+            local found, price = shop:try_get_price("rope")
+            local prices = { 3, 1, 2 }
+            shop:sort(prices)
+            return shop:find(2) .. ", " .. shop:find("rope") .. ", " .. price .. ", " .. shop:pack("box", "a", "b") .. ", " .. prices[1]
+            """,
+            "=sample");
+        Console.WriteLine(engine.Call(chunk.Function).AsString()); // shelf 2, 1 rope, 1.5, box: a+b, 1
+
+        Assert.Equal(["shelf 2, 1 rope, 1.5, box: a+b, 1"], Console.Lines);
+        var wrong = (LuaLoadResult.Loaded)engine.Load("return shop:find(true)", "=sample");
+        var e = Assert.Throws<LuaException>(() => engine.Call(wrong.Function));
+        Assert.EndsWith("no overload of 'find' takes (boolean): expected (integer) or (string [, integer])", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Exchange_tables()
     {
         var Console = new Output();
@@ -511,6 +534,27 @@ public sealed partial class EmbeddingSampleTests
 
             [LuaMetamethod(LuaMetamethod.ToString)]
             public static string Describe(Player player) => $"a player with {player.Health} health";
+        }
+
+        [LuaObject]
+        public partial class Shop
+        {
+            private readonly Dictionary<string, double> _prices = new() { ["rope"] = 1.5 };
+
+            [LuaMember]
+            public string Find(int shelf) => $"shelf {shelf}";
+
+            [LuaMember]
+            public string Find(string name, int count = 1) => $"{count} {name}";
+
+            [LuaMember]
+            public bool TryGetPrice(string name, out double price) => _prices.TryGetValue(name, out price);
+
+            [LuaMember]
+            public string Pack(string box, params ReadOnlySpan<string> items) => $"{box}: {string.Join("+", items)}";
+
+            [LuaMember]
+            public void Sort(Span<double> prices) => prices.Sort(); // the script's table is sorted
         }
 
         [LuaBinding(typeof(Version))]

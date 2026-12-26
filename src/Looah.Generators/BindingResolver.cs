@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace Looah.Generators;
@@ -89,7 +90,7 @@ internal static class BindingResolver
         var bindings = bound.Where(b => b.Type == conversion.Type && !conversion.IsChosen).ToList();
         if (bindings.Count == 1)
         {
-            return conversion with { Kind = ConversionKind.Binding, Target = bindings[0].Binding };
+            return conversion with { Kind = ConversionKind.Binding, Target = bindings[0].Binding, Takes = conversion.TakesBound };
         }
 
         if (hasParts && bindings.Count == 0)
@@ -119,14 +120,16 @@ internal static class BindingResolver
         {
             if (names.TryGetValue(name, out var first))
             {
-                problems.Add(new(Diagnostics.NameClash, place,
-                    $"'{first}' and '{display}' are both '{name}' to scripts. Give one another name; overloads aren't supported."));
+                Clash(first, display, name, place, "");
                 return false;
             }
 
             names.Add(name, display);
             return true;
         }
+
+        void Clash(string first, string second, string name, SourcePlace place, string why) =>
+            problems.Add(new(Diagnostics.NameClash, place, $"'{first}' and '{second}' are both '{name}' to scripts{why}. Give one another name."));
 
         // The base's binding accepts this one's objects, so a script could always use its member instead (D-086).
         bool TakeMember(string name, string display, SourcePlace place)
@@ -141,25 +144,74 @@ internal static class BindingResolver
             return Take(name, display, place);
         }
 
-        EquatableArray<MethodModel> ResolveAll(EquatableArray<MethodModel> methods, Func<string, string, SourcePlace, bool> take)
+        EquatableArray<MethodGroup> ResolveAll(EquatableArray<MethodGroup> groups, Func<string, string, SourcePlace, bool> take)
         {
-            var resolved = new List<MethodModel>();
-            foreach (var method in methods)
+            var resolved = new List<MethodGroup>();
+            foreach (var group in groups)
             {
-                if (!take(method.Name, method.Display, method.Place))
+                if (!take(group.Name, group.Overloads[0].Display, group.Overloads[0].Place))
                 {
                     continue;
                 }
 
-                var parameters = method.Parameters.Select(p => Convert(p, method.Place, bound, problems)).ToList();
-                var result = method.Result is null ? null : Convert(method.Result, method.Place, bound, problems);
-                if (!parameters.Contains(null) && (method.Result is null || result is not null))
+                var overloads = new List<MethodModel>();
+                foreach (var method in group.Overloads)
                 {
-                    resolved.Add(method with { Parameters = parameters.Select(p => p!).ToEquatable(), Result = result });
+                    if (ResolveMethod(method) is { } known && !Clashes(known, overloads))
+                    {
+                        overloads.Add(known);
+                    }
+                }
+
+                if (overloads.Count > 0)
+                {
+                    var ordered = Overloads.InOrder(overloads).Select(m => m with { IsAlone = Overloads.IsAlone(m, overloads) });
+                    resolved.Add(group with { Overloads = ordered.ToEquatable() });
                 }
             }
 
             return resolved.ToEquatable();
+        }
+
+        MethodModel? ResolveMethod(MethodModel method)
+        {
+            var parameters = method.Parameters
+                .Select(p => Convert(p.Conversion, method.Place, bound, problems) is { } conversion ? p with { Conversion = conversion } : null)
+                .ToList();
+            var result = method.Result is null ? null : Convert(method.Result, method.Place, bound, problems);
+
+            // Storing the copies back would put other tables in the place of the script's, without what they don't have.
+            if (parameters.FirstOrDefault(p => p is { Passing: Passing.Span, Conversion: var item } && (item.Kind == ConversionKind.Collection || item.Takes == LuaForm.Shape)) is { } copied)
+            {
+                problems.Add(new(Diagnostics.Member, method.Place,
+                    $"'{method.Display}' takes a Span<T> of '{copied.Conversion.Display}', which is copied, so the script's own tables would be replaced. Take a ReadOnlySpan<T>, or tables or views of them."));
+                return null;
+            }
+
+            return parameters.Contains(null) || (method.Result is not null && result is null)
+                ? null
+                : method with { Parameters = parameters.Select(p => p!).ToEquatable(), Result = result };
+        }
+
+        bool Clashes(MethodModel method, List<MethodModel> others)
+        {
+            foreach (var other in others)
+            {
+                if (method.Self == SelfForm.Context || other.Self == SelfForm.Context)
+                {
+                    Clash(other.Display, method.Display, method.Name, method.Place, ", and one that takes the call context can't have overloads");
+                    return true;
+                }
+
+                if (Overloads.Ambiguity(other, method) is { } count)
+                {
+                    var arguments = count switch { 0 => "no arguments", 1 => "1 argument", _ => $"{count.ToString(CultureInfo.InvariantCulture)} arguments" };
+                    Clash(other.Display, method.Display, method.Name, method.Place, $", and a call with {arguments} can't tell which it means");
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         var properties = new List<PropertyModel>();
