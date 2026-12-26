@@ -31,7 +31,7 @@ public enum CompiledResult { Returned, Yielded, TailCall }
 | Metatables | cached metamethod lookups, cleared on any raw write | D-023 |
 | Weak tables | a separate store on weak handles; a weak key's value is held until the key dies, as in Lua 5.1, then dropped by a sweep that does bounded work per write. Never `DependentHandle` | D-024, D-081 |
 | .NET functions | `ref LuaCallContext`, with explicit continuations to yield | D-026 |
-| .NET objects | a binding per type and engine, called by the shared index helpers with no frame; one userdata per object, through a map of weak handles | D-085 |
+| .NET objects | a binding per type and engine, called by the shared index helpers with no frame; one userdata per object, through a map of weak handles; generated from attributes | D-085, D-086 |
 | Calling Lua | rented stack slots, typed `Invoke`, generated adapters | D-027 |
 | IL tier | one `DynamicMethod` per function, tiered up by counters | D-032, D-033 |
 | Tail calls | the frame is replaced; compiled code returns `TailCall` to a trampoline | D-042 |
