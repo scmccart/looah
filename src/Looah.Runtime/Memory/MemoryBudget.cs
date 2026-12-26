@@ -37,7 +37,7 @@ internal sealed class MemoryBudget
     public const int FinalizerObjectSize = 56;
 
     /// <summary>A weak table's store as it is made, with its first 4 slots.</summary>
-    public const int WeakStoreSize = 376;
+    public const int WeakStoreSize = 384;
     public const int ShapeSize = ShapeObjectSize + ShapeTransitionSize;
     public const int ShapeObjectSize = 72;
 
@@ -198,7 +198,12 @@ internal sealed class MemoryBudget
             holder.MeasureMemory(new LuaMemoryMeter(trace));
         }
 
-        var live = trace.Finish() + _engine.MeasureIds(trace) + InFlight;
+        var live = trace.Finish(Finalizers, _engine.IsFinalizing) + _engine.MeasureIds(trace) + InFlight;
+        if (Finalizers.HasWaiting)
+        {
+            _engine.RequestFinalizers();   // so what doesn't count goes soon, before a script can add to it
+        }
+
         Measurements++;
         Remaining = _granted = live > Max ? 0 : Math.Max(Max - live, _slack);
         if (_engine.IsRunning)

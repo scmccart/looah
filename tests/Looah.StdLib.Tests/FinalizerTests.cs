@@ -237,6 +237,43 @@ public sealed class FinalizerTests
         Assert.InRange(Number(lua, "n"), 30, 100);
     }
 
+    // All wait, and their weak keys still give them. Each gets 160 KB, and the limit is 8 MB, for what a handler adds before
+    // the first measurement and again after it. While no handler runs, the measurement has them run, so none keeps its table.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void What_is_added_to_userdata_that_wait_is_bounded(bool byHandler)
+    {
+        var lua = New(new LuaEngineOptions { MaxMemory = 8 << 20 });
+        Run(lua, """
+            local all, filled = setmetatable({}, { __mode = 'k' }), false
+            handled = 0
+            function fill()
+              handled = handled + 1
+              if filled then return end
+              filled = true
+              for p in pairs(all) do
+                local t = {}
+                for i = 1, 1e4 do t[i] = i end
+                getmetatable(p).t = t
+                n = n + 1
+              end
+            end
+            for i = 1, 400 do all[proxy(fill)] = true end
+            """);
+        Collect();
+        if (byHandler)
+        {
+            Assert.Equal("not enough memory", Assert.Throws<LuaException>(lua.Engine.RunFinalizers).Message);
+            Assert.InRange(Number(lua, "n"), 30, 130);
+        }
+        else
+        {
+            Run(lua, "fill()");
+            Assert.Equal(401, Number(lua, "handled"));
+        }
+    }
+
     [Fact]
     public void A_hosts_userdata_with_a_gc_is_finalized()
     {
@@ -308,6 +345,62 @@ public sealed class FinalizerTests
         }
 
         Assert.Equal(1000, Number(lua, "n"));
+    }
+
+    // Each handler passes the table on to a new userdata, so it is found dead again and again.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_weak_table_can_come_back_many_times(bool used)
+    {
+        var lua = New();
+        lua.Set("used", used);
+        Run(lua, """
+            local function gc(p)
+              local weak = getmetatable(p).weak
+              n = n + 1
+              if used then
+                assert(weak.first == 1 and weak.n == n)
+                weak.n = n + 1
+              end
+              if n < 20 then getmetatable(proxy(gc)).weak = weak return end
+              weak.last = {}
+              assert(type(weak.last) == 'table')
+              local last for k in pairs(weak) do if k == 'last' then last = k end end
+              assert(last)
+            end
+            getmetatable(proxy(gc)).weak = setmetatable({ first = 1, n = 1 }, { __mode = 'k' })
+            """);
+        for (var i = 0; i < 20; i++)
+        {
+            lua.Engine.Collect();
+        }
+
+        Assert.Equal(20, Number(lua, "n"));
+    }
+
+    // Each weak table holds 1 MB. .NET finds a dead userdata in every collection, which may have brought some of them back.
+    // So one collection a round: a second would find none.
+    [Fact]
+    public void Dead_userdata_dont_keep_dead_weak_tables()
+    {
+        var lua = New(new LuaEngineOptions { MaxMemory = 8 << 20 });
+        lua.Set("collect", lua.Engine.CreateFunction("collect", (ref LuaCallContext _) =>
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            return 0;
+        }));
+        var before = GC.GetTotalMemory(forceFullCollection: true);
+        Run(lua, """
+            for i = 1, 100 do
+              setmetatable({}, { __mode = 'k' })[{}] = ('x'):rep(1e6) .. i
+              proxy(print)
+              collect()
+            end
+            """);
+        Assert.InRange(GC.GetTotalMemory(forceFullCollection: false) - before, long.MinValue, 16 << 20);
+        GC.KeepAlive(lua);
     }
 
     // The entry goes at the collection after the handler, or at once if there is none.

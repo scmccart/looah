@@ -82,12 +82,42 @@ internal sealed class MemoryTrace
         Steps = 0;
     }
 
-    /// <summary>Visits all that the marked roots reach, and returns its size.</summary>
-    public long Finish()
+    /// <summary>
+    /// Visits all that the marked roots reach, then what only userdata in <paramref name="waiting"/> lead to, and returns
+    /// the size of what counts. <paramref name="handling"/> says whether a handler runs.
+    /// </summary>
+    public long Finish(FinalizerQueue? waiting = null, bool handling = false)
     {
         Drain();
         WithoutWeakKeys = _total - _weakBytes;
+        Reach();
+        if (waiting is not null)
+        {
+            var reached = _total;
+            waiting.MarkTaken(this);
+            Reach();
+            _total = reached + waiting.CountTaken(_total - reached);
+            if (handling)
+            {
+                waiting.MarkPushed(this);
+                Reach();
+            }
 
+            WithoutWeakKeys += _total - reached;
+        }
+
+        if (_segments.Count > KeptSegments)
+        {
+            _segments.RemoveRange(KeptSegments, _segments.Count - KeptSegments);
+        }
+
+        return _total;
+    }
+
+    // Visits all that is marked, what is weakly held included.
+    private void Reach()
+    {
+        Drain();
         MarkAll(CollectionsMarshal.AsSpan(_weaklyHeld));
         Growth?.MarkHeld(this);
         Growth = null;
@@ -102,13 +132,6 @@ internal sealed class MemoryTrace
 
         Empty(_weakKeyed);
         Empty(_weaklyHeld);
-
-        if (_segments.Count > KeptSegments)
-        {
-            _segments.RemoveRange(KeptSegments, _segments.Count - KeptSegments);
-        }
-
-        return _total;
     }
 
     // Clears a list for the next trace, and gives back a large array.

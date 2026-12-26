@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 
 namespace Looah;
 
@@ -77,6 +78,7 @@ internal sealed class FinalizerQueue
     // What the engine's thread has taken and not yet run: from _next on.
     private readonly List<LuaFinalizer> _taken = [];
     private int _next;
+    private long _uncounted = long.MaxValue;   // what of it doesn't count, once measured
     private long _order;
 
     /// <summary>
@@ -115,6 +117,12 @@ internal sealed class FinalizerQueue
     /// </summary>
     public void Take()
     {
+        if (_next == _taken.Count)
+        {
+            // Not if an error left some: a script could add to those before each error.
+            _uncounted = long.MaxValue;
+        }
+
         if (_next * 2 >= _taken.Count)
         {
             _taken.RemoveRange(0, _next);
@@ -156,15 +164,32 @@ internal sealed class FinalizerQueue
         return null;
     }
 
-    /// <summary>
-    /// Marks what handlers dropped, if they are <paramref name="running"/>: nothing takes it before they end, so they could
-    /// make any amount. Otherwise userdata that wait don't count, as other garbage doesn't: a script would be refused memory
-    /// because .NET has just found what it dropped. They are run when it makes more, so there are never many.
-    /// </summary>
-    public void MeasureMemory(MemoryTrace trace, bool running)
+    // What waits was garbage when .NET found it, and other garbage doesn't count: a script would be refused memory because
+    // of it. But until its turn it can be reached, by handlers and through weak keys, and a script could keep anything
+    // there. So what was taken counts for what it has grown by since it was first measured. What was pushed counts only
+    // while handlers run, as nothing takes it before they end, and they may have made it. Otherwise it is taken at the next
+    // return of a .NET function, without which a script can't add to it.
+
+    /// <summary>Marks what was taken and has not run.</summary>
+    public void MarkTaken(MemoryTrace trace)
     {
-        trace.AddBytes(_taken.Capacity * 8L);
-        for (var pushed = running ? _pushed : null; pushed is not null; pushed = pushed.Next)
+        foreach (var finalizer in CollectionsMarshal.AsSpan(_taken)[_next..])
+        {
+            trace.Mark(new LuaValue(finalizer.Userdata));
+        }
+    }
+
+    /// <summary>What counts of the <paramref name="bytes"/> that only what was taken leads to.</summary>
+    public long CountTaken(long bytes)
+    {
+        _uncounted = Math.Min(_uncounted, bytes);
+        return bytes - _uncounted + (_taken.Capacity * 8L);
+    }
+
+    /// <summary>Marks what was pushed and not taken.</summary>
+    public void MarkPushed(MemoryTrace trace)
+    {
+        for (var pushed = _pushed; pushed is not null; pushed = pushed.Next)
         {
             trace.Mark(new LuaValue(pushed.Userdata));
         }

@@ -28,7 +28,7 @@ internal sealed class WeakSweeper
     // What a table counts as, however small or dead, so the number of tables is bounded too.
     private const int SlotsPerTable = 4;
 
-    // Null until a table registers.
+    // Null until there is a weak table.
     private StoreList? _stores;
 
     private bool _sweeping;
@@ -43,14 +43,23 @@ internal sealed class WeakSweeper
     public int Tables => _stores?.Handles.Count ?? 0;
 
     /// <summary>Adds a table that holds a collectable value for a weak key, once per table.</summary>
-    public void Register(WeakStore store) => (_stores ??= new StoreList()).Handles.Add(new WeakGCHandle<WeakStore>(store));
+    public void Register(WeakStore store) => _stores!.Handles.Add(new WeakGCHandle<WeakStore>(store));
+
+    /// <summary>A table is about to be made.</summary>
+    public void Prepare() => _stores ??= new StoreList();
+
+    /// <summary>
+    /// Called by the finalizer of <paramref name="store"/>: has the engine's thread empty it, when the next pass starts.
+    /// Returns false if the engine is garbage too.
+    /// </summary>
+    public bool TryReleaseLater(WeakStore store) => _stores!.TryPush(store);
 
     /// <summary>A weak table is about to be written: starts a pass if a full collection has run, or continues one.</summary>
     public void BeforeWrite()
     {
         if (!_sweeping)
         {
-            if (Tables == 0 || GC.CollectionCount(2) == _collections)
+            if ((Tables == 0 && !_stores!.HasReleased) || GC.CollectionCount(2) == _collections)
             {
                 return;
             }
@@ -77,6 +86,15 @@ internal sealed class WeakSweeper
         _sweeping = true;
         _store = 0;
         _slot = 0;
+
+        // Not in steps: this takes no longer than filling them did, and happens once.
+        for (var store = _stores?.TakeReleased(); store is not null;)
+        {
+            var next = store.NextReleased;
+            store.NextReleased = null;
+            store.EndRelease();
+            store = next;
+        }
     }
 
     private void Advance(int slots)
@@ -119,11 +137,45 @@ internal sealed class WeakSweeper
     {
         public readonly List<WeakGCHandle<WeakStore>> Handles = [];
 
+        // Stores found dead twice, the last one first. Finalizers push them, and the engine's thread takes them.
+        private volatile WeakStore? _released;
+        private volatile bool _closed;
+
+        public bool HasReleased => _released is not null;
+
+#pragma warning disable CS0420 // Interlocked is as strong as volatile
+        /// <summary>Only .NET's finalizer thread calls it, which also closes the list.</summary>
+        public bool TryPush(WeakStore store)
+        {
+            if (_closed)
+            {
+                return false;
+            }
+
+            WeakStore? last;
+            do
+            {
+                last = _released;
+                store.NextReleased = last;
+            }
+            while (Interlocked.CompareExchange(ref _released, store, last) != last);
+            return true;
+        }
+
+        public WeakStore? TakeReleased() => _released is null ? null : Interlocked.Exchange(ref _released, null);
+#pragma warning restore CS0420
+
         ~StoreList()
         {
+            _closed = true;
             foreach (var store in Handles)
             {
                 store.Dispose();
+            }
+
+            for (var store = _released; store is not null; store = store.NextReleased)
+            {
+                store.FreeHandles();
             }
         }
     }

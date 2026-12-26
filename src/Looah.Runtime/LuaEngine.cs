@@ -75,7 +75,6 @@ public sealed partial class LuaEngine : IDisposable
         Kept.MeasureMemory(trace, Memory.Max);
         Handlers.MeasureMemory(trace);
         Subscriptions.MeasureMemory(trace);
-        Memory.Finalizers.MeasureMemory(trace, running: _finalizing);
     }
 
     // An id tostring gave: about two slots of the store and a weak handle. Charged by the id, not as the store grows, and

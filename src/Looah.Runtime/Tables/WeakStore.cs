@@ -23,7 +23,9 @@ namespace Looah;
 /// Insertion order doesn't depend on the hash, so it stays the same in every process.</para>
 /// <para>A dead userdata whose <c>__gc</c> is to run comes back with all it leads to, which can be a weak table that died
 /// with it (D-097). .NET runs a critical finalizer after the ordinary ones of the same collection, so this one can tell
-/// whether that may have happened, and then waits for the next collection that finds the store dead.</para>
+/// whether that may have happened, and then waits for the next collection that finds the store dead. It waits only once: a
+/// script that goes on dropping such userdata would otherwise keep every dead store. Then the engine's thread frees the
+/// handles, since only it can be using a store that did come back (<see cref="EndRelease"/>).</para>
 /// </remarks>
 internal sealed class WeakStore : CriticalFinalizerObject
 {
@@ -43,10 +45,24 @@ internal sealed class WeakStore : CriticalFinalizerObject
     private int _used;
     private int _finalized;   // FinalizerQueue.Finalized when last looked at
     private bool _registered;
+    private volatile State _state;
+
+    private enum State : byte
+    {
+        /// <summary>In use, as far as anyone knows.</summary>
+        Normal,
+
+        /// <summary>Found dead once, while a userdata may have brought it back.</summary>
+        Deferred,
+
+        /// <summary>Emptied after it was found dead twice. It has no finalizer registered.</summary>
+        Released,
+    }
 
     public WeakStore(bool weakKeys, bool weakValues, WeakSweeper sweeper)
     {
         _sweeper = sweeper;
+        sweeper.Prepare();
         _finalized = Finalized;
         WeakKeys = weakKeys;
         WeakValues = weakValues;
@@ -59,7 +75,7 @@ internal sealed class WeakStore : CriticalFinalizerObject
     public long MeasureMemory(MemoryTrace trace)
     {
         // The slots go with dead entries too, at the next rehash.
-        trace.AddWeaklyHeld(default, (long)(_entries.Length - MinCapacity) * EntrySize);
+        trace.AddWeaklyHeld(default, Math.Max(0L, _entries.Length - MinCapacity) * EntrySize);
         trace.AddScan(3 * _entries.Length);
         long size = MemoryBudget.WeakStoreSize + (_registered ? WeakSweeper.StoreSize : 0);
         var deferred = false;
@@ -122,14 +138,68 @@ internal sealed class WeakStore : CriticalFinalizerObject
         if (finalized != _finalized)
         {
             _finalized = finalized;
+            if (_state == State.Normal)
+            {
+                _state = State.Deferred;
+                GC.ReRegisterForFinalize(this);
+                return;
+            }
+
+            if (_sweeper.TryReleaseLater(this))
+            {
+                return;
+            }
+        }
+
+        FreeHandles();
+    }
+
+    private int Finalized => _sweeper.Memory?.Finalizers.Finalized ?? 0;
+
+    /// <summary>The one that was to be released before this, while it waits for <see cref="EndRelease"/>.</summary>
+    public WeakStore? NextReleased { get; set; }
+
+    /// <summary>Frees every handle, from a finalizer: nothing can use the store any more.</summary>
+    public void FreeHandles() => FreeAll(_entries);
+
+    /// <summary>
+    /// Empties a store that was found dead twice, on the engine's thread. One that was used in between has come back, and
+    /// stays as it is.
+    /// </summary>
+    public void EndRelease()
+    {
+        if (_state != State.Deferred)
+        {
             GC.ReRegisterForFinalize(this);
             return;
         }
 
+        _sweeper.Work += _entries.Length;
         FreeAll(_entries);
+        _entries = [];
+        _buckets = [];
+        _used = 0;
+        _registered = false;
+        IsKeyed = false;
+        _state = State.Released;
     }
 
-    private int Finalized => _sweeper.Memory?.Finalizers.Finalized ?? 0;
+    // A script uses a store that was found dead: a userdata's handler has brought it back.
+    private void Revive()
+    {
+        if (_state == State.Released)
+        {
+            _entries = new Entry[MinCapacity];
+            _buckets = new int[MinCapacity];
+            GC.ReRegisterForFinalize(this);
+        }
+
+        _state = State.Normal;
+        if (_registered)
+        {
+            _sweeper.Register(this);   // whose handle on it went when it was found dead
+        }
+    }
 
     /// <summary>Whether object keys are held weakly.</summary>
     public bool WeakKeys { get; }
@@ -173,6 +243,11 @@ internal sealed class WeakStore : CriticalFinalizerObject
         if (key.IsNil)
         {
             return default;
+        }
+
+        if (_state != State.Normal)
+        {
+            Revive();
         }
 
         var i = Find(key, HashOf(key));
@@ -246,6 +321,11 @@ internal sealed class WeakStore : CriticalFinalizerObject
     {
         try
         {
+            if (_state != State.Normal)
+            {
+                Revive();   // first, or the sweeper could empty it
+            }
+
             _sweeper.BeforeWrite();
             SetCore(key, value);
         }
@@ -260,6 +340,11 @@ internal sealed class WeakStore : CriticalFinalizerObject
     {
         try
         {
+            if (_state != State.Normal)
+            {
+                Revive();
+            }
+
             return NextCore(ref key, out value);
         }
         finally

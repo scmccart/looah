@@ -50,6 +50,8 @@ A userdata that is brought back can lead to a weak table that was collected with
 
 When the handler runs, the sentinel registers once more. A second finalization marks the userdata as gone for good and counts as well. A userdata without a handler is gone as soon as that is found out. A traversal skips a key that is gone, so no script can get it, and the weak table behind it, from a long handle.
 
+A store waits like this only once. Otherwise a script that drops proxies as fast as .NET collects would keep every weak table it ever dropped, and garbage isn't in the memory limit. The second time, the finalizer hands the store to the engine's thread, which empties it when it next measures memory or begins a sweep. No other thread could: the store may be back, and in use. If a script has used it since, it is left alone.
+
 ### D6. Files
 
 A handle's metatable has had a `__gc` that closes it, so D2 covers files. When the open-file limit is reached, a function that opens a file first asks for a collection, if `AllowCollect` is on.
@@ -58,7 +60,15 @@ A handle's metatable has had a `__gc` that closes it, so D2 covers files. When t
 
 ### D7. Memory
 
-A sentinel is charged with its userdata. Userdata that wait in the queue don't count against the limit, as other garbage doesn't. If they did, a script could be refused memory because .NET had just found what it dropped. D3 keeps them few: a script that makes more has them run first. What handlers drop while they run does count, since nothing takes it before they end.
+A sentinel is charged with its userdata. Userdata that wait in the queue don't count against the limit, as other garbage doesn't. If they did, a script could be refused memory because .NET had just found what it dropped. D3 keeps them few: a script that makes more has them run first.
+
+But handlers can reach the userdata still waiting, and so can any script through weak keys. What it stores there would be free. So:
+
+- What handlers drop while they run counts, since nothing takes it before they end.
+- What a pass has taken counts for its growth since the first measurement of the pass. After an error the rest keeps that first size.
+- If any wait when a script's memory is measured, they are run when a .NET function next returns, before the script can add to them again.
+
+What escapes the limit is therefore what was added before the first measurement, at most the limit once more.
 
 A weak table whose key waits still holds the entry's value, and that counts. So a script that keeps a lot under such keys can be refused memory which its handlers would free.
 

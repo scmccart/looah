@@ -5,6 +5,9 @@ public sealed partial class LuaEngine
 {
     private bool _finalizing;
 
+    /// <summary>Whether handlers are being run.</summary>
+    internal bool IsFinalizing => _finalizing;
+
     /// <summary>Finalizers wait, and a script made one more: they run when the innermost loop next leaves.</summary>
     internal bool FinalizersRequested;
 
@@ -78,7 +81,9 @@ public sealed partial class LuaEngine
         }
     }
 
-    /// <summary>A finalizer was added while others wait: they run once the .NET function that did it returns.</summary>
+    /// <summary>
+    /// Finalizers wait, and one was added or the memory measured: they run when a .NET function next returns to a script.
+    /// </summary>
     internal void RequestFinalizers()
     {
         if (Interpreting > 0 && !_finalizing && !_disposed)

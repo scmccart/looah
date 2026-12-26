@@ -16,3 +16,7 @@ The system SHALL remove a userdata with a finalizer from weak values before its 
 #### Scenario: A weak table collected with the userdata
 - **WHEN** a finalizer reads and writes a weak table that only its userdata's metatable leads to
 - **THEN** the table works as before the collection
+
+#### Scenario: Dead weak tables beside dead userdata
+- **WHEN** a script keeps dropping weak tables and userdata with finalizers, and .NET finds some of both in every collection
+- **THEN** the memory of the weak tables is freed as the script goes on
