@@ -193,7 +193,7 @@ New opcodes after `VARARG`, numbered 38 to 44: `BAND`, `BOR`, `BXOR`, `SHL`, `SH
 
 **The interpreter loop changes, so engine R14 applies.** Seven cases in a large `switch` can shift the JIT's layout and register choices for the others.
 - `ScriptBenchmarks` runs before and after with a full job.
-- If any script slows by more than the ±3% noise D-076 measured, the seven cases become one that calls a non-inlined helper, and both forms are measured.
+- If any script slows by more than the ±3% noise D-076 measured, the seven cases become one that calls a non-inlined helper, and both forms are measured. (nbody and strings did, so it is the helper: D-098.)
 - A new `bitops.lua` compares the operators with `bit.*` calls.
 
 ### D11. Everything else uses existing opcodes
@@ -219,7 +219,7 @@ New opcodes after `VARARG`, numbered 38 to 44: `BAND`, `BOR`, `BXOR`, `SHL`, `SH
 ### D12. Limits, and time linear in the source
 
 - **Nesting:** each `?:` and each short function is a level. LuaJIT stops at 197 nested conditionals or parentheses. looah keeps its limit of 198 (D-046) and counts the same constructs.
-- **Stack:** new recursive productions go through `EnterLevel` and `CodeGenerator.Enter`, so `StackGuard` covers them on small threads.
+- **Stack:** new recursive productions go through `EnterLevel` and `CodeGenerator.Enter`, so `StackGuard` covers them on small threads. `LuaErrors.LastSetter` (D11) scans in a loop: the limit on nesting doesn't bound how many jumps it meets, since `a == nil and a == nil and ...` is flat in the source.
 - **Registers and jumps:** existing checks apply. looah's jumps reach 131,071 instructions, so it accepts longer chains than LuaJIT (10,922 `?.` links).
 - **Jumps are added at the front of their jump lists:** the exits of `?.`, and those of `and` (`&&`), `or` (`||`), `if` and `break`, which PUC-Rio appends too. Appending walks the list. LuaJIT appends the exits of `?.`, and its compile time grows fourfold per doubling: 4,000 links take 17 ms, 8,000 take 64 ms, 16,000 take 285 ms.
 - **`continue` jumps** are resolved as `goto`s are, each once.

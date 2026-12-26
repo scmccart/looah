@@ -1429,3 +1429,30 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - What a handler brings back isn't in all ways what it was: the design lists the differences from 5.1.
   - A dropped engine with both finalizers and weak tables goes in three collections.
 - **Revisit if:** a host shows that these collections cost it frames, or needs `__gc` on bound objects.
+
+### D-098 LuaJIT 3's syntax, as LuaJIT 2.1 has it
+- **Decided:** all of the syntax that D-076 left for later is on by default (`add-luajit-3-syntax` has the full design). The pinned LuaJIT decides what compiles, what it does and what the messages say. 5.1 code compiles to the same instructions and lines as before.
+- **Answers to the design's open questions:**
+  - **A line directive can rename a chunk the host loaded,** as in LuaJIT. `ChunkName` on `LuaFunction` and `LuaCallLevel` keeps the name the host gave.
+  - **The bit operators refuse numeric strings,** as the binary does, although LuaJIT's documentation says otherwise.
+  - **A method call in `a ? || -> o:m() : c` is rejected,** and so is `|| -> n += 1`. A `goto` past a `const` jumps into a local's scope. A directive's largest line is 2147483379.
+- **What follows LuaJIT though it looks odd:** `a +== 1` adds 1; `return f?.()` gives one result; `?:` can't be nested in its middle without parentheses; after `(c ? t.a : t.b)()` the error names `b` whichever was called.
+- **What differs from LuaJIT:**
+  - `const` or `continue` with `(` on the next line keeps 5.1's "ambiguous syntax" error, as every other name does.
+  - `a, b = 9, f?.()` loses the 9 in LuaJIT, which is a bug there.
+  - A function defined on line 0 isn't a main chunk, and a file's first line `# a comment` or `# 2024 My script` is still skipped.
+  - 5.1's hidden `arg` may be assigned in a function under `const arg`.
+  - Nesting keeps 5.1's limit (D-046), and jumps reach further.
+- **Long chains compile in linear time.** PUC-Rio and LuaJIT add each jump of `and`, `or`, `elseif`, `break` and `?.` at the end of a list that they walk. looah adds it at the front, which gives the same code. For 60,000 `and`s that is 0.04 s, not 3.5 s, and nothing can interrupt a `load`.
+- **The bit operators are one case of the interpreter's loop, which calls a helper** (design D10's fallback). With a case each in the loop, scripts that don't use them got slower.
+- **Naming the variable in an error is a loop, not recursion.** It follows a jump for each term of `g == nil and g == nil and ...`, which is flat in the source, so no nesting limit bounds it. A recursive version overflowed a 1 MB stack at 30,000 terms, before the change landed.
+- **Alternatives:** calling the `bit` library's functions for the operators (a global can be replaced, and a call costs more); an opcode that tests for nil (each tier would carry it, and `EQ` with nil is exact).
+- **New public API:** `LuaFunction.ChunkName`, `LuaCallLevel.ChunkName`, `LuaEngine.StartsWithLineDirective`, `LuaBits.ToInt32`.
+- **Evidence** (AMD Ryzen 7 8745HS, .NET 10.0.16, Linux; `ScriptBenchmarks`, `BitOperatorBenchmarks` and `FrontEndBenchmarks` with 3 launches of 6 iterations a round; before is 6a050e4):
+  - **Behaviour:** the scripts in `luajit/syntax` and `luajit/debug/directives.lua` match the pinned LuaJIT. So did about 36,000 random programs and 160,000 mutated token sequences, compared once in review, apart from the differences above and faults that were then fixed.
+  - **Scripts:** other work on the machine slowed whole runs of both versions, by up to twice, so this compares each script's fastest launch over all rounds. With the helper (4 rounds) every script is within 2% of before, with the same allocations. With a case each (2 rounds), nbody and strings were 4% slower, and by the median 6%.
+  - **Bit operators:** 100,000 rounds of 11 operations take 6.3 ms and allocate nothing, against 34 to 36 ms through the `bit` library. A case each took 6.2 ms.
+  - **Compiling 5.1 code is about 12% slower** (a 44 µs script takes 50 µs) and allocates 2% more. No single step accounts for it: there are more tokens, operators and node fields.
+  - **Growth:** twice the source takes twice the time for chains of `and`, `&&`, `||`, `?.`, `elseif` and `break` of 10,000 to 60,000 parts.
+  - **NativeAOT:** the harness prints what the JIT prints, with no publish warnings. It is 5,126,888 B, from 5,098,056 (+0.6%).
+- **Revisit if:** LuaJIT changes the syntax before 3.0 (the pinned build decides until then), the slower compiling shows in a host's load times, or a tier that compiles can put the bit operators inline.
