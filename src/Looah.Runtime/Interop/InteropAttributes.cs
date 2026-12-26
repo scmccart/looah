@@ -164,8 +164,46 @@ public sealed class LuaNamingAttribute(LuaNaming naming) : Attribute
 }
 
 /// <summary>
-/// A host's own conversion of <typeparamref name="T"/>, for generated bindings. They call the methods directly, so it needs
-/// no registration and costs no virtual call.
+/// Makes a partial class, struct or record convert to and from a Lua table, by copying. The conversion is the nested struct
+/// <c>LuaShape</c>. Public properties and fields that can be read and set are the table's entries, those of base classes
+/// too.
+/// </summary>
+/// <remarks>
+/// A member whose key a table lacks keeps the value it has in a new object. One that is <c>required</c>, or a parameter of
+/// the constructor without a default, must be there unless it can be null.
+/// </remarks>
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
+public sealed class LuaTableAttribute : Attribute
+{
+    /// <summary>What a key no member has does to a conversion.</summary>
+    public LuaUnknownKeys UnknownKeys { get; set; }
+}
+
+/// <summary>What a key that no member of a <see cref="LuaTableAttribute"/> type has does to a conversion.</summary>
+public enum LuaUnknownKeys
+{
+    /// <summary>Nothing. A member marked <see cref="LuaExtraAttribute"/> gets such entries.</summary>
+    Ignore,
+
+    /// <summary>It fails, and names the key: for configuration, where one is a spelling mistake.</summary>
+    Refuse,
+}
+
+/// <summary>Leaves a public member out of its <see cref="LuaTableAttribute"/> type's table.</summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field, Inherited = false)]
+public sealed class LuaIgnoreAttribute : Attribute;
+
+/// <summary>
+/// Marks a member of a <see cref="LuaTableAttribute"/> type, a <see cref="LuaTable"/>, that gets the entries no other member
+/// has, or null if there are none. They are written back with the others.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field, Inherited = false)]
+public sealed class LuaExtraAttribute : Attribute;
+
+/// <summary>
+/// A conversion of <typeparamref name="T"/>, for generated code: one a host wrote, or one of looah's own, which take others
+/// as type arguments to convert what is in a collection. It needs no registration and costs no virtual call. A struct is
+/// fastest. The methods run no Lua code.
 /// </summary>
 /// <typeparam name="T">The type converted.</typeparam>
 public interface ILuaMarshaler<T>
@@ -173,11 +211,17 @@ public interface ILuaMarshaler<T>
     /// <summary>What a value must be, for messages: "'pos' of Player can't be a string: <i>this</i> was expected".</summary>
     static abstract string Expected { get; }
 
-    /// <summary>The Lua value for <paramref name="value"/>.</summary>
+    /// <summary>The Lua value for <paramref name="value"/>, which isn't null.</summary>
     static abstract LuaValue ToLua(LuaEngine engine, T value);
 
     /// <summary>Converts a Lua value, or returns false if it has no <typeparamref name="T"/> form.</summary>
-    static abstract bool TryFromLua(LuaEngine engine, LuaValue value, [MaybeNullWhen(false)] out T result);
+    /// <param name="reading">
+    /// The conversion this one is part of, which has the engine. Pass it on, and read a table through it: it bounds what a
+    /// script's table can cost, and notes where a failure is.
+    /// </param>
+    /// <param name="value">The value.</param>
+    /// <param name="result">The result.</param>
+    static abstract bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result);
 }
 
 /// <summary>Converts a member, parameter or result with a marshaler, or through a binding other than the type's own.</summary>

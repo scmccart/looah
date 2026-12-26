@@ -31,6 +31,41 @@ public sealed partial class LuaEngine
         where TBinding : LuaObjectBinding<T>, ILuaBinding<TBinding> =>
         RegisterConversion(new BindingConverter<T, TBinding>(this));
 
+    // Keys by LuaBindingSlot<TKeys>.Index, made when first used. The host's types bound how many there are.
+    private LuaString[]?[] _tableKeys = [];
+
+    /// <summary>
+    /// The keys of a type that converts to a table, as this engine's strings, made the first time. A table a script made has
+    /// the same strings, so that looking one up compares references.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ReadOnlySpan<LuaString> TableKeys<TKeys>()
+        where TKeys : ILuaTableKeys
+    {
+        var index = LuaBindingSlot<TKeys>.Index;
+        var all = _tableKeys;
+        return (uint)index < (uint)all.Length && all[index] is { } keys ? keys : AddTableKeys<TKeys>(index);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private LuaString[] AddTableKeys<TKeys>(int index)
+        where TKeys : ILuaTableKeys
+    {
+        var names = TKeys.Keys;
+        var keys = new LuaString[names.Length];
+        for (var i = 0; i < keys.Length; i++)
+        {
+            keys[i] = CreateString(names[i]);
+        }
+
+        if (index >= _tableKeys.Length)
+        {
+            Array.Resize(ref _tableKeys, Math.Max(index + 1, _tableKeys.Length * 2));
+        }
+
+        return _tableKeys[index] = keys;
+    }
+
     /// <summary>This engine's <typeparamref name="TBinding"/>, made the first time.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public TBinding Binding<TBinding>()

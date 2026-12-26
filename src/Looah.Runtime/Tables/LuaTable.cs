@@ -157,6 +157,9 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     // nodes' number is then rounded up to a power of two.
     private const int SlotsPerFreeNode = 32;
 
+    /// <summary>At least as many as the table has integer keys: the slots allocated that can hold one.</summary>
+    internal int Capacity => _array.Length + _nodes.Length + (Weak?.Capacity ?? 0);
+
     /// <summary>The metamethod cache's validity bits, one per <see cref="MetaMethod"/> (tests).</summary>
     internal uint CachedMetamethods => _meta?.Valid ?? 0;
 

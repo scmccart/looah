@@ -11,13 +11,70 @@ namespace Looah.Generators;
 /// </summary>
 internal static class BindingResolver
 {
-    public static ReadResult Resolve(ReadResult read, EquatableArray<BoundType> bound)
+    public static ReadResult Resolve(ReadResult read, EquatableArray<BoundType> bound) => read.Model switch
     {
-        if (read.Model is not { } model)
+        BindingModel binding => Resolve(read, binding, bound),
+        ShapeModel shape => Resolve(read, shape, bound),
+        _ => read,
+    };
+
+    // A type is refused as a whole if a member is: an object can't be made without all of what its constructor wants.
+    private static ReadResult Resolve(ReadResult read, ShapeModel model, EquatableArray<BoundType> bound)
+    {
+        var problems = new List<Problem>(read.Problems);
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        var members = new List<ShapeMember>();
+        foreach (var member in model.Members)
         {
-            return read;
+            if (names.TryGetValue(member.Name, out var first))
+            {
+                problems.Add(new(Diagnostics.NameClash, member.Place, $"'{first}' and '{member.Display}' are both '{member.Name}' in the table. Give one another name."));
+            }
+            else
+            {
+                names.Add(member.Name, member.Display);
+            }
+
+            if (Convert(member.Conversion, member.Place, bound, problems, ", or leave the member out with [LuaIgnore]") is { } conversion)
+            {
+                members.Add(member with { Conversion = conversion });
+            }
         }
 
+        return read with
+        {
+            Model = model with { Members = members.ToEquatable(), IsRefused = model.IsRefused || problems.Count > 0 },
+            Problems = problems.ToEquatable(),
+        };
+    }
+
+    private static Conversion? Convert(Conversion conversion, SourcePlace place, EquatableArray<BoundType> bound, List<Problem> problems, string otherwise = "")
+    {
+        if (conversion.Kind == ConversionKind.Collection)
+        {
+            var parts = conversion.Parts.Select(p => Convert(p, place, bound, problems, otherwise)).ToList();
+            return parts.Contains(null) ? null : conversion with { Parts = parts.Select(p => p!).ToEquatable() };
+        }
+
+        if (conversion.Kind != ConversionKind.Unknown)
+        {
+            return conversion;
+        }
+
+        var bindings = bound.Where(b => b.Type == conversion.Type).ToList();
+        if (bindings.Count == 1)
+        {
+            return conversion with { Kind = ConversionKind.Binding, Target = bindings[0].Binding };
+        }
+
+        problems.Add(new(Diagnostics.NoConversion, place, bindings.Count == 0
+            ? $"'{conversion.Display}' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler]{otherwise}."
+            : $"'{conversion.Display}' has several bindings in this assembly. Pick one with [LuaMarshal]."));
+        return null;
+    }
+
+    private static ReadResult Resolve(ReadResult read, BindingModel model, EquatableArray<BoundType> bound)
+    {
         var problems = new List<Problem>(read.Problems);
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -47,25 +104,6 @@ internal static class BindingResolver
             return Take(name, display, place);
         }
 
-        Conversion? Convert(Conversion conversion, SourcePlace place)
-        {
-            if (conversion.Kind != ConversionKind.Unknown)
-            {
-                return conversion;
-            }
-
-            var bindings = bound.Where(b => b.Type == conversion.Type).ToList();
-            if (bindings.Count == 1)
-            {
-                return conversion with { Kind = ConversionKind.Binding, Target = bindings[0].Binding };
-            }
-
-            problems.Add(new(Diagnostics.NoConversion, place, bindings.Count == 0
-                ? $"'{conversion.Display}' has no Lua conversion. Mark the class [LuaObject], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler]."
-                : $"'{conversion.Display}' has several bindings in this assembly. Pick one with [LuaMarshal]."));
-            return null;
-        }
-
         EquatableArray<MethodModel> ResolveAll(EquatableArray<MethodModel> methods, Func<string, string, SourcePlace, bool> take)
         {
             var resolved = new List<MethodModel>();
@@ -76,8 +114,8 @@ internal static class BindingResolver
                     continue;
                 }
 
-                var parameters = method.Parameters.Select(p => Convert(p, method.Place)).ToList();
-                var result = method.Result is null ? null : Convert(method.Result, method.Place);
+                var parameters = method.Parameters.Select(p => Convert(p, method.Place, bound, problems)).ToList();
+                var result = method.Result is null ? null : Convert(method.Result, method.Place, bound, problems);
                 if (!parameters.Contains(null) && (method.Result is null || result is not null))
                 {
                     resolved.Add(method with { Parameters = parameters.Select(p => p!).ToEquatable(), Result = result });
@@ -90,7 +128,7 @@ internal static class BindingResolver
         var properties = new List<PropertyModel>();
         foreach (var property in model.Properties)
         {
-            if (TakeMember(property.Name, property.Display, property.Place) && Convert(property.Conversion, property.Place) is { } conversion)
+            if (TakeMember(property.Name, property.Display, property.Place) && Convert(property.Conversion, property.Place, bound, problems) is { } conversion)
             {
                 properties.Add(property with { Conversion = conversion });
             }

@@ -1,0 +1,157 @@
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using static Looah.Generators.Symbols;
+
+namespace Looah.Generators;
+
+/// <summary>Finds how a type crosses between .NET and Lua, for the readers of marked types.</summary>
+internal sealed class ConversionReader
+{
+    private readonly Compilation _compilation;
+    private readonly List<Problem> _problems;
+    private readonly List<INamedTypeSymbol> _marshalers;
+
+    /// <param name="compilation">The host's code.</param>
+    /// <param name="problems">Gets what is refused.</param>
+    public ConversionReader(Compilation compilation, List<Problem> problems)
+    {
+        _compilation = compilation;
+        _problems = problems;
+        _marshalers = compilation.Assembly.GetAttributes()
+            .Where(a => Is(a, RuntimeNames.MarshalerAttribute))
+            .Select(a => Argument(a, 0))
+            .OfType<INamedTypeSymbol>()
+            .ToList();
+    }
+
+    /// <summary>
+    /// The conversion of a member, parameter or result with these attributes. Null if there is an error already: of a
+    /// marshaler that doesn't fit, reported here, or of a marked class that is refused. A type without a conversion is left
+    /// to the resolver.
+    /// </summary>
+    public Conversion? Read(ITypeSymbol type, IEnumerable<AttributeData> attributes, SourcePlace place)
+    {
+        var value = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : null;
+        if (attributes.FirstOrDefault(a => Is(a, RuntimeNames.MarshalAttribute)) is { } marshal)
+        {
+            if (Argument(marshal, 0) is not INamedTypeSymbol marshaler)
+            {
+                return null; // the compiler's error
+            }
+
+            if (BindingReader.BindingOf(marshaler, out var bound) is { } binding && SymbolEqualityComparer.Default.Equals(bound, type))
+            {
+                return BindingReader.IsRefused(marshaler, _compilation) ? null : Make(ConversionKind.Binding, type, binding);
+            }
+
+            if (Marshals(marshaler, type))
+            {
+                return FromMarshaler(marshaler, type, NullForm.None, place);
+            }
+
+            if (value is not null && Marshals(marshaler, value))
+            {
+                return FromMarshaler(marshaler, value, NullForm.Value, place);
+            }
+
+            Report(Diagnostics.Marshaler, place, $"'{Display(marshaler)}' isn't an ILuaMarshaler<{Display(type)}>, nor a binding of that class.");
+            return null;
+        }
+
+        if (_marshalers.FirstOrDefault(m => Marshals(m, type)) is { } own)
+        {
+            return FromMarshaler(own, type, NullForm.None, place);
+        }
+
+        if (value is not null && _marshalers.FirstOrDefault(m => Marshals(m, value)) is { } values)
+        {
+            return FromMarshaler(values, value, NullForm.Value, place);
+        }
+
+        if (type is INamedTypeSymbol named && Attribute(named, RuntimeNames.ObjectAttribute) is not null)
+        {
+            return BindingReader.IsRefused(named, _compilation) ? null : Make(ConversionKind.Binding, type, BindingReader.NestedBinding(type));
+        }
+
+        if ((value ?? type) is INamedTypeSymbol shape && Attribute(shape, RuntimeNames.TableAttribute) is not null)
+        {
+            return ShapeReader.IsRefused(shape, _compilation)
+                ? null
+                : Make(ConversionKind.Marshaler, shape, FullName(shape) + "." + RuntimeNames.NestedShape, value is null ? NullForm.None : NullForm.Value);
+        }
+
+        if (IsBuiltIn(type) || (value is not null && IsBuiltIn(value) && value.ContainingNamespace?.Name != RuntimeNames.Namespace))
+        {
+            return Make(ConversionKind.BuiltIn, type, "");
+        }
+
+        return CollectionOf(type, out var parts) is { } collection
+            ? ReadCollection(type, collection, parts, place)
+            : Make(ConversionKind.Unknown, type, "");
+    }
+
+    private Conversion? ReadCollection(ITypeSymbol type, string marshaler, ITypeSymbol[] parts, SourcePlace place)
+    {
+        var conversions = new List<Conversion>();
+        foreach (var part in parts)
+        {
+            if (Read(part, Enumerable.Empty<AttributeData>(), place) is not { } conversion)
+            {
+                return null;
+            }
+
+            conversions.Add(conversion);
+        }
+
+        // Of the runtime's own types only a string would do as a key, and that has a .NET one.
+        if (parts.Length == 2 && !(conversions[0].Kind == ConversionKind.Marshaler || (IsBuiltIn(parts[0]) && !IsRuntimeType(parts[0], parts[0].Name))))
+        {
+            Report(Diagnostics.NoConversion, place, $"'{Display(type)}' has no Lua conversion: its keys must be strings, numbers, enums, bool or char.");
+            return null;
+        }
+
+        return Make(ConversionKind.Collection, type, marshaler) with { Parts = conversions.ToEquatable() };
+    }
+
+    private static string? CollectionOf(ITypeSymbol type, out ITypeSymbol[] parts)
+    {
+        parts = type switch
+        {
+            IArrayTypeSymbol { IsSZArray: true } array => new[] { array.ElementType },
+            INamedTypeSymbol { ContainingType: null } named when named.ContainingNamespace?.ToDisplayString() == "System.Collections.Generic" => named.TypeArguments.ToArray(),
+            _ => System.Array.Empty<ITypeSymbol>(),
+        };
+        return parts.Length == 0 ? null : RuntimeNames.CollectionMarshaler(type is IArrayTypeSymbol ? "T[]" : type.MetadataName);
+    }
+
+    private static Conversion Make(ConversionKind kind, ITypeSymbol type, string target, NullForm nullForm = NullForm.None) => new(
+        kind, FullName(type), Display(type.WithNullableAnnotation(NullableAnnotation.None)),
+        type.IsReferenceType ? TypeForm.Reference : type.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ? TypeForm.NullableValue : TypeForm.Value,
+        type is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } ? NullForm.Reference : nullForm, target);
+
+    private Conversion? FromMarshaler(INamedTypeSymbol marshaler, ITypeSymbol type, NullForm nullForm, SourcePlace place)
+    {
+        if (ReachOf(marshaler) == Reach.File)
+        {
+            Report(Diagnostics.Marshaler, place, $"'{Display(marshaler)}' is local to its file, where generated code can't reach it.");
+            return null;
+        }
+
+        return Make(ConversionKind.Marshaler, type, FullName(marshaler), nullForm);
+    }
+
+    private static bool Marshals(INamedTypeSymbol marshaler, ITypeSymbol type) => marshaler.AllInterfaces.Any(i =>
+        i.TypeArguments.Length == 1 && IsRuntimeType(i, RuntimeNames.MarshalerInterface)
+        && SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], type));
+
+    private static bool IsBuiltIn(ITypeSymbol type) =>
+        type.TypeKind == TypeKind.Enum
+        || type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char or SpecialType.System_String or SpecialType.System_Decimal
+            or SpecialType.System_Double or SpecialType.System_Single or SpecialType.System_SByte or SpecialType.System_Byte
+            or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32
+            or SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr
+        || (RuntimeNames.IsConvertible(type.Name) && IsRuntimeType(type, type.Name));
+
+    private void Report(DiagnosticDescriptor rule, SourcePlace place, string message) => _problems.Add(new(rule, place, message));
+}

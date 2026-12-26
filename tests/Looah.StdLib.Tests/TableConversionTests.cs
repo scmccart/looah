@@ -1,0 +1,233 @@
+using System.Diagnostics.CodeAnalysis;
+
+namespace Looah.StdLib.Tests;
+
+internal sealed class Crate
+{
+    public int Count { get; set; } = 1;
+
+    public string? Label { get; set; }
+
+    public Crate? Inner { get; set; }
+
+    public Crate? Other { get; set; }
+
+    public List<Crate> Items { get; set; } = [];
+}
+
+/// <summary>A shape as the generator is to write it.</summary>
+internal readonly struct CrateShape : ILuaMarshaler<Crate>, ILuaTableKeys
+{
+    public static string Expected => "a Crate";
+
+    public static ReadOnlySpan<string> Keys => new[] { "count", "label", "inner", "other", "items" };
+
+    public static LuaValue ToLua(LuaEngine engine, Crate value)
+    {
+        var keys = engine.TableKeys<CrateShape>();
+        var table = LuaMarshal.CreateTable(engine, 0, keys.Length);
+        table[keys[0]] = value.Count;
+        table[keys[1]] = LuaMarshal.ToLua<string, LuaStringMarshaler>(engine, value.Label);
+        table[keys[2]] = LuaMarshal.ToLua<Crate, CrateShape>(engine, value.Inner);
+        table[keys[3]] = LuaMarshal.ToLua<Crate, CrateShape>(engine, value.Other);
+        table[keys[4]] = LuaMarshal.ToLua<List<Crate>, LuaListMarshaler<Crate, CrateShape>>(engine, value.Items);
+        return new LuaValue(table);
+    }
+
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out Crate result)
+    {
+        result = null;
+        if (!reading.TryEnter(value, out var table))
+        {
+            return false;
+        }
+
+        var keys = reading.Engine.TableKeys<CrateShape>();
+        if (!reading.Read<int?, LuaValueMarshaler<int?>>(table, keys[0], out var count)
+            || !reading.Read<string?, LuaOptionalMarshaler<string, LuaStringMarshaler>>(table, keys[1], out var label)
+            || !reading.Read<Crate?, LuaOptionalMarshaler<Crate, CrateShape>>(table, keys[2], out var inner)
+            || !reading.Read<Crate?, LuaOptionalMarshaler<Crate, CrateShape>>(table, keys[3], out var other)
+            || !reading.Read<List<Crate>?, LuaOptionalMarshaler<List<Crate>, LuaListMarshaler<Crate, CrateShape>>>(table, keys[4], out var items))
+        {
+            return false;
+        }
+
+        reading.Leave();
+        result = new Crate { Label = label, Inner = inner, Other = other };
+        result.Count = count ?? result.Count;
+        result.Items = items ?? result.Items;
+        return true;
+    }
+}
+
+/// <summary>How tables convert, with marshalers put together by hand (table-conversions, script-containment; D-087).</summary>
+public sealed class TableConversionTests
+{
+    private static Lua WithCrates(LuaEngineOptions? options = null)
+    {
+        var lua = options is null ? new Lua() : new Lua(options);
+        Register(lua.Engine);
+        return lua;
+    }
+
+    private static void Register(LuaEngine engine)
+    {
+        engine.RegisterMarshaler<Crate, CrateShape>();
+        engine.RegisterMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>();
+        engine.RegisterMarshaler<IReadOnlyList<int>, LuaArrayMarshaler<int, LuaValueMarshaler<int>>>();
+        engine.RegisterMarshaler<List<string>, LuaListMarshaler<string, LuaStringMarshaler>>();
+        engine.RegisterMarshaler<List<int?>, LuaListMarshaler<int?, LuaValueMarshaler<int?>>>();
+        engine.RegisterMarshaler<Dictionary<string, int>, LuaDictionaryMarshaler<string, int, LuaStringMarshaler, LuaValueMarshaler<int>>>();
+        engine.RegisterMarshaler<IReadOnlyDictionary<int, string>, LuaDictionaryMarshaler<int, string, LuaValueMarshaler<int>, LuaStringMarshaler>>();
+        engine.Globals[engine.CreateString("take")] = engine.CreateFunction("take", static (ref c) => c.Return(c.Argument<Crate>(0).Count));
+    }
+
+    private static T Run<T>(string source) => Run<T>(WithCrates(), source);
+
+    private static T Run<T>(Lua lua, string source) => lua.Engine.Invoke<T>(lua.Compile(source));
+
+    private static string Error<T>(string source) => Assert.Throws<LuaException>(() => Run<T>(source)).Message;
+
+    [Fact]
+    public void Collections_are_copies()
+    {
+        Assert.Equal([1, 2, 3], Run<int[]>("return { 1, 2, 3, x = 4 }"));
+        Assert.Equal([1, 2], Run<IReadOnlyList<int>>("return { 1, 2 }"));
+        Assert.Equal(["a", "b"], Run<List<string>>("return { 'a', 'b' }"));
+        Assert.Equal([1, null, 3], Run<List<int?>>("return { 1, nil, 3 }"));
+        Assert.Empty(Run<int[]>("return {}"));
+        Assert.Equal(new() { ["a"] = 1, ["b"] = 2 }, Run<Dictionary<string, int>>("return { a = 1, b = 2 }"));
+        Assert.Equal("y", Run<IReadOnlyDictionary<int, string>>("return { 'x', [-5] = 'y' }")[-5]);
+        Assert.Empty(Run<Dictionary<string, int>>("return {}"));
+    }
+
+    [Fact]
+    public void Collections_become_tables()
+    {
+        var lua = WithCrates();
+        var echo = lua.Compile("local t = ... return #t, t[1], t[2]");
+        Assert.Equal((2, 7), lua.Engine.Invoke<int[], int, int>(echo, [7, 8]));
+        Assert.Equal((2, "a"), lua.Engine.Invoke<List<string>, int, string>(echo, ["a", "b"]));
+        Assert.Equal((1, 9), lua.Engine.Invoke<IReadOnlyList<int>, int, int>(echo, [9]));
+        Assert.Equal(3, lua.Engine.Invoke<Dictionary<string, int>, int>(lua.Compile("local t = ... return t.a + t.b"), new() { ["a"] = 1, ["b"] = 2 }));
+    }
+
+    [Fact]
+    public void A_shape_keeps_defaults_and_nests()
+    {
+        var crate = Run<Crate>("return { label = 'top', inner = { count = 5 }, items = { { count = 2 }, {} }, unknown = 1 }");
+        Assert.Equal((1, "top", 5, null), (crate.Count, crate.Label, crate.Inner!.Count, crate.Other));
+        Assert.Equal([2, 1], crate.Items.Select(i => i.Count));
+    }
+
+    [Fact]
+    public void A_shape_becomes_a_table_without_nulls()
+    {
+        var lua = WithCrates();
+        var crate = new Crate { Count = 3, Items = [new Crate { Label = "x" }] };
+        Assert.Equal((3, "x"), lua.Engine.Invoke<Crate, int, string>(lua.Compile("local c = ... assert(c.inner == nil) return c.count, c.items[1].label"), crate));
+    }
+
+    [Theory]
+    [InlineData("return 1", "result #1 of main chunk test is the number 1 where a Crate was expected")]
+    [InlineData("return { count = 'x' }", "result #1 of main chunk test: 'count' is a string: a whole number that fits int or nil was expected")]
+    [InlineData("return { inner = { items = { {}, {}, { count = 1.5 } } } }", "result #1 of main chunk test: 'inner.items[3].count' is the number 1.5: a whole number that fits int or nil was expected")]
+    [InlineData("return { items = { x = 1 } }", "result #1 of main chunk test: table without an entry [1] is not a list (in 'items')")]
+    [InlineData("return { items = { {}, nil, {} } }", "result #1 of main chunk test: 'items[2]' is nil: a Crate was expected")]
+    public void A_failure_in_a_result_names_the_place(string source, string expected) => Assert.Equal(expected, Error<Crate>(source));
+
+    [Theory]
+    [InlineData("take(1)", "test:1: bad argument #1 to 'take' (Crate expected, got number)")]
+    [InlineData("take()", "test:1: bad argument #1 to 'take' (Crate expected, got no value)")]
+    [InlineData("take({ inner = { label = 1 } })", "test:1: bad argument #1 to 'take' ('inner.label' is the number 1: a string or nil was expected)")]
+    [InlineData("take({ inner = { [1] = 1, items = 5 } })", "test:1: bad argument #1 to 'take' ('inner.items' is the number 5: a list or nil was expected)")]
+    public void A_failure_in_an_argument_names_the_place(string source, string expected) =>
+        Assert.Equal(expected, Assert.Throws<LuaException>(() => WithCrates().Run(source)).Message);
+
+    [Fact]
+    public void A_dictionary_of_other_keys_is_refused()
+    {
+        Assert.Equal("result #1 of main chunk test: each key must be a string, not the number 1", Error<Dictionary<string, int>>("return { 'x' }"));
+        Assert.Equal("result #1 of main chunk test: 'a' is true: a whole number that fits int was expected", Error<Dictionary<string, int>>("return { a = true }"));
+    }
+
+    [Fact]
+    public void No_metamethod_runs()
+    {
+        var crate = Run<Crate>("return setmetatable({}, { __index = function() error('called') end })");
+        Assert.Equal(1, crate.Count);
+    }
+
+    // A script controls all of these. None may take the process with it, or run on for ever.
+    [Theory]
+    [InlineData("local t = {} t.inner = t return t", "tables nested too deeply to convert")]
+    [InlineData("local t = {} t.items = { t } return t", "tables nested too deeply to convert")]
+    [InlineData("local t = {} for i = 1, 100 do t = { inner = t, other = t } end return t", "table too large to convert")]
+    [InlineData("local t = {} for i = 1, 8 do local u = {} for j = 1, 100 do u[j] = t end t = { items = u } end return t", "table too large to convert")]
+    [InlineData("local s = ('x'):rep(1e6) local t = {} for i = 1, 1000 do t[i] = { label = s } end return { items = t }", "table too large to convert")]
+    public void A_hostile_table_is_refused(string source, string reason)
+    {
+        var lua = WithCrates();
+        Assert.Contains(reason, Assert.Throws<LuaException>(() => Run<Crate>(lua, source)).Message, StringComparison.Ordinal);
+        Assert.Contains(reason, lua.Run($"print(select(2, pcall(take, (function() {source} end)())))"), StringComparison.Ordinal);
+        Assert.Equal("1\n", lua.Run("print(take({}))"));
+    }
+
+    [Fact]
+    public void A_sparse_table_allocates_nothing_of_its_length()
+    {
+        // Past the 4 entries of the array part, the search for a border tries 5, 10, 20 and so on.
+        const string sparse = "local t = { 1, 1, nil, 1 } for i = 0, 27 do t[5 * 2 ^ i] = 1 end assert(#t >= 5 * 2 ^ 27) return t";
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        Assert.Contains("table too sparse to be a list", Error<int[]>(sparse), StringComparison.Ordinal);
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, 0, 8 << 20);
+    }
+
+    [Fact]
+    public void The_host_sets_how_much_a_conversion_reads()
+    {
+        var engine = new LuaEngine(new LuaEngineOptions { MaxConvertedEntries = 10 });
+        Register(engine);
+        var table = engine.CreateTable();
+        for (var i = 1; i <= 9; i++)
+        {
+            table[i] = i;
+        }
+
+        Assert.Equal(9, LuaConvert<int[]>.TryFromLua(engine, new LuaValue(table), out var items) ? items.Length : 0);
+        table[10] = 10;
+        Assert.False(LuaConvert<int[]>.TryFromLua(engine, new LuaValue(table), out _));
+    }
+
+    [Fact]
+    public void A_copy_that_would_not_fit_the_memory_limit_is_refused()
+    {
+        var lua = MemoryAttacks.Lua();
+        Register(lua.Engine);
+        lua.Engine.Globals[lua.Engine.CreateString("list")] = lua.Engine.CreateFunction("list", static (ref c) => c.Return(c.Argument<List<int?>>(0).Count));
+
+        // Of 16 MB, the table takes 8, the strings 5, and the list would take 4.
+        Assert.Equal($"false\t{MemoryAttacks.Refused}\n500000\n", lua.Run("""
+            hold = {}
+            for i = 1, 5e5 do hold[i] = i end
+            other = { ('x'):rep(2.5e6), ('y'):rep(2.5e6) }
+            print(pcall(list, hold))
+            other = nil
+            print(list(hold))
+            """));
+        MemoryAttacks.AssertUsable(lua);
+    }
+
+    [Fact]
+    public void Objects_that_contain_themselves_are_an_exception()
+    {
+        var crate = new Crate();
+        crate.Inner = crate;
+        var error = Assert.Throws<InvalidOperationException>(() => LuaConvert<Crate>.ToLua(WithCrates().Engine, crate));
+        Assert.Contains("Do they contain themselves?", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_registered_marshaler_replaces_no_built_in_conversion() =>
+        Assert.Throws<ArgumentException>(() => new LuaEngine().RegisterMarshaler<string, LuaStringMarshaler>());
+}

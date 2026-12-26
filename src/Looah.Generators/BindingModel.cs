@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace Looah.Generators;
 
 /// <summary>How a type crosses between .NET and Lua.</summary>
@@ -9,11 +11,26 @@ internal enum ConversionKind
     /// <summary>Through the binding <see cref="Conversion.Target"/>.</summary>
     Binding,
 
-    /// <summary>By the static methods of the marshaler <see cref="Conversion.Target"/>.</summary>
+    /// <summary>By the marshaler <see cref="Conversion.Target"/>.</summary>
     Marshaler,
+
+    /// <summary>By the runtime's marshaler <see cref="Conversion.Target"/>, with those of <see cref="Conversion.Parts"/>.</summary>
+    Collection,
 
     /// <summary>None known from the type alone. The assembly may have a binding for it.</summary>
     Unknown,
+}
+
+/// <summary>Whether a type has a null of its own.</summary>
+internal enum TypeForm
+{
+    Value,
+
+    /// <summary>A <c>T?</c> of a value type.</summary>
+    NullableValue,
+
+    /// <summary>A reference type, which can be null whatever its annotation.</summary>
+    Reference,
 }
 
 /// <summary>How a type's null and Lua's nil correspond.</summary>
@@ -32,13 +49,44 @@ internal enum NullForm
 /// <param name="Kind">Who converts.</param>
 /// <param name="Type">The type converted, fully qualified, without the nullability in <paramref name="Null"/>.</param>
 /// <param name="Display">The type in messages.</param>
-/// <param name="IsReference">Whether the type is a reference type, which can be null whatever its annotation.</param>
+/// <param name="Form">Whether <paramref name="Type"/> has a null.</param>
 /// <param name="Null">What nil becomes.</param>
 /// <param name="Target">The binding or marshaler, fully qualified, or empty.</param>
-internal sealed record Conversion(ConversionKind Kind, string Type, string Display, bool IsReference, NullForm Null, string Target)
+internal sealed record Conversion(ConversionKind Kind, string Type, string Display, TypeForm Form, NullForm Null, string Target)
 {
+    /// <summary>How what is in a collection crosses: its elements, or its keys and values.</summary>
+    public EquatableArray<Conversion> Parts { get; init; }
+
     /// <summary>The type a variable for the converted value has.</summary>
     public string DeclaredType => Null == NullForm.None ? Type : Type + "?";
+
+    /// <summary>Whether nil is null, and no error.</summary>
+    public bool TakesNil => Null != NullForm.None || Form == TypeForm.NullableValue;
+
+    /// <summary>The same, with nil as null.</summary>
+    public Conversion Optional => TakesNil ? this : this with { Null = Form == TypeForm.Reference ? NullForm.Reference : NullForm.Value };
+
+    /// <summary>The marshaler of <see cref="DeclaredType"/>, for code that takes one as a type argument.</summary>
+    public string Marshaler
+    {
+        get
+        {
+            var own = Kind switch
+            {
+                ConversionKind.BuiltIn when Type == "string" => RuntimeNames.StringMarshaler,
+                ConversionKind.BuiltIn => $"{RuntimeNames.ValueMarshaler}<{Type}>",
+                ConversionKind.Binding => $"{RuntimeNames.BindingMarshaler}<{Type}, {Target}>",
+                ConversionKind.Collection => $"{Target}<{string.Join(", ", Parts.Select(p => p.DeclaredType).Concat(Parts.Select(p => p.Marshaler)))}>",
+                _ => Target,
+            };
+            return Null switch
+            {
+                NullForm.Reference => $"{RuntimeNames.OptionalMarshaler}<{Type}, {own}>",
+                NullForm.Value => $"{RuntimeNames.NullableMarshaler}<{Type}, {own}>",
+                _ => own,
+            };
+        }
+    }
 }
 
 /// <param name="Name">What scripts call it.</param>
@@ -80,7 +128,14 @@ internal enum SelfForm
     Context,
 }
 
-/// <summary>A class to generate a binding for: everything the output depends on, and no symbols (pure-core R5).</summary>
+/// <summary>A type to add code to: everything the output depends on, and no symbols (pure-core R5).</summary>
+/// <param name="Namespace">Its namespace, or empty.</param>
+/// <param name="Containers">The declarations it is nested in, such as <c>partial class Outer</c>, from the outside in.</param>
+/// <param name="Declaration">Its own declaration, such as <c>partial class Player</c>.</param>
+/// <param name="Type">Its full name.</param>
+internal abstract record TypeModel(string Namespace, EquatableArray<string> Containers, string Declaration, string Type);
+
+/// <summary>A class to generate a binding for.</summary>
 /// <param name="Namespace">Its namespace, or empty.</param>
 /// <param name="Containers">The declarations it is nested in, such as <c>partial class Outer</c>, from the outside in.</param>
 /// <param name="Declaration">Its own declaration, such as <c>partial class Player</c>.</param>
@@ -102,19 +157,19 @@ internal sealed record BindingModel(
     string? Extends,
     EquatableArray<PropertyModel> Properties,
     EquatableArray<MethodModel> Methods,
-    EquatableArray<MethodModel> Metamethods)
+    EquatableArray<MethodModel> Metamethods) : TypeModel(Namespace, Containers, Declaration, Type)
 {
     /// <summary>The binding's full name.</summary>
     public string Binding => IsObject ? Type + "." + RuntimeNames.NestedBinding : Type;
 }
 
-/// <summary>What reading a marked class gives.</summary>
-/// <param name="Model">The class, or null if it is refused itself.</param>
+/// <summary>What reading a marked type gives.</summary>
+/// <param name="Model">The type, or null if it is refused itself.</param>
 /// <param name="Offered">What it converts for the assembly's other bindings, or null.</param>
 /// <param name="Inherited">The members of the bindings it extends.</param>
 /// <param name="Problems">What is refused.</param>
 internal sealed record ReadResult(
-    BindingModel? Model, BoundType? Offered, EquatableArray<InheritedMember> Inherited, EquatableArray<Problem> Problems);
+    TypeModel? Model, BoundType? Offered, EquatableArray<InheritedMember> Inherited, EquatableArray<Problem> Problems);
 
 /// <summary>A class, and the class of the assembly that binds it.</summary>
 internal sealed record BoundType(string Type, string Binding);

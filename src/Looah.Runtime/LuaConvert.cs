@@ -22,6 +22,9 @@ public abstract class LuaConverter<T>
     /// "a" and the type's name.
     /// </summary>
     public virtual string Expected => "a " + typeof(T).Name;
+
+    /// <summary>Why a value that didn't convert didn't, or null.</summary>
+    internal virtual ReadingFailure? Explain(LuaEngine engine, LuaValue value) => null;
 }
 
 /// <summary>
@@ -182,15 +185,18 @@ public static class LuaConvert<T>
         return Registered(engine).TryFromLua(engine, value, out result);
     }
 
+    /// <summary>As <see cref="Expected"/>, for a built-in type, which needs no engine.</summary>
+    internal static string ExpectedText =>
+        BuiltIn ? s_expected ??= LuaConversion.ExpectedFor(typeof(T), EnumKind, EnumIsNullable) : "a " + typeof(T).Name;
+
+    /// <summary>Why a value that didn't convert didn't, if there is more to say than <see cref="Expected"/>.</summary>
+    internal static ReadingFailure? Explain(LuaEngine engine, LuaValue value) =>
+        BuiltIn || engine.Converter<T>()?.Explain(engine, value) is not { IsInside: true } failure ? null : failure;
+
     /// <summary>What a value must be to convert, for messages: "a number", "a whole number that fits int", "a string or nil".</summary>
     internal static string Expected(LuaEngine engine)
     {
-        if (!BuiltIn)
-        {
-            return Registered(engine).Expected;
-        }
-
-        return s_expected ??= LuaConversion.ExpectedFor(typeof(T), EnumKind, EnumIsNullable);
+        return BuiltIn ? ExpectedText : Registered(engine).Expected;
     }
 
     /// <summary>Whether <typeparamref name="T"/> is built in (not counting enums).</summary>

@@ -5,10 +5,11 @@ using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using static Looah.Generators.Symbols;
 
 namespace Looah.Generators;
 
-/// <summary>Reads a marked class into a <see cref="BindingModel"/>. The only place that sees symbols.</summary>
+/// <summary>Reads a marked class into a <see cref="BindingModel"/>.</summary>
 internal sealed class BindingReader
 {
     private readonly Compilation _compilation;
@@ -17,7 +18,7 @@ internal sealed class BindingReader
     private readonly bool _isObject;
     private readonly SourcePlace _place;
     private readonly NamingPolicy _naming;
-    private readonly List<INamedTypeSymbol> _marshalers;
+    private readonly ConversionReader _conversions;
     private readonly List<Problem> _problems = new();
     private readonly List<PropertyModel> _properties = new();
     private readonly List<MethodModel> _methods = new();
@@ -31,11 +32,7 @@ internal sealed class BindingReader
         _isObject = isObject;
         _place = place;
         _naming = NamingOf(compilation.Assembly);
-        _marshalers = compilation.Assembly.GetAttributes()
-            .Where(a => Is(a, RuntimeNames.MarshalerAttribute))
-            .Select(a => Argument(a, 0))
-            .OfType<INamedTypeSymbol>()
-            .ToList();
+        _conversions = new(compilation, _problems);
     }
 
     public static ReadResult Read(GeneratorAttributeSyntaxContext context, bool isObject, CancellationToken cancel)
@@ -44,10 +41,9 @@ internal sealed class BindingReader
         var node = (TypeDeclarationSyntax)context.TargetNode;
         var place = SourcePlace.Of(node.Identifier.GetLocation());
         var attribute = context.Attributes[0];
-        if (Attribute(type, isObject ? RuntimeNames.ObjectAttribute : RuntimeNames.BindingAttribute)?.ApplicationSyntaxReference is { } first
-            && (first.SyntaxTree != attribute.ApplicationSyntaxReference?.SyntaxTree || first.Span != attribute.ApplicationSyntaxReference.Span))
+        if (IsSecondMark(type, isObject ? RuntimeNames.ObjectAttribute : RuntimeNames.BindingAttribute, attribute))
         {
-            return new(null, null, default, default); // twice, on two parts of the class: the compiler's error
+            return new(null, null, default, default);
         }
 
         if ((isObject ? type : Argument(attribute, 0)) is not INamedTypeSymbol { TypeKind: not TypeKind.Error } bound)
@@ -68,8 +64,9 @@ internal sealed class BindingReader
     public static Problem? StrayMark(GeneratorAttributeSyntaxContext context) =>
         context.TargetSymbol.ContainingType is { } type
         && Attribute(type, RuntimeNames.ObjectAttribute) is null && Attribute(type, RuntimeNames.BindingAttribute) is null
+        && Attribute(type, RuntimeNames.TableAttribute) is null
             ? new(Diagnostics.Member, SourcePlace.Of(context.TargetSymbol, SourcePlace.Of(context.TargetNode.GetLocation())),
-                $"'{Display(context.TargetSymbol)}' is marked, but '{type.Name}' isn't, so scripts can't reach it. Mark the class [LuaObject].")
+                $"'{Display(context.TargetSymbol)}' is marked, but '{type.Name}' isn't, so scripts can't reach it. Mark the type [LuaObject] or [LuaTable].")
             : null;
 
     private static ReadResult Refused(SourcePlace place, string message) =>
@@ -78,27 +75,9 @@ internal sealed class BindingReader
     // Why a class of this assembly can't be bound, or null if it can.
     private static string? WhyNot(INamedTypeSymbol type, INamedTypeSymbol bound, bool isObject, CancellationToken cancel)
     {
-        if (type.IsStatic)
+        if (WhyNotExtend(type, "binding", "bound", cancel) is { } reason)
         {
-            return $"'{type.Name}' is static, so there are no objects of it to give to scripts.";
-        }
-
-        for (var outer = type; outer is not null; outer = outer.ContainingType)
-        {
-            if (outer.IsFileLocal)
-            {
-                return $"'{outer.Name}' is local to its file, where generated code can't reach it.";
-            }
-
-            if (outer.IsGenericType)
-            {
-                return $"'{type.Name}' can't be bound: '{outer.Name}' is generic.";
-            }
-
-            if (!outer.DeclaringSyntaxReferences.Any(r => r.GetSyntax(cancel) is TypeDeclarationSyntax t && t.Modifiers.Any(SyntaxKind.PartialKeyword)))
-            {
-                return $"'{outer.Name}' must be partial, so that the binding of '{type.Name}' can be added to it.";
-            }
+            return reason;
         }
 
         var added = isObject ? new[] { RuntimeNames.NestedBinding } : new[] { "Create", "GetProperty", "SetProperty" };
@@ -133,33 +112,6 @@ internal sealed class BindingReader
             : null;
     }
 
-    // Where a type can be named, from the least.
-    private enum Reach
-    {
-        File,
-        ContainingType,
-        Assembly,
-        Everywhere,
-    }
-
-    private static Reach ReachOf(ITypeSymbol type)
-    {
-        if (type is IArrayTypeSymbol array)
-        {
-            return ReachOf(array.ElementType);
-        }
-
-        var reach = type switch
-        {
-            INamedTypeSymbol { IsFileLocal: true } => Reach.File,
-            { DeclaredAccessibility: Accessibility.Public } => Reach.Everywhere,
-            { DeclaredAccessibility: Accessibility.Internal or Accessibility.ProtectedOrInternal } => Reach.Assembly,
-            _ => Reach.ContainingType,
-        };
-        var parts = type is INamedTypeSymbol named ? named.TypeArguments.AsEnumerable() : Enumerable.Empty<ITypeSymbol>();
-        return (type.ContainingType is { } outer ? parts.Append(outer) : parts).Select(ReachOf).Append(reach).Min();
-    }
-
     private ReadResult Read(AttributeData attribute, CancellationToken cancel)
     {
         var extends = _isObject ? BaseBinding() : ExtendedBinding(attribute);
@@ -174,16 +126,10 @@ internal sealed class BindingReader
             Include(include);
         }
 
-        var containers = new List<string>();
-        for (var outer = _class.ContainingType; outer is not null; outer = outer.ContainingType)
-        {
-            containers.Insert(0, Declaration(outer));
-        }
-
         var luaName = Argument(attribute, _isObject ? 0 : 1) as string;
         var model = new BindingModel(
-            _class.ContainingNamespace.IsGlobalNamespace ? "" : _class.ContainingNamespace.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted)),
-            containers.ToEquatable(),
+            NamespaceOf(_class),
+            ContainersOf(_class),
             Declaration(_class),
             FullName(_class),
             _isObject,
@@ -198,17 +144,6 @@ internal sealed class BindingReader
         // A binding that others can't name is a private matter, for [LuaMarshal] to pick.
         var offered = !_isObject && ReachOf(_class) >= Reach.Assembly ? new BoundType(model.BoundType, model.Binding) : null;
         return new(model, offered, InheritedMembers().ToEquatable(), _problems.ToEquatable());
-    }
-
-    private static string Declaration(INamedTypeSymbol type)
-    {
-        var keyword = type.TypeKind switch
-        {
-            TypeKind.Interface => "interface",
-            TypeKind.Struct => type.IsRecord ? "record struct" : "struct",
-            _ => type.IsRecord ? "record" : "class",
-        };
-        return $"partial {keyword} {Escape(type.Name)}";
     }
 
     // The class whose mark gives the binding that the binding of a marked class extends, or null.
@@ -228,7 +163,7 @@ internal sealed class BindingReader
         return type;
     }
 
-    private string? BaseBinding() => BaseOf(_class) is { } type && !IsRefused(type) ? NestedBinding(type) : null;
+    private string? BaseBinding() => BaseOf(_class) is { } type && !IsRefused(type, _compilation) ? NestedBinding(type) : null;
 
     private string? ExtendedBinding(AttributeData attribute)
     {
@@ -251,7 +186,7 @@ internal sealed class BindingReader
             return null;
         }
 
-        return IsRefused(extended) ? null : binding;
+        return IsRefused(extended, _compilation) ? null : binding;
     }
 
     // The members of the bindings this one extends. Private ones of another assembly aren't in its metadata as the compiler
@@ -287,8 +222,8 @@ internal sealed class BindingReader
         }
     }
 
-    // The binding a class is or has, and the class it binds.
-    private static string? BindingOf(INamedTypeSymbol type, out INamedTypeSymbol? bound)
+    /// <summary>The binding a class is or has, and the class it binds.</summary>
+    public static string? BindingOf(INamedTypeSymbol type, out INamedTypeSymbol? bound)
     {
         if (Attribute(type, RuntimeNames.BindingAttribute) is { } attribute)
         {
@@ -300,12 +235,12 @@ internal sealed class BindingReader
         return Attribute(type, RuntimeNames.ObjectAttribute) is null ? null : NestedBinding(type);
     }
 
-    // Whether a marked class gets no binding. Its own error says so, and code that names the binding would only add others.
-    private bool IsRefused(INamedTypeSymbol marked)
+    /// <summary>Whether a marked class gets no binding. Its own error says so, and code that names the binding would only add others.</summary>
+    public static bool IsRefused(INamedTypeSymbol marked, Compilation compilation)
     {
         var isObject = Attribute(marked, RuntimeNames.BindingAttribute) is null;
         BindingOf(marked, out var bound);
-        return SymbolEqualityComparer.Default.Equals(marked.ContainingAssembly, _compilation.Assembly)
+        return SymbolEqualityComparer.Default.Equals(marked.ContainingAssembly, compilation.Assembly)
             && (bound is null || WhyNot(marked.OriginalDefinition, bound, isObject, default) is not null);
     }
 
@@ -433,20 +368,8 @@ internal sealed class BindingReader
             ? $"(({FullName(member.ContainingType)}){self})"
             : self) + "." + Escape(member.Name);
 
-    // A property's accessor, which an override that declares only the other one inherits. Null for one narrower than its
-    // property: it isn't for users of the class, and so not for scripts.
-    private IMethodSymbol? Usable(IPropertySymbol property, Func<IPropertySymbol, IMethodSymbol?> accessor)
-    {
-        for (var current = property; current is not null; current = current.OverriddenProperty)
-        {
-            if (accessor(current) is { } found)
-            {
-                return found.DeclaredAccessibility == current.DeclaredAccessibility && (_isObject || Accessible(found)) ? found : null;
-            }
-        }
-
-        return null;
-    }
+    private IMethodSymbol? Usable(IPropertySymbol property, Func<IPropertySymbol, IMethodSymbol?> accessor) =>
+        Accessor(property, accessor) is { } found && (_isObject || Accessible(found)) ? found : null;
 
     private bool Accessible(ISymbol member) => _compilation.IsSymbolAccessibleWithin(member, _class);
 
@@ -617,137 +540,10 @@ internal sealed class BindingReader
 
     private bool Converts(ITypeSymbol from, ITypeSymbol to) => _compilation.ClassifyConversion(from, to) is { IsImplicit: true, IsUserDefined: false };
 
-    // Null if there is an error already: of a marshaler that doesn't fit, reported here, or of the binding's own class. A type
-    // without a conversion is left to the resolver.
-    private Conversion? Convert(ITypeSymbol type, IEnumerable<AttributeData> attributes, SourcePlace place)
-    {
-        var value = type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable ? nullable.TypeArguments[0] : null;
-        if (attributes.FirstOrDefault(a => Is(a, RuntimeNames.MarshalAttribute)) is { } marshal)
-        {
-            if (Argument(marshal, 0) is not INamedTypeSymbol marshaler)
-            {
-                return null; // the compiler's error
-            }
+    private Conversion? Convert(ITypeSymbol type, IEnumerable<AttributeData> attributes, SourcePlace place) => _conversions.Read(type, attributes, place);
 
-            if (BindingOf(marshaler, out var bound) is { } binding && SymbolEqualityComparer.Default.Equals(bound, type))
-            {
-                return IsRefused(marshaler) ? null : Make(ConversionKind.Binding, type, binding);
-            }
-
-            if (Marshals(marshaler, type))
-            {
-                return FromMarshaler(marshaler, type, NullForm.None, place);
-            }
-
-            if (value is not null && Marshals(marshaler, value))
-            {
-                return FromMarshaler(marshaler, value, NullForm.Value, place);
-            }
-
-            Report(Diagnostics.Marshaler, place, $"'{Display(marshaler)}' isn't an ILuaMarshaler<{Display(type)}>, nor a binding of that class.");
-            return null;
-        }
-
-        if (_marshalers.FirstOrDefault(m => Marshals(m, type)) is { } own)
-        {
-            return FromMarshaler(own, type, NullForm.None, place);
-        }
-
-        if (value is not null && _marshalers.FirstOrDefault(m => Marshals(m, value)) is { } values)
-        {
-            return FromMarshaler(values, value, NullForm.Value, place);
-        }
-
-        if (type is INamedTypeSymbol named && Attribute(named, RuntimeNames.ObjectAttribute) is not null)
-        {
-            return IsRefused(named) ? null : Make(ConversionKind.Binding, type, NestedBinding(type));
-        }
-
-        return Make(IsBuiltIn(type) || (value is not null && IsBuiltIn(value) && value.ContainingNamespace?.Name != RuntimeNames.Namespace)
-            ? ConversionKind.BuiltIn : ConversionKind.Unknown, type, "");
-    }
-
-    private static Conversion Make(ConversionKind kind, ITypeSymbol type, string target, NullForm nullForm = NullForm.None) => new(
-        kind, FullName(type), Display(type.WithNullableAnnotation(NullableAnnotation.None)), type.IsReferenceType,
-        type is { IsReferenceType: true, NullableAnnotation: NullableAnnotation.Annotated } ? NullForm.Reference : nullForm, target);
-
-    private Conversion? FromMarshaler(INamedTypeSymbol marshaler, ITypeSymbol type, NullForm nullForm, SourcePlace place)
-    {
-        if (ReachOf(marshaler) == Reach.File)
-        {
-            Report(Diagnostics.Marshaler, place, $"'{Display(marshaler)}' is local to its file, where generated code can't reach it.");
-            return null;
-        }
-
-        // Generated code calls the methods by name (D-014), so they must have one.
-        var contract = marshaler.AllInterfaces.First(i => IsMarshalerOf(i, type));
-        foreach (var member in contract.GetMembers())
-        {
-            var explicitly = marshaler.FindImplementationForInterfaceMember(member) switch
-            {
-                IMethodSymbol m => !m.ExplicitInterfaceImplementations.IsEmpty,
-                IPropertySymbol p => !p.ExplicitInterfaceImplementations.IsEmpty,
-                _ => false,
-            };
-            if (explicitly)
-            {
-                Report(Diagnostics.Marshaler, place, $"'{Display(marshaler)}' must implement '{member.Name}' as a public member, not explicitly.");
-                return null;
-            }
-        }
-
-        return Make(ConversionKind.Marshaler, type, FullName(marshaler), nullForm);
-    }
-
-    private static bool Marshals(INamedTypeSymbol marshaler, ITypeSymbol type) => marshaler.AllInterfaces.Any(i => IsMarshalerOf(i, type));
-
-    private static bool IsMarshalerOf(INamedTypeSymbol contract, ITypeSymbol type) =>
-        contract.TypeArguments.Length == 1 && IsRuntimeType(contract, RuntimeNames.MarshalerInterface)
-        && SymbolEqualityComparer.Default.Equals(contract.TypeArguments[0], type);
-
-    private static bool IsBuiltIn(ITypeSymbol type) =>
-        type.TypeKind == TypeKind.Enum
-        || type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char or SpecialType.System_String or SpecialType.System_Decimal
-            or SpecialType.System_Double or SpecialType.System_Single or SpecialType.System_SByte or SpecialType.System_Byte
-            or SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Int32 or SpecialType.System_UInt32
-            or SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_IntPtr or SpecialType.System_UIntPtr
-        || (RuntimeNames.IsConvertible(type.Name) && IsRuntimeType(type, type.Name));
-
-    private static bool IsRuntimeType(ITypeSymbol type, string name) =>
-        type.Name == name && type.ContainingType is null
-        && type.ContainingNamespace is { Name: RuntimeNames.Namespace, ContainingNamespace.IsGlobalNamespace: true };
-
-    private static AttributeData? Attribute(ISymbol symbol, string name) => symbol.GetAttributes().FirstOrDefault(a => Is(a, name));
-
-    // The name is a full one, whose namespace is the runtime's.
-    private static bool Is(AttributeData attribute, string name) =>
-        attribute.AttributeClass is { } type && name.EndsWith(type.Name, StringComparison.Ordinal)
-        && name.Length == RuntimeNames.Namespace.Length + 1 + type.Name.Length && IsRuntimeType(type, type.Name);
-
-    // Null too for an argument the compiler refuses.
-    private static object? Argument(AttributeData attribute, int index) =>
-        index < attribute.ConstructorArguments.Length && attribute.ConstructorArguments[index] is { Kind: not TypedConstantKind.Array } argument
-            ? argument.Value
-            : null;
-
-    private static object? Named(AttributeData attribute, string name) => attribute.NamedArguments.FirstOrDefault(a => a.Key == name).Value.Value;
-
-    private static NamingPolicy NamingOf(IAssemblySymbol assembly) =>
-        Attribute(assembly, RuntimeNames.NamingAttribute) is { } attribute && Argument(attribute, 0) is int naming ? (NamingPolicy)naming : NamingPolicy.SnakeCase;
-
-    // The name an attribute gives, or the member's by the policy.
-    private static string LuaName(AttributeData attribute, int index, string member, NamingPolicy naming) =>
-        Argument(attribute, index) is string { Length: > 0 } name ? name : Naming.Apply(naming, member);
-
-    private static string NestedBinding(ITypeSymbol type) => FullName(type) + "." + RuntimeNames.NestedBinding;
-
-    private static string FullName(ITypeSymbol type) =>
-        type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-
-    private static string Display(ISymbol symbol) => symbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
-
-    private static string Escape(string name) =>
-        SyntaxFacts.GetKeywordKind(name) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(name) != SyntaxKind.None ? "@" + name : name;
+    /// <summary>The name of the binding generated for a <c>[LuaObject]</c> class.</summary>
+    public static string NestedBinding(ITypeSymbol type) => FullName(type) + "." + RuntimeNames.NestedBinding;
 
     private void Report(DiagnosticDescriptor rule, SourcePlace place, string message) => _problems.Add(new(rule, place, message));
 }

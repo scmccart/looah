@@ -239,8 +239,38 @@ public ref struct LuaCallContext
         return result;
     }
 
+    /// <summary>
+    /// Argument <paramref name="index"/> converted by a marshaler, for generated code. An error in a table names the place
+    /// in it.
+    /// </summary>
+    /// <exception cref="LuaException">"bad argument #n to 'name' ('items[3]' is a string: a number was expected)".</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public readonly T Argument<T, TMarshaler>(int index)
+        where TMarshaler : ILuaMarshaler<T>
+    {
+        var reading = new LuaReading(Engine);
+        if (!TMarshaler.TryFromLua(ref reading, this[index], out var result))
+        {
+            ConversionError(index, reading.Failure, TMarshaler.Expected);
+        }
+
+        return result;
+    }
+
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
-    private readonly void ConversionError<T>(int index) => ConversionError(index, LuaConvert<T>.Expected(Engine));
+    private readonly void ConversionError<T>(int index) =>
+        ConversionError(index, LuaConvert<T>.Explain(Engine, this[index]), LuaConvert<T>.Expected(Engine));
+
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    private readonly void ConversionError(int index, ReadingFailure? failure, string expected)
+    {
+        if (failure is { IsInside: true })
+        {
+            ArgumentError(index, failure.Describe(""));
+        }
+
+        ConversionError(index, failure?.Expected ?? expected);
+    }
 
     /// <summary>
     /// Raises the error of an argument that a conversion refused. It is <see cref="TypeError"/> with the conversion's own
