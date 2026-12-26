@@ -368,6 +368,9 @@ public sealed class LuaThread : LuaObject
     /// </summary>
     internal bool Visible;
 
+    /// <summary>The job this coroutine is, until it ends (<see cref="LuaScheduler"/>).</summary>
+    internal LuaJob? Job;
+
     // The largest arrays a dead thread keeps whole: a larger one isn't reused, and one an error ended is trimmed.
     private const int DeadStack = 256;
     private const int DeadFrames = 32;

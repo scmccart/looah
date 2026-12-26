@@ -125,6 +125,9 @@ internal sealed record MethodModel(
     /// <summary>What it does if <see cref="Target"/> is an event. It then takes the function as its only parameter.</summary>
     public EventForm Event { get; init; }
 
+    /// <summary>Whether it returns a task, which the script waits for. <see cref="Result"/> is then the task's, if it has one.</summary>
+    public bool IsAwaited { get; init; }
+
     /// <summary>Whether no other overload takes as many arguments, so that its errors can name the wrong one. Set by the resolver.</summary>
     public bool IsAlone { get; init; }
 

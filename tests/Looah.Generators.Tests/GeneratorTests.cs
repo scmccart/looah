@@ -239,7 +239,26 @@ public sealed class GeneratorTests
 
         """;
 
+    private const string Loading = """
+        using System;
+        using System.Threading.Tasks;
+        using Looah;
+        namespace Game;
+
+        [LuaModule("loader")]
+        public partial class Loader
+        {
+            [LuaMember] public async Task<Item?> LoadAsync(string name, Action<double>? progress = null) { await Task.Yield(); return null; }
+            [LuaMember] public static ValueTask<int?> Count(ReadOnlySpan<char> kind) => default;
+            [LuaMember] public Task Save() => Task.CompletedTask;
+            [LuaMember] public ValueTask Save(string name) => default;
+            [LuaMember] public string Save(int index) => "";
+        }
+
+        """;
+
     [Theory]
+    [InlineData("Loading", Loading)]
     [InlineData("World", World)]
     [InlineData("Player", Player)]
     [InlineData("Signals", Signals)]
@@ -265,7 +284,7 @@ public sealed class GeneratorTests
     [InlineData(NullableContextOptions.Disable)]
     public void Output_compiles_under_the_hosts_settings(NullableContextOptions nullable)
     {
-        string[] sources = [Player, Item, Level, Bag, Config, Tools, Roster, Signals, World, Plugins];
+        string[] sources = [Player, Item, Level, Bag, Config, Tools, Roster, Signals, World, Plugins, Loading];
         var generation = new Generation(
             nullable == NullableContextOptions.Enable ? sources : [.. sources.Select(s => s.Replace("?", "", StringComparison.Ordinal))],
             nullable);
@@ -276,7 +295,7 @@ public sealed class GeneratorTests
     [Fact]
     public void Output_uses_no_banned_type_and_no_reflection()
     {
-        var text = new Generation([Player, Item, Level, Config, Tools, Roster, Signals, World, Plugins]).Text;
+        var text = new Generation([Player, Item, Level, Config, Tools, Roster, Signals, World, Plugins, Loading]).Text;
         foreach (var banned in new[] { "ConditionalWeakTable", "DependentHandle", "System.Reflection", "typeof(", "dynamic", "static readonly" })
         {
             Assert.DoesNotContain(banned, text, StringComparison.Ordinal);
@@ -303,10 +322,11 @@ public sealed class GeneratorTests
     [InlineData("above the events", 7, "// a comment\n\n" + Signals)]
     [InlineData("above the module", 8, "// a comment\n\n" + World)]
     [InlineData("above the contract", 9, "// a comment\n\n" + Plugins)]
+    [InlineData("above the async methods", 10, "// a comment\n\n" + Loading)]
     public void An_unrelated_edit_prints_nothing_again(string what, int file, string source)
     {
         _ = what;
-        var generation = new Generation([Player, Item, "class Other { }", Level, Config, Tools, Roster, Signals, World, Plugins]);
+        var generation = new Generation([Player, Item, "class Other { }", Level, Config, Tools, Roster, Signals, World, Plugins, Loading]);
         var before = generation.Text;
         generation.Edit(file, source);
         Assert.NotEmpty(generation.ModelReasons);
@@ -571,6 +591,9 @@ public sealed class GeneratorTests
     [InlineData("[LuaObject] public partial class A { [LuaMember] public void B<T>() { } }", "LUA004 at B: 'A.B<T>()' is generic. Name the types to bind it for with [LuaGeneric(typeof(...))], or TypeArguments of [LuaInclude].")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(out System.Span<int> x) => x = default; }", "LUA004 at B: 'A.B(out Span<int>)': parameter 'x' is a span by reference, which isn't supported.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(in System.ReadOnlySpan<int> x) { } public void B(System.ReadOnlySpan<int> x) { } }", "LUA004 at B: 'A.B(in ReadOnlySpan<int>)': parameter 'x' is a span by reference, which isn't supported.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Threading.Tasks.Task B(System.Span<int> x) => null!; }", "LUA004 at B: 'A.B(Span<int>)' returns a task, so its parameter 'x' can't be ref, out or a Span<T>: what it gives back is read before the task is done.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Threading.Tasks.ValueTask<int> B(out int x) { x = 0; return default; } }", "LUA004 at B: 'A.B(out int)' returns a task, so its parameter 'x' can't be ref, out or a Span<T>: what it gives back is read before the task is done.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Threading.Tasks.Task<Thing> B() => null!; }", "LUA001 at B: 'Thing' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(int x, __arglist) { } }", "LUA004 at B: 'A.B(int, __arglist)' takes __arglist, which isn't supported.")]
     [InlineData("[LuaTable] public partial class S { public int X { get; set; } } [LuaObject] public partial class A { [LuaMember] public void B(System.Span<S> x) { } }", "LUA004 at B: 'A.B(Span<S>)' takes a Span<T> of 'S', which is copied, so the script's own tables would be replaced. Take a ReadOnlySpan<T>, or tables or views of them.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(System.Span<int[]> x) { } }", "LUA004 at B: 'A.B(Span<int[]>)' takes a Span<T> of 'int[]', which is copied, so the script's own tables would be replaced. Take a ReadOnlySpan<T>, or tables or views of them.")]
@@ -587,7 +610,8 @@ public sealed class GeneratorTests
     [InlineData("[LuaBinding(typeof(Thing))] public partial class A { [LuaMember] public int B; }", "LUA004 at B: 'A.B' must be static, and if it is a method take the 'Thing' first.")]
     [InlineData("[LuaBinding(typeof(Thing))] public partial class A { [LuaMember] public static void B(int x) { } }", "LUA004 at B: 'A.B(int)' must take the 'Thing' first, or be marked [LuaMember(Static = true)] to be on the class object.")]
     [InlineData("[LuaBinding(typeof(Thing))] public partial class A { [LuaProperty(\"b\")] public static void B(Thing x) { } }", "LUA004 at B: 'A.B(Thing)' must be a static getter, T Get(Thing self), or setter, void Set(Thing self, T value).")]
-    [InlineData("[LuaObject] public partial class A { [LuaMetamethod(LuaMetamethod.Add)] public static int B(A a) => 0; }", "LUA005 at B: 'A.B(A)' must be static, take two parameters, one of them a A and return a value to be __add.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMetamethod(LuaMetamethod.Add)] public static System.Threading.Tasks.Task<int> operator +(A a, int b) => null!; [LuaMetamethod(LuaMetamethod.Call)] public static System.Threading.Tasks.Task C(A a) => null!; }", "LUA005 at +: 'A.operator +(A, int)' returns a task, and a script can't wait inside __add. Make it a [LuaMember] method.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMetamethod(LuaMetamethod.Add)] public static int B(A a) => 0; }","LUA005 at B: 'A.B(A)' must be static, take two parameters, one of them a A and return a value to be __add.")]
     [InlineData("[LuaObject] public partial class A { [LuaMetamethod(LuaMetamethod.Lt)] public static int B(A a, A b) => 0; }", "LUA005 at B: 'A.B(A, A)' must be static, take two parameters, one of them a A and return bool to be __lt.")]
     [InlineData("[LuaBinding(typeof(Thing)), LuaInclude(\"Colour\")] public partial class A { }", "LUA006 at LuaInclude(\"Colour\"): 'Thing' has no property, field, event or method 'Colour' that 'A' can use.")]
     [InlineData("[LuaBinding(typeof(Thing)), LuaInclude(\"_own\")] public partial class A { }", "LUA006 at LuaInclude(\"_own\"): 'Thing' has no property, field, event or method '_own' that 'A' can use.")]

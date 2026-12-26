@@ -16,7 +16,12 @@ internal static class Coroutines
     /// It gives the parts of a <see cref="LuaResumeResult"/>, which the last caller makes. Passed up as a struct, it was
     /// written in pieces and at once copied whole at each level, and each copy stalled (D-083).
     /// </remarks>
-    public static LuaResumeKind Resume(LuaThread co, ReadOnlySpan<LuaValue> arguments, out LuaValue error, out LuaException? exception)
+    /// <param name="co">The coroutine.</param>
+    /// <param name="arguments">What it gets.</param>
+    /// <param name="error">The error of a failure.</param>
+    /// <param name="exception">The exception that carries it, or null if the resume was refused.</param>
+    /// <param name="job">The job whose scheduler resumes it. Nobody else can resume a job.</param>
+    public static LuaResumeKind Resume(LuaThread co, ReadOnlySpan<LuaValue> arguments, out LuaValue error, out LuaException? exception, LuaJob? job = null)
     {
         error = default;
         exception = null;
@@ -30,6 +35,12 @@ internal static class Coroutines
                 _ => "cannot resume dead coroutine",
             };
             return Refused(co, message, out error);
+        }
+
+        // A script can get at a job's thread. If it resumed the job, what the job waits for would wake it somewhere else.
+        if (co.Job != job)
+        {
+            return Refused(co, "cannot resume scheduled coroutine", out error);
         }
 
         // Where the arguments go: above the function before the first resume, or where the yielded values were.
@@ -117,19 +128,17 @@ internal static class Coroutines
             {
                 // An error or a fault ends the coroutine. After a Lua error its frames stay readable; after a fault
                 // (or a script's exit) drop them, close its upvalues, and keep nothing alive.
-                co.Leaving = LeaveReason.None;
-                if (error is not null)
+                if (error is null)
                 {
-                    co.KeepDeadFrames();
+                    Kill(co);
                 }
                 else
                 {
-                    co.DropFrames(-1, 0);
-                    co.Top = 0;
+                    co.Leaving = LeaveReason.None;
+                    co.KeepDeadFrames();
+                    co.ResultBase = co.Top;
+                    co.Fault = null;
                 }
-
-                co.ResultBase = co.Top;
-                co.Fault = null;
             }
 
             if (sharedCount && LuaThread.SharesCount(co, from))
@@ -157,6 +166,16 @@ internal static class Coroutines
     {
         co.ClearSlots(co.ResultBase, co.Top);
         co.Top = co.ResultBase;
+    }
+
+    /// <summary>Ends a coroutine whose loop isn't running, and lets go of all it holds. Nothing in it runs.</summary>
+    public static void Kill(LuaThread co)
+    {
+        co.Leaving = LeaveReason.None;
+        co.DropFrames(-1, 0);
+        co.Top = co.ResultBase = 0;
+        co.Fault = null;
+        co.State = LuaThreadStatus.Dead;
     }
 
     // A resume that didn't run the coroutine, which stays as it was. Its message has no position, as PUC-Rio's.

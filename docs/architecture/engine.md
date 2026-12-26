@@ -40,6 +40,7 @@ public enum CompiledResult { Returned, Yielded, TailCall }
 | Values given to the host | what a conversion hands over is remembered by weak handles, and budgeted for as long as .NET has it | D-090 |
 | Lua tables, typed in .NET | generated partial properties over raw access to one entry each, through the same marshalers | D-089 |
 | Lua objects as .NET interfaces | a generated class per interface, which finds each member through the table's metatable at each use; members with a body are optional | D-095 |
+| Jobs that wait | pooled coroutines that only a scheduler resumes, and only when the host pumps it. Time is what the host passes, and each pump looks at the tasks that jobs wait for | D-028, D-096 |
 | Calling Lua | rented stack slots, typed `Invoke` | D-027 |
 | IL tier | one `DynamicMethod` per function, tiered up by counters | D-032, D-033 |
 | Tail calls | the frame is replaced; compiled code returns `TailCall` to a trampoline | D-042 |

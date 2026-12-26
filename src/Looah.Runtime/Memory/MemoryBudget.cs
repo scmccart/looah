@@ -27,7 +27,7 @@ internal sealed class MemoryBudget
     public const int ArrayHeader = 24;
     public const int ValueSize = 16;
     public const int StringSize = 32;
-    public const int ThreadSize = 184;
+    public const int ThreadSize = 192;
     public const int MetaCacheSize = 48;
     public const int UserdataSize = 40;   // and the standard library's Charged.UserdataSize
 

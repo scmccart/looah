@@ -203,6 +203,30 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
     Console.WriteLine("module others " + engine.Eval("return saved, harness_math.clamp(7, 1, 3), harness_math.clamp(0.5, 1, 3), harness_math.pi"));
 }
 
+// Jobs (add-scheduler): one that waits for time, one that calls an async method, a failed task, results converted to value and
+// reference types, and a stopped job. The host completes the tasks, so the order is always the same.
+{
+    var errors = new List<string>();
+    var engine = TestLua.Engine(new LuaEngineOptions { HandlerError = e => errors.Add(e.Message) });
+    using var scheduler = new LuaScheduler(engine);
+    var files = new HarnessFiles();
+    engine.Open(files, scheduler);
+    engine.Eval("log = ''");
+    scheduler.Start(engine.Compile("for i = 1, 3 do log = log .. i wait(1) end error('done', 0)"));
+    var length = scheduler.RunAsync<int>(engine.Compile("local size, text = files.size('a'), files.read('b') log = log .. text return size + #text"));
+    var failed2 = scheduler.RunAsync<string>(engine.Compile("local ok, e = pcall(files.fail) return tostring(e)"));
+    var stopped = scheduler.RunAsync(engine.Compile("while true do wait() end"), default, new CancellationToken(canceled: true));
+    files.Sizes.SetResult(40);
+    scheduler.RunPending();
+    files.Texts.SetResult("text");
+    for (var i = 0; i < 3; i++)
+    {
+        scheduler.Tick(1);
+    }
+
+    Console.WriteLine($"jobs {length.Result} {failed2.Result} {stopped.IsCanceled} {scheduler.Count} {string.Join(',', errors)} " + engine.Eval("return log, pcall(wait, 1)"));
+}
+
 // Generated contracts (add-generated-contracts): a Lua class as an interface, with a property, a member that the interface has a
 // body for, a contract as an argument, and an error.
 {
@@ -511,6 +535,23 @@ internal sealed partial class HarnessModule(string world)
 [LuaInclude("Clamp", Parameters = new[] { typeof(double), typeof(double), typeof(double) })]
 [LuaInclude("PI")]
 internal sealed partial class HarnessMath;
+
+[LuaModule("files")]
+internal sealed partial class HarnessFiles
+{
+    public TaskCompletionSource<int> Sizes { get; } = new();
+
+    public TaskCompletionSource<string> Texts { get; } = new();
+
+    [LuaMember]
+    public Task<int> Size(string name) => Sizes.Task;
+
+    [LuaMember]
+    public async ValueTask<string> Read(string name) => name + await Texts.Task;
+
+    [LuaMember]
+    public static Task Fail() => Task.FromException(new InvalidOperationException("no file"));
+}
 
 [LuaContract]
 internal interface IHarnessPlugin
