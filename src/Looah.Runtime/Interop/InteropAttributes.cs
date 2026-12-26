@@ -282,6 +282,26 @@ public sealed class LuaExtraAttribute : Attribute;
 public sealed class LuaTableViewAttribute : Attribute;
 
 /// <summary>
+/// Generates a class that implements an interface with a Lua table, <c>IPluginLua</c> for <c>IPlugin</c>: a method calls the
+/// table's function, and a property reads and writes its entry. A table then converts to the interface, or make one with
+/// <c>new IPluginLua(engine, table)</c>.
+/// </summary>
+/// <remarks>
+/// Members have the names that the assembly's <see cref="LuaNamingAttribute"/> gives, or that of a
+/// <see cref="LuaMemberAttribute"/>. A member with a body in the interface is optional: the body runs if the table has nil for
+/// it. <see cref="LuaIgnoreAttribute"/> leaves one out, so that the body always runs. See <see cref="LuaContract"/>.
+/// </remarks>
+[AttributeUsage(AttributeTargets.Interface, Inherited = false)]
+public sealed class LuaContractAttribute : Attribute
+{
+    /// <summary>
+    /// Whether functions get the table first, as those that a script declares with <c>function plugin:on_load()</c> do. Turn it
+    /// off for a table of plain functions.
+    /// </summary>
+    public bool PassSelf { get; set; } = true;
+}
+
+/// <summary>
 /// A conversion of <typeparamref name="T"/>, for generated code: one a host wrote, or one of looah's own, which take others
 /// as type arguments to convert what is in a collection. It needs no registration and costs no virtual call. A struct is
 /// fastest. The methods run no Lua code.

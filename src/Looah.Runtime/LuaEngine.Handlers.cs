@@ -26,15 +26,15 @@ public sealed partial class LuaEngine
         return handler;
     }
 
-    /// <summary>What a handler returned, for .NET.</summary>
-    internal T HandlerResult<T, TMarshaler>(LuaFunction function, LuaValue value)
+    /// <summary>What the function of a handler or a contract returned, for .NET.</summary>
+    internal T CalledResult<T, TMarshaler>(LuaValue function, LuaValue value)
         where TMarshaler : ILuaMarshaler<T>
     {
         var reading = new LuaReading(this);
         if (!TMarshaler.TryFromLua(ref reading, value, out var result))
         {
             // Without looking for a global that holds it: a script can have many, and give wrong results in a loop.
-            throw ResultError(DefinedName(new LuaValue(function)), 0, value, reading.Failure, TMarshaler.Expected);
+            throw ResultError(DefinedName(function), 0, value, reading.Failure, TMarshaler.Expected);
         }
 
         reading.KeepResult(result);

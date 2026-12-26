@@ -96,7 +96,7 @@ public abstract class LuaHandler
 
         LuaValue value = default;
         Call(engine, new LuaValue(function), arguments, new Span<LuaValue>(ref value));
-        return engine.HandlerResult<T, TMarshaler>(function, value);
+        return engine.CalledResult<T, TMarshaler>(new LuaValue(function), value);
     }
 }
 
