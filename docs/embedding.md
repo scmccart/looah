@@ -239,6 +239,64 @@ Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 42
 The `Check` and `Optional` methods convert between numbers and strings as Lua's own functions do. `c.Argument<T>(i)`
 reads an argument strictly instead, as typed calls do: `"10"` isn't a number.
 
+### Expose a library of functions
+
+Mark a partial class `[LuaModule]`, and the source generator makes it a library, which `Open` takes as it takes the
+standard ones. Its marked methods become functions, static or not, and its constants and readonly fields become values:
+
+```csharp
+[LuaModule("game")]
+public partial class GameApi(List<string> spawned)
+{
+    [LuaMember]
+    public const int MaxPlayers = 8;
+
+    [LuaMember]
+    public int Spawn(string kind, int count = 1)
+    {
+        spawned.Add($"{count} {kind}");
+        return spawned.Count;
+    }
+
+    [LuaMember]
+    public static double Distance(double x, double y) => Math.Sqrt(x * x + y * y);
+}
+
+[LuaModule("float", Type = typeof(MathF))]
+[LuaInclude("Cbrt")]
+[LuaInclude("Log")]
+public partial class FloatFunctions;
+```
+
+```csharp
+var spawned = new List<string>();
+var engine = new LuaEngine();
+engine.Open(new GameApi(spawned), new FloatFunctions());
+var chunk = (LuaLoadResult.Loaded)engine.Load(
+    """
+    for i = 1, game.max_players / 4 do game.spawn("orc", i) end
+    return game.distance(3, 4) + float.cbrt(8)
+    """,
+    "=sample");
+Console.WriteLine(engine.Call(chunk.Function)); // 7
+Console.WriteLine(string.Join(", ", spawned)); // 1 orc, 2 orc
+```
+
+- **What a module can reach is what you give its constructor.** One module object can be opened in several engines. Don't
+  keep a `LuaTable` or another Lua value in such a one: scripts of each engine could reach it.
+- **Parameters and results are those of [bound objects](#expose-a-net-object):** overloads, optional parameters, lists,
+  callbacks and the rest work the same. A marked event gives `game.add_saved(f)` and `game.remove_saved(f)`.
+- **Names are snake_case** unless the attribute gives one, or `[assembly: LuaNaming]` another policy. Without a name in
+  `[LuaModule]`, the class's is used: `GameApi` is `game_api`.
+- **A property or a field that can change is a build error,** because the table would hold a copy of its first value. Make
+  it a method, or give scripts a `[LuaObject]`.
+- **`Type` takes static members of a class you don't own,** those that `[LuaInclude]` names.
+- **`Global = true` puts the functions in the globals** instead of a table.
+- **To add something else,** such as a class object, write `partial void OnInstall(LuaEngine engine, LuaTable table)`. It
+  runs once the table is filled.
+- **Scripts can change the table,** as they can `string` and `math`. A module replaces a global of the same name.
+- **`require` doesn't know modules:** scripts reach them as globals.
+
 ## Expose a .NET object
 
 Mark a partial class and the members scripts can use. A source generator writes its binding, the nested class `LuaBinding`,
@@ -504,7 +562,8 @@ boss.Hit(1); // the script's handler is gone
 - **The same function gives an equal delegate** for parameters of one type in one class, so an `Off(callback)` of your own
   finds what `On(callback)` added. Two classes, even a base and a derived one, get different ones.
 - **`(object sender, T e)` handlers get the sender** if it is an object of the class that declares the event, and otherwise
-  nil. A plain `EventArgs` is left out.
+  nil. A plain `EventArgs` is left out. In a module the sender is always nil. A method's callback can't take an `object`,
+  unless its type is `EventHandler`.
 - **Raise events on the engine's thread.** A handler runs Lua, and an engine isn't thread-safe. A handler can't yield.
 - **Raising an event allocates nothing** if its arguments don't: numbers, and objects that scripts hold.
 - **What can't be bound is a build error:** delegates with `ref`, `out`, span or pointer parameters, and delegates as

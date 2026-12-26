@@ -18,7 +18,7 @@ internal sealed class EnumWriter(EnumModel model) : CodeWriter
         foreach (var value in model.Values)
         {
             // By number, as a value can be one that is an error to use.
-            Line($"table[engine.CreateString({Literal(value.Name)})] = {RuntimeNames.Convert}<{model.Type}>.ToLua(engine, ({model.Type})({value.Number}));");
+            SetField("table", value.Name, $"{RuntimeNames.Convert}<{model.Type}>.ToLua(engine, ({model.Type})({value.Number}))");
         }
 
         Line("return table;");

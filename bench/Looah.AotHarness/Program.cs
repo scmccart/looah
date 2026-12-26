@@ -191,6 +191,18 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
     Console.WriteLine($"event disposed {mage.RaiseCast("ice", 1)?.ToString() ?? "none"} {HarnessMage.RaiseTick(8)}");
 }
 
+// Generated libraries (add-generated-modules): functions of an object and of a class of .NET's, constants, an event, and what
+// the host adds.
+{
+    var engine = TestLua.Engine();
+    var module = new HarnessModule("oz");
+    engine.Open(module, new HarnessMath());
+    Console.WriteLine("module " + engine.Eval("return game.limit, game.world, game.say('hi'), game.say(2), game.Mage.new(4).mana, pcall(game.say, {})"));
+    engine.Eval("game.add_saved(function(n) saved = n end)");
+    module.Save(5);
+    Console.WriteLine("module others " + engine.Eval("return saved, harness_math.clamp(7, 1, 3), harness_math.clamp(0.5, 1, 3), harness_math.pi"));
+}
+
 // Generated table conversions (add-generated-tables): a shape with collections of value and reference types, init members set
 // through an UnsafeAccessor, a member of a binding, a failure's place, and a table that contains itself.
 {
@@ -448,6 +460,35 @@ internal sealed partial class HarnessMage : HarnessPlayer
         return Tick is not null;
     }
 }
+
+[LuaModule("game")]
+internal sealed partial class HarnessModule(string world)
+{
+    [LuaMember]
+    public const int Limit = 9;
+
+    [LuaMember]
+    public readonly string World = world;
+
+    [LuaMember]
+    public event Action<int>? Saved;
+
+    [LuaMember]
+    public string Say(string text) => World + " " + text;
+
+    [LuaMember]
+    public static int Say(int number) => number * 2;
+
+    public void Save(int slot) => Saved?.Invoke(slot);
+
+    partial void OnInstall(LuaEngine engine, LuaTable table) =>
+        table[engine.CreateString("Mage")] = engine.Binding<HarnessMage.LuaBinding>().ClassObject;
+}
+
+[LuaModule(Type = typeof(Math))]
+[LuaInclude("Clamp", Parameters = new[] { typeof(double), typeof(double), typeof(double) })]
+[LuaInclude("PI")]
+internal sealed partial class HarnessMath;
 
 internal sealed record HarnessHandle(int Id);
 

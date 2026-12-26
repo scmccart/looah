@@ -16,7 +16,9 @@ internal sealed class BindingReader
     private readonly Compilation _compilation;
     private readonly INamedTypeSymbol _class;
     private readonly INamedTypeSymbol _bound;
+    private readonly BindingForm _form;
     private readonly bool _isObject;
+    private readonly bool _isModule;
     private readonly SourcePlace _place;
     private readonly NamingPolicy _naming;
     private readonly ConversionReader _conversions;
@@ -25,28 +27,44 @@ internal sealed class BindingReader
     private readonly Members _ofClass = new();
     private readonly List<MethodModel> _metamethods = new();
 
-    private BindingReader(Compilation compilation, INamedTypeSymbol type, INamedTypeSymbol bound, bool isObject, SourcePlace place)
+    private BindingReader(Compilation compilation, INamedTypeSymbol type, INamedTypeSymbol bound, BindingForm form, SourcePlace place)
     {
         _compilation = compilation;
         _class = type;
         _bound = bound;
-        _isObject = isObject;
+        _form = form;
+        _isObject = form == BindingForm.Object;
+        _isModule = form == BindingForm.Module;
         _place = place;
         _naming = NamingOf(compilation.Assembly);
         _conversions = new(compilation, _problems);
     }
 
-    public static ReadResult Read(GeneratorAttributeSyntaxContext context, bool isObject, CancellationToken cancel)
+    public static ReadResult Read(GeneratorAttributeSyntaxContext context, BindingForm form, CancellationToken cancel)
     {
         var type = (INamedTypeSymbol)context.TargetSymbol;
         var node = (TypeDeclarationSyntax)context.TargetNode;
         var place = SourcePlace.Of(node.Identifier.GetLocation());
         var attribute = context.Attributes[0];
-        if (IsSecondMark(type, isObject ? RuntimeNames.ObjectAttribute : RuntimeNames.BindingAttribute, attribute))
+        var mark = form switch
+        {
+            BindingForm.Object => RuntimeNames.ObjectAttribute,
+            BindingForm.Binding => RuntimeNames.BindingAttribute,
+            _ => RuntimeNames.ModuleAttribute,
+        };
+        if (IsSecondMark(type, mark, attribute))
         {
             return ReadResult.Nothing;
         }
 
+        if (form == BindingForm.Module)
+        {
+            return WhyNotModule(type, attribute, cancel) is { } why
+                ? ReadResult.Refused(Diagnostics.Module, place, why)
+                : new BindingReader(context.SemanticModel.Compilation, type, type, form, place).Read(attribute, cancel);
+        }
+
+        var isObject = form == BindingForm.Object;
         if ((isObject ? type : Argument(attribute, 0)) is not INamedTypeSymbol { TypeKind: not TypeKind.Error } bound)
         {
             // typeof(int[]) and the like. An unknown name is the compiler's error too, but it does no harm to say so twice.
@@ -58,7 +76,7 @@ internal sealed class BindingReader
             return ReadResult.Refused(Diagnostics.Class, place, reason);
         }
 
-        return new BindingReader(context.SemanticModel.Compilation, type, bound, isObject, place).Read(attribute, cancel);
+        return new BindingReader(context.SemanticModel.Compilation, type, bound, form, place).Read(attribute, cancel);
     }
 
     /// <summary>The error of a member marked in a class that isn't, or null.</summary>
@@ -66,8 +84,67 @@ internal sealed class BindingReader
         context.TargetSymbol.ContainingType is { } type
         && RuntimeNames.TypeMarks.All(m => Attribute(type, m) is null)
             ? new(Diagnostics.Member, SourcePlace.Of(context.TargetSymbol, SourcePlace.Of(context.TargetNode.GetLocation())),
-                $"'{Display(context.TargetSymbol)}' is marked, but '{type.Name}' isn't, so scripts can't reach it. Mark the type {(type.TypeKind == TypeKind.Enum ? "[LuaEnum]" : "[LuaObject] or [LuaTable]")}.")
+                $"'{Display(context.TargetSymbol)}' is marked, but '{type.Name}' isn't, so scripts can't reach it. Mark the type {(type.TypeKind == TypeKind.Enum ? "[LuaEnum]" : "[LuaObject], [LuaModule] or [LuaTable]")}.")
             : null;
+
+    // Why a class of this assembly can't be a module, or null if it can.
+    private static string? WhyNotModule(INamedTypeSymbol type, AttributeData attribute, CancellationToken cancel)
+    {
+        if (type.IsStatic)
+        {
+            return $"'{type.Name}' is static, and a module is an object that the host opens. Remove 'static': its members can stay static.";
+        }
+
+        if (WhyNotNest(type, type.Name, "library", "a module", cancel) is { } reason)
+        {
+            return reason;
+        }
+
+        if (RuntimeNames.TypeMarks.Any(m => m != RuntimeNames.ModuleAttribute && Attribute(type, m) is not null))
+        {
+            return $"'{type.Name}' can't be both a [LuaModule] and something else to scripts.";
+        }
+
+        if (type.IsRecord || type.IsAbstract || type.BaseType is not { } of || !(of.SpecialType == SpecialType.System_Object || IsRuntimeType(of, RuntimeNames.LibraryType)))
+        {
+            return $"'{type.Name}' can't be abstract or a record, or have a base class: it becomes a LuaLibrary.";
+        }
+
+        if ((WhyNotNamed(type, "Name", "Install") ?? WhyNotNumbered(type)) is { } taken)
+        {
+            return taken;
+        }
+
+        if (type.Name == RuntimeNames.InstallHook)
+        {
+            return $"'{type.Name}' can't use its name, which a generated member has.";
+        }
+
+        if (type.GetMembers(RuntimeNames.InstallHook).FirstOrDefault(m => IsInTheHooksPlace(m, cancel)) is { } other)
+        {
+            return $"'{Display(other)}' must be 'partial void {RuntimeNames.InstallHook}(LuaEngine engine, LuaTable table) {{ ... }}', with no other modifier or declaration, which the module calls, or have another name.";
+        }
+
+        return Named(attribute, RuntimeNames.Type) switch
+        {
+            null or INamedTypeSymbol { TypeKind: TypeKind.Error } => null, // the compiler's error
+            INamedTypeSymbol { IsUnboundGenericType: false, TypeKind: TypeKind.Class or TypeKind.Struct or TypeKind.Interface } from =>
+                ReachOf(from) == Reach.File ? LocalToItsFile(from) : null,
+            _ => $"'{type.Name}' can only include members of a class, struct or interface that isn't an open generic.",
+        };
+    }
+
+    private static string LocalToItsFile(INamedTypeSymbol type) => $"'{Display(type)}' is local to its file, where generated code can't reach it.";
+
+    // Whether a member of the hook's name leaves no place for it. An overload with other parameters does, and so does the
+    // hook's body, which must have the modifiers of the generated declaration. Only 'async' needn't be on both.
+    private static bool IsInTheHooksPlace(ISymbol member, CancellationToken cancel) =>
+        member is not IMethodSymbol method
+        || (!method.IsGenericMethod && TakesEngineAndTable(method)
+            && !(method is { ReturnsVoid: true, IsPartialDefinition: false }
+                && method.DeclaringSyntaxReferences.All(r => r.GetSyntax(cancel) is MethodDeclarationSyntax m
+                    && m.Modifiers.Any(SyntaxKind.PartialKeyword)
+                    && m.Modifiers.All(x => x.IsKind(SyntaxKind.PartialKeyword) || x.IsKind(SyntaxKind.AsyncKeyword)))));
 
     // Why a class of this assembly can't be bound, or null if it can.
     private static string? WhyNot(INamedTypeSymbol type, INamedTypeSymbol bound, bool isObject, CancellationToken cancel)
@@ -86,6 +163,11 @@ internal sealed class BindingReader
         if (isObject)
         {
             return Attribute(type, RuntimeNames.BindingAttribute) is null ? null : $"'{type.Name}' can't be both a [LuaObject] and a [LuaBinding].";
+        }
+
+        if (WhyNotNumbered(type) is { } numbered)
+        {
+            return numbered;
         }
 
         if (type.BaseType is { SpecialType: not SpecialType.System_Object })
@@ -109,23 +191,24 @@ internal sealed class BindingReader
         }
 
         var reach = ReachOf(bound);
-        return reach == Reach.File ? $"'{Display(bound)}' is local to its file, where generated code can't reach it."
+        return reach == Reach.File ? LocalToItsFile(bound)
             : reach < ReachOf(type) ? $"'{type.Name}' can't be more accessible than '{Display(bound)}', which it binds."
             : null;
     }
 
     private ReadResult Read(AttributeData attribute, CancellationToken cancel)
     {
-        var extends = _isObject ? BaseBinding() : ExtendedBinding(attribute);
+        var extends = _isObject ? BaseBinding() : _isModule ? null : ExtendedBinding(attribute);
         foreach (var member in _class.GetMembers())
         {
             cancel.ThrowIfCancellationRequested();
             ReadMember(member);
         }
 
+        var from = _isModule ? Named(attribute, RuntimeNames.Type) as INamedTypeSymbol : _bound;
         foreach (var include in _class.GetAttributes().Where(a => Is(a, RuntimeNames.IncludeAttribute)))
         {
-            Include(include);
+            Include(include, from);
         }
 
         var model = new BindingModel(
@@ -133,17 +216,20 @@ internal sealed class BindingReader
             ContainersOf(_class),
             Declaration(_class),
             FullName(_class),
-            _isObject,
+            _form,
             FullName(_bound),
-            TypeName(_bound, attribute, _isObject ? 0 : 1),
+            _isModule ? LuaName(attribute, 0, _class.Name, _naming) : TypeName(_bound, attribute, _isObject ? 0 : 1),
             Named(attribute, RuntimeNames.Identity) is not false,
             extends,
             _ofObjects.ToSet(),
             _ofClass.ToSet(),
-            Group(_metamethods, name => name == "__call"));
+            Group(_metamethods, name => name == "__call"))
+        {
+            IsGlobal = Named(attribute, RuntimeNames.Global) is true,
+        };
 
         // A binding that others can't name is a private matter, for [LuaMarshal] to pick.
-        var offered = !_isObject && ReachOf(_class) >= Reach.Assembly ? new BoundType(model.BoundType, model.Binding, model.LuaName) : null;
+        var offered = _form == BindingForm.Binding && ReachOf(_class) >= Reach.Assembly ? new BoundType(model.BoundType, model.Binding, model.LuaName) : null;
         return new(model, offered, InheritedMembers().ToEquatable(), _problems.ToEquatable());
     }
 
@@ -299,13 +385,13 @@ internal sealed class BindingReader
     private void ReadMarked(ISymbol member, AttributeData attribute)
     {
         var place = SourcePlace.Of(member, _place);
-        if (_isObject && Named(attribute, RuntimeNames.Static) is true)
+        if (_form != BindingForm.Binding && Named(attribute, RuntimeNames.Static) is true)
         {
-            Report(Diagnostics.Member, place, $"'{Display(member)}': Static is for a method of a [LuaBinding] class. Without it, scripts reach a static member of a [LuaObject] on the class object.");
+            Report(Diagnostics.Member, place, $"'{Display(member)}': Static is for a method of a [LuaBinding] class.{(_isObject ? " Without it, scripts reach a static member of a [LuaObject] on the class object." : "")}");
             return;
         }
 
-        if (!_isObject && !member.IsStatic)
+        if (_form == BindingForm.Binding && !member.IsStatic)
         {
             Report(Diagnostics.Member, place, $"'{Display(member)}' must be static, and if it is a method take the '{Display(_bound)}' first.");
             return;
@@ -317,10 +403,10 @@ internal sealed class BindingReader
             .Select(a => Types(a.ConstructorArguments.FirstOrDefault()))
             .OfType<ITypeSymbol?[]>()
             .ToList();
-        Add(member, LuaName(attribute, 0, name, _naming), Named(attribute, RuntimeNames.ReadOnly) is true, IsOfClass(member, attribute, _isObject), types, place);
+        Add(member, LuaName(attribute, 0, name, _naming), Named(attribute, RuntimeNames.ReadOnly) is true, _isModule || IsOfClass(member, attribute, _isObject), types, place);
     }
 
-    private void Include(AttributeData attribute)
+    private void Include(AttributeData attribute, INamedTypeSymbol? from)
     {
         var place = attribute.ApplicationSyntaxReference is { } syntax
             ? SourcePlace.Of(Location.Create(syntax.SyntaxTree, syntax.Span))
@@ -336,17 +422,28 @@ internal sealed class BindingReader
             return;
         }
 
-        var found = Included(_bound, _class, name, attribute);
+        if (from is null)
+        {
+            Report(Diagnostics.Include, place, $"'{_class.Name}' names no class to include members of: [LuaModule(Type = typeof(...))]. Mark its own members [LuaMember].");
+            return;
+        }
+
+        var found = Included(from, _class, name, attribute);
+        if (_isModule)
+        {
+            found.RemoveAll(m => !m.IsStatic); // there is no object
+        }
+
         var types = IncludedTypes(attribute);
         if (found.Count == 0)
         {
             var parameters = NamedTypes(attribute, RuntimeNames.Parameters);
             var arguments = parameters is null ? "" : $"({string.Join(", ", parameters.Select(Shown))})";
-            var wanted = name == RuntimeNames.Constructor ? (types is null ? $"constructor '{_bound.Name}{arguments}'" : "constructor with type arguments")
+            var wanted = name == RuntimeNames.Constructor ? (types is null ? $"constructor '{from.Name}{arguments}'" : "constructor with type arguments")
                 : types is not null ? $"method '{name}<{string.Join(", ", types.Select(Shown))}>{arguments}'"
                 : parameters is null ? $"property, field, event or method '{name}'"
                 : $"method '{name}{arguments}'";
-            Report(Diagnostics.Include, place, $"'{Display(_bound)}' has no {wanted} that '{_class.Name}' can use.");
+            Report(Diagnostics.Include, place, $"'{Display(from)}' has no {(_isModule ? "static " : "")}{wanted} that '{_class.Name}' can use.");
             return;
         }
 
@@ -427,18 +524,21 @@ internal sealed class BindingReader
     // Adds a member to the objects or to the class object. A generic method is added once for each list of types.
     private void Add(ISymbol member, string name, bool readOnly, bool isOfClass, IReadOnlyCollection<ITypeSymbol?[]> types, SourcePlace place)
     {
-        if (member is { IsStatic: true, IsVirtual: true })
+        if (member.IsStatic && (member.IsVirtual || member.IsAbstract))
         {
-            Report(Diagnostics.Member, place, $"'{Display(member)}' can't be bound: it belongs to the types that implement '{Display(_bound)}', and not to it.");
+            Report(Diagnostics.Member, place, $"'{Display(member)}' can't be bound: it belongs to the types that implement '{Display(member.ContainingType)}', and not to it.");
             return;
         }
 
-        if (IsObsolete(member, place))
+        if (IsObsolete(member, place) || (_isModule && IsNotForModule(member, place)))
         {
             return;
         }
 
         var members = isOfClass ? _ofClass : _ofObjects;
+        var self = isOfClass ? (_isModule && !member.IsStatic ? SelfForm.Module : SelfForm.Static)
+            : member.IsStatic ? SelfForm.FirstArgument
+            : SelfForm.Instance;
         switch (member)
         {
             case IPropertySymbol { IsIndexer: false, ExplicitInterfaceImplementations.IsEmpty: true } property:
@@ -450,7 +550,6 @@ internal sealed class BindingReader
                 AddProperty(members.Properties, name, field, field.Type, canRead: true, canWrite: !readOnly && !field.IsReadOnly && !field.IsConst, place);
                 break;
             case IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.Constructor } method:
-                var self = isOfClass ? SelfForm.Static : method.IsStatic ? SelfForm.FirstArgument : SelfForm.Instance;
                 foreach (var closed in Close(method, types, place))
                 {
                     if (ReadMethod(closed, name, place, self) is { } model)
@@ -461,12 +560,31 @@ internal sealed class BindingReader
 
                 break;
             case IEventSymbol { ExplicitInterfaceImplementations.IsEmpty: true } @event:
-                AddEvent(members.Methods, name, @event, isOfClass ? SelfForm.Static : SelfForm.Instance, place);
+                AddEvent(members.Methods, name, @event, self, place);
                 break;
             default:
                 Report(Diagnostics.Member, place, $"'{Display(member)}' can't be bound: it isn't an ordinary property, field, event or method.");
                 break;
         }
+    }
+
+    // Whether a member can't be in a module's table, which holds values: what changes would look live there, and isn't.
+    private bool IsNotForModule(ISymbol member, SourcePlace place)
+    {
+        var reason = member switch
+        {
+            IPropertySymbol { IsIndexer: false } or IFieldSymbol { IsConst: false, IsReadOnly: false } =>
+                "a module's table would only have the value it has when the module is opened. Mark a method that gives it, or give scripts an object of a [LuaObject] class",
+            IMethodSymbol { MethodKind: MethodKind.Constructor } =>
+                "a module makes no objects of itself. Constructors are for a [LuaObject] class, whose class object OnInstall can put in the module",
+            _ => null,
+        };
+        if (reason is not null)
+        {
+            Report(Diagnostics.Member, place, $"'{Display(member)}' can't be in a module: {reason}.");
+        }
+
+        return reason is not null;
     }
 
     private void AddEvent(List<MethodModel> methods, string name, IEventSymbol @event, SelfForm self, SourcePlace place)
@@ -701,7 +819,7 @@ internal sealed class BindingReader
 
         if (Convert(type, member.GetAttributes(), place) is { } conversion)
         {
-            var target = On("self", member);
+            var target = On(_isModule ? "this" : "self", member);
             properties.Add(new(name, Display(member), conversion, canRead ? target : null, canWrite ? new(target + " = ", "") : null, place));
         }
     }
@@ -713,6 +831,12 @@ internal sealed class BindingReader
         if (Argument(attribute, 0) is not string name)
         {
             return; // the compiler's error
+        }
+
+        if (_isModule)
+        {
+            Report(Diagnostics.Member, place, $"'{Display(method)}': [LuaProperty] is for a [LuaBinding] class. A module's table has only functions and constants.");
+            return;
         }
 
         var isGetter = method is { Parameters.Length: 1, ReturnsVoid: false };
@@ -763,6 +887,12 @@ internal sealed class BindingReader
         if (Argument(attribute, 0) is not int value || RuntimeNames.MetamethodOf(value) is not { } metamethod)
         {
             return; // the compiler's error, or a cast number
+        }
+
+        if (_isModule)
+        {
+            Report(Diagnostics.Metamethod, place, $"'{Display(method)}' can't be {metamethod.Event}: a module is a plain table.");
+            return;
         }
 
         if (method.MethodKind != MethodKind.Ordinary && OperatorOf(method) is null)
@@ -866,7 +996,7 @@ internal sealed class BindingReader
                 return null;
             }
 
-            return new(name, Display(method), Target("base.Self(ref c)"), SelfForm.Context, default, null, place);
+            return new(name, Display(method), Target(_isModule ? "this" : "base.Self(ref c)"), SelfForm.Context, default, null, place);
         }
 
         if (self == SelfForm.FirstArgument && !TakesObject(method))

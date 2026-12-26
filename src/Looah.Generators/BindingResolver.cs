@@ -182,7 +182,9 @@ internal static class BindingResolver
         Conversion? ResolveHandler(Conversion conversion, HandlerModel handler, SourcePlace place, List<Problem> found)
         {
             var parameters = handler.Parameters
-                .Select(p => p.Conversion is null ? p : Convert(p.Conversion, place, bound, found) is { } known ? p with { Conversion = known } : null)
+                .Select(p => p.Role == HandlerRole.Sender && model.Form == BindingForm.Module ? p with { Role = HandlerRole.Nil }
+                    : p.Conversion is null ? p
+                    : Convert(p.Conversion, place, bound, found) is { } known ? p with { Conversion = known } : null)
                 .ToList();
             var result = handler.Result is null ? null : Convert(handler.Result, place, bound, found);
             if (parameters.Contains(null) || (handler.Result is not null && result is null))
@@ -266,7 +268,7 @@ internal static class BindingResolver
                 if (take(property.Name, property.Display, property.Place) && Convert(property.Conversion, property.Place, bound, problems) is { } conversion)
                 {
                     resolved.Add(property with { Conversion = conversion });
-                    if (property.Get is not null && conversion.Copies)
+                    if (property.Get is not null && conversion.Copies && model.Form != BindingForm.Module) // which converts it once
                     {
                         problems.Add(new(Diagnostics.Copy, property.Place, conversion.Kind == ConversionKind.View
                             ? $"'{property.Display}' is a view, but its elements are collections, which are copied each time a script reads one, and changes to the copy are lost. Make the elements IList<T> or IDictionary<TKey, TValue>, which scripts can change, or read them with a method."

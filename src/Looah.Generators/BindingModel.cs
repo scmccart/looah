@@ -156,12 +156,28 @@ internal sealed record Setter(string Before, string After);
 /// <param name="Type">Its full name.</param>
 internal abstract record TypeModel(string Namespace, EquatableArray<string> Containers, string Declaration, string Type);
 
+/// <summary>What a marked class is to scripts.</summary>
+internal enum BindingForm
+{
+    /// <summary>A <c>[LuaObject]</c>, which gets a nested binding.</summary>
+    Object,
+
+    /// <summary>A <c>[LuaBinding]</c>, which becomes the binding of another class.</summary>
+    Binding,
+
+    /// <summary>
+    /// A <c>[LuaModule]</c>, which becomes a library. What it has is in <see cref="BindingModel.OfClass"/>: scripts pass it
+    /// no object.
+    /// </summary>
+    Module,
+}
+
 /// <summary>A class to generate a binding for.</summary>
 /// <param name="Namespace">Its namespace, or empty.</param>
 /// <param name="Containers">The declarations it is nested in, such as <c>partial class Outer</c>, from the outside in.</param>
 /// <param name="Declaration">Its own declaration, such as <c>partial class Player</c>.</param>
 /// <param name="Type">Its full name.</param>
-/// <param name="IsObject">Whether it is a <c>[LuaObject]</c>, which gets a nested binding, or a <c>[LuaBinding]</c>, which becomes one.</param>
+/// <param name="Form">What it is marked as.</param>
 /// <param name="BoundType">The class bound.</param>
 /// <param name="LuaName">The type's name to scripts.</param>
 /// <param name="Identity">Whether an object keeps one userdata.</param>
@@ -174,7 +190,7 @@ internal sealed record BindingModel(
     EquatableArray<string> Containers,
     string Declaration,
     string Type,
-    bool IsObject,
+    BindingForm Form,
     string BoundType,
     string LuaName,
     bool Identity,
@@ -189,8 +205,11 @@ internal sealed record BindingModel(
     /// </summary>
     public EquatableArray<Conversion> Handlers { get; init; }
 
+    /// <summary>Whether what a module has goes in the globals, and not in a table of its own.</summary>
+    public bool IsGlobal { get; init; }
+
     /// <summary>The binding's full name.</summary>
-    public string Binding => IsObject ? Type + "." + RuntimeNames.NestedBinding : Type;
+    public string Binding => Form == BindingForm.Object ? Type + "." + RuntimeNames.NestedBinding : Type;
 }
 
 /// <summary>What scripts reach by name on one thing.</summary>

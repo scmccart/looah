@@ -47,6 +47,7 @@ internal abstract class CodeWriter
     {
         CodeWriter writer = model switch
         {
+            BindingModel { Form: BindingForm.Module } module => new ModuleWriter(module),
             BindingModel binding => new BindingWriter(binding),
             ShapeModel shape => new ShapeWriter(shape),
             TableViewModel view => new TableViewWriter(view),
@@ -96,6 +97,9 @@ internal abstract class CodeWriter
     /// <summary>Opens a marshaler's method that converts from Lua.</summary>
     protected void OpenTryFromLua(string type) =>
         Open($"public static bool TryFromLua(ref {RuntimeNames.Reading} reading, {RuntimeNames.Value} value, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out {type} result)");
+
+    /// <summary>Prints the store of a value in a table, where the engine is in <c>engine</c>.</summary>
+    protected void SetField(string table, string name, string value) => Line($"{table}[engine.CreateString({Literal(name)})] = {value};");
 
     protected static string Literal(string text) => SymbolDisplay.FormatLiteral(text, quote: true);
 

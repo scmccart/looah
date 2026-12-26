@@ -152,6 +152,9 @@ internal enum SelfForm
     /// <summary>There is none: a constructor or static method, which scripts call on the class object.</summary>
     Static,
 
+    /// <summary>The object is the module, which scripts don't pass.</summary>
+    Module,
+
     /// <summary>All of Lua's arguments are parameters, as in a metamethod, either operand of which can be the object.</summary>
     None,
 
