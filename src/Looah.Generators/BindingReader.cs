@@ -79,9 +79,9 @@ internal sealed class BindingReader
         return new BindingReader(context.SemanticModel.Compilation, type, bound, form, place).Read(attribute, cancel);
     }
 
-    /// <summary>The error of a member marked in a class that isn't, or null.</summary>
+    /// <summary>The error of a member marked in a class that isn't, or null. An interface can be the base of a contract.</summary>
     public static Problem? StrayMark(GeneratorAttributeSyntaxContext context) =>
-        context.TargetSymbol.ContainingType is { } type
+        context.TargetSymbol.ContainingType is { TypeKind: not TypeKind.Interface } type
         && RuntimeNames.TypeMarks.All(m => Attribute(type, m) is null)
             ? new(Diagnostics.Member, SourcePlace.Of(context.TargetSymbol, SourcePlace.Of(context.TargetNode.GetLocation())),
                 $"'{Display(context.TargetSymbol)}' is marked, but '{type.Name}' isn't, so scripts can't reach it. Mark the type {(type.TypeKind == TypeKind.Enum ? "[LuaEnum]" : "[LuaObject], [LuaModule] or [LuaTable]")}.")

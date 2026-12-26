@@ -17,3 +17,4 @@ LUA009 | Looah.Interop | Warning | Property copies a collection each time it is 
 LUA010 | Looah.Interop | Error | Type can't be a view of a Lua table
 LUA011 | Looah.Interop | Error | Enum can't be given to Lua
 LUA012 | Looah.Interop | Error | Class can't be a Lua module
+LUA013 | Looah.Interop | Error | Interface can't be a Lua contract

@@ -21,6 +21,9 @@ internal enum Reach
 /// <summary>What the readers ask of symbols and attributes.</summary>
 internal static class Symbols
 {
+    private static readonly SymbolDisplayFormat TypeAsWritten =
+        SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
     public static Reach ReachOf(ITypeSymbol type)
     {
         if (type is IArrayTypeSymbol array)
@@ -76,6 +79,39 @@ internal static class Symbols
         }
 
         return null;
+    }
+
+    /// <summary>The name of the class generated beside a type.</summary>
+    public static string BesideName(INamedTypeSymbol type) => type.Name + RuntimeNames.BesideSuffix;
+
+    /// <summary>Why no class can be generated beside a type of this assembly, or null if it can.</summary>
+    /// <param name="type">The type.</param>
+    /// <param name="done">What the type would be, such as "given to scripts".</param>
+    /// <param name="cancel">Cancels.</param>
+    public static string? WhyNotBeside(INamedTypeSymbol type, string done, CancellationToken cancel)
+    {
+        if (type.IsFileLocal)
+        {
+            return $"'{type.Name}' is local to its file, where generated code can't reach it.";
+        }
+
+        if (IsObsoleteError(type))
+        {
+            return $"'{type.Name}' can't be {done}: using it is an error, as it is obsolete.";
+        }
+
+        if (WhyNotNest(type.ContainingType, type.Name, "class for scripts", done, cancel) is { } reason)
+        {
+            return reason;
+        }
+
+        var name = BesideName(type);
+        var isTaken = type.ContainingType is { } outer
+            ? outer.Name == name || !outer.GetMembers(name).IsEmpty
+            : type.ContainingNamespace.GetMembers(name).Any(m => m is INamespaceSymbol or INamedTypeSymbol { Arity: 0 });
+        return !isTaken
+            ? null
+            : $"'{type.Name}' can't be {done}: there is a '{name}' already, which is the name of the class generated for it.";
     }
 
     /// <summary>Why nothing with these names can be added to a type, or null if it can.</summary>
@@ -226,6 +262,18 @@ internal static class Symbols
 
     public static string FullName(ITypeSymbol type) =>
         type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+    /// <summary>A type in a declaration that has to repeat the host's: with its nullable marks and the names of tuples.</summary>
+    public static string AsWritten(ITypeSymbol type) => type.ToDisplayString(TypeAsWritten);
+
+    /// <summary>Whether a type is one the compiler doesn't find, or is made of one.</summary>
+    public static bool IsMissing(ITypeSymbol type) => type switch
+    {
+        IErrorTypeSymbol => true,
+        IArrayTypeSymbol array => IsMissing(array.ElementType),
+        INamedTypeSymbol named => named.TypeArguments.Any(IsMissing),
+        _ => false,
+    };
 
     public static string Display(ISymbol symbol) => symbol.ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
 

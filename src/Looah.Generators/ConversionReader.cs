@@ -118,6 +118,14 @@ internal sealed class ConversionReader
                 : ByNested(overTable, RuntimeNames.NestedView) with { IsUselessByDefault = overTable.IsValueType, Takes = LuaForm.AnyTable };
         }
 
+        if (type is INamedTypeSymbol { TypeKind: TypeKind.Interface } contract && Attribute(contract, RuntimeNames.ContractAttribute) is not null)
+        {
+            var name = FullName(contract);
+            return ContractReader.IsRefused(contract, _compilation)
+                ? null
+                : Make(ConversionKind.Marshaler, type, $"{RuntimeNames.ContractMarshaler}<{name}, {name}{RuntimeNames.BesideSuffix}>") with { Takes = LuaForm.AnyTable };
+        }
+
         if (IsBuiltIn(type) || (value is not null && IsBuiltIn(value) && value.ContainingNamespace?.Name != RuntimeNames.Namespace))
         {
             // Of the runtime's own types only a string would do as a key, and that has a .NET one.
@@ -200,7 +208,8 @@ internal sealed class ConversionReader
             };
     }
 
-    private static bool IsOnStack(ITypeSymbol type) => type.IsRefLikeType || type.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer;
+    /// <summary>Whether a type is a span or a pointer, which Lua can't hold.</summary>
+    public static bool IsOnStack(ITypeSymbol type) => type.IsRefLikeType || type.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer;
 
     /// <summary>The conversion of a string for a span: of a <c>string</c>, or of a <c>LuaString</c> for its bytes.</summary>
     public static Conversion OfText(bool bytes) =>

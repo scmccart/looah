@@ -26,6 +26,7 @@ internal abstract class CodeWriter
         },
         ShapeModel shape => shape with { Members = shape.Members.Select(m => m with { Place = NoPlace }).ToEquatable() },
         TableViewModel view => view with { Properties = view.Properties.Select(p => p with { Place = NoPlace }).ToEquatable() },
+        ContractModel contract => contract with { Members = contract.Members.Select(m => m with { Place = NoPlace }).ToEquatable() },
         _ => model,
     };
 
@@ -52,6 +53,7 @@ internal abstract class CodeWriter
             ShapeModel shape => new ShapeWriter(shape),
             TableViewModel view => new TableViewWriter(view),
             EnumModel @enum => new EnumWriter(@enum),
+            ContractModel contract => new ContractWriter(contract),
             _ => throw new ArgumentException("No writer for " + model.GetType().Name, nameof(model)),
         };
         writer.File(model);
@@ -90,6 +92,12 @@ internal abstract class CodeWriter
         Open($"{modifiers} struct {name} : {RuntimeNames.Marshaler}<{type}>, {RuntimeNames.TableKeys}");
         Line($"public static string Expected => {Literal(expected)};");
         Line();
+        Keys(keys);
+    }
+
+    /// <summary>Prints the keys that a type uses of its table.</summary>
+    protected void Keys(IEnumerable<string> keys)
+    {
         Line($"static global::System.ReadOnlySpan<string> {RuntimeNames.TableKeys}.Keys => new string[] {{ {string.Join(", ", keys.Select(Literal))} }};");
         Line();
     }
@@ -101,9 +109,20 @@ internal abstract class CodeWriter
     /// <summary>Prints the store of a value in a table, where the engine is in <c>engine</c>.</summary>
     protected void SetField(string table, string name, string value) => Line($"{table}[engine.CreateString({Literal(name)})] = {value};");
 
+    /// <summary>A value converted for scripts, given the engine and the binding it converts through if it has one.</summary>
+    protected static string ToLua(Conversion conversion, string expression, string engine, string binding) => conversion.Kind switch
+    {
+        ConversionKind.BuiltIn => $"{RuntimeNames.Convert}<{conversion.Type}>.ToLua({engine}, {expression})",
+        ConversionKind.Binding => $"{binding}.ToLua({expression})",
+        _ => $"{RuntimeNames.Marshal}.ToLua<{conversion.DeclaredType}, {conversion.Marshaler}>({engine}, {expression})",
+    };
+
+    /// <summary>The binding a type converts through, as an engine has it.</summary>
+    protected static string BindingIn(string engine, Conversion conversion) => $"{engine}.Binding<{conversion.Target}>()";
+
     protected static string Literal(string text) => SymbolDisplay.FormatLiteral(text, quote: true);
 
-    protected static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
+    public static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
     protected void Open(string line = "")
     {

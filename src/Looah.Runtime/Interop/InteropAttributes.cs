@@ -258,8 +258,11 @@ public enum LuaUnknownKeys
     Refuse,
 }
 
-/// <summary>Leaves a public member out of its <see cref="LuaTableAttribute"/> type's table, or a value out of a <see cref="LuaEnumAttribute"/>'s.</summary>
-[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field, Inherited = false)]
+/// <summary>
+/// Leaves a public member out of its <see cref="LuaTableAttribute"/> type's table, a value out of a
+/// <see cref="LuaEnumAttribute"/>'s, or a member of a <see cref="LuaContractAttribute"/> interface to its body.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Method | AttributeTargets.Event, Inherited = false)]
 public sealed class LuaIgnoreAttribute : Attribute;
 
 /// <summary>
@@ -280,6 +283,26 @@ public sealed class LuaExtraAttribute : Attribute;
 /// </remarks>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
 public sealed class LuaTableViewAttribute : Attribute;
+
+/// <summary>
+/// Generates a class that implements an interface with a Lua table, <c>IPluginLua</c> for <c>IPlugin</c>: a method calls the
+/// table's function, and a property reads and writes its entry. A table then converts to the interface, or make one with
+/// <c>new IPluginLua(engine, table)</c>.
+/// </summary>
+/// <remarks>
+/// Members have the names that the assembly's <see cref="LuaNamingAttribute"/> gives, or that of a
+/// <see cref="LuaMemberAttribute"/>. A member with a body in the interface is optional: the body runs if the table has nil for
+/// it. <see cref="LuaIgnoreAttribute"/> leaves one out, so that the body always runs. See <see cref="LuaContract"/>.
+/// </remarks>
+[AttributeUsage(AttributeTargets.Interface, Inherited = false)]
+public sealed class LuaContractAttribute : Attribute
+{
+    /// <summary>
+    /// Whether functions get the table first, as those that a script declares with <c>function plugin:on_load()</c> do. Turn it
+    /// off for a table of plain functions.
+    /// </summary>
+    public bool PassSelf { get; set; } = true;
+}
 
 /// <summary>
 /// A conversion of <typeparamref name="T"/>, for generated code: one a host wrote, or one of looah's own, which take others

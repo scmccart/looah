@@ -11,9 +11,6 @@ namespace Looah.Generators;
 /// <summary>Reads a <c>[LuaTableView]</c> type into a <see cref="TableViewModel"/>.</summary>
 internal static class TableViewReader
 {
-    private static readonly SymbolDisplayFormat TypeAsWritten =
-        SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
-
     public static ReadResult Read(GeneratorAttributeSyntaxContext context, CancellationToken cancel)
     {
         var type = (INamedTypeSymbol)context.TargetSymbol;
@@ -107,20 +104,12 @@ internal static class TableViewReader
             ? "[LuaIgnore] and [LuaExtra] are for the members of a [LuaTable] type."
         : null;
 
-    private static bool IsMissing(ITypeSymbol type) => type switch
-    {
-        IErrorTypeSymbol => true,
-        IArrayTypeSymbol array => IsMissing(array.ElementType),
-        INamedTypeSymbol named => named.TypeArguments.Any(IsMissing),
-        _ => false,
-    };
-
     private static ViewProperty Model(IPropertySymbol property, string name, Conversion? conversion, SourcePlace place, CancellationToken cancel)
     {
         var syntax = (PropertyDeclarationSyntax)property.DeclaringSyntaxReferences[0].GetSyntax(cancel);
         var accessors = syntax.AccessorList?.Accessors ?? default;
         return new(
-            name, Display(property), $"{Text(syntax.Modifiers)}{property.Type.ToDisplayString(TypeAsWritten)} {Escape(property.Name)}",
+            name, Display(property), $"{Text(syntax.Modifiers)}{AsWritten(property.Type)} {Escape(property.Name)}",
             Accessor(SyntaxKind.GetAccessorDeclaration), Accessor(SyntaxKind.SetAccessorDeclaration) ?? Accessor(SyntaxKind.InitAccessorDeclaration),
             conversion, place);
 

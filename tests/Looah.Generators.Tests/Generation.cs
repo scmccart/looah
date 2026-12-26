@@ -20,14 +20,21 @@ internal sealed class Generation
 
     /// <param name="sources">The host's files, each with its own usings.</param>
     /// <param name="nullable">The host's nullable setting.</param>
-    public Generation(string[] sources, NullableContextOptions nullable = NullableContextOptions.Enable)
+    /// <param name="library">Another assembly that the host uses.</param>
+    public Generation(string[] sources, NullableContextOptions nullable = NullableContextOptions.Enable, string? library = null)
     {
-        _compilation = CSharpCompilation.Create(
-            "Host",
-            sources.Select((s, i) => Tree(s, i)),
-            References(),
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: nullable,
-                generalDiagnosticOption: ReportDiagnostic.Error, warningLevel: 9999));
+        var options = new CSharpCompilationOptions(
+            OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: nullable, generalDiagnosticOption: ReportDiagnostic.Error, warningLevel: 9999,
+            allowUnsafe: true);
+        var references = References();
+        if (library is not null)
+        {
+            var compiled = CSharpCompilation.Create("Library", [Tree(library, -1)], references, options);
+            Assert.Empty(compiled.GetDiagnostics().Where(d => d.Severity >= DiagnosticSeverity.Warning));
+            references = references.Append(compiled.ToMetadataReference());
+        }
+
+        _compilation = CSharpCompilation.Create("Host", sources.Select((s, i) => Tree(s, i)), references, options);
         Run();
     }
 

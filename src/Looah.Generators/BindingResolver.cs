@@ -17,8 +17,54 @@ internal static class BindingResolver
         BindingModel binding => Resolve(read, binding, bound),
         ShapeModel shape => Resolve(read, shape, bound),
         TableViewModel view => Resolve(read, view, bound),
+        ContractModel contract => Resolve(read, contract, bound),
         _ => read,
     };
+
+    // Overloads share a function, which can tell them apart. A member that is refused keeps its place, as the compiler wants
+    // all of them implemented.
+    private static ReadResult Resolve(ReadResult read, ContractModel model, EquatableArray<BoundType> bound)
+    {
+        var problems = new List<Problem>(read.Problems);
+        var names = new Dictionary<string, ContractMember>(StringComparer.Ordinal);
+        var members = new List<ContractMember>();
+        foreach (var member in model.Members)
+        {
+            if (member.Form == ContractForm.Other)
+            {
+                members.Add(member);
+                continue;
+            }
+
+            var found = member.IsLeftOutIfOdd ? new List<Problem>() : problems;
+            var otherwise = member is { IsOptional: true, IsLeftOutIfOdd: false } ? ", or leave the member to its body with [LuaIgnore]" : "";
+            var parameters = member.Parameters.Select(p => Convert(p, member.Place, bound, found, otherwise)).ToList();
+            var result = member.Result is null ? null : Convert(member.Result, member.Place, bound, found, otherwise);
+            var isKnown = !parameters.Contains(null) && (member.Result is null || result is not null);
+            if (!isKnown && member.IsLeftOutIfOdd)
+            {
+                continue;
+            }
+
+            if (!names.TryGetValue(member.Name, out var first))
+            {
+                names.Add(member.Name, member);
+            }
+            else if (first.Form != member.Form || first.Member != member.Member)
+            {
+                problems.Add(InOneTable(first.Display, member.Display, member.Name, member.Place));
+            }
+
+            members.Add(isKnown ? member with { Parameters = parameters.Select(p => p!).ToEquatable(), Result = result } : member);
+        }
+
+        // A member can be refused without a problem here, if the error is that of its type.
+        return read with
+        {
+            Model = model with { Members = members.ToEquatable(), IsRefused = problems.Count > 0 || members.Any(m => m.Form == ContractForm.Other) },
+            Problems = problems.ToEquatable(),
+        };
+    }
 
     // A property that is refused keeps its place, as the compiler wants a body for it.
     private static ReadResult Resolve(ReadResult read, TableViewModel model, EquatableArray<BoundType> bound)

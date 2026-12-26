@@ -756,6 +756,55 @@ Console.WriteLine($"{unit.Name} {unit.Title ?? "no title"} {engine.Invoke<double
 - **A view can't be a record,** whose `ToString` would read every entry, and a struct can't have fields of its own. A class can,
   with a constructor that calls the generated one: `: this(engine, table)`.
 
+### Use a table as an interface
+
+A plugin or an enemy's behaviour is an object of the script's, whose methods you want to call. Describe it with an interface
+marked `[LuaContract]`. The generator writes a class that implements it with a table, `IEnemyLua` for `IEnemy`:
+
+```csharp
+[LuaContract]
+public interface IEnemy
+{
+    string Name { get; }
+    double Score(double distance, string target);
+    void OnTick(double delta) { } // has a body, so scripts can leave it out
+}
+```
+
+```csharp
+var engine = new LuaEngine();
+engine.Open(LuaLibraries.Safe);
+engine.RegisterContract<IEnemy, IEnemyLua>();
+var script = (LuaLoadResult.Loaded)engine.Load(
+    """
+    local Goblin = {}
+    Goblin.__index = Goblin
+    function Goblin:score(distance, target) return self.greed / distance + #target end
+    return setmetatable({ name = "Grub", greed = 10 }, Goblin)
+    """,
+    "=goblin");
+IEnemy enemy = engine.Invoke<IEnemy>(script.Function);
+enemy.OnTick(0.1);
+Console.WriteLine($"{enemy.Name} {enemy.Score(5, "you")}"); // Grub 5
+```
+
+- **A method calls the table's function** with the table as `self`, as `enemy:score(5, "you")` does.
+  `[LuaContract(PassSelf = false)]` leaves the table out, for tables of plain functions.
+- **Members are found as scripts find them,** at each use: through `__index`, so the object can be one of a Lua class, and with
+  names as for bindings. A property reads and writes the table's entry.
+- **A member with a body is optional.** The body runs if the table has nil for it, and what it calls is the script's again. Any
+  other member that is missing is an error when you use it, not before: `'score' of IEnemy is nil where a function was expected`.
+  If you keep objects, keep the one you converted, not `this` from a body: that equals it, but for the body's own member it always
+  runs the body, also once the script has defined the function.
+- **What the script does wrong is a `LuaException` for you to catch,** where you call. It doesn't go to `HandlerError`.
+- **A table converts to the interface** wherever a `[LuaTable]` type does, also as a parameter of a bound method, and back to the
+  same table. A class of yours that implements the interface has no table, so it can't be given to scripts as one.
+- **Two of the same table are equal** by `Equals`, so `list.Remove(enemy)` works. They needn't be the same object.
+- **Events, indexers, generic methods, `ref`, `out` and spans can't be in a contract.** With a body, such a member can stay if it
+  is marked `[LuaIgnore]`: then its body always runs. For a member of a base interface, mark the body that your contract gives it:
+  `[LuaIgnore] void IDisposable.Dispose() { }`.
+- **Calling it allocates nothing** for numbers, booleans, enums and looah's own types.
+
 ## Let scripts change a collection
 
 A member, parameter or result of type `IList<T>` or `IDictionary<K, V>` is a live view: scripts read and change the host's

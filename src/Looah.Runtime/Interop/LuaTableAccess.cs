@@ -90,9 +90,12 @@ public readonly record struct LuaTableAccess
         _table!.RawSet(engine.TableKeys<TKeys>()[key], LuaMarshal.ToLua<T, TMarshaler>(engine, value));
     }
 
-    // The table's contents are the script's doing, so this is a Lua error (D-089).
+    /// <summary>
+    /// The error of an entry that doesn't convert, in a view or a contract. The table's contents are the script's doing, so it
+    /// is a Lua error (D-089).
+    /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static LuaException Error<TKeys, T, TMarshaler>(ref LuaReading reading, LuaValue value, int key, string view)
+    internal static LuaException Error<TKeys, T, TMarshaler>(ref LuaReading reading, LuaValue value, int key, string view)
         where TKeys : ILuaTableKeys
         where TMarshaler : ILuaMarshaler<T>
     {

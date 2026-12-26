@@ -22,6 +22,7 @@ internal static class RuntimeNames
     public const string TableAttribute = "Looah.LuaTableAttribute";
     public const string TableViewAttribute = "Looah.LuaTableViewAttribute";
     public const string EnumAttribute = "Looah.LuaEnumAttribute";
+    public const string ContractAttribute = "Looah.LuaContractAttribute";
     public const string GenericAttribute = "Looah.LuaGenericAttribute";
     public const string IgnoreAttribute = "Looah.LuaIgnoreAttribute";
     public const string ExtraAttribute = "Looah.LuaExtraAttribute";
@@ -32,7 +33,8 @@ internal static class RuntimeNames
     public const string LibraryType = "LuaLibrary";
 
     /// <summary>The attributes that something is generated for a type with. Its members can be marked too.</summary>
-    public static readonly string[] TypeMarks = { ObjectAttribute, BindingAttribute, ModuleAttribute, TableAttribute, TableViewAttribute, EnumAttribute };
+    public static readonly string[] TypeMarks =
+        { ObjectAttribute, BindingAttribute, ModuleAttribute, TableAttribute, TableViewAttribute, EnumAttribute, ContractAttribute };
 
     // Named arguments of the attributes.
     public const string Identity = "Identity";
@@ -44,12 +46,13 @@ internal static class RuntimeNames
     public const string Static = "Static";
     public const string Global = "Global";
     public const string Type = "Type";
+    public const string PassSelf = "PassSelf";
 
     /// <summary>What scripts call a constructor, and what <c>[LuaInclude]</c> does.</summary>
     public const string Constructor = "new";
 
-    /// <summary>What the name of the class generated for an enum ends in.</summary>
-    public const string EnumSuffix = "Lua";
+    /// <summary>What the name of the class generated beside an enum or an interface ends in.</summary>
+    public const string BesideSuffix = "Lua";
 
     /// <summary>The partial method of a module that the host can write.</summary>
     public const string InstallHook = "OnInstall";
@@ -92,6 +95,9 @@ internal static class RuntimeNames
     public const string HandlerMarshaler = "global::Looah.LuaHandlerMarshaler";
     public const string Handler = "global::Looah.LuaHandler";
     public const string Exception = "global::Looah.LuaException";
+    public const string Contract = "global::Looah.LuaContract";
+    public const string ContractInterface = "global::Looah.ILuaContract";
+    public const string ContractMarshaler = "global::Looah.LuaContractMarshaler";
 
     /// <summary>The marshaler of an array, written <c>T[]</c>, or of a type of <c>System.Collections.Generic</c>, or null.</summary>
     public static string? CollectionMarshaler(string metadataName) => metadataName switch
