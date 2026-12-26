@@ -91,12 +91,12 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
     public Task<T> RunAsync<T>(LuaFunction function, ReadOnlySpan<LuaValue> arguments = default, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(function);
-        var job = new LuaJob<T>(this, function);
         if (cancel.IsCancellationRequested)
         {
             return Task.FromCanceled<T>(cancel);
         }
 
+        var job = new LuaJob<T>(this, function);
         Begin(job, function, arguments);
         job.StopOn(cancel);
         return job.Task;
@@ -163,6 +163,7 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _timers.Clear(); // to take out each job alone would search them all each time
         for (var job = _first; job is not null;)
         {
             var next = job.Next;
@@ -201,11 +202,11 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
     private static int Wait(ref LuaCallContext c)
     {
         var seconds = c.OptionalNumber(0, 0);
-        var job = LuaJob.Of(ref c);
+        var job = LuaJob.Of(in c);
         var result = c.Yield([], static (ref LuaCallContext _, bool _, int _) => 0);
         if (c.IsYieldable)
         {
-            var scheduler = job.Scheduler;
+            var scheduler = job.Scheduler!;
             var due = scheduler.Time + seconds;
             if (due > scheduler.Time)
             {
@@ -281,17 +282,15 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
         }
 
         job.IsParked = false;
-        job.IsRunning = true;
         var kind = LuaResumeKind.None;
         LuaValue error;
         LuaException? exception;
         try
         {
-            kind = Coroutines.Resume(thread, arguments, out error, out exception);
+            kind = Coroutines.Resume(thread, arguments, out error, out exception, job);
         }
         finally
         {
-            job.IsRunning = false;
             if (kind == LuaResumeKind.None)
             {
                 Drop(job); // an exception that no script can catch, such as a script's exit
@@ -342,8 +341,7 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
     // Takes a job off the list.
     private void Forget(LuaJob job)
     {
-        job.Thread!.Job = null;
-        job.Thread = null;
+        job.Release();
         if (job.Previous is { } previous)
         {
             previous.Next = job.Next;

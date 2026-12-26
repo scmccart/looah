@@ -309,6 +309,31 @@ public sealed class SchedulerTests
     }
 
     [Fact]
+    public void A_task_that_never_ends_doesnt_keep_a_disposed_engine()
+    {
+        var never = new TaskCompletionSource<double>();
+        var (engine, job) = StopWaiting(never.Task);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.False(engine.TryGetTarget(out _));
+        Assert.True(job.IsCanceled);
+        GC.KeepAlive(never);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static (WeakReference<LuaEngine> Engine, Task Job) StopWaiting(Task<double> never)
+        {
+            var engine = new Lua().Engine;
+            var scheduler = new LuaScheduler(engine);
+            engine.Define("load", (ref c) => c.Await(never));
+            var job = scheduler.RunAsync(engine.Compile("load()"), cancel: TestContext.Current.CancellationToken);
+            scheduler.RunPending();
+            engine.Dispose();
+            return (new(engine), job);
+        }
+    }
+
+    [Fact]
     public void A_job_can_dispose_its_engine()
     {
         _engine.Define("quit", (ref c) =>

@@ -66,7 +66,7 @@ public ref partial struct LuaCallContext
 
     private readonly int Sleep(Task task, LuaContinuation then)
     {
-        var job = LuaJob.Of(ref System.Runtime.CompilerServices.Unsafe.AsRef(in this));
+        var job = LuaJob.Of(in this);
         var result = Yield([], then);
         if (IsYieldable)
         {

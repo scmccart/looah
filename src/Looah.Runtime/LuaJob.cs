@@ -8,7 +8,8 @@ public class LuaJob
     /// <summary>Whether it returned, raised an error or was stopped.</summary>
     public bool IsDone => Thread is null;
 
-    internal LuaScheduler Scheduler { get; }
+    /// <summary>Its scheduler, until it ends: a task that never does would keep the engine through its job.</summary>
+    internal LuaScheduler? Scheduler { get; private set; }
 
     /// <summary>Its coroutine, until it ends.</summary>
     internal LuaThread? Thread { get; set; }
@@ -17,9 +18,6 @@ public class LuaJob
     internal LuaJob? Previous { get; set; }
 
     internal LuaJob? Next { get; set; }
-
-    /// <summary>Whether it is being resumed. Nobody but the scheduler resumes it.</summary>
-    internal bool IsRunning { get; set; }
 
     /// <summary>Whether a time or a task wakes it. If not, a yield lasts until the next tick.</summary>
     internal bool IsParked { get; set; }
@@ -38,20 +36,34 @@ public class LuaJob
     /// <remarks>Only for the thread that uses the engine. A .NET task the job waits for goes on.</remarks>
     public void Stop()
     {
-        if (IsRunning)
+        if (Thread is not { } thread)
+        {
+            return;
+        }
+
+        if (thread.State == LuaThreadStatus.Suspended)
+        {
+            Scheduler!.Drop(this);
+            Stopped();
+        }
+        else
         {
             IsStopping = true;
         }
-        else if (!IsDone)
-        {
-            Scheduler.Drop(this);
-            Stopped();
-        }
+    }
+
+    /// <summary>Lets go of all that belongs to the engine.</summary>
+    internal void Release()
+    {
+        Thread!.Job = null;
+        Thread = null;
+        Scheduler = null;
+        Awaited = null;
     }
 
     /// <summary>The job of the coroutine that called a function.</summary>
     /// <exception cref="LuaException">It is no job.</exception>
-    internal static LuaJob Of(ref LuaCallContext c)
+    internal static LuaJob Of(in LuaCallContext c)
     {
         if (c.RunningThread.Job is not { } job)
         {
@@ -92,7 +104,8 @@ public class LuaJob
         Wake();
     }
 
-    private void Wake() => Scheduler.Wake(this);
+    // On any thread, so the job may end meanwhile.
+    private void Wake() => Scheduler?.Wake(this);
 
     internal virtual void Completed(LuaEngine engine, LuaValue result)
     {
@@ -113,12 +126,13 @@ internal sealed class LuaJob<T>(LuaScheduler scheduler, LuaFunction function) : 
     private readonly TaskCompletionSource<T> _source = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private CancellationTokenRegistration _registration;
     private CancellationToken _cancel;
+    private LuaFunction? _function = function;
 
     public Task<T> Task => _source.Task;
 
     public void StopOn(CancellationToken cancel)
     {
-        if (!IsDone && cancel.CanBeCanceled)
+        if (!IsDone)
         {
             _cancel = cancel;
             _registration = cancel.UnsafeRegister(static job => ((LuaJob)job!).RequestStop(), this);
@@ -127,12 +141,11 @@ internal sealed class LuaJob<T>(LuaScheduler scheduler, LuaFunction function) : 
 
     internal override void Completed(LuaEngine engine, LuaValue result)
     {
-        // Not Dispose, which waits for a cancellation that is under way on another thread.
-        _registration.Unregister();
+        var ended = End();
         T converted;
         try
         {
-            converted = engine.ConvertResult<T>(function, 0, result);
+            converted = engine.ConvertResult<T>(ended, 0, result);
         }
         catch (Exception e)
         {
@@ -145,14 +158,24 @@ internal sealed class LuaJob<T>(LuaScheduler scheduler, LuaFunction function) : 
 
     internal override bool Failed(LuaException error)
     {
-        _registration.Unregister();
+        End();
         _source.SetException(error);
         return true;
     }
 
     internal override void Stopped()
     {
-        _registration.Unregister();
+        End();
         _source.SetCanceled(_cancel.IsCancellationRequested ? _cancel : default);
+    }
+
+    // Gives the function, which the job lets go of.
+    private LuaFunction End()
+    {
+        // Not Dispose, which waits for a cancellation that is under way on another thread.
+        _registration.Unregister();
+        var ended = _function!;
+        _function = null;
+        return ended;
     }
 }
