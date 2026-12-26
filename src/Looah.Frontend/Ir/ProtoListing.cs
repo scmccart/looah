@@ -15,7 +15,7 @@ internal static class ProtoListing
         "MOVE", "LOADK", "LOADBOOL", "LOADNIL", "GETUPVAL", "GETGLOBAL", "GETTABLE", "SETGLOBAL", "SETUPVAL", "SETTABLE",
         "NEWTABLE", "SELF", "ADD", "SUB", "MUL", "DIV", "MOD", "POW", "UNM", "NOT", "LEN", "CONCAT", "JMP", "EQ", "LT",
         "LE", "TEST", "TESTSET", "CALL", "TAILCALL", "RETURN", "FORLOOP", "FORPREP", "TFORLOOP", "SETLIST", "CLOSE",
-        "CLOSURE", "VARARG",
+        "CLOSURE", "VARARG", "BAND", "BOR", "BXOR", "SHL", "SHR", "SAR", "BNOT",
     ];
 
     /// <summary>The name <c>luac</c> prints for an opcode.</summary>
@@ -110,6 +110,12 @@ internal static class ProtoListing
                 case OpCode.Eq:
                 case OpCode.Lt:
                 case OpCode.Le:
+                case OpCode.BAnd:
+                case OpCode.BOr:
+                case OpCode.BXor:
+                case OpCode.Shl:
+                case OpCode.Shr:
+                case OpCode.Sar:
                     if (Instruction.IsConstant(b) || Instruction.IsConstant(c))
                     {
                         sb.Append("\t; ")
@@ -162,7 +168,7 @@ internal static class ProtoListing
     }
 
     private static bool HasC(OpCode op) => op is not (OpCode.Move or OpCode.LoadNil or OpCode.GetUpval or OpCode.SetUpval
-        or OpCode.Unm or OpCode.Not or OpCode.Len or OpCode.Return or OpCode.Close or OpCode.VarArg);
+        or OpCode.Unm or OpCode.Not or OpCode.Len or OpCode.Return or OpCode.Close or OpCode.VarArg or OpCode.BNot);
 
     private static int RK(int x) => Instruction.IsConstant(x) ? -1 - Instruction.ConstantIndex(x) : x;
 

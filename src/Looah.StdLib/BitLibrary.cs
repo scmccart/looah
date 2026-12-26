@@ -6,16 +6,11 @@ namespace Looah;
 /// <summary>
 /// LuaJIT 2.1's <c>bit</c> table (Lua BitOp), without the FFI's 64-bit forms (add-luajit-extensions D4), on the
 /// runtime's public API (host-ports R9). Every argument is a number, or a string that converts to one, and is reduced
-/// to a signed 32-bit integer as <see cref="ToBit"/> does; every result is signed.
+/// to a signed 32-bit integer as <see cref="LuaBits.ToInt32"/> does; every result is signed.
 /// </summary>
 /// <remarks>Every function is a static lambda over its arguments, so a warm call allocates nothing (D6).</remarks>
 internal sealed class BitLibrary : LuaLibrary
 {
-    // 2^52 + 2^51: added to a double, it leaves the integer nearest to it, ties to even, in the low 32 bits of the sum's
-    // representation, for any number of magnitude below 2^51. Lua BitOp defines its conversion this way, so numbers
-    // beyond that keep the same rule: the low 32 bits of the sum, which isn't the number modulo 2^32 above 2^53.
-    private const double Magic = 6755399441055744.0;
-
     // The most digits tohex writes: LuaJIT caps the count at 254.
     private const int MaxHexDigits = 254;
 
@@ -41,10 +36,7 @@ internal sealed class BitLibrary : LuaLibrary
         engine.Globals[engine.CreateString("bit")] = bit;
     }
 
-    /// <summary>Lua BitOp's conversion of a number to a signed 32-bit integer (design D4).</summary>
-    internal static int ToBit(double value) => unchecked((int)(uint)BitConverter.DoubleToUInt64Bits(value + Magic));
-
-    private static int Check(ref LuaCallContext c, int index) => ToBit(c.CheckNumber(index));
+    private static int Check(ref LuaCallContext c, int index) => LuaBits.ToInt32(c.CheckNumber(index));
 
     // The value and the shift count's low five bits, checked in that order.
     private static int Shift(ref LuaCallContext c, out int count)

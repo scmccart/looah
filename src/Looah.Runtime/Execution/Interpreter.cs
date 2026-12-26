@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
+using Looah.Frontend;
 using Looah.Frontend.Ir;
 
 namespace Looah;
@@ -2356,11 +2357,112 @@ internal static class Interpreter
                     break;
                 }
 
+                case OpCode.BAnd:
+                {
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
+                    if (rb.IsNumber && rc.IsNumber)
+                    {
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), LuaArithmetic.BAnd(rb.NumberUnchecked, rc.NumberUnchecked));
+                        break;
+                    }
+
+                    goto BitSlow;
+                }
+
+                case OpCode.BOr:
+                {
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
+                    if (rb.IsNumber && rc.IsNumber)
+                    {
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), LuaArithmetic.BOr(rb.NumberUnchecked, rc.NumberUnchecked));
+                        break;
+                    }
+
+                    goto BitSlow;
+                }
+
+                case OpCode.BXor:
+                {
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
+                    if (rb.IsNumber && rc.IsNumber)
+                    {
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), LuaArithmetic.BXor(rb.NumberUnchecked, rc.NumberUnchecked));
+                        break;
+                    }
+
+                    goto BitSlow;
+                }
+
+                case OpCode.Shl:
+                {
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
+                    if (rb.IsNumber && rc.IsNumber)
+                    {
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), LuaArithmetic.Shl(rb.NumberUnchecked, rc.NumberUnchecked));
+                        break;
+                    }
+
+                    goto BitSlow;
+                }
+
+                case OpCode.Shr:
+                {
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
+                    if (rb.IsNumber && rc.IsNumber)
+                    {
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), LuaArithmetic.Shr(rb.NumberUnchecked, rc.NumberUnchecked));
+                        break;
+                    }
+
+                    goto BitSlow;
+                }
+
+                case OpCode.Sar:
+                {
+                    ref readonly var rb = ref RK(ref regs, k, Instruction.GetB(i));
+                    ref readonly var rc = ref RK(ref regs, k, Instruction.GetC(i));
+                    if (rb.IsNumber && rc.IsNumber)
+                    {
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), LuaArithmetic.Sar(rb.NumberUnchecked, rc.NumberUnchecked));
+                        break;
+                    }
+
+                    goto BitSlow;
+                }
+
+                case OpCode.BNot:
+                {
+                    ref readonly var rb = ref Unsafe.Add(ref regs, Instruction.GetB(i));
+                    if (rb.IsNumber)
+                    {
+                        LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a), LuaArithmetic.BNot(rb.NumberUnchecked));
+                        break;
+                    }
+
+                    ci.Pc = pc;
+                    LuaErrors.BitOperand(th, rb, Instruction.GetB(i), rb, Instruction.GetB(i));
+                    break;
+                }
+
                 default:
                     throw new System.Diagnostics.UnreachableException($"Unknown opcode {Instruction.GetOp(i)}.");
             }
 
             continue;
+
+        // A bit operator on something that isn't a number, which is always an error (add-luajit-3-syntax D10).
+        BitSlow:
+            {
+                var b = Instruction.GetB(i);
+                var c = Instruction.GetC(i);
+                ci.Pc = pc;
+                LuaErrors.BitOperand(th, RK(ref regs, k, b), RegisterOf(b), RK(ref regs, k, c), RegisterOf(c));
+            }
 
         ArithSlow:
             {

@@ -195,6 +195,21 @@ internal static class LuaErrors
         Type(thread, b, registerB, "perform arithmetic on");
     }
 
+    /// <summary>
+    /// A bit operator on a value that isn't a number: names the first such operand. A string is one even if it converts,
+    /// as in LuaJIT (add-luajit-3-syntax D10).
+    /// </summary>
+    [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void BitOperand(LuaThread thread, LuaValue a, int registerA, LuaValue b, int registerB)
+    {
+        if (!a.IsNumber)
+        {
+            Type(thread, a, registerA, "perform arithmetic on");
+        }
+
+        Type(thread, b, registerB, "perform arithmetic on");
+    }
+
     /// <summary>Concatenation of a value that isn't a string or number: names the first such operand.</summary>
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
     public static void Concatenate(LuaThread thread, LuaValue a, int registerA, LuaValue b, int registerB)

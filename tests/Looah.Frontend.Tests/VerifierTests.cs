@@ -54,6 +54,32 @@ public class VerifierTests
     [Theory, MemberData(nameof(Cases))]
     public void Rejects(string invariant) => Assert.NotEmpty(IrVerifier.Verify(BadPrototypes[invariant]()));
 
+    [Theory]
+    [InlineData(nameof(OpCode.BAnd))]
+    [InlineData(nameof(OpCode.BOr))]
+    [InlineData(nameof(OpCode.BXor))]
+    [InlineData(nameof(OpCode.Shl))]
+    [InlineData(nameof(OpCode.Shr))]
+    [InlineData(nameof(OpCode.Sar))]
+    [InlineData(nameof(OpCode.BNot))]
+    public void Checks_the_operands_of_bit_operators(string name)
+    {
+        var op = Enum.Parse<OpCode>(name);
+        LuaConstant[] constants = [new LuaConstant.Number(1)];
+        Assert.Empty(IrVerifier.Verify(Make([CreateAbc(op, 0, 1, 0), Ret], constants)));
+        Assert.NotEmpty(IrVerifier.Verify(Make([CreateAbc(op, 2, 0, 0), Ret], constants)));
+        Assert.NotEmpty(IrVerifier.Verify(Make([CreateAbc(op, 0, 2, 0), Ret], constants)));
+        if (op == OpCode.BNot)
+        {
+            Assert.NotEmpty(IrVerifier.Verify(Make([CreateAbc(op, 0, RKConstant(0), 0), Ret], constants)));   // R(B) only
+            return;
+        }
+
+        Assert.Empty(IrVerifier.Verify(Make([CreateAbc(op, 0, RKConstant(0), RKConstant(0)), Ret], constants)));
+        Assert.NotEmpty(IrVerifier.Verify(Make([CreateAbc(op, 0, 0, 2), Ret], constants)));
+        Assert.NotEmpty(IrVerifier.Verify(Make([CreateAbc(op, 0, 0, RKConstant(1)), Ret], constants)));
+    }
+
     [Fact]
     public void Accepts_a_minimal_function() => Assert.Empty(IrVerifier.Verify(Make([Ret])));
 
