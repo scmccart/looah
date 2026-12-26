@@ -36,7 +36,14 @@ public ref struct LuaReading
     private List<LuaValue>? _held;
     private bool _holds;
     private bool _noted;   // whether this is between BeginMade and EndMade
+    private readonly bool _isAttempt;
     private ReadingFailure? _failure;
+
+    /// <summary>Starts a conversion for one of several overloads. Nobody asks why it failed, so that isn't noted.</summary>
+    internal static LuaReading Attempt(LuaEngine engine) => new(engine, isAttempt: true);
+
+    private LuaReading(LuaEngine engine, bool isAttempt)
+        : this(engine) => _isAttempt = isAttempt;
 
     /// <summary>Starts a conversion.</summary>
     /// <param name="engine">The engine the value belongs to.</param>
@@ -287,7 +294,7 @@ public ref struct LuaReading
     {
         result = default;
         Fail(TMarshaler.Expected, value);
-        _failure!.Path.Add(key);
+        _failure?.Path.Add(key);
         return false;
     }
 
@@ -300,7 +307,11 @@ public ref struct LuaReading
     /// <returns>False, for the marshaler to return.</returns>
     public bool Fail(string expected, LuaValue value)
     {
-        _failure ??= new ReadingFailure { Expected = expected, Value = value };
+        if (!_isAttempt)
+        {
+            _failure ??= new ReadingFailure { Expected = expected, Value = value };
+        }
+
         return false;
     }
 
@@ -308,7 +319,11 @@ public ref struct LuaReading
     /// <returns>False, for the marshaler to return.</returns>
     public bool Refuse(string reason)
     {
-        _failure ??= new ReadingFailure { Reason = reason };
+        if (!_isAttempt)
+        {
+            _failure ??= new ReadingFailure { Reason = reason };
+        }
+
         return false;
     }
 

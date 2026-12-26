@@ -167,8 +167,8 @@ internal sealed record BindingModel(
     bool Identity,
     string? Extends,
     EquatableArray<PropertyModel> Properties,
-    EquatableArray<MethodModel> Methods,
-    EquatableArray<MethodModel> Metamethods) : TypeModel(Namespace, Containers, Declaration, Type)
+    EquatableArray<MethodGroup> Methods,
+    EquatableArray<MethodGroup> Metamethods) : TypeModel(Namespace, Containers, Declaration, Type)
 {
     /// <summary>The binding's full name.</summary>
     public string Binding => IsObject ? Type + "." + RuntimeNames.NestedBinding : Type;

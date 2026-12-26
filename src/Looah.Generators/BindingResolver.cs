@@ -144,19 +144,18 @@ internal static class BindingResolver
             return Take(name, display, place);
         }
 
-        EquatableArray<MethodModel> ResolveAll(EquatableArray<MethodModel> methods, Func<string, string, SourcePlace, bool> take)
+        EquatableArray<MethodGroup> ResolveAll(EquatableArray<MethodGroup> groups, Func<string, string, SourcePlace, bool> take)
         {
-            var resolved = new List<MethodModel>();
-            foreach (var group in methods.GroupBy(m => m.Name))
+            var resolved = new List<MethodGroup>();
+            foreach (var group in groups)
             {
-                var first = group.First();
-                if (!take(first.Name, first.Display, first.Place))
+                if (!take(group.Name, group.Overloads[0].Display, group.Overloads[0].Place))
                 {
                     continue;
                 }
 
                 var overloads = new List<MethodModel>();
-                foreach (var method in group)
+                foreach (var method in group.Overloads)
                 {
                     if (ResolveMethod(method) is { } known && !Clashes(known, overloads))
                     {
@@ -166,7 +165,8 @@ internal static class BindingResolver
 
                 if (overloads.Count > 0)
                 {
-                    resolved.AddRange(Overloads.InOrder(overloads));
+                    var ordered = Overloads.InOrder(overloads).Select(m => m with { IsAlone = Overloads.IsAlone(m, overloads) });
+                    resolved.Add(group with { Overloads = ordered.ToEquatable() });
                 }
             }
 
@@ -179,6 +179,15 @@ internal static class BindingResolver
                 .Select(p => Convert(p.Conversion, method.Place, bound, problems) is { } conversion ? p with { Conversion = conversion } : null)
                 .ToList();
             var result = method.Result is null ? null : Convert(method.Result, method.Place, bound, problems);
+
+            // Storing the copies back would put other tables in the place of the script's, without what they don't have.
+            if (parameters.FirstOrDefault(p => p is { Passing: Passing.Span, Conversion: var item } && (item.Kind == ConversionKind.Collection || item.Takes == LuaForm.Shape)) is { } copied)
+            {
+                problems.Add(new(Diagnostics.Member, method.Place,
+                    $"'{method.Display}' takes a Span<T> of '{copied.Conversion.Display}', which is copied, so the script's own tables would be replaced. Take a ReadOnlySpan<T>, or tables or views of them."));
+                return null;
+            }
+
             return parameters.Contains(null) || (method.Result is not null && result is null)
                 ? null
                 : method with { Parameters = parameters.Select(p => p!).ToEquatable(), Result = result };

@@ -158,10 +158,26 @@ public partial class Tool : ToolBase
         return values.Length;
     }
 
-    // C# prefers these to the marked methods below, but for the casts in the binding.
+    [LuaMember]
+    public string SortOf(PocketView value) => "view";
+
+    [LuaMember]
+    public string SortOf(Dictionary<string, int> value) => "dictionary";
+
+    [LuaMember]
+    public string SortOf(List<int> value) => "list";
+
+    [LuaMember]
+    public string Only(int[] value) => "list";
+
+    [LuaMember]
+    public string Only(Pocket value) => "pocket";
+
+    // C# prefers this to the marked method below, but for the cast in the binding.
     public string Use(object amount) => "object";
 
-    public string Guard(object amount) => "object";
+    // It can't prefer this one, for a number.
+    public string Guard(string amount) => "string";
 
     [LuaMember]
     public override string Use(double amount) => "override";
@@ -192,6 +208,15 @@ public partial class Tool : ToolBase
 [LuaObject]
 public sealed partial class PowerTool : Tool;
 
+[LuaTable]
+public readonly partial record struct Pocket(double Depth);
+
+[LuaTableView]
+public readonly partial struct PocketView
+{
+    public partial double Depth { get; }
+}
+
 /// <summary>Methods that allocate nothing themselves.</summary>
 [LuaObject]
 public sealed partial class QuietTool
@@ -216,6 +241,13 @@ public sealed partial class QuietTool
 
     [LuaMember]
     public int Take(ReadOnlySpan<double> values) => values.Length;
+
+    // A list is tried as the first, and refused for what is in it.
+    [LuaMember]
+    public double Choose(Pocket value) => value.Depth;
+
+    [LuaMember]
+    public double Choose(ReadOnlySpan<double> values) => values.Length;
 
     [LuaMember]
     public void Double(Span<double> values, double by = 2)
@@ -248,6 +280,36 @@ public sealed partial class QuietTool
 public sealed partial class Hoarder
 {
     private readonly List<string> _kept = [];
+    private int _depth;
+
+    public LuaEngine? Engine { get; init; }
+
+    /// <summary>The most calls that held a span at once.</summary>
+    public int Deepest { get; private set; }
+
+    [LuaMember]
+    public IList<string> Names { get; } = new List<string>();
+
+    [LuaMember]
+    public double Numbers(ReadOnlySpan<double> values, LuaFunction then)
+    {
+        Call(then);
+        return values[0];
+    }
+
+    [LuaMember]
+    public string Texts(ReadOnlySpan<string> values, LuaFunction then)
+    {
+        Call(then);
+        return values[0];
+    }
+
+    private void Call(LuaFunction function)
+    {
+        Deepest = Math.Max(Deepest, ++_depth);
+        Engine!.Call(function);
+        _depth--;
+    }
 
     [LuaMember]
     public void Keep(params string[] values) => _kept.AddRange(values);

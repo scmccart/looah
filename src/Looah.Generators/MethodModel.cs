@@ -26,6 +26,12 @@ internal readonly record struct LuaForm(LuaFamily Family, int Level)
 {
     /// <summary>The level of <c>LuaUserdata</c>, above every class.</summary>
     public const int AnyObject = 1;
+
+    /// <summary>A copy of a table with known entries: of a <c>[LuaTable]</c> type. Lists and dictionaries come after it.</summary>
+    public static readonly LuaForm Shape = new(LuaFamily.Table, 0);
+
+    /// <summary>Any table, whatever is in it: a <c>LuaTable</c> or a view of one.</summary>
+    public static readonly LuaForm AnyTable = new(LuaFamily.Table, 3);
 }
 
 /// <summary>How a parameter gets its value, and gives one back.</summary>
@@ -71,7 +77,27 @@ internal sealed record ParameterModel(Conversion Conversion, Passing Passing, st
     public bool IsOptional => Default is not null || IsRest || (!IsList && (Conversion.TakesNil || Conversion.TakesAll));
 
     public LuaForm Takes => IsList ? new(LuaFamily.Table, 1) : Conversion.Takes;
+
+    /// <summary>The expression for nil, or null if nil is converted as other values are.</summary>
+    public string? Nil =>
+        Default ?? (!IsRest && !IsList && Conversion is { Kind: ConversionKind.BuiltIn or ConversionKind.Binding, Null: not NullForm.None } ? "null" : null);
+
+    /// <summary>
+    /// What converting its argument costs, to try the cheap ones first (D-091): nothing to allocate, a string, or a table.
+    /// </summary>
+    public int Cost =>
+        IsRest || IsList || Conversion.Kind is not (ConversionKind.BuiltIn or ConversionKind.Binding) ? 2
+        : Conversion.Type == "string" ? 1
+        : 0;
 }
+
+/// <summary>The methods of one name, or for one event. If there are several, they are overloads.</summary>
+/// <param name="Name">What scripts call them, or the event.</param>
+/// <param name="IsCounted">
+/// Whether the number of arguments rules some out. Not for an operator, which always gets its operands, whatever they are.
+/// </param>
+/// <param name="Overloads">The methods. The resolver puts them in the order to try them.</param>
+internal sealed record MethodGroup(string Name, bool IsCounted, EquatableArray<MethodModel> Overloads);
 
 /// <param name="Name">What scripts call it, or a metamethod's event.</param>
 /// <param name="Display">What the host calls it, for messages.</param>
@@ -85,6 +111,9 @@ internal sealed record MethodModel(
 {
     /// <summary>The object as a static method's first argument, cast to its type if that is another.</summary>
     public string SelfArgument { get; init; } = "self";
+
+    /// <summary>Whether no other overload takes as many arguments, so that its errors can name the wrong one. Set by the resolver.</summary>
+    public bool IsAlone { get; init; }
 
     /// <summary>Lua's argument that the first parameter gets.</summary>
     public int First => Self is SelfForm.Instance or SelfForm.FirstArgument ? 1 : 0;

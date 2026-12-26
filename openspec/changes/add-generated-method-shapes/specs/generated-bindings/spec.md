@@ -71,12 +71,24 @@ The system SHALL pass a list to a `ReadOnlySpan<T>` or `Span<T>` parameter in a 
 - **WHEN** the method throws after it changed the span
 - **THEN** the table is unchanged and the buffer is used again
 
+#### Scenario: Nested calls
+- **WHEN** a script nests calls that each hold a long span, under a memory limit
+- **THEN** it gets "not enough memory" once the spans in use reach the limit
+
+#### Scenario: Copied elements
+- **WHEN** a method takes a `Span<T>` of a `[LuaTable]` type
+- **THEN** the build fails, as storing copies would replace the script's tables
+
 ### Requirement: The marked method is the one called
-The system SHALL call the method that is marked or included, even if C# would prefer another for the same arguments.
+The system SHALL call the method that is marked or included, even if C# would prefer another for the same arguments. If generated code can't express that call, the method SHALL be a build error.
 
 #### Scenario: Override beside a sibling
 - **WHEN** a class overrides `Heal(double)`, marks it, and also has an unmarked `Heal(object)`
 - **THEN** a script's call reaches `Heal(double)`
+
+#### Scenario: Protected override beside a sibling
+- **WHEN** the marked override is protected and an unmarked `Heal(object)` takes its arguments
+- **THEN** the build fails with an error that names both
 
 ### Requirement: Including a method takes its overloads
 The system SHALL include every overload of a method named in `[LuaInclude]`, those of base classes too, or only the one whose parameter types it names.

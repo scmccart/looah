@@ -21,13 +21,16 @@ internal abstract class CodeWriter
         BindingModel binding => binding with
         {
             Properties = binding.Properties.Select(p => p with { Place = NoPlace }).ToEquatable(),
-            Methods = binding.Methods.Select(m => m with { Place = NoPlace }).ToEquatable(),
-            Metamethods = binding.Metamethods.Select(m => m with { Place = NoPlace }).ToEquatable(),
+            Methods = binding.Methods.Select(WithoutPlaces).ToEquatable(),
+            Metamethods = binding.Metamethods.Select(WithoutPlaces).ToEquatable(),
         },
         ShapeModel shape => shape with { Members = shape.Members.Select(m => m with { Place = NoPlace }).ToEquatable() },
         TableViewModel view => view with { Properties = view.Properties.Select(p => p with { Place = NoPlace }).ToEquatable() },
         _ => model,
     };
+
+    private static MethodGroup WithoutPlaces(MethodGroup group) =>
+        group with { Overloads = group.Overloads.Select(m => m with { Place = NoPlace }).ToEquatable() };
 
     /// <summary>The name of a type's file, with a number if it is one of the <paramref name="ambiguous"/> types.</summary>
     public static string FileName(TypeModel model, EquatableArray<string> ambiguous)

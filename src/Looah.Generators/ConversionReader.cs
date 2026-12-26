@@ -112,7 +112,7 @@ internal sealed class ConversionReader
         {
             return TableViewReader.IsRefused(overTable, _compilation)
                 ? null
-                : ByNested(overTable, RuntimeNames.NestedView) with { IsUselessByDefault = overTable.IsValueType };
+                : ByNested(overTable, RuntimeNames.NestedView) with { IsUselessByDefault = overTable.IsValueType, Takes = LuaForm.AnyTable };
         }
 
         if (IsBuiltIn(type) || (value is not null && IsBuiltIn(value) && value.ContainingNamespace?.Name != RuntimeNames.Namespace))
@@ -132,7 +132,7 @@ internal sealed class ConversionReader
 
         // By the marshaler generated in the type, or in the one that it is the nullable form of.
         Conversion ByNested(INamedTypeSymbol marked, string marshaler) =>
-            Make(ConversionKind.Marshaler, marked, FullName(marked) + "." + marshaler, value is null ? NullForm.None : NullForm.Value) with { Takes = new(LuaFamily.Table, 0) };
+            Make(ConversionKind.Marshaler, marked, FullName(marked) + "." + marshaler, value is null ? NullForm.None : NullForm.Value) with { Takes = LuaForm.Shape };
     }
 
     /// <summary>The conversion of a string for a span: of a <c>string</c>, or of a <c>LuaString</c> for its bytes.</summary>
@@ -229,7 +229,7 @@ internal sealed class ConversionReader
             _ => type.Name switch
             {
                 "LuaString" => new(LuaFamily.String, 1),
-                "LuaTable" => new(LuaFamily.Table, 3),
+                "LuaTable" => LuaForm.AnyTable,
                 "LuaFunction" => new(LuaFamily.Function, 0),
                 "LuaThread" => new(LuaFamily.Thread, 0),
                 "LuaUserdata" => new(LuaFamily.Object, LuaForm.AnyObject),

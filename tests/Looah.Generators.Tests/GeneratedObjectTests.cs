@@ -7,7 +7,7 @@ public sealed class GeneratedObjectTests
 {
     private readonly Lua _lua = new();
 
-    private void Set(string name, LuaValue value) => _lua.Engine.Globals[_lua.Engine.CreateString(name)] = value;
+    private void Set(string name, LuaValue value) => _lua.Set(name, value);
 
     private Player AddPlayer()
     {

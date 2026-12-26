@@ -1199,29 +1199,34 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **`float` and `double` can't be told apart,** nor can any pair that takes the same values at some number of arguments: LUA003 at the later one.
   - **If none fits,** the error lists what each takes, and is raised without a .NET exception. If no other overload takes as many arguments, the error names the wrong argument.
   - **Results:** the return value, then `ref` and `out` parameters in order. After a `false`, the `out` value is still there, as the generator can't know what the method means by it.
-  - **Spans** use .NET's shared pool up to 64 KB. Longer ones are allocated and charged, as a script could otherwise fill the process's pool. A `Span<T>` is stored back only if the method returns.
-  - **The marked method is the one that is called:** C# can prefer a sibling in a class further down, so the object is then cast to the class that first declared the method.
+  - **Spans** of numbers and other plain values use .NET's shared pool up to 16 KB. The memory limit doesn't see those, so nested calls can hold 3 MB more. Longer ones, and those of strings and objects, are arrays that count for as long as the call uses them. In a first version that counted less, a script held 616 MB under a limit of 64 MB by nesting calls.
+  - **A `Span<T>` is stored back** only if the method returns. One of shapes or collections is refused, as storing copies would replace the script's own tables.
+  - **The marked method is the one that is called:** C# can prefer a sibling in a class further down, so the object is then cast to the class that first declared the method. Where a cast doesn't help, it is a build error: a protected or covariant override, an obsolete base method, or a sibling with `[OverloadResolutionPriority]`, each with a sibling that takes the same arguments.
+  - **A table view comes after lists and dictionaries,** as it takes any table.
   - **`[LuaInclude]` takes all of a method's overloads,** or with `Parameters` one. One that can't be bound is an error and isn't left out silently.
 - **Alternatives:** the order of declaration, which changes with a refactoring; scoring candidates at each call; testing tags before converting (D-029), which does the work twice for the overload that is called; C#'s own rules, which rest on static types.
 - **Evidence:** `MethodShapeBenchmarks`, per call from a script's loop, loop included. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores, with other work on the machine:
 
   | Call | Time | Allocated |
   |---|---:|---:|
-  | one method, a number | 39.7 ns | 0 |
-  | two overloads, told apart by hand | 45.7 ns | 0 |
-  | two overloads, generated | 43.3 ns | 0 |
-  | twelve overloads, the first and the last that take one argument | 46.3 and 50.3 ns | 0 |
-  | a missing optional argument | 37.7 ns | 0 |
-  | an `out` parameter and a result | 45.4 ns | 0 |
+  | one method, a number | 40.1 ns | 0 |
+  | two overloads, told apart by hand | 44.1 ns | 0 |
+  | two overloads, generated | 42.8 ns | 0 |
+  | twelve overloads, called with an integer and with a function | 46.1 and 50.4 ns | 0 |
+  | a missing optional argument | 37.9 ns | 0 |
+  | an `out` parameter and a result | 45.5 ns | 0 |
   | 16 numbers read by hand | 60.1 ns | 0 |
-  | 16 numbers as a `ReadOnlySpan<double>` | 72.1 ns | 0 |
-  | the same as a `Span<double>`, stored back | 107.4 ns | 0 |
-  | the same as a `double[]` | 73.0 ns | 152 B |
-  | three numbers as `params ReadOnlySpan<double>`, and as `params double[]` | 61.9 and 58.1 ns | 0 and 48 B |
+  | 16 numbers as a `ReadOnlySpan<double>` | 72.0 ns | 0 |
+  | the same as a `Span<double>`, stored back | 109.2 ns | 0 |
+  | the same as a `double[]` | 72.2 ns | 152 B |
+  | three numbers as `params ReadOnlySpan<double>`, and as `params double[]` | 62.3 and 58.6 ns | 0 and 48 B |
 
-  What existed costs the same within the spread: 1,000 calls of a method without overloads take 39.1 µs before and 39.0 µs after, passing 100 numbers as an array 217 and 213 ns, and copying 1,000 numbers from a table 0.99 and 1.00 µs.
+  What existed costs the same within the spread: 1,000 calls of a method without overloads take 39.1 µs before and 39.0 µs after, passing 100 numbers as an array 217 and 205 ns, and copying 1,000 numbers from a table 0.99 µs both times.
 - **Costs:**
-  - A host's marshaler that takes any value hides the overloads after it, which can't be known at build time.
+  - A host's marshaler that takes any value hides the overloads after it, which can't be known at build time. So does a `[LuaTable]` type without required members, for tables.
+  - `F(Monster?)` and `F(Boss?)` are refused, as nil could mean either, though `Boss` derives from `Monster`.
+  - A method that stores strings from a span over a script's view of a list isn't charged for them once the list has let go of them, as with an array.
+  - Generated code that uses a member with an `[Obsolete]` or `[Experimental]` diagnostic ID of its own reports that ID, as before.
   - An overload that converts a list and then fails on a later argument has done that work for nothing. Tables are converted last to make that rare.
   - A rented buffer isn't returned if a later argument of the same overload doesn't fit. The collector takes it.
 - **Revisit if:** a host needs an overload that ambiguity forbids and can't rename it (add `[LuaPreferred]`), or a long walk over overloads shows up in a profile.

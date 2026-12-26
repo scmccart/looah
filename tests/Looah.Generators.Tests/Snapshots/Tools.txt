@@ -107,7 +107,7 @@ namespace Game
                     }
                 }
 
-                return c.NoOverload("scale", 1, "(table, number [, integer ...]) or (table, table, string, string)");
+                return c.NoOverload("scale", 1, "(list, number [, integer ...]) or (list, list, string, string)");
             }
 
             private int LuaMetamethod0(ref global::Looah.LuaCallContext c)

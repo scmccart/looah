@@ -5,17 +5,18 @@ using System.Runtime.CompilerServices;
 namespace Looah;
 
 /// <summary>
-/// An argument converted to a span, for generated code: the items of a list, or a call's remaining arguments. They are in a
-/// buffer that <see cref="Dispose"/> gives back, so nothing may use the span after that.
+/// An argument converted to a span, for generated code: the items of a list, or a call's remaining arguments. They can be in
+/// a buffer that <see cref="Dispose"/> gives back, so nothing may use the span after that.
 /// </summary>
 /// <typeparam name="T">The type of the items.</typeparam>
 /// <typeparam name="TMarshaler">Converts them.</typeparam>
 public ref struct LuaSpanArgument<T, TMarshaler>
     where TMarshaler : ILuaMarshaler<T>
 {
-    // Longer ones are allocated. .NET's pool is shared by the process, and a script could otherwise fill it with large
-    // arrays, by calls nested in calls (engine R4).
-    private const int MaxPooledBytes = 64 * 1024;
+    // The memory limit doesn't see a pooled buffer, and a script can nest calls that each hold one (engine R4). So only
+    // short ones of plain values are pooled: with the default limit of 200 nested calls, that is 3 MB. An array of the
+    // call's own counts for as long as it is used, with the strings and other objects in it.
+    private const int MaxPooledBytes = 16 * 1024;
 
     private readonly int _count;
     private readonly LuaEngine? _engine;
@@ -55,9 +56,9 @@ public ref struct LuaSpanArgument<T, TMarshaler>
     {
         var items = _items;
         _items = null;
-        if (_pooled && items is not null)
+        if (items is not null)
         {
-            Return(items, _count);
+            Return(items, _pooled);
         }
     }
 
@@ -76,7 +77,9 @@ public ref struct LuaSpanArgument<T, TMarshaler>
                 return false;
             }
 
+            // As a whole, like a copied array. The view's collection still has the items, and counts them itself.
             T[] copy = [.. view];
+            reading.Keep(copy, 0);
             result = new(copy, copy.Length, pooled: false);
             return true;
         }
@@ -88,10 +91,11 @@ public ref struct LuaSpanArgument<T, TMarshaler>
 
         if (!LuaSequence.TryFill<T, TMarshaler>(ref reading, table, items.AsSpan(0, count), apart: true))
         {
-            Discard(items, count, pooled);
+            Return(items, pooled);
             return false;
         }
 
+        KeepOwn(ref reading, items, pooled);
         result = new(items, count, pooled, reading.Engine, table);
         return true;
     }
@@ -114,10 +118,11 @@ public ref struct LuaSpanArgument<T, TMarshaler>
 
         if (!TryFillRest(ref reading, in c, index, items.AsSpan(0, count), out failed))
         {
-            Discard(items, count, pooled);
+            Return(items, pooled);
             return false;
         }
 
+        KeepOwn(ref reading, items, pooled);
         result = new(items, count, pooled);
         return true;
     }
@@ -151,7 +156,7 @@ public ref struct LuaSpanArgument<T, TMarshaler>
             return true;
         }
 
-        if ((long)count * Unsafe.SizeOf<T>() > MaxPooledBytes)
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() || (long)count * Unsafe.SizeOf<T>() > MaxPooledBytes)
         {
             if (!LuaSequence.TryTake<T>(ref reading, count))
             {
@@ -172,22 +177,20 @@ public ref struct LuaSpanArgument<T, TMarshaler>
         return true;
     }
 
-    private static void Discard(T[] items, int count, bool pooled)
+    // Counts an array of the call's own, with what in it has no entry of its own.
+    private static void KeepOwn(ref LuaReading reading, T[] items, bool pooled)
     {
-        if (pooled)
+        if (!pooled)
         {
-            Return(items, count);
+            reading.Keep(items, 0);
         }
     }
 
-    // Only what was used needs clearing: nobody else leaves references in the rest, or not ones of this process's scripts.
-    private static void Return(T[] items, int count)
+    private static void Return(T[] items, bool pooled)
     {
-        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        if (pooled)
         {
-            Array.Clear(items, 0, count);
+            ArrayPool<T>.Shared.Return(items);
         }
-
-        ArrayPool<T>.Shared.Return(items);
     }
 }

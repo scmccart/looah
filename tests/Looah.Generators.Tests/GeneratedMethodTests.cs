@@ -11,14 +11,12 @@ public sealed class GeneratedMethodTests
     public GeneratedMethodTests()
     {
         _tool = new Tool { Engine = _lua.Engine };
-        Set("t", _lua.Engine.Binding<Tool.LuaBinding>().ToLua(_tool));
-        Set("p", _lua.Engine.Binding<PowerTool.LuaBinding>().ToLua(new PowerTool()));
-        Set("g", _lua.Engine.Binding<FineGaugeBinding>().ToLua(new FineGauge()));
-        Set("q", _lua.Engine.Binding<QuietTool.LuaBinding>().ToLua(new QuietTool()));
-        Set("u", new LuaValue(_lua.Engine.CreateUserdata(new object())));
+        _lua.Set("t", _lua.Engine.Binding<Tool.LuaBinding>().ToLua(_tool));
+        _lua.Set("p", _lua.Engine.Binding<PowerTool.LuaBinding>().ToLua(new PowerTool()));
+        _lua.Set("g", _lua.Engine.Binding<FineGaugeBinding>().ToLua(new FineGauge()));
+        _lua.Set("q", _lua.Engine.Binding<QuietTool.LuaBinding>().ToLua(new QuietTool()));
+        _lua.Set("u", new LuaValue(_lua.Engine.CreateUserdata(new object())));
     }
-
-    private void Set(string name, LuaValue value) => _lua.Engine.Globals[_lua.Engine.CreateString(name)] = value;
 
     private void AssertGives(string expected, string expression) => Assert.Equal(expected + "\n", _lua.Run($"print({expression})"));
 
@@ -62,9 +60,9 @@ public sealed class GeneratedMethodTests
     [InlineData("t:pick(1, 2)", "no overload of 'pick' takes (number, number): expected (integer) or (string)")]
     [InlineData("t:pick(1.5)", "no overload of 'pick' takes (number): expected (integer) or (string)")]
     [InlineData("t:pick(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)", "no overload of 'pick' takes (number, number, number, number, number, number, number, number, ...): expected (integer) or (string)")]
-    [InlineData("t:add('a', {})", "no overload of 'add' takes (string, table): expected (string), (string, boolean), (string, integer), (string, string [, string ...]) or (table)")]
-    [InlineData("t:add('a', 'b', 3)", "no overload of 'add' takes (string, string, number): expected (string), (string, boolean), (string, integer), (string, string [, string ...]) or (table)")]
-    [InlineData("q:take(1, 'x')", "no overload of 'take' takes (number, string): expected (boolean), (integer), (integer, boolean), (integer, integer), (number), (table) or (QuietTool)")]
+    [InlineData("t:add('a', {})", "no overload of 'add' takes (string, table): expected (string), (string, boolean), (string, integer), (string, string [, string ...]) or (list)")]
+    [InlineData("t:add('a', 'b', 3)", "no overload of 'add' takes (string, string, number): expected (string), (string, boolean), (string, integer), (string, string [, string ...]) or (list)")]
+    [InlineData("q:take(1, 'x')", "no overload of 'take' takes (number, string): expected (boolean), (integer), (integer, boolean), (integer, integer), (number), (list) or (QuietTool)")]
     [InlineData("q:swap(1, 'x', 3)", "bad argument #2 to 'swap' (number expected, got string)")]
     [InlineData("t.pick(1, 2)", "bad argument #1 to 'pick' (Tool expected, got number)")]
     [InlineData("local x = t * 'x'", "no overload of '__mul' takes (userdata, string): expected (number, Tool), (Tool, number) or (Tool, Tool)")]
@@ -146,7 +144,7 @@ public sealed class GeneratedMethodTests
     [Fact]
     public void The_marked_method_is_called_and_not_one_CSharp_prefers()
     {
-        AssertGives("override", "t:use(1)");
+        AssertGives("override\toverride", "t:use(1), t:guard(1)");
         AssertGives("gauge", "g:name()");
     }
 
@@ -160,6 +158,7 @@ public sealed class GeneratedMethodTests
     [Theory]
     [InlineData("return function() for i = 1, 100 do q:take(i) q:take(i + 0.5) q:take(true) q:take(q) q:take(i, i) end end")]
     [InlineData("local v = {} for i = 1, 100 do v[i] = i end return function() for i = 1, 100 do q:take(v) q:double(v) q:double(v, 0.5) end end")]
+    [InlineData("local v = {1, 2} return function() for i = 1, 100 do q:choose(v) end end")]
     [InlineData("return function() for i = 1, 100 do local a, b = q:split(i) q:split() q:sum(1, 2, i) end end")]
     public void Warm_calls_allocate_nothing(string source) => _lua.AssertWarmLoopAllocatesNothing(source);
 
@@ -170,7 +169,29 @@ public sealed class GeneratedMethodTests
     public void What_a_script_gives_through_them_counts(string source)
     {
         var lua = new Lua(new LuaEngineOptions { MaxMemory = 8 << 20 });
-        lua.Engine.Globals[lua.Engine.CreateString("t")] = lua.Engine.Binding<Hoarder.LuaBinding>().ToLua(new Hoarder());
+        lua.Set("t", lua.Engine.Binding<Hoarder.LuaBinding>().ToLua(new Hoarder()));
         Assert.Contains("not enough memory", Assert.Throws<LuaException>(() => lua.Run(source)).Message, StringComparison.Ordinal);
+    }
+
+    // Each call holds its copy while the script makes the next from within it.
+    [Theory]
+    [InlineData("numbers", "local v = {} for i = 1, 5e4 do v[i] = i end")]
+    [InlineData("texts", "local v = {} for i = 1, 8000 do v[i] = ('x'):rep(100) .. i end")]
+    [InlineData("texts", "local v = t.names for i = 1, 8000 do v:insert(('x'):rep(100) .. i) end")]
+    public void What_nested_calls_hold_counts(string method, string setup)
+    {
+        var lua = new Lua(new LuaEngineOptions { MaxMemory = 8 << 20 });
+        var hoarder = new Hoarder { Engine = lua.Engine };
+        lua.Set("t", lua.Engine.Binding<Hoarder.LuaBinding>().ToLua(hoarder));
+        var error = Assert.Throws<LuaException>(() => lua.Run($"{setup} local depth = 0 local function go() depth = depth + 1 if depth < 150 then t:{method}(v, go) end end go()"));
+        Assert.Contains("not enough memory", error.Message, StringComparison.Ordinal);
+        Assert.InRange(hoarder.Deepest, 1, 40);
+    }
+
+    [Fact]
+    public void Views_and_shapes_are_tried_in_the_order_of_what_they_take()
+    {
+        AssertGives("list\tdictionary\tview", "t:sort_of({1, 2}), t:sort_of({a = 1}), t:sort_of({a = 'x'})");
+        AssertFails("no overload of 'only' takes (number): expected (Pocket) or (list)", "t:only(1)");
     }
 }

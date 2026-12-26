@@ -366,24 +366,9 @@ internal sealed class ShapeReader
     private static string Literal(IParameterSymbol parameter)
     {
         var type = FullName(parameter.Type);
-        return parameter.ExplicitDefaultValue switch
-        {
-            null => $"default({type})",
-            bool value => value ? "true" : "false",
-            string value => SymbolDisplay.FormatLiteral(value, quote: true),
-            char value => SymbolDisplay.FormatLiteral(value, quote: true),
-            double.NaN => "double.NaN",
-            float.NaN => "float.NaN",
-            double.PositiveInfinity => "double.PositiveInfinity",
-            float.PositiveInfinity => "float.PositiveInfinity",
-            double.NegativeInfinity => "double.NegativeInfinity",
-            float.NegativeInfinity => "float.NegativeInfinity",
-            double value => value.ToString("R", CultureInfo.InvariantCulture) + "D",
-            float value => value.ToString("R", CultureInfo.InvariantCulture) + "F",
-            decimal value => value.ToString(CultureInfo.InvariantCulture) + "M",
-            IFormattable value => $"unchecked(({type})({value.ToString(null, CultureInfo.InvariantCulture)}))",
-            _ => $"default({type})",
-        };
+        return parameter.ExplicitDefaultValue is not { } value || Constant(value) is not { } text ? $"default({type})"
+            : value is bool or string or char or double or float or decimal ? text
+            : $"unchecked(({type})({text}))";
     }
 
     private void Report(DiagnosticDescriptor rule, SourcePlace place, string message) => _problems.Add(new(rule, place, message));

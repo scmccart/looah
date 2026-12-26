@@ -350,6 +350,9 @@ public sealed class GeneratorTests
     [InlineData("LuaObject x", "LuaValue x", null)]
     [InlineData("int x, out int y", "int x, out string y", 1)]
     [InlineData("int x, out int y", "int x, int z, out int y", null)]
+    [InlineData("V x", "LuaTable x", 1)]
+    [InlineData("V x", "int[] x", null)]
+    [InlineData("S x", "V x", null)]
     public void Overloads_are_refused_if_a_call_cant_tell_them_apart(string first, string second, int? arguments)
     {
         foreach (var (a, b) in new[] { (first, second), (second, first) })
@@ -358,6 +361,8 @@ public sealed class GeneratorTests
                 using Looah;
                 public class Thing { }
                 [LuaBinding(typeof(Thing))] public partial class ThingBinding { }
+                [LuaTable] public partial class S { public int X { get; set; } }
+                [LuaTableView] public readonly partial struct V { public partial int X { get; } }
                 [LuaObject]
                 public abstract partial class A
                 {
@@ -398,6 +403,14 @@ public sealed class GeneratorTests
     [InlineData("[LuaObject] public partial class A { [LuaMember(ReadOnly = true)] public int B { set { } } }", "LUA004 at B: 'A.B' has no accessor that scripts could use.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public void B<T>() { } }", "LUA004 at B: 'A.B<T>()' is generic, which isn't supported.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(out System.Span<int> x) => x = default; }", "LUA004 at B: 'A.B(out Span<int>)': parameter 'x' is a span by reference, which isn't supported.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(in System.ReadOnlySpan<int> x) { } public void B(System.ReadOnlySpan<int> x) { } }", "LUA004 at B: 'A.B(in ReadOnlySpan<int>)': parameter 'x' is a span by reference, which isn't supported.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(int x, __arglist) { } }", "LUA004 at B: 'A.B(int, __arglist)' takes __arglist, which isn't supported.")]
+    [InlineData("[LuaTable] public partial class S { public int X { get; set; } } [LuaObject] public partial class A { [LuaMember] public void B(System.Span<S> x) { } }", "LUA004 at B: 'A.B(Span<S>)' takes a Span<T> of 'S', which is copied, so the script's own tables would be replaced. Take a ReadOnlySpan<T>, or tables or views of them.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(System.Span<int[]> x) { } }", "LUA004 at B: 'A.B(Span<int[]>)' takes a Span<T> of 'int[]', which is copied, so the script's own tables would be replaced. Take a ReadOnlySpan<T>, or tables or views of them.")]
+    [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(int x) { } [System.Runtime.CompilerServices.OverloadResolutionPriority(1)] public void B(long x) { } }", "LUA004 at B: 'A.B(int)' can't be bound: C# would call 'A.B(long)' for it. Rename one, or bind a method of another name that calls it.")]
+    [InlineData("public class R { } public class Q : R { } public class P { public virtual R B(int x) => new(); } [LuaObject] public partial class A : P { [LuaMember] public override Q B(int x) => new(); public Q B(object x) => new(); }", "LUA004 at B: 'A.B(int)' can't be bound: C# would call 'A.B(object)' for it. Rename one, or bind a method of another name that calls it.")]
+    [InlineData("public class P { protected virtual void B(int x) { } } [LuaObject] public partial class A : P { [LuaMember] protected override void B(int x) { } public void B(object x) { } }", "LUA004 at B: 'A.B(int)' can't be bound: C# would call 'A.B(object)' for it. Rename one, or bind a method of another name that calls it.")]
+    [InlineData("#pragma warning disable CS0672, CS0809\npublic class P { [System.Obsolete(\"\", true)] public virtual void B(int x) { } } [LuaObject] public partial class A : P { [LuaMember] public override void B(int x) { } public void B(params object[] x) { } }", "LUA004 at B: 'A.B(int)' can't be bound: C# would call 'A.B(params object[])' for it. Rename one, or bind a method of another name that calls it.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(params System.Collections.Generic.List<int> x) { } }", "LUA004 at B: 'A.B(params List<int>)': parameter 'x' is params, which only an array or a ReadOnlySpan<T> can be.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public void B(params System.Span<int> x) { } }", "LUA004 at B: 'A.B(params Span<int>)': parameter 'x' is params, which only an array or a ReadOnlySpan<T> can be.")]
     [InlineData("[LuaObject] public partial class A { [LuaMember] public System.Span<int> B() => default; }", "LUA001 at B: 'Span<int>' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].")]

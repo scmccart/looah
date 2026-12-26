@@ -135,8 +135,8 @@ internal sealed class BindingReader
             Named(attribute, RuntimeNames.Identity) is not false,
             extends,
             _properties.ToEquatable(),
-            _methods.ToEquatable(),
-            _metamethods.ToEquatable());
+            _methods.GroupBy(m => m.Name).Select(g => new MethodGroup(g.Key, IsCounted: true, g.ToEquatable())).ToEquatable(),
+            _metamethods.GroupBy(m => m.Name).Select(g => new MethodGroup(g.Key, IsCounted: g.Key == "__call", g.ToEquatable())).ToEquatable());
 
         // A binding that others can't name is a private matter, for [LuaMarshal] to pick.
         var offered = !_isObject && ReachOf(_class) >= Reach.Assembly ? new BoundType(model.BoundType, model.Binding) : null;
@@ -395,26 +395,66 @@ internal sealed class BindingReader
     // are exactly the marked one's.
     private INamedTypeSymbol DeclaringType(IMethodSymbol method)
     {
-        if (_bound.TypeKind == TypeKind.Interface)
-        {
-            return method.ContainingType;
-        }
-
-        var root = method;
-        while (root.OverriddenMethod is { } overridden && SymbolEqualityComparer.Default.Equals(overridden.ReturnType, root.ReturnType))
-        {
-            root = overridden;
-        }
-
-        var hasOther = SelfAndBases(_bound)
-            .TakeWhile(t => !SymbolEqualityComparer.Default.Equals(t, root.ContainingType))
-            .Any(t => t.GetMembers(method.Name).Any(m => m is not IMethodSymbol { IsOverride: true }));
-
-        // Not a protected one, which can't be called on a base class.
-        return hasOther && !IsObsoleteError(root) && _compilation.IsSymbolAccessibleWithin(root, _class, root.ContainingType)
-            ? root.ContainingType
-            : _bound;
+        var root = Root(method);
+        return _bound.TypeKind == TypeKind.Interface || (Below(root).Any() && IsCallable(root, method)) ? root.ContainingType : _bound;
     }
+
+    // The method that the marked one overrides, from the class that first declared it.
+    private static IMethodSymbol Root(IMethodSymbol method)
+    {
+        while (method.OverriddenMethod is { } overridden)
+        {
+            method = overridden;
+        }
+
+        return method;
+    }
+
+    // What has the name of a method in the classes further down than the one that declares it.
+    private IEnumerable<ISymbol> Below(IMethodSymbol root) => SelfAndBases(_bound)
+        .TakeWhile(t => !SymbolEqualityComparer.Default.Equals(t, root.ContainingType))
+        .SelectMany(t => t.GetMembers(root.Name))
+        .Where(m => m is not IMethodSymbol { IsOverride: true });
+
+    // Whether the marked method can be called as the one it overrides. Not if that is protected, which C# lets nobody call on
+    // a base class, if to use it is an error, or if it returns another type.
+    private bool IsCallable(IMethodSymbol root, IMethodSymbol method) =>
+        !IsObsoleteError(root) && _compilation.IsSymbolAccessibleWithin(root, _class, root.ContainingType)
+        && SymbolEqualityComparer.Default.Equals(root.ReturnType, method.ReturnType);
+
+    // Whether C# would call another method with the marked one's arguments, and nothing generated code can write prevents it.
+    // That is an error, as scripts would reach a method that isn't marked.
+    private bool IsHidden(IMethodSymbol method, SourcePlace place)
+    {
+        var root = Root(method);
+        var rivals = root.ContainingType.GetMembers(method.Name).Where(m => m is IMethodSymbol other && PriorityOf(other) > PriorityOf(root));
+        if (!method.IsStatic && _bound.TypeKind != TypeKind.Interface && !IsCallable(root, method))
+        {
+            rivals = rivals.Concat(Below(root));
+        }
+
+        if (rivals.FirstOrDefault(r => Accessible(r) && Fits(r, method)) is not { } rival)
+        {
+            return false;
+        }
+
+        Report(Diagnostics.Member, place, $"'{Display(method)}' can't be bound: C# would call '{Display(rival)}' for it. Rename one, or bind a method of another name that calls it.");
+        return true;
+    }
+
+    // Whether a call with a method's arguments could be one of another member. If in doubt, it could.
+    private bool Fits(ISymbol member, IMethodSymbol method) =>
+        member is not IMethodSymbol { IsGenericMethod: false } other
+        || other.Parameters.Any(p => p.IsParams)
+        || (other.Parameters.Length >= method.Parameters.Length
+            && other.Parameters.Skip(method.Parameters.Length).All(p => p.IsOptional)
+            && method.Parameters.Zip(other.Parameters, (from, to) => _compilation.ClassifyConversion(from.Type, to.Type).IsImplicit).All(fits => fits));
+
+    private static int PriorityOf(IMethodSymbol method) => Root(method).GetAttributes().FirstOrDefault(a => a.AttributeClass is
+    {
+        Name: "OverloadResolutionPriorityAttribute",
+        ContainingNamespace: { Name: "CompilerServices", ContainingNamespace: { Name: "Runtime", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } },
+    }) is { } attribute && Argument(attribute, 0) is int priority ? priority : 0;
 
     // The object as the first argument of a static method: of exactly the parameter's type.
     private string SelfFor(IMethodSymbol method) =>
@@ -455,6 +495,11 @@ internal sealed class BindingReader
             Report(Diagnostics.Member, place, _isObject
                 ? $"'{Display(method)}': [LuaProperty] is for a [LuaBinding] class. Mark a property [LuaMember]."
                 : $"'{Display(method)}' must be a static getter, T Get({_bound.Name} self), or setter, void Set({_bound.Name} self, T value).");
+            return;
+        }
+
+        if (IsHidden(method, place))
+        {
             return;
         }
 
@@ -547,7 +592,18 @@ internal sealed class BindingReader
             return null;
         }
 
-        if (self != SelfForm.None && method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.Ref
+        if (method.IsVararg)
+        {
+            Report(Diagnostics.Member, place, $"'{Display(method)}' takes __arglist, which isn't supported.");
+            return null;
+        }
+
+        if (IsHidden(method, place))
+        {
+            return null;
+        }
+
+        if (self !=SelfForm.None && method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.Ref
             && IsRuntimeType(method.Parameters[0].Type, RuntimeNames.CallContextType))
         {
             if (method.ReturnType.SpecialType != SpecialType.System_Int32)
@@ -590,7 +646,7 @@ internal sealed class BindingReader
         else if (span is not null)
         {
             var isText = isReadOnly && !parameter.GetAttributes().Any(a => Is(a, RuntimeNames.MarshalAttribute));
-            passing = parameter.RefKind is RefKind.Ref or RefKind.Out ? null
+            passing = parameter.RefKind != RefKind.None ? null
                 : isText && item!.SpecialType == SpecialType.System_Char ? Passing.Characters
                 : isText && item!.SpecialType == SpecialType.System_Byte ? Passing.Bytes
                 : isReadOnly ? Passing.ReadOnlySpan
@@ -632,29 +688,11 @@ internal sealed class BindingReader
                 return $"{RuntimeNames.String}.Create(default(global::System.ReadOnlySpan<byte>))";
         }
 
-        if (!parameter.HasExplicitDefaultValue || parameter.ExplicitDefaultValue is not { } value)
+        if (!parameter.HasExplicitDefaultValue || parameter.ExplicitDefaultValue is not { } value || Constant(value) is not { } text)
         {
             return "default";
         }
 
-        var text = value switch
-        {
-            string s => SymbolDisplay.FormatLiteral(s, quote: true),
-            char c => SymbolDisplay.FormatLiteral(c, quote: true),
-            bool b => b ? "true" : "false",
-            double.NaN => "double.NaN",
-            float.NaN => "float.NaN",
-            double.PositiveInfinity => "double.PositiveInfinity",
-            double.NegativeInfinity => "double.NegativeInfinity",
-            float.PositiveInfinity => "float.PositiveInfinity",
-            float.NegativeInfinity => "float.NegativeInfinity",
-            double d => d.ToString("R", CultureInfo.InvariantCulture) + "D",
-            float f => f.ToString("R", CultureInfo.InvariantCulture) + "F",
-            decimal m => m.ToString(CultureInfo.InvariantCulture) + "M",
-            DateTime t => $"new global::System.DateTime({t.Ticks.ToString(CultureInfo.InvariantCulture)}L)",
-            IFormattable number => number.ToString(null, CultureInfo.InvariantCulture),
-            _ => "default",
-        };
         return value is string or bool or char && parameter.Type.SpecialType != SpecialType.None ? text : $"({FullName(parameter.Type)})({text})";
     }
 

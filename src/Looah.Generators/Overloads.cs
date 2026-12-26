@@ -62,7 +62,7 @@ internal static class Overloads
         overloads.All(o => ReferenceEquals(o, method) || o.Min > method.Max || o.Max < method.Min);
 
     /// <summary>What the overloads take, for a script's author: <c>(integer) or (string [, number])</c>.</summary>
-    public static string Describe(IReadOnlyList<MethodModel> overloads)
+    public static string Describe(IEnumerable<MethodModel> overloads)
     {
         var texts = overloads.Select(Describe).ToList();
         return texts.Count == 1 ? texts[0] : string.Join(", ", texts.Take(texts.Count - 1)) + " or " + texts[texts.Count - 1];
@@ -93,7 +93,8 @@ internal static class Overloads
         { Family: LuaFamily.Number, Level: < NumberLevel.Fraction } => "integer",
         { Family: LuaFamily.Number } => "number",
         { Family: LuaFamily.String } => "string",
-        { Family: LuaFamily.Table } => "table",
+        _ when parameter.IsList || parameter.Conversion is { Kind: ConversionKind.Collection or ConversionKind.View, Parts.Count: 1 } => "list",
+        { Family: LuaFamily.Table } when parameter.Conversion.Kind != ConversionKind.Marshaler => "table",
         { Family: LuaFamily.Function } => "function",
         { Family: LuaFamily.Thread } => "thread",
         { Family: LuaFamily.Object, Level: LuaForm.AnyObject } => "userdata",

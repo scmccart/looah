@@ -47,7 +47,7 @@ public ref partial struct LuaCallContext
     public readonly bool TryArgument<T, TMarshaler>(int index, [MaybeNullWhen(false)] out T result)
         where TMarshaler : ILuaMarshaler<T>
     {
-        var reading = new LuaReading(Engine);
+        var reading = LuaReading.Attempt(Engine);
         if (!TMarshaler.TryFromLua(ref reading, this[index], out result))
         {
             return false;
@@ -75,7 +75,7 @@ public ref partial struct LuaCallContext
     public readonly bool TryRest<T, TMarshaler>(int index, [NotNullWhen(true)] out T[]? result)
         where TMarshaler : ILuaMarshaler<T>
     {
-        var reading = new LuaReading(Engine);
+        var reading = LuaReading.Attempt(Engine);
         return TryRest<T, TMarshaler>(ref reading, index, out result, out _);
     }
 
@@ -85,7 +85,7 @@ public ref partial struct LuaCallContext
         result = null;
         failed = index;
         var count = Math.Max(0, GivenCount - index);
-        if (count > 0 &&!LuaSequence.TryTake<T>(ref reading, count))
+        if (count > 0 && !LuaSequence.TryTake<T>(ref reading, count))
         {
             return false;
         }
@@ -121,7 +121,7 @@ public ref partial struct LuaCallContext
     public readonly bool TryRestSpan<T, TMarshaler>(int index, out LuaSpanArgument<T, TMarshaler> result)
         where TMarshaler : ILuaMarshaler<T>
     {
-        var reading = new LuaReading(Engine);
+        var reading = LuaReading.Attempt(Engine);
         return LuaSpanArgument<T, TMarshaler>.TryReadRest(ref reading, in this, index, out result, out _);
     }
 
@@ -129,7 +129,7 @@ public ref partial struct LuaCallContext
     /// <param name="index">The argument.</param>
     /// <param name="stored">Whether <see cref="LuaSpanArgument{T, TMarshaler}.Store"/> will be called, which takes a table.</param>
     /// <exception cref="LuaException">"bad argument #n to 'name' (list expected, got T)", or with the item that is wrong.</exception>
-    public readonly LuaSpanArgument<T, TMarshaler> SpanArgument<T, TMarshaler>(int index, bool stored = false)
+    public readonly LuaSpanArgument<T, TMarshaler> SpanArgument<T, TMarshaler>(int index, bool stored)
         where TMarshaler : ILuaMarshaler<T>
     {
         var reading = new LuaReading(Engine);
@@ -145,7 +145,7 @@ public ref partial struct LuaCallContext
     public readonly bool TrySpanArgument<T, TMarshaler>(int index, bool stored, out LuaSpanArgument<T, TMarshaler> result)
         where TMarshaler : ILuaMarshaler<T>
     {
-        var reading = new LuaReading(Engine);
+        var reading = LuaReading.Attempt(Engine);
         return LuaSpanArgument<T, TMarshaler>.TryRead(ref reading, this[index], stored, out result);
     }
 

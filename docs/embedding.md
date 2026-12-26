@@ -349,8 +349,9 @@ Console.WriteLine(engine.Call(chunk.Function).AsString()); // shelf 2, 1 rope, 1
 ```
 
 - **The narrowest overload that takes the arguments is called,** wherever it is declared: `int` before `long` before
-  `double`, `char` before `string`, a class before its base, a `[LuaTable]` type before a list, a dictionary and `LuaTable`,
-  and `LuaValue` last. Earlier parameters decide before later ones. As elsewhere, `"10"` isn't a number.
+  `double`, `char` before `string`, a class before its base, a `[LuaTable]` type before a list, a dictionary and then
+  `LuaTable`, and `LuaValue` last. Earlier parameters decide before later ones. As elsewhere, `"10"` isn't a number. A
+  `[LuaTable]` type without required members takes any table, and so hides the overloads for lists.
 - **Two overloads that a call can't tell apart are a build error,** such as `Give(float)` and `Give(double)`. Give one another name.
 - **If none fits,** the script gets an error such as `no overload of 'find' takes (boolean): expected (integer) or
   (string [, integer])`.
@@ -358,8 +359,8 @@ Console.WriteLine(engine.Call(chunk.Function).AsString()); // shelf 2, 1 rope, 1
 - **Nil or no argument gives an optional parameter its default.** Trailing nils don't count as arguments, so an overload
   isn't picked by them.
 - **`out` and `ref` parameters are further results,** after the method's own. An `out` parameter takes no argument.
-- **A span is a buffer for the call,** so it makes no garbage for numbers. A `Span<T>` is written back to the script's table when
-  the method returns, and not if it throws. `ReadOnlySpan<char>` and `ReadOnlySpan<byte>` take a string.
+- **A span makes no garbage** for up to 2,000 numbers. A `Span<T>` is written back to the script's table when the method
+  returns, and not if it throws, so it can't be one of copied tables. `ReadOnlySpan<char>` and `ReadOnlySpan<byte>` take a string.
 - **`params` can be an array or a `ReadOnlySpan<T>`.** An array is new at each call.
 - **`[LuaInclude]` takes all of a method's overloads.** To pick one, list its types:
   `[LuaInclude("Parse", Parameters = new[] { typeof(string) })]`.
