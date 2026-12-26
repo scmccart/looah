@@ -47,6 +47,15 @@ public sealed class ContainmentTests
             engine.Eval("local function f(n) if n == 0 then return 0 end return 1 + f(n - 1) end return f(150000)"));
     });
 
+    // Naming the variable follows a jump for each term. The message is PUC-Rio's, which has no name for it either.
+    [Fact]
+    public void An_error_after_a_long_chain_of_nil_tests_is_an_ordinary_one() => OnSmallStack(() =>
+    {
+        var chain = string.Concat(Enumerable.Repeat("g == nil and ", 30_000));
+        var e = Assert.Throws<LuaException>(() => TestLua.Engine().Run("return (" + chain + "g).x"));
+        Assert.Equal("test:1: attempt to index a nil value", e.Message);
+    });
+
     [Fact]
     public void Recursion_through_index_is_a_stack_overflow_error() => OnSmallStack(() =>
     {

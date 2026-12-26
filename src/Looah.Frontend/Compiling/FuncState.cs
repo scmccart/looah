@@ -251,7 +251,8 @@ internal sealed class FuncState
         }
     }
 
-    // Tests a register, which is freed for what comes after the jump if it is a temporary one.
+    // Tests a register, which is freed for what comes after the jump if it is a temporary one. The runtime's
+    // LuaErrors.LastSetter recognises these two instructions, to name variables in errors: change them together.
     private int JumpOnNil(int register, bool isNil)
     {
         var nil = ExpDesc.Of(ExpKind.Nil);

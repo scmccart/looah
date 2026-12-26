@@ -72,14 +72,7 @@ internal static class LuaCompiler
     /// </summary>
     public static bool StartsWithLineDirective(ReadOnlyMemory<byte> source)
     {
-        var span = source.Span;
-        var start = span.StartsWith(ByteOrderMark) ? ByteOrderMark.Length : 0;
-        if (span.Length <= start || span[start] != '#')
-        {
-            return false;
-        }
-
-        var length = span.IndexOfAny((byte)'\n', (byte)'\r');
+        var length = source.Span.IndexOfAny((byte)'\n', (byte)'\r');
         var lexer = new Lexer(length < 0 ? source : source.Slice(0, length), "=");
         try
         {
@@ -91,8 +84,6 @@ internal static class LuaCompiler
             return false;
         }
     }
-
-    private static ReadOnlySpan<byte> ByteOrderMark => [0xEF, 0xBB, 0xBF];
 
     // Compiles what reader gives, or without one source.
     private static CompileResult CompileFrom(SourceReader? reader, ReadOnlyMemory<byte> source, string chunkName, CompileMeter? meter)

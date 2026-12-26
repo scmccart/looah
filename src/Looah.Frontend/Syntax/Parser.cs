@@ -79,6 +79,7 @@ internal sealed class Parser
     {
         var statements = new List<Stmt>();
         EnterLevel();
+        var outer = Nested();
         var isLast = false;
         while (!isLast && !BlockFollow(_lx.Current.Kind))
         {
@@ -93,6 +94,7 @@ internal sealed class Parser
         {
         }
 
+        _colonEnds = outer;
         LeaveLevel();
         return statements;
     }
@@ -222,25 +224,8 @@ internal sealed class Parser
             return -1;
         }
 
-        var fs = _fs;
-        var id = fs.LabelCount++;
-        Goto? intoScope = null;
-        for (var g = loop.Continues; g is not null; g = g.Earlier)
-        {
-            g.LeaveTo(fs.Block);
-            if (g.Slot < fs.NActVars)
-            {
-                intoScope = g;   // of several, the first in the source is reported
-            }
-
-            g.LabelId = id;
-        }
-
-        if (intoScope is not null)
-        {
-            _lx.NamedError(LuaDiagnosticKind.ContinueIntoScope, intoScope.Name, fs.ActVar[intoScope.Slot].Name, intoScope.Line);
-        }
-
+        var id = _fs.LabelCount++;
+        PointGotos(loop.Continues, 0, _fs.Block, id, _fs.NActVars, captured: false, LuaDiagnosticKind.ContinueIntoScope);
         return id;
     }
 
@@ -302,31 +287,43 @@ internal sealed class Parser
 
     /// <summary>Points the gotos pending in <paramref name="block"/> (null: the function's top level) that name the label at it.</summary>
     /// <param name="captured">At the block's end, whether a closure captured one of its locals; false at the label.</param>
-    private void ResolveGotos(Label label, ParseBlock? block, bool captured)
+    private void ResolveGotos(Label label, ParseBlock? block, bool captured) =>
+        label.Uses.Pending = PointGotos(
+            label.Uses.Pending, block?.FirstGoto ?? 0, block, label.Id, label.Slot, captured, LuaDiagnosticKind.JumpIntoScope);
+
+    /// <summary>Points a chain of pending gotos, the last in the source first, at a label in <paramref name="block"/>.</summary>
+    /// <param name="g">The last goto.</param>
+    /// <param name="firstGoto">The ID of the first goto to point at it.</param>
+    /// <param name="block">The label's block.</param>
+    /// <param name="labelId">The label's ID.</param>
+    /// <param name="slot">How many locals are in scope at the label.</param>
+    /// <param name="captured">As <see cref="ResolveGotos"/> takes it.</param>
+    /// <param name="intoScope">The error for a goto that jumps into the scope of a local.</param>
+    /// <returns>The gotos before <paramref name="firstGoto"/>.</returns>
+    private Goto? PointGotos(Goto? g, int firstGoto, ParseBlock? block, int labelId, int slot, bool captured, LuaDiagnosticKind intoScope)
     {
-        var firstGoto = block?.FirstGoto ?? 0;
-        Goto? intoScope = null;
-        var g = label.Uses.Pending;
+        Goto? wrong = null;
         for (; g is not null && g.Id >= firstGoto; g = g.Earlier)
         {
             g.LeaveTo(block);
-            if (g.Slot < label.Slot)
+            if (g.Slot < slot)
             {
-                intoScope = g;   // of several, the first in the source is reported
+                wrong = g;   // of several, the first in the source is reported
             }
-            else if (captured && g.Slot > label.Slot)
+            else if (captured && g.Slot > slot)
             {
-                g.Close = label.Slot + 1;   // at or below the level of every block it left
+                g.Close = slot + 1;   // at or below the level of every block it left
             }
 
-            g.LabelId = label.Id;
+            g.LabelId = labelId;
         }
 
-        label.Uses.Pending = g;
-        if (intoScope is not null)
+        if (wrong is not null)
         {
-            _lx.NamedError(LuaDiagnosticKind.JumpIntoScope, intoScope.Name, _fs.ActVar[intoScope.Slot].Name, intoScope.Line);
+            _lx.NamedError(intoScope, wrong.Name, _fs.ActVar[wrong.Slot].Name, wrong.Line);
         }
+
+        return g;
     }
 
     /// <summary>Resolves the backward gotos to a block's labels, or the function's own, and takes the labels out of sight.</summary>
@@ -685,9 +682,7 @@ internal sealed class Parser
 
         ParameterList(TokenKind.RParen, hasArg: true);
         CheckNext(TokenKind.RParen);
-        var outer = Nested();
         var body = Chunk();
-        _colonEnds = outer;
         var lastLine = _lx.LineNumber;
         var source = _lx.ChunkName;
         CheckMatch(TokenKind.End, TokenKind.Function, line);
@@ -718,9 +713,7 @@ internal sealed class Parser
         Stmt[] body;
         if (TestNext(TokenKind.Do))
         {
-            var outer = Nested();
             body = [.. Chunk()];
-            _colonEnds = outer;
             CheckMatch(TokenKind.End, TokenKind.Do, line);
         }
         else
@@ -951,8 +944,7 @@ internal sealed class Parser
         switch (_lx.Current.Kind)
         {
             case TokenKind.Dot:
-                _lx.Next();
-                return FieldName(prevLine);
+                return Field();
             case TokenKind.LBracket:
             {
                 var (key, closeLine) = IndexKey();
@@ -988,9 +980,7 @@ internal sealed class Parser
             {
                 var line = _lx.LineNumber;
                 _lx.Next();
-                var outer = Nested();
-                var inner = Expression();
-                _colonEnds = outer;
+                var inner = NestedExpression();
                 CheckMatch(TokenKind.RParen, TokenKind.LParen, line);
                 return new ParenExpr(inner, _lx.LastLine);
             }
@@ -1016,11 +1006,17 @@ internal sealed class Parser
     private (Expr Key, int CloseLine) IndexKey()
     {
         _lx.Next();   // '['
-        var outer = Nested();
-        var key = Expression();
-        _colonEnds = outer;
+        var key = NestedExpression();
         CheckNext(TokenKind.RBracket);
         return (key, _lx.LastLine);
+    }
+
+    private Expr NestedExpression()
+    {
+        var outer = Nested();
+        var e = Expression();
+        _colonEnds = outer;
+        return e;
     }
 
     private CallArgs FunctionArguments()
@@ -1183,7 +1179,7 @@ internal sealed class Parser
     private int NewLocal(string name, int n, bool isHidden = false)
     {
         var fs = _fs;
-        if (!isHidden && _constants?.ContainsKey(name) == true)
+        if (!isHidden && _constants is { Count: > 0 } && _constants.ContainsKey(name))
         {
             _lx.NamedError(LuaDiagnosticKind.ConstRedeclaration, name);
         }

@@ -364,14 +364,28 @@ internal static class LuaErrors
     /// The last instruction before <paramref name="lastPc"/> that set <paramref name="register"/>, following forward
     /// jumps that stay before it, as PUC-Rio's symbolic execution does (symbexec); or -1 if it is the final return.
     /// </summary>
-    private static int LastSetter(LuaProto proto, int lastPc, int register) => LastSetter(proto, 0, lastPc, register, -1);
-
-    // The same from pc on, where what set the register before is given.
-    private static int LastSetter(LuaProto proto, int pc, int lastPc, int register, int last)
+    /// <remarks>
+    /// A loop, however the jumps nest: a script decides how many there are, as in <c>a == nil and a == nil and ...</c>,
+    /// and a level of recursion for each would overflow the host's stack (engine R3).
+    /// </remarks>
+    private static int LastSetter(LuaProto proto, int lastPc, int register)
     {
         var code = proto.Code;
-        for (; pc < lastPc; pc++)
+        var last = -1;
+        var end = lastPc;              // of the innermost code scanned though a jump skips it; jumps past it aren't followed
+        Stack<int>? outerEnds = null;  // of the code around that
+        for (var pc = 0; ; pc++)
         {
+            while (pc >= end)
+            {
+                if (outerEnds is not { Count: > 0 })
+                {
+                    return last;
+                }
+
+                end = outerEnds.Pop();
+            }
+
             var i = code[pc];
             var op = Instruction.GetOp(i);
             var a = Instruction.GetA(i);
@@ -399,18 +413,30 @@ internal static class LuaErrors
                 case OpCode.Jmp:
                 {
                     var dest = pc + 1 + Instruction.GetSBx(i);
-                    if (pc < dest && dest <= lastPc)
+                    if (pc < dest && dest <= end)
                     {
-                        // The register was just tested for nil: this may be a ?? b or a?.b (add-luajit-3-syntax D11). If
-                        // nothing after the jump sets it, LuaJIT names b's variable, set in the code the jump skips, or
-                        // for ?. none. After Lua 5.1's operators something always does, so its names don't change.
-                        // Each a ?? b in b is a level of recursion, which the limit on nesting bounds.
+                        // The register was just tested for nil (FuncState.JumpOnNil): this may be a ?? b or a?.b
+                        // (add-luajit-3-syntax D11). If nothing after the jump sets it, LuaJIT names b's variable, set in
+                        // the code the jump skips, or for ?. none. After Lua 5.1's operators something always does, so
+                        // its names don't change.
                         var test = pc == 0 ? 0 : code[pc - 1];
                         if (Instruction.GetOp(test) == OpCode.Eq && Instruction.GetB(test) == register
                             && Instruction.IsConstant(Instruction.GetC(test))
                             && proto.Constants[Instruction.ConstantIndex(Instruction.GetC(test))].IsNil)
                         {
-                            last = Instruction.GetA(test) == 0 ? LastSetter(proto, pc + 1, dest, register, last) : -1;
+                            if (Instruction.GetA(test) == 0)
+                            {
+                                // Scan b too, up to where the jump goes. The terms of a chain all jump to one place.
+                                if (dest < end)
+                                {
+                                    (outerEnds ??= new Stack<int>()).Push(end);
+                                    end = dest;
+                                }
+
+                                break;
+                            }
+
+                            last = -1;
                         }
 
                         pc += Instruction.GetSBx(i);
@@ -436,8 +462,6 @@ internal static class LuaErrors
                     break;
             }
         }
-
-        return last;
     }
 
     // Lua 5.1's testAMode: the instructions that write register A.

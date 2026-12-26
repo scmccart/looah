@@ -150,7 +150,8 @@ public class LuaJit3SyntaxTests
 
     private static Proto Compile(string source)
     {
-        var result = LuaCompiler.Compile(Encoding.Latin1.GetBytes(source), "=input");
-        return result is CompileResult.Rejected r ? throw new InvalidOperationException(r.Error.Message) : ((CompileResult.Compiled)result).Main;
+        var main = Assert.IsType<CompileResult.Compiled>(LuaCompiler.Compile(Encoding.Latin1.GetBytes(source), "=input")).Main;
+        IrVerifier.AssertValid(main);
+        return main;
     }
 }

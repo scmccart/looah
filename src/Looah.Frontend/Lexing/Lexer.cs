@@ -110,7 +110,7 @@ internal class Lexer
             _hasLookahead = false;
             if (_afterPeek is { } after)
             {
-                (LineNumber, _chunkName, _lineOffset) = after;
+                Position = after;
                 _afterPeek = null;
             }
         }
@@ -159,11 +159,17 @@ internal class Lexer
     /// </summary>
     public TokenKind Peek()
     {
-        var before = (LineNumber, _chunkName, _lineOffset);
+        var before = Position;
         Lookahead();
-        _afterPeek = (LineNumber, _chunkName, _lineOffset);
-        (LineNumber, _chunkName, _lineOffset) = before;
+        _afterPeek = Position;
+        Position = before;
         return _lookahead.Kind;
+    }
+
+    private (int Line, string ChunkName, int LineOffset) Position
+    {
+        get => (LineNumber, _chunkName, _lineOffset);
+        set => (LineNumber, _chunkName, _lineOffset) = value;
     }
 
     /// <summary>How PUC-Rio names a kind of token in messages.</summary>
@@ -620,7 +626,8 @@ internal class Lexer
         }
 
         Hold(3L * _buffer.Count);   // the bytes and the string
-        return ByteText.FromUtf8(BufferSlice(1, _buffer.Count - 1));
+        var name = ByteText.FromUtf8(BufferSlice(1, _buffer.Count - 1));
+        return name == _chunkName ? _chunkName : name;   // a preprocessor repeats it, and each function would keep a copy
     }
 
     private void SkipBlanks()
