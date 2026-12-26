@@ -181,7 +181,7 @@ These change how far the numbers in the results files can be trusted.
 - **Revisit if:** overload walks show up in profiles (switch on the Lua type first), or users hit the hash-only-table-as-empty-list case (add `[LuaPreferred]`).
 
 ### D-030 Collections copy by default; views are opt-in userdata
-- **Copies built in M3** (D-087), and so are views and the warning (D-088). Class tables became class objects, which are userdata (D-092). Events follow in a change of their own.
+- **Copies built in M3** (D-087), and so are views and the warning (D-088). Class tables became class objects, which are userdata (D-092). Events are built without a cache of delegates (D-093).
 - **Decided:** `List<T>`, `T[]` and `Dictionary<string, T>` cross as copied tables. `[LuaCollectionView]`, or an interface type (`IList<T>`, `IDictionary<string, T>`), makes a live userdata view: 1-based indexing, `#`, appending only at `#v + 1`, and `v:iter()` for a generic `for`. Views are generic over a generated `ILuaElement<T>`, so they need no reflection, and they are identity-cached. Static members, constructors and `[LuaEnum]` enums live on class tables (`Type.LuaClass`, with `__type`). Events become `add_<name>`/`remove_<name>`, and a per-function delegate cache makes removal work.
 - **Alternatives:** views by default (Lua code expects tables, and views let Lua mutate host state invisibly); proxy tables with `__index` (no `#` on tables in 5.1, and they cost the same as userdata).
 - **Evidence:** `CollectionTests`, `ClassTableTests` and `EventTests` in `RESULTS-coverage.md`.
@@ -1262,3 +1262,39 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - A script can change an enum's table if the host shares it between scripts.
   - Roslyn has no public check of generic constraints, so the generator does its own. What it misses is the compiler's error in generated code.
 - **Revisit if:** hosts want scripts to extend classes, or list their members.
+
+### D-093 Events are `add_` and `remove_` methods; one handler object per function makes delegates equal
+- **Decided:** a marked event `Damaged` gives scripts `add_damaged(f)` and `remove_damaged(f)`, named by the naming policy, and on the class object if it is static. A method's delegate parameter takes a Lua function. This builds the last part of D-030, without its cache of delegates:
+  - **One generated `LuaHandler` object per function, delegate type and binding** in each engine, found by weak handles. Each delegate is made anew over it, and .NET's own equality (target and method) lets `-=` find the one that `+=` added.
+  - **Only functions are taken,** not callable tables. For `(object sender, T e)` the sender is an object of this binding or nil, and a plain `EventArgs` is left out.
+  - **A subscription counts against the memory limit, at 112 B, until .NET has collected its delegate.** A script's removal doesn't end it, as the host's accessor may have failed or taken off an equal delegate. Nor does the source object's death, as the object can be a view that forwards to another.
+  - **Each handler call costs one instruction, and a removal one for each of the engine's entries,** as .NET searches the event's list for it.
+  - **`Dispose` takes all handlers off their events.** They are detached first, so that no script runs. The host's remove accessors do run, and the first exception is rethrown at the end. The work is bounded: an object with more than 16,384 subscriptions keeps handlers that do nothing, as do all once .NET has copied 2 GB of lists.
+  - **`LuaEngineOptions.HandlerError` gets the Lua errors of handlers,** those of converting arguments and results included, and the handler then returns the default value. Without it they reach the code that raised the event. Only the engine's outermost handler reports: a nested one fails into the handler around it. Otherwise a host function that raises its own event could make 2ⁿ calls that no limit sees. A handler knows before the call which it is, so none catches an error to throw it again: that nested .NET's exception handling at each level and overflowed the stack on Windows after 43 (D-025).
+  - **An error's object never enters another engine.** A table, function, thread or userdata becomes text there, with the original as `InnerException`. One engine's looah fault can't be caught by another's `pcall`.
+  - **Refused at build time:** delegates with by-ref, span or pointer parameters or results (LUA004); delegates as properties, results or inside other types (LUA001); clashes with a method or a base's `add_` and `remove_` (LUA003).
+- **Alternatives:** one cached delegate per function (D-030), which equality makes needless; a cap on subscriptions, when the memory limit already bounds them; dropping an entry on removal, which is wrong for equal delegates and accessors that throw; reporting nested errors but for "C stack overflow", which misses the frame and memory limits; swallowing errors by default, which hides bugs.
+- **Evidence:** `EventRaiseBenchmarks` and `EventUseBenchmarks`. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux. No raise allocates:
+
+  | Raise | 1 handler | 8 handlers |
+  |---|---:|---:|
+  | the host's own delegate calling `Invoke` | 31.8 ns | 238 ns |
+  | `Action<int>` | 42.1 ns | 327 ns |
+  | `Func<double, double>` | 47.3 ns | 367 ns |
+  | `EventHandler` with its sender | 47.9 ns | 390 ns |
+
+  | Use in a script's loop | Time | Allocated |
+  |---|---:|---:|
+  | `e:add_hit(f) e:remove_hit(f)` | 210.5 ns | 128 B |
+  | `e:apply(f)` | 154.0 ns | 64 B |
+  | `e:apply(function … end)` | 258.1 ns | 139 B |
+
+  What existed costs the same within the spread (`MemberDispatchBenchmarks`): 1,000 generated calls take 39.9 µs before and 38.8 µs after, reads 21.8 µs both times, and writes 17.5 and 17.8 µs.
+- **Costs:**
+  - A generated handler costs 10 to 19 ns more per call than a delegate the host writes over `Invoke`.
+  - A host event that holds its handlers weakly loses a script's handler, as nothing else holds the delegate.
+  - Delegates of one function are equal only within a binding and delegate type. `Action<string>` and `Action<string?>` are two.
+  - Engines that share an object share its event's list. A script pays only for its own engine's handlers when it removes one.
+  - A tight loop of adding and removing pays for its garbage: removals get dearer until the next collection.
+  - `Dispose` can't take back a callback that the host kept from a method's argument. The delegate stays with the host, and does nothing.
+- **Revisit if:** hosts need callable tables as handlers, delegates as properties, or handlers that yield.

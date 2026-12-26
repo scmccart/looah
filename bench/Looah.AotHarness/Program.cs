@@ -173,6 +173,22 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
     engine.Globals[engine.CreateString("Small")] = HarnessSmallLua.CreateTable(engine);
     Console.WriteLine("class " + engine.Eval("local x = Mage.new(4) Mage.made = Mage.made + 1 return x.mana, Mage.new().mana, Mage.made, Mage.limit, Mage.pick(Small.b), getmetatable(Mage), pcall(function() Mage.new = 1 end)"));
     Console.WriteLine("class generic " + engine.Eval("return Mage.new(4):get(Mage).mana, Mage.new(4):get('int'), pcall(m.get, m, 'x')"));
+
+    // Events and delegate parameters (add-events): value and reference arguments, a result, the same function removed, a
+    // handler's error, and events left behind by Dispose.
+    var errors = new List<string>();
+    engine = TestLua.Engine(new LuaEngineOptions { HandlerError = e => errors.Add(e.Message) });
+    var mage = new HarnessMage { Mana = 3 };
+    engine.Globals[engine.CreateString("m")] = engine.Binding<HarnessMage.LuaBinding>().ToLua(mage);
+    engine.Globals[engine.CreateString("Mage")] = engine.Binding<HarnessMage.LuaBinding>().ClassObject;
+    engine.Eval("log = '' function cast(spell, power, by) log = log .. spell .. power .. tostring(by == m) .. ' ' return power * 2 end m:add_cast(cast) Mage.add_tick(function(t) log = log .. t end)");
+    var doubled = mage.RaiseCast("fire", 2.5);
+    HarnessMage.RaiseTick(7);
+    Console.WriteLine($"event {doubled:R} " + engine.Eval("return log, m:choose(function(mana) return mana == 3 end), pcall(m.choose, m, 1)"));
+    engine.Eval("m:remove_cast(cast) m:add_cast(function() error('oops', 0) end)");
+    Console.WriteLine($"event error {mage.RaiseCast("ice", 1):R} {string.Join(',', errors)}");
+    engine.Dispose();
+    Console.WriteLine($"event disposed {mage.RaiseCast("ice", 1)?.ToString() ?? "none"} {HarnessMage.RaiseTick(8)}");
 }
 
 // Generated table conversions (add-generated-tables): a shape with collections of value and reference types, init members set
@@ -414,6 +430,23 @@ internal sealed partial class HarnessMage : HarnessPlayer
 
     [LuaMember]
     public HarnessPlayer? Friend { get; set; }
+
+    [LuaMember]
+    public event Func<string, double, HarnessMage, double>? Cast;
+
+    [LuaMember]
+    public static event Action<int>? Tick;
+
+    [LuaMember]
+    public string Choose(Predicate<int> test) => test(Mana) ? "chosen" : "not chosen";
+
+    public double? RaiseCast(string spell, double power) => Cast?.Invoke(spell, power, this);
+
+    public static bool RaiseTick(int time)
+    {
+        Tick?.Invoke(time);
+        return Tick is not null;
+    }
 }
 
 internal sealed record HarnessHandle(int Id);

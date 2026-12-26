@@ -119,6 +119,7 @@ internal static class BindingResolver
     {
         var problems = new List<Problem>(read.Problems);
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        var handlers = new List<Conversion>();
 
         bool Take(string name, string display, SourcePlace place)
         {
@@ -177,10 +178,37 @@ internal static class BindingResolver
             return resolved.ToEquatable();
         }
 
+        // A delegate's conversion, by the class to generate for it. Members that take the same one share it.
+        Conversion? ResolveHandler(Conversion conversion, HandlerModel handler, SourcePlace place, List<Problem> found)
+        {
+            var parameters = handler.Parameters
+                .Select(p => p.Conversion is null ? p : Convert(p.Conversion, place, bound, found) is { } known ? p with { Conversion = known } : null)
+                .ToList();
+            var result = handler.Result is null ? null : Convert(handler.Result, place, bound, found);
+            if (parameters.Contains(null) || (handler.Result is not null && result is null))
+            {
+                return null;
+            }
+
+            var resolved = conversion with { Null = NullForm.None, Handler = new(parameters.Select(p => p!).ToEquatable(), result) };
+            var index = handlers.IndexOf(resolved);
+            if (index < 0)
+            {
+                index = handlers.Count;
+                handlers.Add(resolved);
+            }
+
+            return resolved with { Null = conversion.Null, Target = HandlerName(index) };
+        }
+
         MethodModel? ResolveMethod(MethodModel method)
         {
+            // An event is two methods, of which the first has the errors.
+            var found = method.Event == EventForm.Remove ? new List<Problem>() : problems;
             var parameters = method.Parameters
-                .Select(p => (p.IsType ? NameOf(p.Conversion) : Convert(p.Conversion, method.Place, bound, problems)) is { } conversion ? p with { Conversion = conversion } : null)
+                .Select(p => (p.IsType ? NameOf(p.Conversion)
+                    : p.Conversion.Handler is { } handler ? ResolveHandler(p.Conversion, handler, method.Place, found)
+                    : Convert(p.Conversion, method.Place, bound, problems)) is { } conversion ? p with { Conversion = conversion } : null)
                 .ToList();
             var result = method.Result is null ? null : Convert(method.Result, method.Place, bound, problems);
 
@@ -210,6 +238,12 @@ internal static class BindingResolver
                 if (method.Self == SelfForm.Context || other.Self == SelfForm.Context)
                 {
                     Clash(other.Display, method.Display, method.Name, method.Place, ", and one that takes the call context can't have overloads");
+                    return true;
+                }
+
+                if (method.Event != EventForm.None || other.Event != EventForm.None)
+                {
+                    Clash(other.Display, method.Display, method.Name, method.Place, ", and an event's can't have overloads");
                     return true;
                 }
 
@@ -258,8 +292,16 @@ internal static class BindingResolver
         var metamethods = ResolveAll(model.Metamethods, Take);
         return read with
         {
-            Model = model with { OfObjects = ofObjects, OfClass = ofClass, Metamethods = metamethods },
+            Model = model with
+            {
+                OfObjects = ofObjects,
+                OfClass = ofClass,
+                Metamethods = metamethods,
+                Handlers = handlers.Select((h, i) => h with { Target = HandlerName(i) }).ToEquatable(),
+            },
             Problems = problems.ToEquatable(),
         };
     }
+
+    private static string HandlerName(int index) => "LuaHandler" + index.ToString(CultureInfo.InvariantCulture);
 }

@@ -47,14 +47,14 @@ public sealed class LuaBindingAttribute(Type type, string? name = null) : Attrib
 }
 
 /// <summary>
-/// Lets scripts use a property, field, method or constructor. Static members and constructors are on the class object
-/// (<see cref="LuaObjectBinding.ClassObject"/>).
+/// Lets scripts use a property, field, method, event or constructor. Static members and constructors are on the class object
+/// (<see cref="LuaObjectBinding.ClassObject"/>). An event is two methods, which add and remove a function.
 /// </summary>
 /// <param name="name">
 /// The name scripts use. By default, the member's by the assembly's <see cref="LuaNamingAttribute"/>, and <c>new</c> for a
-/// constructor.
+/// constructor. For an event, what follows <c>add_</c> and <c>remove_</c>, written by that policy too.
 /// </param>
-[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Method | AttributeTargets.Constructor, Inherited = false)]
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Method | AttributeTargets.Constructor | AttributeTargets.Event, Inherited = false)]
 public sealed class LuaMemberAttribute(string? name = null) : Attribute
 {
     /// <summary>The name scripts use, or null for the default.</summary>

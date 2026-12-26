@@ -20,6 +20,22 @@ internal static class Naming
         _ => name,
     };
 
+    /// <summary>
+    /// The name of what is done to an event, by a verb in lower case: <c>add_damaged</c>, <c>addDamaged</c> or
+    /// <c>AddDamaged</c>.
+    /// </summary>
+    /// <param name="policy">The policy.</param>
+    /// <param name="verb">The verb.</param>
+    /// <param name="name">What scripts call the event.</param>
+    public static string Join(NamingPolicy policy, string verb, string name) => policy switch
+    {
+        NamingPolicy.SnakeCase => verb + "_" + name,
+        NamingPolicy.CamelCase => verb + Capital(name),
+        _ => Capital(verb) + Capital(name),
+    };
+
+    private static string Capital(string name) => char.ToUpperInvariant(name[0]) + name.Substring(1);
+
     // The underscore of a private field, _health.
     private static string WithoutPrefix(string name) => name.TrimStart('_') is { Length: > 0 } rest ? rest : name;
 

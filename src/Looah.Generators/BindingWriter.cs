@@ -35,6 +35,53 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         Methods(model.OfObjects.Methods, "Method");
         Methods(model.OfClass.Methods, "StaticMethod");
         Methods(model.Metamethods, "Metamethod");
+        foreach (var handler in model.Handlers)
+        {
+            Handler(handler.Type, handler.Target, handler.Handler!);
+        }
+    }
+
+    // The class whose method a delegate of a function calls.
+    private void Handler(string type, string name, HandlerModel handler)
+    {
+        const string Engine = "engine";
+        var parameters = string.Join(", ", handler.Parameters.Select((p, i) => $"{p.Type} a{Number(i)}"));
+        var values = string.Join(", ", handler.Parameters.Select(Given).Where(v => v is not null));
+        Line();
+        Open($"private sealed class {name} : {RuntimeNames.Handler}<{type}>");
+        Line($"public override {type} CreateDelegate() => Invoke;");
+        Line();
+        Open($"private {handler.Result?.DeclaredType ?? "void"} Invoke({parameters})");
+        Open($"if (base.Engine is {{ }} {Engine})");
+        Line("var reports = base.Reports;");
+        Open("try");
+        Line(handler.Result is { } result
+            ? $"return base.Run<{result.DeclaredType}, {result.Marshaler}>([{values}]);"
+            : $"base.Run([{values}]);");
+        Close();
+        Open($"catch ({RuntimeNames.Exception} error) when (reports)");
+        Line($"base.Report({Engine}, error);");
+        Close();
+        Close();
+        if (handler.Result is not null)
+        {
+            Line();
+            Line("return default;");
+        }
+
+        Close();
+        Close();
+
+        string? Given(HandlerParameter parameter, int index)
+        {
+            var argument = "a" + Number(index);
+            return parameter.Role switch
+            {
+                HandlerRole.LeftOut => null,
+                HandlerRole.Sender => $"{argument} is {model.BoundType} self ? {Engine}.Binding<{model.Binding}>().ToLua(self) : default",
+                _ => ToLua(parameter.Conversion!, argument, Engine),
+            };
+        }
     }
 
     private void Constructor(string name)
@@ -137,7 +184,11 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
             Line("var self = base.Self(ref c);");
         }
 
-        if (group.Overloads.Count == 1)
+        if (method.Event != EventForm.None)
+        {
+            Event(method);
+        }
+        else if (group.Overloads.Count == 1)
         {
             Arguments(method);
             Call(method);
@@ -170,6 +221,31 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         }
 
         Close();
+    }
+
+    // Adds a function to an event, or removes it.
+    private void Event(MethodModel method)
+    {
+        var handler = method.Parameters[0].Conversion;
+        var types = $"<{handler.Type}, {handler.Target}>";
+        var n = Number(method.First);
+        if (method.Event == EventForm.Remove)
+        {
+            Line($"{method.Target} -= c.Unsubscribe{types}({n});");
+        }
+        else if (method.First > 0)
+        {
+            Open($"{method.Target} += c.Subscribe{types}({n}, self, static (source, handler) =>");
+            Line($"var self = ({model.BoundType})source;");
+            Line($"{method.Target} -= ({handler.Type})handler;");
+            Close(");");
+        }
+        else
+        {
+            Line($"{method.Target} += c.Subscribe{types}({n}, null, static (_, handler) => {method.Target} -= ({handler.Type})handler);");
+        }
+
+        Line("return 0;");
     }
 
     // Whether an overload takes as many arguments as are given.
@@ -356,14 +432,15 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
     private static string OrNull(Conversion conversion, string source, string convert) =>
         conversion.Null == NullForm.None ? convert : $"{source}.IsNil ? null : {convert}";
 
-    private string ToLua(Conversion conversion, string expression) => conversion.Kind switch
+    // In the binding, or in a handler, which has the engine in a variable.
+    private string ToLua(Conversion conversion, string expression, string? engine = null) => conversion.Kind switch
     {
-        ConversionKind.BuiltIn => $"{RuntimeNames.Convert}<{conversion.Type}>.ToLua(base.Engine, {expression})",
-        ConversionKind.Binding => $"{Binding(conversion)}.ToLua({expression})",
-        _ => $"{RuntimeNames.Marshal}.ToLua<{conversion.DeclaredType}, {conversion.Marshaler}>(base.Engine, {expression})",
+        ConversionKind.BuiltIn => $"{RuntimeNames.Convert}<{conversion.Type}>.ToLua({engine ?? "base.Engine"}, {expression})",
+        ConversionKind.Binding => $"{Binding(conversion, engine)}.ToLua({expression})",
+        _ => $"{RuntimeNames.Marshal}.ToLua<{conversion.DeclaredType}, {conversion.Marshaler}>({engine ?? "base.Engine"}, {expression})",
     };
 
     // The binding a type converts through, which needs no lookup if it is the one being written.
-    private string Binding(Conversion conversion) =>
-        conversion.Target == model.Binding ? "base" : $"base.Engine.Binding<{conversion.Target}>()";
+    private string Binding(Conversion conversion, string? engine = null) =>
+        conversion.Target == model.Binding && engine is null ? "base" : $"{engine ?? "base.Engine"}.Binding<{conversion.Target}>()";
 }

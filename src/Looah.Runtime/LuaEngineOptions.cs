@@ -74,6 +74,14 @@ public sealed record LuaEngineOptions
     /// <remarks>Must be finite.</remarks>
     public double RandomSeed { get; init; }
 
+    /// <summary>
+    /// Gets the Lua error of a function that .NET called through a delegate, such as a handler of an event; the delegate
+    /// then returns the default of its type. With null, the default, the exception goes to the code that called the
+    /// delegate, and an event's later handlers aren't called.
+    /// </summary>
+    /// <remarks>An error in a handler that another handler of the engine caused to be called is the outer one's error too.</remarks>
+    public Action<LuaException>? HandlerError { get; init; }
+
     internal void Validate()
     {
         if (!double.IsFinite(RandomSeed))

@@ -169,11 +169,15 @@ internal static class Symbols
 
     /// <summary>Whether to use it is an error, which no pragma can suppress.</summary>
     public static bool IsObsoleteError(ISymbol symbol) => symbol.GetAttributes().Any(a =>
-        a.AttributeClass is { Name: "ObsoleteAttribute", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } && Argument(a, 1) is true);
+        a.AttributeClass is { } type && IsSystemType(type, "ObsoleteAttribute") && Argument(a, 1) is true);
 
-    public static bool IsRuntimeType(ITypeSymbol type, string name) =>
+    public static bool IsRuntimeType(ITypeSymbol type, string name) => IsTypeIn(RuntimeNames.Namespace, type, name);
+
+    public static bool IsSystemType(ITypeSymbol type, string name) => IsTypeIn("System", type, name);
+
+    private static bool IsTypeIn(string @namespace, ITypeSymbol type, string name) =>
         type.Name == name && type.ContainingType is null
-        && type.ContainingNamespace is { Name: RuntimeNames.Namespace, ContainingNamespace.IsGlobalNamespace: true };
+        && type.ContainingNamespace is { ContainingNamespace.IsGlobalNamespace: true } within && within.Name == @namespace;
 
     public static AttributeData? Attribute(ISymbol symbol, string name) => symbol.GetAttributes().FirstOrDefault(a => Is(a, name));
 

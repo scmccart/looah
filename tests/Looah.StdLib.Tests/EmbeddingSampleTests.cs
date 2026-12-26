@@ -1,7 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using Camp = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Camp;
+using Boss = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Boss;
+using Camp =Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Camp;
 using Caster = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Caster;
 using ElementLua = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.ElementLua;
 using Level = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
@@ -438,6 +439,33 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void Events_and_callbacks()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine(new LuaEngineOptions { HandlerError = e => Console.WriteLine("script: " + e.Message) });
+        engine.Open(LuaLibraries.Safe);
+        var boss = new Boss();
+        engine.Globals[engine.CreateString("boss")] = engine.Binding<Boss.LuaBinding>().ToLua(boss);
+        var chunk = (LuaLoadResult.Loaded)engine.Load(
+            """
+            local log = "hit for"
+            local function on_damaged(amount) log = log .. " " .. amount end
+            boss:add_damaged(on_damaged)
+            boss:hit(3)
+            boss:remove_damaged(on_damaged)
+            boss:add_damaged(function() error("no more", 0) end)
+            return boss:check(function(health) return health == 7 end) and log
+            """,
+            "=sample");
+        Console.WriteLine(engine.Call(chunk.Function).AsString()); // hit for 3
+        boss.Hit(1); // script: no more
+        engine.Dispose();
+        boss.Hit(1); // the script's handler is gone
+
+        Assert.Equal(["hit for 3", "script: no more"], Console.Lines);
+    }
+
+    [Fact]
     public void Exchange_tables()
     {
         var Console = new Output();
@@ -615,6 +643,26 @@ public sealed partial class EmbeddingSampleTests
             [LuaGeneric(typeof(Spell))]
             [LuaGeneric(typeof(string))]
             public T? Get<T>() => _slots.OfType<T>().FirstOrDefault();
+        }
+
+        [LuaObject]
+        public partial class Boss
+        {
+            [LuaMember]
+            public event Action<int>? Damaged;
+
+            [LuaMember]
+            public int Health { get; private set; } = 10;
+
+            [LuaMember]
+            public void Hit(int amount)
+            {
+                Health -= amount;
+                Damaged?.Invoke(amount);
+            }
+
+            [LuaMember]
+            public bool Check(Func<int, bool> test) => test(Health);
         }
 
         [LuaBinding(typeof(Version))]

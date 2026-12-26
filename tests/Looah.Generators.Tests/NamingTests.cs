@@ -26,4 +26,13 @@ public sealed class NamingTests
         Assert.Equal(camel, Naming.Apply(NamingPolicy.CamelCase, name));
         Assert.Equal(name, Naming.Apply(NamingPolicy.AsDeclared, name));
     }
+
+    [Fact]
+    public void Those_of_an_events_methods_too()
+    {
+        Assert.Equal("add_max_hit", Naming.Join(NamingPolicy.SnakeCase, "add", "max_hit"));
+        Assert.Equal("removeMaxHit", Naming.Join(NamingPolicy.CamelCase, "remove", "maxHit"));
+        Assert.Equal("AddMaxHit", Naming.Join(NamingPolicy.AsDeclared, "add", "MaxHit"));
+        Assert.Equal("AddHit", Naming.Join(NamingPolicy.AsDeclared, "add", "hit"));
+    }
 }
