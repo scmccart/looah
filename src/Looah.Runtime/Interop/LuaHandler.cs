@@ -43,8 +43,8 @@ public abstract class LuaHandler
     }
 
     /// <summary>
-    /// Gives an error to <see cref="LuaEngineOptions.HandlerError"/>. If that returns false, the generated method lets it go on
-    /// to the caller.
+    /// Gives an error to <see cref="LuaEngineOptions.HandlerError"/>. If this returns false, as it does inside another handler
+    /// of the engine, the generated method lets the error go on to the caller.
     /// </summary>
     /// <param name="engine">The engine, which the function may have disposed since.</param>
     /// <param name="error">The error.</param>
@@ -60,6 +60,7 @@ public abstract class LuaHandler
     private static void Call(LuaEngine engine, LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results)
     {
         engine.Current.CountSteps(1);
+        engine.HandlerCalls++;
         try
         {
             engine.Call(function, arguments, results);
@@ -67,6 +68,10 @@ public abstract class LuaHandler
         catch (LuaException e) when (engine.TraceHandlerError(e))
         {
             throw; // not reached: the filter only records
+        }
+        finally
+        {
+            engine.HandlerCalls--;
         }
     }
 

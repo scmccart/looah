@@ -28,10 +28,7 @@ internal sealed class SubscriptionList
 
     private Entry[] _entries = [];
     private int _used;
-
-    // How many scripts removed since .NET last collected, which are likely still among the entries.
-    private int _removed;
-    private int _collections;
+    private int _collections;   // .NET's, when CostOfRemoval last swept
 
     ~SubscriptionList() => Free();
 
@@ -63,30 +60,22 @@ internal sealed class SubscriptionList
     }
 
     /// <summary>
-    /// Notes that a script removes a function, and gives the work that is: .NET searches and copies the event's list, which may
-    /// have all there are.
+    /// What it takes to remove a function: .NET searches and copies the event's list, which may have all there are.
     /// </summary>
     /// <remarks>
-    /// Those removed since the last collection don't count, or a loop that adds and removes one would pay for its garbage. They
-    /// may be on their events still, if the host didn't take them off, but not for long: each copy of a long list is garbage too.
+    /// That includes those removed since .NET last collected. Only the event knows whether a removal took one off, and a script
+    /// could search a long list for free with those that don't.
     /// </remarks>
-    public int CountRemoval()
+    public int CostOfRemoval()
     {
         var collections = GC.CollectionCount(0);
         if (collections != _collections)
         {
             _collections = collections;
-            _removed = 0;
             Sweep();
         }
 
-        var count = _used - _removed;
-        if (count > 0)
-        {
-            _removed++;
-        }
-
-        return count;
+        return _used;
     }
 
     /// <summary>Reports the delegates that .NET may still have. Their functions are <see cref="HandlerMap"/>'s to report.</summary>
@@ -189,13 +178,8 @@ internal sealed class SubscriptionList
             }
         }
 
-        if (live < _used)
-        {
-            Array.Clear(_entries, live, _used - live);
-            _used = live;
-            _removed = 0;
-        }
-
+        Array.Clear(_entries, live, _used - live);
+        _used = live;
         GC.KeepAlive(this);
     }
 

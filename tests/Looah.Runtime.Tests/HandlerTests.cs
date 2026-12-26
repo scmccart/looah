@@ -309,17 +309,21 @@ public sealed class HandlerTests
     }
 
     // script-containment: .NET copies an event's list to take one off, which a host's instruction budget must see.
-    [Fact]
-    public void Removing_from_a_long_list_counts_toward_the_hosts_count_hook()
+    [Theory]
+    [InlineData("remove(f) add(f)")]
+    [InlineData("remove(g)")]   // it has a handler, but isn't on the event
+    public void Removing_from_a_long_list_counts_toward_the_hosts_count_hook(string code)
     {
         const int Count = 1000, Handlers = 5000, Times = 100;
         var engine = Engine();
         var events = 0;
-        engine.Run($"function f() end for i = 1, {Handlers} do add(f) end");
+        engine.Run($"function f() end function g() end add_asked(g) for i = 1, {Handlers} do add(f) end");
+        var g = engine.Handler<HitHandler>(engine.Global("g").AsFunction());
         engine.MainThread.SetHook(engine.CreateFunction("hook", (ref _) => ++events * 0), LuaHookMask.Count, Count);
-        engine.Run($"for i = 1, {Times} do remove(f) add(f) end for i = 1, {Handlers * Times} do end");
-        Assert.InRange(events, Handlers * Times / Count, 2 * Handlers * Times / Count);
+        engine.Run($"for i = 1, {Times} do {code} end for i = 1, {Handlers * Times} do end");
+        Assert.InRange(events, 2 * Handlers * Times / Count, 3 * Handlers * Times / Count);
         Assert.Equal(Handlers, _source.Count);
+        GC.KeepAlive(g);
     }
 
     [Fact]

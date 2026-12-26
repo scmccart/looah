@@ -45,20 +45,32 @@ public sealed partial class LuaEngine
     /// An exception filter, false always: gives an error that leaves a handler its traceback, while the frames it passed are in
     /// place, if the host gets it (<see cref="LuaEngineOptions.HandlerError"/>).
     /// </summary>
-    internal bool TraceHandlerError(LuaException error) =>
-        Options.HandlerError is not null && AttachTraceback(Current, depth: -1, error);
+    /// <remarks>Finding the frames to print counts as instructions, as a script chooses how many there are.</remarks>
+    internal bool TraceHandlerError(LuaException error)
+    {
+        if (Options.HandlerError is not null && error.LuaTraceback is null)
+        {
+            Current.CountSteps(Current.Depth + 1L);
+            AttachTraceback(Current, depth: -1, error);
+        }
+
+        return false;
+    }
+
+    /// <summary>The handler calls of this engine that are active.</summary>
+    internal int HandlerCalls { get; set; }
 
     /// <summary>
     /// Gives an error of a handler to the host's option, or returns false if it must go on to the code that called the delegate.
     /// </summary>
     /// <remarks>
-    /// That of a call nested too deeply goes on while a script runs. Host functions can be handlers, and raise events: with two
-    /// handlers at each level, stopping the error there would let 2^MaxNesting calls run, without an instruction for a count
-    /// hook to count (engine R4).
+    /// It goes on if that code was called by another handler of this engine, which then fails. Host functions can be handlers,
+    /// and raise events: with two handlers at each level, stopping an error there would let 2^n calls run at n levels, without
+    /// an instruction for a count hook to count (engine R4).
     /// </remarks>
     internal bool ReportHandlerError(LuaException error)
     {
-        if (Options.HandlerError is not { } report || ((error.IsNesting || error.InHandler) && IsRunning))
+        if (Options.HandlerError is not { } report || HandlerCalls > 0)
         {
             return false;
         }

@@ -79,6 +79,7 @@ public sealed record LuaEngineOptions
     /// then returns the default of its type. With null, the default, the exception goes to the code that called the
     /// delegate, and an event's later handlers aren't called.
     /// </summary>
+    /// <remarks>An error in a handler that another handler of the engine caused to be called is the outer one's error too.</remarks>
     public Action<LuaException>? HandlerError { get; init; }
 
     internal void Validate()

@@ -164,14 +164,32 @@ public sealed class GeneratedEventTests : IDisposable
     [Theory]
     [InlineData("pcall(b.fall, b)")]
     [InlineData("xpcall(error, function() b:fall() end)")]
-    public void A_host_function_that_raises_its_own_event_ends_soon(string code)
+    [InlineData("local function deep(n) if n == 0 then b:fall() else deep(n - 1) end end deep(180)", "stack overflow")]
+    public void A_host_function_that_raises_its_own_event_ends_soon(string code, string expected = "")
     {
-        var lua = Create(new() { MaxNesting = 20, HandlerError = e => _errors.Add(e.Message) });
+        var lua = Create(new() { MaxNesting = expected == "" ? 20 : 200, MaxCallDepth = 200, HandlerError = e => _errors.Add(e.Message) });
         lua.Run("b:add_fallen(b.fall) b:add_fallen(b.fall) " + code);
         Assert.InRange(_beacon.Falls, 2, 100);
-        Assert.InRange(_errors.Count, 0, 2);
+        Assert.Equal(2, _errors.Count);
+        Assert.All(_errors, e => Assert.EndsWith(expected, e, StringComparison.Ordinal));
+        _errors.Clear();
         _beacon.Fall();
-        Assert.Contains(_errors, e => e.EndsWith("C stack overflow", StringComparison.Ordinal));
+        Assert.Equal(2, _errors.Count);
+    }
+
+    [Fact]
+    public void An_error_in_a_nested_handler_is_the_outer_ones()
+    {
+        var lua = Create(new() { HandlerError = e => _errors.Add(e.Message) });
+        lua.Run("""
+            b:add_fallen(function() error('inner', 0) end)
+            b:add_lit(function(p) if p == 1 then print(pcall(b.fall, b)) else b:fall() end end)
+            b:light(1)
+            """);
+        Assert.Equal("false\tinner\n", lua.Output);
+        Assert.Empty(_errors);
+        _beacon.Light(2);
+        Assert.Equal(["inner"], _errors);
     }
 
     // script-containment: a mod at its memory limit must not make the host's own code fail.

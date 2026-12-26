@@ -57,7 +57,7 @@ The system SHALL pass a Lua error in a handler to `HandlerError` if the host set
 
 #### Scenario: Handler that raises its own event
 - **WHEN** a script adds a host function twice to the event that the function raises, and calls it, and the option is set
-- **THEN** the script gets a "C stack overflow" error after about as many calls as may be nested
+- **THEN** each of the two handlers fails after at most as many calls as may be nested, and `HandlerError` gets the two errors
 
 ### Requirement: Error objects stay in their engine
 The system SHALL give scripts that catch an error of another engine its text, if its object isn't a string, a number, a boolean or nil.

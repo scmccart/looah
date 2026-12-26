@@ -40,7 +40,7 @@ public ref partial struct LuaCallContext
             return null;
         }
 
-        Engine.Current.CountSteps(Engine.Subscriptions.CountRemoval());
+        Engine.Current.CountSteps(Engine.Subscriptions.CostOfRemoval());
         return handler.CreateDelegate();
     }
 }

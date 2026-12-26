@@ -494,8 +494,8 @@ boss.Hit(1); // the script's handler is gone
 - **.NET's rules apply.** A function added twice is called twice, and removing it takes one away. Removing one that isn't
   there does nothing. Only a function can be added, not a table with `__call`.
 - **Set `HandlerError`.** It gets the Lua errors of handlers and callbacks, and the delegate then returns the default of its
-  type. Without it they are thrown to the code that raised the event, and the handlers after it aren't called. A "C stack
-  overflow" goes on to the script that raised the event, if one did.
+  type. Without it they are thrown to the code that raised the event, and the handlers after it aren't called. If a handler
+  raises another event, an error in that one's handlers is the first handler's error, which it can catch with `pcall`.
 - **Disposing the engine takes its handlers off the events,** so a mod can be reloaded while your objects live on. A delegate
   you kept yourself does nothing from then on. An object to which scripts added more than 16,384 handlers keeps them, as
   taking them off could take hours. They do nothing either, and nor do those added through a view object that is gone.

@@ -163,12 +163,7 @@ internal static class LuaErrors
 
     /// <summary>"C stack overflow": .NET and Lua calls nested too deeply.</summary>
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
-    public static void CStackOverflow(LuaThread thread)
-    {
-        var error = Create(thread, "C stack overflow", thread.Depth);
-        error.IsNesting = true;
-        throw error;
-    }
+    public static void CStackOverflow(LuaThread thread) => Run(thread, "C stack overflow");
 
     /// <summary>An error raised while an error handler was running (LUA_ERRERR).</summary>
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]

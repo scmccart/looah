@@ -49,7 +49,7 @@ The generated method has the `try`, around converting the arguments too: an engi
 
 If two engines share an object, a script of one can raise an event that a script of the other handles, and catch its error. The error's object would then lead into the other engine, perhaps to functions that only its scripts were given. So where an error that left another engine leaves a host function of this one, it becomes its text, and the original is the inner exception. Strings, numbers, booleans and nil stay as they are. This holds for host functions that call another engine too.
 
-One error goes on in spite of the option: that of calls nested too deeply, while a script runs. A handler can be a host function that raises its own event. Two of them make two calls at each level, so if each level's error stopped there, 2^200 calls would run, without one instruction for a count hook to see. So a script that raises such an event gets the error, and a host that raises it doesn't.
+Only an engine's outermost handler reports its error there. One that ran because another handler raised an event passes it on, and the outer handler fails with it, unless its script catches it. A handler can be a host function that raises its own event. Two of them make two calls at each level, so if each level's error stopped there, 2^200 calls would run, without one instruction for a count hook to see.
 
 Only a `LuaException` goes there, which is also what an exception of a host function in the handler becomes. Anything else, such as a bug in looah, always escapes (types-and-errors R6).
 
@@ -59,7 +59,7 @@ A mod is reloaded by disposing its engine, while the player it subscribed to liv
 
 The list drops an entry once .NET has collected its delegate, and for no other reason. Not when a script removes the function: a method of the host's may have added an equal delegate, or the accessor may remove the first of several, or none. Nor when the object dies: it may be a view made for the call, which passed the delegate on to the real one. That entry counts, but `Dispose` can't take it off, so the delegate stays and does nothing.
 
-A removal counts as an instruction for each entry: .NET copies the event's list, and a script that removes and adds again on a long one could otherwise do hours of work that an instruction budget doesn't see. Those removed since the last collection aren't counted, as most are garbage.
+A removal counts as an instruction for each entry: .NET copies the event's list, and a script that removes and adds again on a long one could otherwise do hours of work that an instruction budget doesn't see. Those removed since the last collection count too, though most are garbage: only the event knows whether a removal took one off, and one that doesn't still searches the list.
 
 .NET copies an event's list to take a delegate off, so removing n of them costs n²/2, and a script may have millions. `Dispose` would then take hours, and no hook could interrupt it. So an object with more than 16,384 subscriptions keeps them, and they do nothing. The bound is on the total work, so many objects near that number share it. If many objects pass their handlers on to one event, the counts don't show it, so `Dispose` also stops once .NET has allocated 2 GB of copies.
 
