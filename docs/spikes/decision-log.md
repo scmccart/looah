@@ -1357,28 +1357,34 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 ### D-096 `LuaScheduler`: jobs that the host pumps, and methods that return tasks
 - **Decided:** `LuaScheduler` runs functions as coroutines, called jobs, as D-028 planned. The host calls `Tick(seconds)` once a frame, or `RunPending()`. A bound method that returns `Task`, `Task<T>`, `ValueTask` or `ValueTask<T>` puts the job that called it to sleep until the task is done:
   - **Time is what the host passes.** The scheduler reads no clock, so a paused or replayed game needs nothing special. A tick resumes the jobs whose task is done, then those whose time has come, then those that yielded before it, and none twice.
-  - **Another thread only adds to a queue.** Lua runs on the thread that pumps. A task wakes its job by a synchronous `ContinueWith` and not by an awaiter: where there is a `SynchronizationContext`, an awaiter's callback goes to the thread pool, and a task completed just before a tick could miss it.
+  - **Each pump looks at the tasks that jobs wait for,** and Lua runs on the thread that pumps. The spike had tasks call back and queue their coroutine (D-028). Such a callback goes to the thread pool where there is a `SynchronizationContext`, or if the task was made with `RunContinuationsAsynchronously`, and then misses a tick that follows at once. It also keeps a stopped job for as long as its task runs.
+  - **A wait counts once the coroutine has yielded for it.** A host function can ask for one and then throw, and the script can catch that and wait for something else.
   - **Only the scheduler resumes a job.** A script can get its thread with `coroutine.running()`. If it could resume it, a `wait` would return early, and its timer would later wake the job from some other yield. `coroutine.resume` therefore refuses, as for a coroutine that isn't suspended.
   - **Only a job can wait, not a coroutine it made.** Passing such a wait on to the scheduler would change what the script's `coroutine.resume` returns. A task that is done already gives its result anywhere.
   - **`wait` is opt-in,** with `engine.Open(scheduler)`, and scripts can't start jobs: their number is the host's.
   - **Errors go to somebody.** Those of `RunAsync` go to its task. Those of `Start` go to `HandlerError`, as an event handler's do (D-093), and with none set are thrown by the call that ran the job.
   - **A running job that is stopped ends when it next waits,** so that a creature's script can remove the creature. A cancellation token can be cancelled on any thread, so it only has the next pump stop the job.
-  - **`ref`, `out` and `Span` parameters can't be combined with a task** (LUA004): the call that they belong to is over before the task is.
+  - **`ref`, `out` and `Span` parameters can't be combined with a task** (LUA004): the call that they belong to is over before the task is. Nor can an operator return one (LUA005), as .NET code waits for its result.
 - **Alternatives:** a clock of the scheduler's own, which a host can't pause; a `SynchronizationContext` that runs Lua, which hides when scripts run; returning the task to scripts as an object with an `await` function, which every script would have to call; letting `wait` block outside jobs.
 - **Evidence:** `SchedulerBenchmarks` and `ScriptBenchmarks`. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores:
 
   | Work | Time | Allocated |
   |---|---:|---:|
-  | a tick, 10,000 jobs wait and none is due | 5 ns | 0 B |
-  | a job resumed by its time, 2,500 of 10,000 due | 163 ns | 0 B |
-  | a job resumed that yielded | 72 ns | 0 B |
-  | a task made, awaited and completed | 131 ns | 208 B, all .NET's |
-  | a job started that ends at once | 74 ns | 64 B, the `LuaJob` |
+  | a tick, 10,000 jobs wait for a time and none is due | 6 ns | 0 B |
+  | a tick, 10,000 jobs wait for tasks and none is done | 39 µs | 0 B |
+  | a job resumed by its time, 2,500 of 10,000 due | 188 ns | 0 B |
+  | a job resumed that yielded | 88 ns | 0 B |
+  | a task made, awaited and completed | 98 ns | 96 B, the task's |
+  | a job started that ends at once | 81 ns | 88 B, the `LuaJob` |
 
-  `coroutine.resume` has one more check. It doesn't show: two runs of the `coroutines` script took 2.47 and 2.41 ms before, and 2.43 and 2.41 ms after.
+  With callbacks from tasks and simpler queues, a resume took 163 and 72 ns, and an await 131 ns and 208 B. `coroutine.resume` has one more check. It doesn't show: two runs of the `coroutines` script took 2.39 and 2.42 ms before, and 2.43 and 2.41 ms after.
 - **Costs:**
+  - Every pump looks at every awaited task, 4 ns for each.
   - A job whose task never completes stays until the host stops it.
+  - A job has the count hook that the main thread had when it started, as any coroutine has. A host that sets an instruction budget later doesn't bind the jobs it has.
+  - Time is a sum of `double`s: ten ticks of 0.1 aren't quite 1, and `wait(1)` takes eleven.
+  - An awaited task's result counts against the memory limit when the job gets it, and not before.
   - Stopping a job doesn't cancel the .NET task that it waits for.
   - A host that blocks on `RunAsync`'s task on the pumping thread waits for ever, and code after its `await` isn't on that thread unless a `SynchronizationContext` sees to it.
   - A method whose task isn't done has been called by the time a caller that is no job gets its error.
-- **Revisit if:** hosts want contracts with `Task` members, `IAsyncEnumerable`, or tasks cancelled with their job.
+- **Revisit if:** hosts want contracts with `Task` members, `IAsyncEnumerable`, or tasks cancelled with their job; or have so many jobs awaiting tasks that looking at them shows.
