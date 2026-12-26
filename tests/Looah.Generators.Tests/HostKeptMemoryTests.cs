@@ -31,6 +31,7 @@ public sealed class HostKeptMemoryTests
     [InlineData("local n, t = {}, {} for i = 1, 1e4 do n['k' .. i] = i end for i = 1, 200 do t[i] = h:make() t[i].prices = n end")]
     [InlineData("local n, t = {}, {} for i = 1, 1e4 do n[i] = i end for i = 1, 2000 do t[i] = h:make() t[i].options = { numbers = n } end")]
     [InlineData("local c, t = {}, {} for i = 1, 150 do c = { child = c } end for i = 1, 1e4 do t[i] = h:make() t[i].tree = c end")]
+    [InlineData("local c, t = {}, {} for i = 1, 150 do c = { child = c } end for i = 1, 1e4 do t[i] = h:make() t[i].options = { tree = c } end")]
     public void What_a_conversion_makes_counts(string source) => AssertRefused(source);
 
     [Fact]
@@ -137,6 +138,8 @@ public partial struct KeeperOptions
     public LuaTable? Extra { get; set; }
 
     public double[]? Numbers { get; set; }
+
+    public KeeperTree? Tree { get; set; }
 }
 
 [LuaTable]

@@ -50,42 +50,6 @@ internal sealed class HostKept
         }
     }
 
-    /// <summary>Counts a bound object. What it takes only the host knows, so a small one's size stands for it.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void KeepBound(MemoryBudget memory, object value) => Keep(memory, value, LuaReading.ObjectSize);
-
-    /// <summary>Counts what <see cref="LuaConvert{T}"/> made of <paramref name="value"/>, if it is a Lua object, a bound one or a long string.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void KeepConverted<T>(MemoryBudget memory, LuaValue value, T result)
-    {
-        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-        {
-            KeepReference(memory, value, result);
-        }
-    }
-
-    private void KeepReference<T>(MemoryBudget memory, LuaValue value, T result)
-    {
-        if (ViewElement<T>.IsLua)
-        {
-            if (value.AsObject() is { } o)
-            {
-                Keep(memory, o, 0);
-            }
-        }
-        else if (result is string text)
-        {
-            if (MemoryBudget.TextBytes(text.Length) is >= MinBytes and var bytes)
-            {
-                Keep(memory, text, bytes);
-            }
-        }
-        else if (!typeof(T).IsValueType && value.IsUserdata && result is not null)
-        {
-            KeepBound(memory, result);
-        }
-    }
-
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool Knows(object value, int hash)
     {
@@ -246,5 +210,49 @@ internal sealed class HostKept
         public long Bytes;   // 0 for a Lua object
         public int Hash;
         public int Next;   // the next entry of the bucket, or -1
+    }
+}
+
+/// <summary>Counts what the host is about to get (<see cref="HostKept.Keep"/>), with the engine's budget.</summary>
+internal static class HostKeeping
+{
+    /// <summary>Counts a Lua object, or one of .NET's that takes <paramref name="bytes"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void Keep(this LuaEngine engine, object value, long bytes) => engine.Kept.Keep(engine.Memory, value, bytes);
+
+    /// <summary>Counts a bound object. What it takes only the host knows, so a small one's size stands for it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void KeepBound(this LuaEngine engine, object value) => engine.Keep(value, LuaReading.ObjectSize);
+
+    /// <summary>Counts what <see cref="LuaConvert{T}"/> made of <paramref name="value"/>, if it is a Lua object, a bound one or a long string.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void KeepConverted<T>(this LuaEngine engine, LuaValue value, T result)
+    {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+        {
+            KeepReference(engine, value, result);
+        }
+    }
+
+    private static void KeepReference<T>(LuaEngine engine, LuaValue value, T result)
+    {
+        if (ViewElement<T>.IsLua)
+        {
+            if (value.AsObject() is { } o)
+            {
+                engine.Keep(o, 0);
+            }
+        }
+        else if (result is string text)
+        {
+            if (MemoryBudget.TextBytes(text.Length) is >= HostKept.MinBytes and var bytes)
+            {
+                engine.Keep(text, bytes);
+            }
+        }
+        else if (!typeof(T).IsValueType && value.IsUserdata && result is not null)
+        {
+            engine.KeepBound(result);
+        }
     }
 }

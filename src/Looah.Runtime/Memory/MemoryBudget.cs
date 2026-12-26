@@ -13,7 +13,8 @@ namespace Looah;
 /// instruction. Weak tables are the exception. How many of their entries are dead when they grow is the collector's doing,
 /// and a weak key's value is held, and counted, until the key has been collected (D-081). So before a refusal that such
 /// values could prevent, the budget has .NET collect (<see cref="TryCollect"/>). So are bound objects, whose
-/// <see cref="IdentityMap"/> has dead entries in the same way.</para>
+/// <see cref="IdentityMap"/> has dead entries in the same way, and what scripts gave to the host (<see cref="HostGrowth"/>,
+/// <see cref="HostKept"/>).</para>
 /// <para>Only what a running script allocates is refused. What the host makes between calls counts, and brings the next
 /// measurement nearer, but it always succeeds: a host can then clear a global after a script filled the budget.</para>
 /// </remarks>

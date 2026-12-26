@@ -1161,5 +1161,5 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   A copy of the whole table, five entries and a nested object, takes 97 ns and 184 B. The nanosecond more is mostly what bounds a conversion (`LuaReading`), which a number doesn't need. A special case for numbers was left out as not worth its code.
 - **Costs:**
   - A collection or shape in a view is copied at each read and written whole.
-  - **Open:** a table that a script assigns to a host object's property is held by the host, and a measurement of the script's memory doesn't see it there. By chaining tables through a `LuaTable` property, `h.leader = { prev = h.leader, pad = pad }`, a script held 114 MB under a limit of 8 MB. Bindings had this gap before views, and a view property has it too. It needs a change of its own.
+  - A table that a script assigned to a host object's property wasn't counted against the memory limit there. D-090 closed that gap.
 - **Revisit if:** hosts want a live list over a table's array part, or defaults other than null.

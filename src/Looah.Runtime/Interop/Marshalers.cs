@@ -125,7 +125,7 @@ public readonly struct LuaBindingMarshaler<T, TBinding> : ILuaMarshaler<T>
             return reading.Fail(binding.Expected, value);
         }
 
-        reading.Engine.Kept.KeepBound(reading.Engine.Memory, result);
+        reading.Engine.KeepBound(result);
         return true;
     }
 }
@@ -205,34 +205,37 @@ public readonly struct LuaArrayMarshaler<T, TMarshaler> : ILuaMarshaler<T[]>, IL
     /// <inheritdoc/>
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T[] result)
     {
-        result = null;
         var start = reading.Uncounted;
-        if (value.IsUserdata)
+        if (!TryRead(ref reading, value, out result))
         {
-            if (!LuaSequence.TryTakeView<T, TMarshaler>(ref reading, value, out var view))
-            {
-                return false;
-            }
-
-            result = [.. view];
-        }
-        else
-        {
-            if (!LuaSequence.TryEnter<T>(ref reading, value, out var table, out var count))
-            {
-                return false;
-            }
-
-            var items = count == 0 ? [] : new T[count];
-            if (!LuaSequence.TryFill<T, TMarshaler>(ref reading, table, items))
-            {
-                return false;
-            }
-
-            result = items;
+            return false;
         }
 
         reading.Keep(result, start);
+        return true;
+    }
+
+    private static bool TryRead(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T[] result)
+    {
+        if (value.IsUserdata)
+        {
+            result = LuaSequence.TryTakeView<T, TMarshaler>(ref reading, value, out var view) ? [.. view] : null;
+            return result is not null;
+        }
+
+        result = null;
+        if (!LuaSequence.TryEnter<T>(ref reading, value, out var table, out var count))
+        {
+            return false;
+        }
+
+        var items = count == 0 ? [] : new T[count];
+        if (!LuaSequence.TryFill<T, TMarshaler>(ref reading, table, items))
+        {
+            return false;
+        }
+
+        result = items;
         return true;
     }
 
@@ -259,35 +262,38 @@ public readonly struct LuaListMarshaler<T, TMarshaler> : ILuaMarshaler<List<T>>
     /// <inheritdoc/>
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out List<T> result)
     {
-        result = null;
         var start = reading.Uncounted;
-        if (value.IsUserdata)
+        if (!TryRead(ref reading, value, out result))
         {
-            if (!LuaSequence.TryTakeView<T, TMarshaler>(ref reading, value, out var view))
-            {
-                return false;
-            }
-
-            result = [.. view];
-        }
-        else
-        {
-            if (!LuaSequence.TryEnter<T>(ref reading, value, out var table, out var count))
-            {
-                return false;
-            }
-
-            var items = new List<T>(count);
-            CollectionsMarshal.SetCount(items, count);
-            if (!LuaSequence.TryFill<T, TMarshaler>(ref reading, table, CollectionsMarshal.AsSpan(items)))
-            {
-                return false;
-            }
-
-            result = items;
+            return false;
         }
 
         reading.Keep(result, start);
+        return true;
+    }
+
+    private static bool TryRead(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out List<T> result)
+    {
+        result = null;
+        if (value.IsUserdata)
+        {
+            result = LuaSequence.TryTakeView<T, TMarshaler>(ref reading, value, out var view) ? [.. view] : null;
+            return result is not null;
+        }
+
+        if (!LuaSequence.TryEnter<T>(ref reading, value, out var table, out var count))
+        {
+            return false;
+        }
+
+        var items = new List<T>(count);
+        CollectionsMarshal.SetCount(items, count);
+        if (!LuaSequence.TryFill<T, TMarshaler>(ref reading, table, CollectionsMarshal.AsSpan(items)))
+        {
+            return false;
+        }
+
+        result = items;
         return true;
     }
 }

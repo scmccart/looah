@@ -27,7 +27,7 @@ An object is found by its identity hash, so a table passed at each call has one 
 
 ### D3: .NET objects count from 256 bytes
 
-A string or copied collection is an object of its own, and counts with what was made for it. Below 256 bytes a handle would cost about as much as what it counts. Each string or collection within a larger conversion is judged by itself, so one in a struct counts although the struct can't be watched. The rest of a class made of a table counts with that object.
+A string or copied collection is an object of its own, and counts with what was made for it. Below 256 bytes a handle would cost about as much as what it counts. Each string, collection or class within a larger conversion is judged by itself, so one in a struct counts although the struct can't be watched. What is left out is less than 256 bytes for each member of the struct, a number the host's type fixes and no script can grow.
 
 A bound object counts 64 bytes, as only the host knows more.
 

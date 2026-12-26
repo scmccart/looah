@@ -231,12 +231,13 @@ public ref struct LuaCallContext
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly T Argument<T>(int index)
     {
-        if (!LuaConvert<T>.TryFromLua(Engine, this[index], out var result))
+        var value = this[index];
+        if (!LuaConvert<T>.TryFromLua(Engine, value, out var result))
         {
             ConversionError<T>(index);
         }
 
-        Engine.Kept.KeepConverted(Engine.Memory, this[index], result);
+        Engine.KeepConverted(value, result);
         return result;
     }
 

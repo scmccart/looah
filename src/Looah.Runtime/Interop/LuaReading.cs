@@ -45,6 +45,7 @@ public ref struct LuaReading
         ArgumentNullException.ThrowIfNull(engine);
         Engine = engine;
         _entries = engine.Options.MaxConvertedEntries;
+        _holds = true;
     }
 
     /// <summary>The engine the value belongs to.</summary>
@@ -97,38 +98,38 @@ public ref struct LuaReading
         }
     }
 
-    /// <summary>As <see cref="Keep"/>, for the result of the whole conversion.</summary>
+    /// <summary>As <see cref="Keep"/>, for the result of a conversion of any type: of the whole one, or of a member.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void KeepResult<T>(T result)
+    internal void KeepResult<T>(T result, long from = 0)
     {
         if (!typeof(T).IsValueType && result is not null)
         {
-            Keep(result, 0);
+            Keep(result, from);
         }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void KeepAll(object made, long bytes)
     {
-        Engine.Kept.Keep(Engine.Memory, made, bytes);
+        Engine.Keep(made, bytes);
         _apart += bytes;
     }
 
     /// <summary>Whether <see cref="Hold"/> does anything: not in a collection that a measurement looks into itself.</summary>
-    internal readonly bool Holds => _holds || !_noted;
+    internal readonly bool Holds => _holds;
 
     /// <summary>Notes a Lua value in what is made, which a measurement couldn't find there.</summary>
     /// <returns>False if that is too many.</returns>
     internal bool Hold(LuaValue value)
     {
-        if (!Holds || value.AsObject() is not { } held)
+        if (!_holds || value.AsObject() is not { } held)
         {
             return true;
         }
 
         if (!_noted)
         {
-            Engine.Kept.Keep(Engine.Memory, held, 0);
+            Engine.Keep(held, 0);
             return true;
         }
 
@@ -171,7 +172,14 @@ public ref struct LuaReading
         where TMarshaler : ILuaMarshaler<T>
     {
         var value = table.RawGet(key);
-        return (TryTake(1) && TMarshaler.TryFromLua(ref this, value, out result)) || Fail<T, TMarshaler>(value, key, out result);
+        var start = Uncounted;
+        if (!TryTake(1) || !TMarshaler.TryFromLua(ref this, value, out result))
+        {
+            return Fail<T, TMarshaler>(value, key, out result);
+        }
+
+        KeepResult(result, start);   // it may be in a struct, which can't be watched itself
+        return true;
     }
 
     /// <summary>

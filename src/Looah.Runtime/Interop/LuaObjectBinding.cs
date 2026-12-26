@@ -380,7 +380,7 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
     public T Argument(ref LuaCallContext c, int index)
     {
         var result = Checked(ref c, index);
-        Engine.Kept.KeepBound(Engine.Memory, result);
+        Engine.KeepBound(result);
         return result;
     }
 
@@ -405,7 +405,7 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
             value.TypeError(Expected);
         }
 
-        Engine.Kept.KeepBound(Engine.Memory, result);
+        Engine.KeepBound(result);
         return result;
     }
 
@@ -555,7 +555,7 @@ public readonly ref struct LuaAssignment
             Fail(LuaConvert<TValue>.Explain(_binding.Engine, Value), LuaConvert<TValue>.Expected(_binding.Engine));
         }
 
-        _binding.Engine.Kept.KeepConverted(_binding.Engine.Memory, Value, result);
+        _binding.Engine.KeepConverted(Value, result);
         return result;
     }
 
