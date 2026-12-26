@@ -18,6 +18,9 @@ internal enum HandlerRole
     /// <summary>The <c>object sender</c> of a .NET event: the object if the binding has it, or nil.</summary>
     Sender,
 
+    /// <summary>Nil: the sender in a module, for which scripts have no object.</summary>
+    Nil,
+
     /// <summary>A plain <c>EventArgs</c>, which says nothing: the function doesn't get it.</summary>
     LeftOut,
 }

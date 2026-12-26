@@ -173,6 +173,11 @@ internal static class Symbols
 
     public static bool IsRuntimeType(ITypeSymbol type, string name) => IsTypeIn(RuntimeNames.Namespace, type, name);
 
+    /// <summary>Whether a method's parameters are an engine and a table, as those of some generated members are.</summary>
+    public static bool TakesEngineAndTable(IMethodSymbol method) =>
+        method.Parameters.Length == 2 && IsRuntimeType(method.Parameters[0].Type, RuntimeNames.EngineType)
+        && IsRuntimeType(method.Parameters[1].Type, RuntimeNames.TableType);
+
     public static bool IsSystemType(ITypeSymbol type, string name) => IsTypeIn("System", type, name);
 
     private static bool IsTypeIn(string @namespace, ITypeSymbol type, string name) =>

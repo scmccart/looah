@@ -8,9 +8,11 @@ namespace Looah.Generators;
 /// <param name="ownEngine">The engine, as an expression in those functions.</param>
 internal abstract class MemberWriter(BindingModel model, string ownEngine) : CodeWriter
 {
+    protected BindingModel Model { get; } = model;
+
     protected void Handlers()
     {
-        foreach (var handler in model.Handlers)
+        foreach (var handler in Model.Handlers)
         {
             Handler(handler.Type, handler.Target, handler.Handler!);
         }
@@ -53,8 +55,8 @@ internal abstract class MemberWriter(BindingModel model, string ownEngine) : Cod
             return parameter.Role switch
             {
                 HandlerRole.LeftOut => null,
-                HandlerRole.Sender when model.Form == BindingForm.Module => "default", // scripts have no object for it
-                HandlerRole.Sender => $"{argument} is {model.BoundType} self ? {Engine}.Binding<{model.Binding}>().ToLua(self) : default",
+                HandlerRole.Nil => "default",
+                HandlerRole.Sender => $"{argument} is {Model.BoundType} self ? {Engine}.Binding<{Model.Binding}>().ToLua(self) : default",
                 _ => ToLua(parameter.Conversion!, argument, Engine),
             };
         }
@@ -144,7 +146,7 @@ internal abstract class MemberWriter(BindingModel model, string ownEngine) : Cod
         else if (method.Self != SelfForm.Static)
         {
             Open($"{method.Target} += c.Subscribe{types}({n}, self, static (source, handler) =>");
-            Line($"var self = ({model.BoundType})source;");
+            Line($"var self = ({Model.BoundType})source;");
             Line($"{method.Target} -= ({handler.Type})handler;");
             Close(");");
         }
@@ -339,5 +341,5 @@ internal abstract class MemberWriter(BindingModel model, string ownEngine) : Cod
 
     /// <summary>The binding a type converts through, which needs no lookup if it is the one being written.</summary>
     protected string Binding(Conversion conversion, string? engine = null) =>
-        conversion.Target == model.Binding && engine is null ? "base" : $"{engine ?? ownEngine}.Binding<{conversion.Target}>()";
+        conversion.Target == Model.Binding && engine is null ? "base" : $"{engine ?? ownEngine}.Binding<{conversion.Target}>()";
 }

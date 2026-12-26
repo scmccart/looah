@@ -3,32 +3,31 @@ namespace Looah.Generators;
 /// <summary>Prints the part of a <c>[LuaModule]</c> class that makes it a library.</summary>
 internal sealed class ModuleWriter(BindingModel model) : MemberWriter(model, "c.Engine")
 {
-    private readonly BindingModel _model = model;
+    private const string Kind = "Function";
 
     protected override void Type()
     {
-        var (values, functions) = _model.OfClass;
-        Open($"{_model.Declaration} : {RuntimeNames.Library}");
+        var (values, functions) = Model.OfClass;
+        Open($"{Model.Declaration} : {RuntimeNames.Library}");
         Line("/// <inheritdoc/>");
-        Line($"public override string Name => {Literal(_model.LuaName)};");
+        Line($"public override string Name => {Literal(Model.LuaName)};");
         Line();
         Line("/// <inheritdoc/>");
         Open($"public override void Install({RuntimeNames.Engine} engine)");
-        Line($"var table = {(_model.IsGlobal ? "engine.Globals" : $"engine.CreateTable(0, {Number(values.Count + functions.Count)})")};");
+        Line($"var table = {(Model.IsGlobal ? "engine.Globals" : $"engine.CreateTable(0, {Number(values.Count + functions.Count)})")};");
         for (var i = 0; i < functions.Count; i++)
         {
-            var name = Literal(functions[i].Name);
-            Line($"table[engine.CreateString({name})] = engine.CreateFunction({name}, {FunctionName(Kind, i)});");
+            SetField("table", functions[i].Name, $"engine.CreateFunction({Literal(functions[i].Name)}, {FunctionName(Kind, i)})");
         }
 
         foreach (var value in values)
         {
-            Line($"table[engine.CreateString({Literal(value.Name)})] = {ToLua(value.Conversion, value.Get!, "engine")};");
+            SetField("table", value.Name, ToLua(value.Conversion, value.Get!, "engine"));
         }
 
-        if (!_model.IsGlobal)
+        if (!Model.IsGlobal)
         {
-            Line($"engine.Globals[engine.CreateString({Literal(_model.LuaName)})] = table;");
+            SetField("engine.Globals", Model.LuaName, "table");
         }
 
         Line($"{RuntimeNames.InstallHook}(engine, table);");
@@ -39,6 +38,4 @@ internal sealed class ModuleWriter(BindingModel model) : MemberWriter(model, "c.
         Methods(functions, Kind);
         Handlers();
     }
-
-    private const string Kind = "Function";
 }

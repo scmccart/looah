@@ -182,7 +182,9 @@ internal static class BindingResolver
         Conversion? ResolveHandler(Conversion conversion, HandlerModel handler, SourcePlace place, List<Problem> found)
         {
             var parameters = handler.Parameters
-                .Select(p => p.Conversion is null ? p : Convert(p.Conversion, place, bound, found) is { } known ? p with { Conversion = known } : null)
+                .Select(p => p.Role == HandlerRole.Sender && model.Form == BindingForm.Module ? p with { Role = HandlerRole.Nil }
+                    : p.Conversion is null ? p
+                    : Convert(p.Conversion, place, bound, found) is { } known ? p with { Conversion = known } : null)
                 .ToList();
             var result = handler.Result is null ? null : Convert(handler.Result, place, bound, found);
             if (parameters.Contains(null) || (handler.Result is not null && result is null))

@@ -75,7 +75,7 @@ internal static class RuntimeNames
     public const string CallContext = "global::Looah.LuaCallContext";
     public const string Assignment = "global::Looah.LuaAssignment";
     public const string Library = "global::Looah.LuaLibrary";
-    public const string ObjectBinding ="global::Looah.LuaObjectBinding";
+    public const string ObjectBinding = "global::Looah.LuaObjectBinding";
     public const string BindingInterface = "global::Looah.ILuaBinding";
     public const string ObjectInterface = "global::Looah.ILuaObject";
     public const string Marshal = "global::Looah.LuaMarshal";

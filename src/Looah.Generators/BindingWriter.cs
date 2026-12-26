@@ -9,47 +9,45 @@ namespace Looah.Generators;
 /// </remarks>
 internal sealed class BindingWriter(BindingModel model) : MemberWriter(model, "base.Engine")
 {
-    private readonly BindingModel _model = model;
-
     protected override void Type()
     {
-        var isObject = _model.Form == BindingForm.Object;
-        var name = isObject ? RuntimeNames.NestedBinding : _model.Declaration.Substring(_model.Declaration.LastIndexOf(' ') + 1);
-        var bases = $"{RuntimeNames.ObjectBinding}<{_model.BoundType}>, {RuntimeNames.BindingInterface}<{name}>";
+        var isObject = Model.Form == BindingForm.Object;
+        var name = isObject ? RuntimeNames.NestedBinding : Model.Declaration.Substring(Model.Declaration.LastIndexOf(' ') + 1);
+        var bases = $"{RuntimeNames.ObjectBinding}<{Model.BoundType}>, {RuntimeNames.BindingInterface}<{name}>";
         if (isObject)
         {
-            Open($"{_model.Declaration} : {RuntimeNames.ObjectInterface}");
+            Open($"{Model.Declaration} : {RuntimeNames.ObjectInterface}");
             Line($"{RuntimeNames.ObjectBinding} {RuntimeNames.ObjectInterface}.GetLuaBinding({RuntimeNames.Engine} engine) => engine.Binding<{name}>();");
             Line();
             Line("/// <summary>How scripts see the class.</summary>");
-            Open($"public {(_model.Extends is null ? "" : "new ")}sealed class {name} : {bases}");
+            Open($"public {(Model.Extends is null ? "" : "new ")}sealed class {name} : {bases}");
         }
         else
         {
-            Open($"{_model.Declaration} : {bases}");
+            Open($"{Model.Declaration} : {bases}");
         }
 
         Constructor(name);
         Line();
         Line($"public static {name} Create({RuntimeNames.Engine} engine) => new {name}(engine);");
-        Properties(_model.OfObjects.Properties, "Property", _model.BoundType + " self, ", "self, ");
-        Properties(_model.OfClass.Properties, "StaticProperty", "", "");
-        Methods(_model.OfObjects.Methods, "Method");
-        Methods(_model.OfClass.Methods, "StaticMethod");
-        Methods(_model.Metamethods, "Metamethod");
+        Properties(Model.OfObjects.Properties, "Property", Model.BoundType + " self, ", "self, ");
+        Properties(Model.OfClass.Properties, "StaticProperty", "", "");
+        Methods(Model.OfObjects.Methods, "Method");
+        Methods(Model.OfClass.Methods, "StaticMethod");
+        Methods(Model.Metamethods, "Metamethod");
         Handlers();
     }
 
     private void Constructor(string name)
     {
         Line($"private {name}({RuntimeNames.Engine} engine)");
-        Line($"    : base(engine, {Literal(_model.LuaName)}{(_model.Identity ? "" : ", identity: false")}{(_model.Extends is null ? "" : $", extends: engine.Binding<{_model.Extends}>()")})");
+        Line($"    : base(engine, {Literal(Model.LuaName)}{(Model.Identity ? "" : ", identity: false")}{(Model.Extends is null ? "" : $", extends: engine.Binding<{Model.Extends}>()")})");
         Open();
-        DefineProperties(_model.OfObjects.Properties, "Property");
-        DefineMethods(_model.OfObjects.Methods, "Method");
-        DefineProperties(_model.OfClass.Properties, "StaticProperty");
-        DefineMethods(_model.OfClass.Methods, "StaticMethod");
-        DefineMethods(_model.Metamethods, "Metamethod");
+        DefineProperties(Model.OfObjects.Properties, "Property");
+        DefineMethods(Model.OfObjects.Methods, "Method");
+        DefineProperties(Model.OfClass.Properties, "StaticProperty");
+        DefineMethods(Model.OfClass.Methods, "StaticMethod");
+        DefineMethods(Model.Metamethods, "Metamethod");
         Close();
     }
 

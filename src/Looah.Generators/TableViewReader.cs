@@ -86,7 +86,7 @@ internal static class TableViewReader
             : Bases(type).Any() ? "it has a base class."
             : type.DeclaringSyntaxReferences.Any(r => r.GetSyntax(cancel) is TypeDeclarationSyntax { ParameterList: not null })
                 ? "it has a primary constructor, and the generated one takes the engine and the table."
-            : type.InstanceConstructors.Any(IsGenerated)
+            : type.InstanceConstructors.Any(TakesEngineAndTable)
                 ? "it has a constructor that takes an engine and a table, which is the generated one. Give yours another parameter and call that with 'this(engine, table)'."
 
             // Fields in two parts of a struct have no order, of which the compiler warns in the host's code.
@@ -96,10 +96,6 @@ internal static class TableViewReader
             : null;
         return why is not null ? $"'{type.Name}' can't be a view: {why}" : WhyNotNamed(type, RuntimeNames.NestedView, RuntimeNames.ViewField);
     }
-
-    private static bool IsGenerated(IMethodSymbol constructor) =>
-        constructor.Parameters.Length == 2 && IsRuntimeType(constructor.Parameters[0].Type, RuntimeNames.EngineType)
-        && IsRuntimeType(constructor.Parameters[1].Type, RuntimeNames.TableType);
 
     private static string? WhyNot(IPropertySymbol property, AttributeData? mark) =>
         property.IsIndexer ? "it is an indexer."

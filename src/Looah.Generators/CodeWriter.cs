@@ -98,6 +98,9 @@ internal abstract class CodeWriter
     protected void OpenTryFromLua(string type) =>
         Open($"public static bool TryFromLua(ref {RuntimeNames.Reading} reading, {RuntimeNames.Value} value, [global::System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out {type} result)");
 
+    /// <summary>Prints the store of a value in a table, where the engine is in <c>engine</c>.</summary>
+    protected void SetField(string table, string name, string value) => Line($"{table}[engine.CreateString({Literal(name)})] = {value};");
+
     protected static string Literal(string text) => SymbolDisplay.FormatLiteral(text, quote: true);
 
     protected static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
