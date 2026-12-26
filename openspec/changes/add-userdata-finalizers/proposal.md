@@ -34,6 +34,6 @@ Lua 5.1 runs a userdata's `__gc` metamethod once the userdata is garbage (§2.10
 ## Impact
 
 - Code: a sentinel object and its queue in `Looah.Runtime`, `LuaUserdata`, `WeakStore`, the interpreter's way out of its loop; `newproxy`, `collectgarbage` and `io` in `Looah.StdLib`.
-- New public API: `LuaEngine.RunFinalizers()`, `LuaEngine.KeepForFinalizer(LuaUserdata)`, `LuaCallContext.CollectThen(LuaContinuation)`.
+- New public API: `LuaEngine.RunFinalizers()`, `LuaEngine.KeepForFinalizer(LuaUserdata)`, `LuaCallContext.CollectThen(LuaContinuation, bool raiseErrors = false)`.
 - A userdata grows by 8 bytes.
 - Decisions: D-097. It completes D-031, and changes D-073, D-077, D-079 and D-081.

@@ -321,7 +321,7 @@ internal sealed class IoState : IDisposable, ILuaMemoryHolder
     // open-file limit.
     private LuaIoResult Admit() =>
         Disposed ? LuaIoResult.Failure(LuaIoResult.BadFile)
-        : _open.Count >= Options.MaxOpenFiles ? LuaIoResult.Failure(LuaIoResult.TooManyOpenFiles)
+        : IsFull ? LuaIoResult.Failure(LuaIoResult.TooManyOpenFiles)
         : LuaIoResult.Success;
 
     // Opens the handle made by Wrap. Nothing here can fail.

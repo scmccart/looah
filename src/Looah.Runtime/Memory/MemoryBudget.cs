@@ -94,10 +94,7 @@ internal sealed class MemoryBudget
     {
         Charge(FinalizerSize);
         userdata.Finalizer = Finalizers.Add(userdata);
-        if (Finalizers.HasWaiting)
-        {
-            _engine.RequestFinalizers();
-        }
+        _engine.RequestFinalizers();
     }
 
     /// <summary>
@@ -204,11 +201,7 @@ internal sealed class MemoryBudget
 
         var live = trace.Finish(Finalizers) + _engine.MeasureIds(trace) + InFlight;
         WeakSweeper.EndRelease(released);
-        if (Finalizers.HasWaiting)
-        {
-            _engine.RequestFinalizers();   // so what doesn't count goes soon, before a script can add to it
-        }
-
+        _engine.RequestFinalizers();   // so what doesn't count goes soon, before a script can add to it
         Measurements++;
         Remaining = _granted = live > Max ? 0 : Math.Max(Max - live, _slack);
         if (_engine.IsRunning)
@@ -323,10 +316,7 @@ internal sealed class MemoryBudget
             GC.Collect();
             GC.WaitForPendingFinalizers();
             Finalizers.Recount();
-            if (Measure() + bytes <= Max)
-            {
-                return true;
-            }
+            return Measure() + bytes <= Max;
         }
 
         if (_trace!.WithoutWeakKeys + InFlight + least > Max || !_engine.Options.AllowCollect)

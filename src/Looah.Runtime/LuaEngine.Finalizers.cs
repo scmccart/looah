@@ -10,7 +10,7 @@ public sealed partial class LuaEngine
 
     private bool _finalizing;
 
-    /// <summary>Finalizers wait, and a script made one more: they run when the innermost loop next leaves.</summary>
+    /// <summary>Finalizers are to run when the innermost loop next leaves (<see cref="RequestFinalizers"/>).</summary>
     internal bool FinalizersRequested;
 
     /// <summary>
@@ -61,33 +61,50 @@ public sealed partial class LuaEngine
             // Data may be moved from one dead userdata to the next, past the memory limit (MemoryBudget.ShouldLook).
             FindGarbage();
             var much = Memory.LookAtWaiting();
+            var discarded = false;
             try
             {
                 RunWaiting(raise);
             }
             finally
             {
-                // After an error too, or a handler could end each pass before this.
-                if (much && !_disposed)
-                {
-                    FindGarbage();
-                    if (Memory.WaitingIsTooMuch())
-                    {
-                        queue.Discard();
-                        if (raise || Options.HandlerError is null)
-                        {
-                            LuaThrow.NotEnoughMemory();
-                        }
+                // After an error too, or a handler could end each pass before this. That error goes on, and nothing is
+                // raised here: it may be a LuaExitException, or the host's own, which no script may catch.
+                discarded = much && !_disposed && DiscardIfTooMuch();
+            }
 
-                        Options.HandlerError(new LuaException("not enough memory"));
-                    }
-                }
+            if (discarded)
+            {
+                ReportDiscarded(raise);
             }
         }
         finally
         {
             _finalizing = false;
         }
+    }
+
+    // The second look. Returns whether what waited has gone.
+    private bool DiscardIfTooMuch()
+    {
+        FindGarbage();
+        if (!Memory.WaitingIsTooMuch())
+        {
+            return false;
+        }
+
+        Memory.Finalizers.Discard();
+        return true;
+    }
+
+    private void ReportDiscarded(bool raise)
+    {
+        if (raise || Options.HandlerError is null)
+        {
+            LuaThrow.NotEnoughMemory();
+        }
+
+        Options.HandlerError(new LuaException("not enough memory"));
     }
 
     // Not inlined, so that none of the userdata is left on the .NET stack afterwards.
@@ -122,11 +139,11 @@ public sealed partial class LuaEngine
     }
 
     /// <summary>
-    /// Finalizers wait, and one was added or the memory measured: they run when a .NET function next returns to a script.
+    /// A finalizer was added or the memory measured: if any wait, they run when a .NET function next returns to a script.
     /// </summary>
     internal void RequestFinalizers()
     {
-        if (Interpreting > 0 && !_finalizing && !_disposed)
+        if (Memory.Finalizers.HasWaiting && Interpreting > 0 && !_finalizing && !_disposed)
         {
             FinalizersRequested = true;
             Interrupted = true;

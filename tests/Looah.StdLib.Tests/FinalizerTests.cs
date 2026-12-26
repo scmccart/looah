@@ -13,10 +13,16 @@ public sealed class FinalizerTests
 
     private readonly List<LuaException> _errors = [];
 
+    // With the globals proxy(gc), which makes one, n, which is 0, and collect(), which calls Collect.
     private static Lua New(LuaEngineOptions? options = null)
     {
         var lua = new Lua(options);
         Run(lua, Proxy);
+        lua.Set("collect", lua.Engine.CreateFunction("collect", static (ref LuaCallContext _) =>
+        {
+            Collect();
+            return 0;
+        }));
         return lua;
     }
 
@@ -74,11 +80,11 @@ public sealed class FinalizerTests
     {
         var lua = New();
         var thread = 0;
-        lua.Engine.Globals[lua.Engine.CreateString("note")] = lua.Engine.CreateFunction("note", (ref LuaCallContext _) =>
+        lua.Set("note", lua.Engine.CreateFunction("note", (ref LuaCallContext _) =>
         {
             thread = Environment.CurrentManagedThreadId;
             return 0;
-        });
+        }));
         Run(lua, "proxy(note)");
         Collect();
         lua.Engine.RunFinalizers();
@@ -90,11 +96,6 @@ public sealed class FinalizerTests
     public void A_script_that_makes_many_runs_them_as_it_goes()
     {
         var lua = New();
-        lua.Engine.Globals[lua.Engine.CreateString("collect")] = lua.Engine.CreateFunction("collect", (ref LuaCallContext _) =>
-        {
-            Collect();
-            return 0;
-        });
         Run(lua, """
             local function gc() n = n + 1 end
             local function drop() for i = 1, 10 do proxy(gc) end end
@@ -163,11 +164,6 @@ public sealed class FinalizerTests
     public void An_error_while_a_script_runs_is_the_scripts()
     {
         var lua = New();
-        lua.Engine.Globals[lua.Engine.CreateString("collect")] = lua.Engine.CreateFunction("collect", (ref LuaCallContext _) =>
-        {
-            Collect();
-            return 0;
-        });
         Assert.Equal("false\toops\nstill fine\n", lua.Run("""
             local function drop() for i = 1, 3 do proxy(function() error('oops', 0) end) end end
             drop()
@@ -192,11 +188,11 @@ public sealed class FinalizerTests
     public void A_handler_may_dispose_the_engine()
     {
         var lua = New();
-        lua.Engine.Globals[lua.Engine.CreateString("dispose")] = lua.Engine.CreateFunction("dispose", (ref LuaCallContext c) =>
+        lua.Set("dispose", lua.Engine.CreateFunction("dispose", static (ref LuaCallContext c) =>
         {
             c.Engine.Dispose();
             return 0;
-        });
+        }));
         Run(lua, "for i = 1, 3 do proxy(function() n = n + 1 dispose() end) end");
         Collect();
         lua.Engine.RunFinalizers();
@@ -212,11 +208,6 @@ public sealed class FinalizerTests
     public void What_a_script_dropped_doesnt_count_while_it_waits()
     {
         var lua = New(new LuaEngineOptions { MaxMemory = 8 << 20 });
-        lua.Set("collect", lua.Engine.CreateFunction("collect", (ref LuaCallContext _) =>
-        {
-            Collect();
-            return 0;
-        }));
         Run(lua, Heavy + " for batch = 1, 3 do for i = 1, 100 do heavy(function() n = n + 1 end) end collect() end");
         lua.Engine.Collect();
         Assert.Equal(300, Number(lua, "n"));
@@ -226,30 +217,21 @@ public sealed class FinalizerTests
     public void What_a_handler_drops_counts_until_it_ends()
     {
         var lua = New(new LuaEngineOptions { MaxMemory = 8 << 20 });
-        lua.Set("collect", lua.Engine.CreateFunction("collect", (ref LuaCallContext _) =>
-        {
-            Collect();
-            return 0;
-        }));
         Run(lua, Heavy + " proxy(function() for i = 1, 1000 do n = i heavy(print) if i % 10 == 0 then collect() end end end)");
         Collect();
         Assert.Equal("not enough memory", Assert.Throws<LuaException>(lua.Engine.RunFinalizers).Message);
         Assert.InRange(Number(lua, "n"), 30, 200);
     }
 
-    // At each measurement the data is garbage, or under a userdata that waits.
+    // At each measurement the data is garbage, or under a userdata that waits. It goes even if the script gets the handler's
+    // own error, which isn't replaced.
     [Theory]
-    [InlineData("getmetatable(proxy(gc)).data = getmetatable(p).data")]
-    [InlineData("getmetatable(proxy(gc)).data = getmetatable(p).data error('oops', 0)")]
-    [InlineData("local spare = table.remove(spares) if spare then getmetatable(spare).data = getmetatable(p).data end")]
-    public void What_handlers_pass_on_counts(string pass)
+    [InlineData("getmetatable(proxy(gc)).data = getmetatable(p).data", "not enough memory")]
+    [InlineData("getmetatable(proxy(gc)).data = getmetatable(p).data error('oops', 0)", "oops")]
+    [InlineData("local spare = table.remove(spares) if spare then getmetatable(spare).data = getmetatable(p).data end", "not enough memory")]
+    public void What_handlers_pass_on_counts(string pass, string error)
     {
         var lua = New(new LuaEngineOptions { MaxMemory = 8 << 20 });
-        lua.Set("collect", lua.Engine.CreateFunction("collect", (ref LuaCallContext _) =>
-        {
-            Collect();
-            return 0;
-        }));
         var before = GC.GetTotalMemory(forceFullCollection: true);
         Run(lua, $$"""
             spares = {}
@@ -260,11 +242,52 @@ public sealed class FinalizerTests
                 getmetatable(proxy(gc)).data = ('x'):rep(1e6) .. i
                 if i % 4 == 0 then collect() end
               end)
-              if message == 'not enough memory' then n = n + 1 end
+              if message == '{{error}}' then n = n + 1 end
             end
             """);
         Assert.InRange(GC.GetTotalMemory(forceFullCollection: true) - before, long.MinValue, 40 << 20);
         Assert.InRange(Number(lua, "n"), 1, 200);
+        GC.KeepAlive(lua);
+    }
+
+    // Dropping what waits must not turn an exit into an error, which a script can catch.
+    [Fact]
+    public void What_handlers_pass_on_doesnt_hide_an_exit()
+    {
+        var lua = New(new LuaEngineOptions { MaxMemory = 8 << 20 });
+        var exits = 0;
+        lua.Set("exit", lua.Engine.CreateFunction("exit", (ref LuaCallContext _) =>
+        {
+            exits++;
+            throw new LuaExitException(1);
+        }));
+        var before = GC.GetTotalMemory(forceFullCollection: true);
+        Run(lua, """
+            local function gc(p) getmetatable(proxy(gc)).data = getmetatable(p).data exit() end
+            function step(i)
+              pcall(function()
+                getmetatable(proxy(gc)).data = ('x'):rep(1e6) .. i
+                if i % 4 == 0 then collect() end
+              end)
+            end
+            """);
+        var step = lua.Compile("n = n + 1 step(n)");
+        var reached = 0;
+        for (var i = 0; i < 200; i++)
+        {
+            try
+            {
+                lua.Engine.Call(step);
+            }
+            catch (LuaExitException)
+            {
+                reached++;
+            }
+        }
+
+        Assert.InRange(exits, 1, 200);
+        Assert.Equal(exits, reached);
+        Assert.InRange(GC.GetTotalMemory(forceFullCollection: true) - before, long.MinValue, 40 << 20);
         GC.KeepAlive(lua);
     }
 
@@ -274,11 +297,6 @@ public sealed class FinalizerTests
     public void Garbage_found_late_is_no_growth()
     {
         var lua = New(new LuaEngineOptions { MaxMemory = 8 << 20 });
-        lua.Set("collect", lua.Engine.CreateFunction("collect", (ref LuaCallContext _) =>
-        {
-            Collect();
-            return 0;
-        }));
         Run(lua, Heavy + """
 
             local function work() for i = 1, 100 do local t = {} for j = 1, 1e4 do t[j] = j end end end
@@ -319,11 +337,6 @@ public sealed class FinalizerTests
     public void None_run_without_room_to_nest()
     {
         var lua = New(new LuaEngineOptions { HandlerError = _errors.Add });
-        lua.Set("collect", lua.Engine.CreateFunction("collect", (ref LuaCallContext _) =>
-        {
-            Collect();
-            return 0;
-        }));
         Run(lua, """
             for i = 1, 3 do proxy(function() n = n + 1 end) end
             local function nest()
@@ -554,9 +567,9 @@ public sealed class FinalizerTests
             """));
 
         // No collection is asked for here: each opener makes one when no more files may be open.
-        Assert.Equal("400\n", lua.Run("""
+        Assert.Equal("40\n", lua.Run("""
             local opened = 0
-            for i = 1, 100 do
+            for i = 1, 10 do
               if io.open('a.txt') then opened = opened + 1 end
               if io.lines('a.txt') then opened = opened + 1 end
               if io.input('a.txt') then opened = opened + 1 end

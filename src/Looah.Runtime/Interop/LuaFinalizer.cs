@@ -69,7 +69,7 @@ internal sealed class FinalizerQueue
     // A list this long is given back once it is empty (engine R4).
     private const int KeptCapacity = 1024;
 
-    private static readonly Comparer<LuaFinalizer> NewestFirst = Comparer<LuaFinalizer>.Create(static (a, b) => b.Order.CompareTo(a.Order));
+    private static readonly Comparison<LuaFinalizer> NewestFirst = static (a, b) => b.Order.CompareTo(a.Order);
 
     // The last one pushed, which leads to those before it.
     private volatile LuaFinalizer? _pushed;
@@ -142,7 +142,7 @@ internal sealed class FinalizerQueue
             pushed = next;
         }
 
-        _taken.Sort(start, _taken.Count - start, NewestFirst);
+        CollectionsMarshal.AsSpan(_taken)[start..].Sort(NewestFirst);   // the list's own Sort allocates
     }
 
     /// <summary>The next one to run, or null at the end of what was taken.</summary>

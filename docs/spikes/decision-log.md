@@ -1390,3 +1390,40 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - A host that blocks on `RunAsync`'s task on the pumping thread waits for ever, and code after its `await` isn't on that thread unless a `SynchronizationContext` sees to it.
   - A method whose task isn't done has been called by the time a caller that is no job gets its error.
 - **Revisit if:** hosts want contracts with `Task` members, `IAsyncEnumerable`, or tasks cancelled with their job; or have so many jobs awaiting tasks that looking at them shows.
+
+### D-097 Finalizers: `__gc` runs on the engine's thread, from a queue that .NET's finalizers fill
+- **Decided:** as D-031 planned, with the details that it left open (`add-userdata-finalizers` has the full design):
+  - **A small object beside the userdata has the .NET finalizer,** so other userdata don't pay for one. It only puts the userdata in a queue without locks, which brings it back.
+  - **A userdata has one if its metatable has a `__gc` when it gets it,** as from Lua 5.2 on, or if `newproxy` made it with a metatable. 5.1 looks when the userdata dies, but .NET must know before. `KeepForFinalizer` is for a host whose `__gc` comes later. Bound objects have none: an object could cross again while its old userdata waits.
+  - **Handlers run** in `collectgarbage`, `Collect`, `RunFinalizers` and the scheduler's pumps, and when a script makes another such userdata or has its memory measured while some wait. The newest go first, each once, and none once the engine is disposed.
+  - **Errors** in `collectgarbage` are raised in its caller. Others go to `HandlerError`, or without it to whoever caused the pass.
+  - **A weak table keeps a dead userdata as a key until its handler has run** (§2.10.2), through a weak handle that still gives an object .NET has found dead. A weak table that comes back with a userdata keeps its handles: its finalizer waits once for another collection, and then leaves the store to the engine's thread, which empties it if a measurement doesn't reach it.
+  - **Dropped files are closed,** and a function that opens one at the open-file limit has .NET collect first.
+- **The memory limit was the hard part.** Garbage doesn't count, so neither can a userdata that waits, or scripts are refused memory because .NET has just found what they dropped. But a script can still store data under it. An early version let a script hold 200 MB under a limit of 8 MB. Reviews found four ways:
+  - filling waiting userdata, which a script reaches through weak keys, or through metatables it kept: their growth counts;
+  - the same in a loop without .NET calls, where no handler can run: the same;
+  - dropping weak tables beside such userdata, each of which kept every dead table waiting: a table waits only once;
+  - moving data from one dead userdata to the next in handlers, so that it is garbage at every measurement: now and then .NET collects before and after a pass, and what waits after it counts in full. If that is too much it is dropped, with "not enough memory" unless an error or an exit ended the pass: raised over an `os.exit`, it let a script catch its own exit.
+- **Alternatives:**
+  - Running handlers on .NET's finalizer thread: it races with the engine.
+  - A finalizer on every userdata: .NET charges for it at each allocation.
+  - Counting all that waits: the stress run below was then refused memory under the server collector.
+  - Counting none of it: the attacks above.
+- **Evidence:** `base/finalizers`, recorded from PUC-Rio; six lines of the official suite no longer skipped; `FinalizerTests`. A stress run of a million handlers with weak tables, under .NET's workstation and server collectors, found nothing wrong. The NativeAOT harness's output equals the JIT's. `FinalizerBenchmarks`, `BindingBenchmarks` and `ScriptBenchmarks` before and after, two runs each. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores:
+
+  | Work | Before | After |
+  |---|---:|---:|
+  | 1,000 `newproxy()` | 34 µs, 39 KB | 33 µs, 47 KB |
+  | 1,000 `newproxy(p)`, no `__gc` in the metatable | 45 µs, 39 KB | 184 µs, 121 KB |
+  | 1,000 `newproxy(p)` whose `__gc` runs | not run | 337 µs, 125 KB |
+  | 1,000 writes of a new weak key | 177 µs | 174 µs |
+  | a new .NET object crosses to Lua | 112 ns, 116 B | 118 ns, 124 B |
+
+  The scripts `fib`, `closures`, `coroutines`, `strings` and `frame_ai` are within 2%, less than the difference between runs, and allocate the same.
+- **Costs:**
+  - A userdata has a field more, 8 bytes, and one with a finalizer costs 64 bytes and about 0.3 µs in all.
+  - When a handler runs depends on .NET's collector, so a replay can differ.
+  - An engine that runs finalizers has .NET make a full, blocking collection for each half of its limit allocated, but no more than .NET makes by itself, and a second if dead userdata held much. `AllowCollect` doesn't prevent these. An engine can hold several times its limit in between.
+  - What a handler brings back isn't in all ways what it was: the design lists the differences from 5.1.
+  - A dropped engine with both finalizers and weak tables goes in three collections.
+- **Revisit if:** a host shows that these collections cost it frames, or needs `__gc` on bound objects.

@@ -72,7 +72,7 @@ That bounds what is added in one pass. But a handler can also move its data on t
 
 1. .NET collects, so all garbage with a handler waits. What it leads to is measured. If that is at most an eighth of the limit, the pass is like any other.
 2. Otherwise .NET collects again after the pass. Garbage from before it is gone by then, so what waits now was moved, and all of it counts.
-3. If that is over the limit, the waiting userdata are dropped without running their handlers, and "not enough memory" is raised as a handler's error is.
+3. If that is over the limit, the waiting userdata are dropped without running their handlers, and "not enough memory" is raised as a handler's error is. If the pass ended with an error or an exit, that goes on instead: a script must not be able to catch an exit because of this.
 
 An engine can therefore hold several times its limit for a while, but not without end. An engine with no `__gc` never looks. `AllowCollect` doesn't turn the look off, since without it there is no limit.
 
