@@ -160,7 +160,7 @@ internal static class Interpreter
             }
             catch (LuaException e)
             {
-                pending = e;
+                pending = e.In(thread.Engine);
             }
         }
     }
@@ -470,12 +470,13 @@ internal static class Interpreter
                     // would otherwise alias slots reused later) and their values.
                     thread.DropFrames(depth, scratch);
                     thread.Top = top;
-                    if (e.InHandler || attempt >= thread.Engine.Options.MaxNesting)
+                    var raised = e.In(thread.Engine);
+                    if (raised.InHandler || attempt >= thread.Engine.Options.MaxNesting)
                     {
                         return ErrorInErrorHandling(thread);
                     }
 
-                    error = e.Value;
+                    error = raised.Value;
                 }
             }
         }
@@ -1268,7 +1269,7 @@ internal static class Interpreter
         }
         catch (LuaException e)
         {
-            error = e;
+            error = e.In(thread.Engine);
         }
 
         if (error is null)
@@ -1322,7 +1323,7 @@ internal static class Interpreter
         }
         catch (LuaException e) when (thread.Depth == depth)
         {
-            early = e;
+            early = e.In(thread.Engine);
         }
 
         var value = HandledValue(thread, early, handler ? thread.Stack[func - 1] : default, func);

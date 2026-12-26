@@ -34,14 +34,42 @@ public sealed class HandlerTests
     {
         public override Action<double> CreateDelegate() => Invoke;
 
-        private void Invoke(double amount) => Run(amount);
+        private void Invoke(double amount)
+        {
+            if (Engine is { } engine)
+            {
+                try
+                {
+                    Run(amount);
+                }
+                catch (LuaException error) when (engine.Options.HandlerError is not null)
+                {
+                    engine.Options.HandlerError(error);
+                }
+            }
+        }
     }
 
     private sealed class AskHandler : LuaHandler<Func<double, double>>
     {
         public override Func<double, double> CreateDelegate() => Invoke;
 
-        private double Invoke(double x) => Run<double, LuaValueMarshaler<double>>(x);
+        private double Invoke(double x)
+        {
+            if (Engine is { } engine)
+            {
+                try
+                {
+                    return Run<double, LuaValueMarshaler<double>>(x);
+                }
+                catch (LuaException error) when (engine.Options.HandlerError is not null)
+                {
+                    engine.Options.HandlerError(error);
+                }
+            }
+
+            return default;
+        }
     }
 
     private LuaEngine Engine(LuaEngineOptions? options = null)
@@ -51,7 +79,7 @@ public sealed class HandlerTests
         engine.Define("add", (ref c) => Add(ref c, source));
         engine.Define("remove", (ref c) =>
         {
-            source.Hit -= c.Unsubscribe<Action<double>, HitHandler>(0);
+            source.Hit -= c.Unsubscribe<Action<double>, HitHandler>(0, source, RemoveHit);
             return 0;
         });
         engine.Define("add_asked", (ref c) =>
@@ -64,9 +92,11 @@ public sealed class HandlerTests
 
     private static int Add(ref LuaCallContext c, Source source)
     {
-        source.Hit += c.Subscribe<Action<double>, HitHandler>(0, source, static (o, d) => ((Source)o!).Hit -= (Action<double>)d);
+        source.Hit += c.Subscribe<Action<double>, HitHandler>(0, source, RemoveHit);
         return 0;
     }
+
+    private static void RemoveHit(object? source, Delegate handler) => ((Source)source!).Hit -= (Action<double>)handler;
 
     [Fact]
     public void A_function_is_called_as_often_as_it_was_added()
@@ -272,6 +302,50 @@ public sealed class HandlerTests
         _source.Clear();
         engine.Run("add(function() end)");
         Assert.InRange(engine.MeasureMemory(), 1, 1 << 20);
+    }
+
+    // script-containment: .NET copies an event's list to take one off, which a host's instruction budget must see.
+    [Fact]
+    public void Removing_from_a_long_list_counts_toward_the_hosts_count_hook()
+    {
+        const int Count = 1000, Handlers = 5000, Times = 100;
+        var engine = Engine();
+        var events = 0;
+        engine.Run($"function f() end for i = 1, {Handlers} do add(f) end");
+        engine.MainThread.SetHook(engine.CreateFunction("hook", (ref _) => ++events * 0), LuaHookMask.Count, Count);
+        engine.Run($"for i = 1, {Times} do remove(f) add(f) end for i = 1, {Handlers * Times} do end");
+        Assert.InRange(events, Handlers * Times / Count, 2 * Handlers * Times / Count);
+        Assert.Equal(Handlers, _source.Count);
+    }
+
+    [Fact]
+    public void Those_left_after_a_removal_still_count_and_come_off()
+    {
+        var engine = Engine();
+        engine.Run("function f() end function g() end add(f) add(g) add(f) add(g) remove(f) remove(g)");
+        Collect();
+        engine.MeasureMemory();
+        Assert.Equal(2, _source.Count);
+        engine.Dispose();
+        Assert.Equal(0, _source.Count);
+    }
+
+    // script-containment: the object of an error would lead from one mod's engine into another's.
+    [Fact]
+    public void An_error_object_becomes_text_in_another_engine()
+    {
+        var other = Engine();
+        other.Run("secret = {} add(function() error(secret) end)");
+        var engine = Engine();
+        engine.Define("raise", (ref _) =>
+        {
+            _source.Raise(1);
+            return 0;
+        });
+        Assert.Equal("(error object is a table value)", engine.TryCall(engine.Global("raise"), [], []).Error.AsString().ToString());
+        var error = Assert.Throws<LuaException>(() => engine.Run("raise()"));
+        Assert.Equal("(error object is a table value)", error.Message);
+        Assert.Equal(other.Global("secret"), Assert.IsType<LuaException>(error.InnerException).Value);
     }
 
     [Fact]

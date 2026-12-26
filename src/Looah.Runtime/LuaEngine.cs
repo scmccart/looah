@@ -533,7 +533,7 @@ public sealed partial class LuaEngine : IDisposable
             }
             catch (LuaException e) when (!AttachTraceback(thread, depth, e))
             {
-                error = e;
+                error = e.In(this);
             }
 
             // This call's frames are still in place, so the handler sees where the error happened. (Frames of a nested
@@ -564,6 +564,7 @@ public sealed partial class LuaEngine : IDisposable
     // outermost entry makes the traceback: an error caught inside the engine never pays for one (design D3).
     private static bool AttachTraceback(LuaThread thread, int depth, LuaException e)
     {
+        e.Left ??= thread.Engine;
         if (depth < 0)
         {
             e.LuaTraceback ??= LuaErrors.Traceback(thread, level: 0, offset: 1);

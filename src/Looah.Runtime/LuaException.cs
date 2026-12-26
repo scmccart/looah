@@ -48,6 +48,19 @@ public class LuaException : Exception
     /// <summary>What the handler returned, for the frame at <see cref="HandledAt"/>.</summary>
     internal LuaValue HandledValue { get; set; }
 
+    /// <summary>The engine it has left for .NET, if any.</summary>
+    internal LuaEngine? Left { get; set; }
+
+    /// <summary>
+    /// The error as <paramref name="engine"/> may catch it. One that left another engine, whose code the host called from a
+    /// function of this one or by raising an event, becomes its text, with the original as the inner exception: its object
+    /// would give this engine's scripts a way into the other (engine R4).
+    /// </summary>
+    internal LuaException In(LuaEngine engine) =>
+        Left is null || ReferenceEquals(Left, engine)
+            ? this
+            : new LuaException(Value.Type is LuaType.Nil or LuaType.Boolean or LuaType.Number or LuaType.String ? Value : new LuaException(Message).Value, this);
+
     /// <summary>
     /// The error object as text, made only when asked for: a script that catches the error with <c>pcall</c> never
     /// pays for it.

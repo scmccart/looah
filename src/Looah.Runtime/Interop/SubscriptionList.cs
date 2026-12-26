@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Looah;
@@ -8,8 +9,8 @@ namespace Looah;
 /// and come off their events when the engine is disposed (D-093).
 /// </summary>
 /// <remarks>
-/// Weak handles on the delegate and the object, so that neither lives longer for being here. One that a script removes stays
-/// until .NET has collected it. It has a finalizer, for the handles, and so must not lead to its engine.
+/// Weak handles on the delegate and the object, so that neither lives longer for being here. One that the host takes off
+/// stays until .NET has collected it. It has a finalizer, for the handles, and so must not lead to its engine.
 /// </remarks>
 internal sealed class SubscriptionList
 {
@@ -51,8 +52,37 @@ internal sealed class SubscriptionList
             Source = source is null ? default : new WeakGCHandle<object>(source),
             IsStatic = source is null,
             Remove = remove,
+            Key = Key(handler),
         };
         GC.KeepAlive(this);
+    }
+
+    /// <summary>
+    /// Forgets the last one added that equals <paramref name="handler"/> on this event, which is the one .NET takes off. The
+    /// rest stay in order, for that to hold the next time.
+    /// </summary>
+    /// <returns>
+    /// How many there were. The search looks at each, and .NET copies those of the event, so a script that removes one pays
+    /// for as many.
+    /// </returns>
+    public int Remove(object? source, Delegate handler, Action<object?, Delegate> remove)
+    {
+        var count = _used;
+        var key = Key(handler);
+        for (var i = count - 1; i >= 0; i--)
+        {
+            ref var e = ref _entries[i];
+            if (e.Key == key && e.TryGet(out var known, out var on) && ReferenceEquals(on, source) && known.Equals(handler) && e.Remove == remove)
+            {
+                e.Dispose();
+                _entries.AsSpan(i + 1, count - i - 1).CopyTo(_entries.AsSpan(i));
+                _entries[--_used] = default;
+                break;
+            }
+        }
+
+        GC.KeepAlive(this);
+        return count;
     }
 
     /// <summary>Reports the delegates that .NET may still have. Their functions are <see cref="HandlerMap"/>'s to report.</summary>
@@ -99,10 +129,10 @@ internal sealed class SubscriptionList
             }
         }
 
-        // The accessors may run anything, so this reads the list anew each time.
-        for (var i = 0; i < _used; i++)
+        // The accessors may run anything, so this reads the list anew each time, from the end, as entries only move down.
+        for (var i = _used - 1; i >= 0; i--)
         {
-            if (!_entries[i].TryGet(out var handler, out var source) || !counts.ContainsKey(source ?? _entries[i].Remove))
+            if (i >= _used || !_entries[i].TryGet(out var handler, out var source) || !counts.ContainsKey(source ?? _entries[i].Remove))
             {
                 continue;
             }
@@ -122,6 +152,9 @@ internal sealed class SubscriptionList
         GC.KeepAlive(this);
         return first;
     }
+
+    // Tells most delegates apart without following a handle.
+    private static int Key(Delegate handler) => RuntimeHelpers.GetHashCode(handler.Target);
 
     private static long Bytes(int size) => size == 0 ? 0 : MemoryBudget.ArrayHeader + ((long)size * SlotSize);
 
@@ -162,6 +195,7 @@ internal sealed class SubscriptionList
         public WeakGCHandle<Delegate> Handler;
         public WeakGCHandle<object> Source;
         public Action<object?, Delegate> Remove;
+        public int Key;
         public bool IsStatic;
 
         /// <summary>The delegate and its object (null if static), or false if .NET has collected either.</summary>

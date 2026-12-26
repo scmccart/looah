@@ -160,6 +160,54 @@ public sealed class GeneratedEventTests : IDisposable
         Assert.StartsWith("result #1 of", _errors[1], StringComparison.Ordinal);
     }
 
+    // script-containment: a mod at its memory limit must not make the host's own code fail.
+    [Fact]
+    public void As_does_an_argument_that_does_not_convert()
+    {
+        var lua = Create(new() { MaxMemory = 1 << 20, HandlerError = e => _errors.Add(e.Message) });
+        lua.Set("mix", new LuaValue(lua.Engine.CreateFunction("mix", (ref c) =>
+        {
+            _beacon.Mix("", [], new Beacon());
+            return c.Return(_errors.Count == 0);
+        })));
+        _lua.Run("n = 0 b:add_mixed(function() n = n + 1 end)");
+        lua.Run("""
+            local kept, n = {}, 0
+            for i = 1, 20000 do kept[i] = false end
+            b:add_mixed(function(_, _, other) n = n + 1 kept[n] = other end)
+            mixed = 1
+            while mix() do mixed = mixed + 1 end
+            """);
+        Assert.Equal(["not enough memory"], _errors);
+        AssertGives(lua.Engine.Globals[lua.Engine.CreateString("mixed")].ToString(), "n");
+    }
+
+    // script-containment: the object of an error would lead from one mod's engine into another's.
+    [Theory]
+    [InlineData("pcall(raise)")]
+    [InlineData("xpcall(raise, function(e) return e end)")]
+    [InlineData("coroutine.resume(coroutine.create(raise))")]
+    [InlineData("pcall(coroutine.wrap(raise))")]
+    [InlineData("pcall(b.light, b, 1)")]
+    [InlineData("coroutine.resume(coroutine.create(b.light), b, 1)")]
+    [InlineData("pcall(function() for _ in raise do end end)")]
+    [InlineData("pcall(function() return setmetatable({}, { __index = raise }).x end)")]
+    [InlineData("pcall(string.gsub, 'x', 'x', raise)")]
+    [InlineData("xpcall(error, raise)", false)]
+    [InlineData("load(raise)", false)]
+    public void An_error_object_does_not_reach_another_engine(string code, bool isText = true)
+    {
+        foreach (var value in (string[])["{}", "function() end", "newproxy()", "coroutine.create(print)"])
+        {
+            var other = Create();
+            other.Run($"b:add_lit(function() error({value}) end)");
+            var lua = Create();
+            lua.Run($"function raise() b:light(1) end local ok, e = {code} print(type(e), e)");
+            Assert.StartsWith(isText ? "string\t(error object is a " : "string\t", lua.Output, StringComparison.Ordinal);
+            other.Engine.Dispose();
+        }
+    }
+
     [Fact]
     public void An_event_can_be_raised_and_changed_by_its_handlers()
     {
@@ -241,6 +289,7 @@ public sealed class GeneratedEventTests : IDisposable
     {
         var lua = Create(new() { MaxMemory = 4 << 20 });
         lua.Run("for i = 1, 2e5 do Beacon.when(function() return i end) b:keep(function() return i end) end");
+        GC.Collect();
         Assert.InRange(lua.Engine.MeasureMemory(), 1, 4 << 20);
     }
 

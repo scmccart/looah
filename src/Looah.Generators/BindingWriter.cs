@@ -10,6 +10,12 @@ namespace Looah.Generators;
 /// </remarks>
 internal sealed class BindingWriter(BindingModel model) : CodeWriter
 {
+    // The events, as the code names them.
+    private readonly List<string> _events = EventMethods(model).Select(m => m.Target).Distinct().ToList();
+
+    private static IEnumerable<MethodModel> EventMethods(BindingModel model) =>
+        model.OfObjects.Methods.Concat(model.OfClass.Methods).SelectMany(g => g.Overloads).Where(m => m.Event != EventForm.None);
+
     protected override void Type()
     {
         var name = model.IsObject ? RuntimeNames.NestedBinding : model.Declaration.Substring(model.Declaration.LastIndexOf(' ') + 1);
@@ -35,6 +41,11 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         Methods(model.OfObjects.Methods, "Method");
         Methods(model.OfClass.Methods, "StaticMethod");
         Methods(model.Metamethods, "Metamethod");
+        for (var i = 0; i < _events.Count; i++)
+        {
+            Remover(EventMethods(model).First(m => m.Target == _events[i]), i);
+        }
+
         foreach (var handler in model.Handlers)
         {
             Handler(handler.Type, handler.Target, handler.Handler!);
@@ -53,9 +64,14 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         Line();
         Open($"private {handler.Result?.DeclaredType ?? "void"} Invoke({parameters})");
         Open($"if (base.Engine is {{ }} {Engine})");
+        Open("try");
         Line(handler.Result is { } result
             ? $"return base.Run<{result.DeclaredType}, {result.Marshaler}>([{values}]);"
             : $"base.Run([{values}]);");
+        Close();
+        Open($"catch ({RuntimeNames.Exception} error) when ({Engine}.Options.HandlerError is not null)");
+        Line($"{Engine}.Options.HandlerError(error);");
+        Close();
         Close();
         if (handler.Result is not null)
         {
@@ -223,24 +239,28 @@ internal sealed class BindingWriter(BindingModel model) : CodeWriter
         var handler = method.Parameters[0].Conversion;
         var types = $"<{handler.Type}, {handler.Target}>";
         var n = Number(method.First);
-        if (method.Event == EventForm.Remove)
-        {
-            Line($"{method.Target} -= c.Unsubscribe{types}({n});");
-        }
-        else if (method.First > 0)
-        {
-            Open($"{method.Target} += c.Subscribe{types}({n}, self, static (source, handler) =>");
-            Line($"var self = ({model.BoundType})source;");
-            Line($"{method.Target} -= ({handler.Type})handler;");
-            Close(");");
-        }
-        else
-        {
-            Line($"{method.Target} += c.Subscribe{types}({n}, null, static (_, handler) => {method.Target} -= ({handler.Type})handler);");
-        }
-
+        var arguments = $"({n}, {(method.First > 0 ? "self" : "null")}, {Remover(_events.IndexOf(method.Target))})";
+        Line(method.Event == EventForm.Add
+            ? $"{method.Target} += c.Subscribe{types}{arguments};"
+            : $"{method.Target} -= c.Unsubscribe{types}{arguments};");
         Line("return 0;");
     }
+
+    // What takes a delegate off an event, for a script or when the engine is disposed.
+    private void Remover(MethodModel method, int index)
+    {
+        Line();
+        Open($"private static void {Remover(index)}(object? source, global::System.Delegate handler)");
+        if (method.First > 0)
+        {
+            Line($"var self = ({model.BoundType})source!;");
+        }
+
+        Line($"{method.Target} -= ({method.Parameters[0].Conversion.Type})handler;");
+        Close();
+    }
+
+    private static string Remover(int index) => "LuaRemove" + Number(index);
 
     // Whether an overload takes as many arguments as are given.
     private static string Takes(MethodModel method)

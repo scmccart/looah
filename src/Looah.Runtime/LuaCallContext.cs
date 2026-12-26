@@ -358,7 +358,7 @@ public ref partial struct LuaCallContext
     public readonly LuaValue CaughtValue(LuaException error)
     {
         ArgumentNullException.ThrowIfNull(error);
-        return Interpreter.RunOuterHandler(_thread, _thread.Depth, error);
+        return Interpreter.RunOuterHandler(_thread, _thread.Depth, error.In(_thread.Engine));
     }
 
     /// <summary>

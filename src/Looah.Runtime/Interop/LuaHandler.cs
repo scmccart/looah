@@ -30,29 +30,14 @@ public abstract class LuaHandler
     internal void Detach() => (Engine, Function) = (null, null);
 
     /// <summary>
-    /// Calls the function and drops its results. An error goes to <see cref="LuaEngineOptions.HandlerError"/>, or to the
-    /// caller without one.
+    /// Calls the function and drops its results. The generated method gives an error to
+    /// <see cref="LuaEngineOptions.HandlerError"/>, as it does one of converting the arguments.
     /// </summary>
-    /// <exception cref="LuaException">The function raised an error, and the option isn't set.</exception>
-    protected void Run(params ReadOnlySpan<LuaValue> arguments)
-    {
-        if (Engine is not { } engine)
-        {
-            return;
-        }
+    /// <exception cref="LuaException">The function raised an error.</exception>
+    protected void Run(params ReadOnlySpan<LuaValue> arguments) => Engine?.Call(new LuaValue(Function), arguments, []);
 
-        try
-        {
-            engine.Call(new LuaValue(Function), arguments, []);
-        }
-        catch (LuaException e) when (engine.Options.HandlerError is not null)
-        {
-            engine.Options.HandlerError(e);
-        }
-    }
-
-    /// <summary>As <see cref="Run"/>, and converts the first result. After an error that the option took, the default.</summary>
-    /// <exception cref="LuaException">The function raised an error or its result doesn't convert, and the option isn't set.</exception>
+    /// <summary>As <see cref="Run"/>, and converts the first result.</summary>
+    /// <exception cref="LuaException">The function raised an error, or its result doesn't convert.</exception>
     [return: MaybeNull]
     protected T Run<T, TMarshaler>(params ReadOnlySpan<LuaValue> arguments)
         where TMarshaler : ILuaMarshaler<T>
@@ -63,17 +48,9 @@ public abstract class LuaHandler
             return default;
         }
 
-        try
-        {
-            LuaValue value = default;
-            engine.Call(new LuaValue(function), arguments, new Span<LuaValue>(ref value));
-            return engine.HandlerResult<T, TMarshaler>(function, value);
-        }
-        catch (LuaException e) when (engine.Options.HandlerError is not null)
-        {
-            engine.Options.HandlerError(e);
-            return default;
-        }
+        LuaValue value = default;
+        engine.Call(new LuaValue(function), arguments, new Span<LuaValue>(ref value));
+        return engine.HandlerResult<T, TMarshaler>(function, value);
     }
 }
 

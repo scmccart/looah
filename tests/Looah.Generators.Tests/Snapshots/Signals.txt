@@ -31,54 +31,42 @@ namespace Game
             private int LuaMethod0(ref global::Looah.LuaCallContext c)
             {
                 var self = base.Self(ref c);
-                self.Hit += c.Subscribe<global::System.Action<int>, LuaHandler0>(1, self, static (source, handler) =>
-                {
-                    var self = (global::Game.Signals)source;
-                    self.Hit -= (global::System.Action<int>)handler;
-                });
+                self.Hit += c.Subscribe<global::System.Action<int>, LuaHandler0>(1, self, LuaRemove0);
                 return 0;
             }
 
             private int LuaMethod1(ref global::Looah.LuaCallContext c)
             {
                 var self = base.Self(ref c);
-                self.Hit -= c.Unsubscribe<global::System.Action<int>, LuaHandler0>(1);
+                self.Hit -= c.Unsubscribe<global::System.Action<int>, LuaHandler0>(1, self, LuaRemove0);
                 return 0;
             }
 
             private int LuaMethod2(ref global::Looah.LuaCallContext c)
             {
                 var self = base.Self(ref c);
-                self.PositionChanged += c.Subscribe<global::System.EventHandler<global::Game.Signals>, LuaHandler1>(1, self, static (source, handler) =>
-                {
-                    var self = (global::Game.Signals)source;
-                    self.PositionChanged -= (global::System.EventHandler<global::Game.Signals>)handler;
-                });
+                self.PositionChanged += c.Subscribe<global::System.EventHandler<global::Game.Signals>, LuaHandler1>(1, self, LuaRemove1);
                 return 0;
             }
 
             private int LuaMethod3(ref global::Looah.LuaCallContext c)
             {
                 var self = base.Self(ref c);
-                self.PositionChanged -= c.Unsubscribe<global::System.EventHandler<global::Game.Signals>, LuaHandler1>(1);
+                self.PositionChanged -= c.Unsubscribe<global::System.EventHandler<global::Game.Signals>, LuaHandler1>(1, self, LuaRemove1);
                 return 0;
             }
 
             private int LuaMethod4(ref global::Looah.LuaCallContext c)
             {
                 var self = base.Self(ref c);
-                self.Closed += c.Subscribe<global::System.EventHandler, LuaHandler2>(1, self, static (source, handler) =>
-                {
-                    var self = (global::Game.Signals)source;
-                    self.Closed -= (global::System.EventHandler)handler;
-                });
+                self.Closed += c.Subscribe<global::System.EventHandler, LuaHandler2>(1, self, LuaRemove2);
                 return 0;
             }
 
             private int LuaMethod5(ref global::Looah.LuaCallContext c)
             {
                 var self = base.Self(ref c);
-                self.Closed -= c.Unsubscribe<global::System.EventHandler, LuaHandler2>(1);
+                self.Closed -= c.Unsubscribe<global::System.EventHandler, LuaHandler2>(1, self, LuaRemove2);
                 return 0;
             }
 
@@ -118,14 +106,37 @@ namespace Game
 
             private int LuaStaticMethod0(ref global::Looah.LuaCallContext c)
             {
-                global::Game.Signals.Reset += c.Subscribe<global::System.Action, LuaHandler5>(0, null, static (_, handler) => global::Game.Signals.Reset -= (global::System.Action)handler);
+                global::Game.Signals.Reset += c.Subscribe<global::System.Action, LuaHandler5>(0, null, LuaRemove3);
                 return 0;
             }
 
             private int LuaStaticMethod1(ref global::Looah.LuaCallContext c)
             {
-                global::Game.Signals.Reset -= c.Unsubscribe<global::System.Action, LuaHandler5>(0);
+                global::Game.Signals.Reset -= c.Unsubscribe<global::System.Action, LuaHandler5>(0, null, LuaRemove3);
                 return 0;
+            }
+
+            private static void LuaRemove0(object? source, global::System.Delegate handler)
+            {
+                var self = (global::Game.Signals)source!;
+                self.Hit -= (global::System.Action<int>)handler;
+            }
+
+            private static void LuaRemove1(object? source, global::System.Delegate handler)
+            {
+                var self = (global::Game.Signals)source!;
+                self.PositionChanged -= (global::System.EventHandler<global::Game.Signals>)handler;
+            }
+
+            private static void LuaRemove2(object? source, global::System.Delegate handler)
+            {
+                var self = (global::Game.Signals)source!;
+                self.Closed -= (global::System.EventHandler)handler;
+            }
+
+            private static void LuaRemove3(object? source, global::System.Delegate handler)
+            {
+                global::Game.Signals.Reset -= (global::System.Action)handler;
             }
 
             private sealed class LuaHandler0 : global::Looah.LuaHandler<global::System.Action<int>>
@@ -136,7 +147,14 @@ namespace Game
                 {
                     if (base.Engine is { } engine)
                     {
-                        base.Run([global::Looah.LuaConvert<int>.ToLua(engine, a0)]);
+                        try
+                        {
+                            base.Run([global::Looah.LuaConvert<int>.ToLua(engine, a0)]);
+                        }
+                        catch (global::Looah.LuaException error) when (engine.Options.HandlerError is not null)
+                        {
+                            engine.Options.HandlerError(error);
+                        }
                     }
                 }
             }
@@ -149,7 +167,14 @@ namespace Game
                 {
                     if (base.Engine is { } engine)
                     {
-                        base.Run([a0 is global::Game.Signals self ? engine.Binding<global::Game.Signals.LuaBinding>().ToLua(self) : default, engine.Binding<global::Game.Signals.LuaBinding>().ToLua(a1)]);
+                        try
+                        {
+                            base.Run([a0 is global::Game.Signals self ? engine.Binding<global::Game.Signals.LuaBinding>().ToLua(self) : default, engine.Binding<global::Game.Signals.LuaBinding>().ToLua(a1)]);
+                        }
+                        catch (global::Looah.LuaException error) when (engine.Options.HandlerError is not null)
+                        {
+                            engine.Options.HandlerError(error);
+                        }
                     }
                 }
             }
@@ -162,7 +187,14 @@ namespace Game
                 {
                     if (base.Engine is { } engine)
                     {
-                        base.Run([a0 is global::Game.Signals self ? engine.Binding<global::Game.Signals.LuaBinding>().ToLua(self) : default]);
+                        try
+                        {
+                            base.Run([a0 is global::Game.Signals self ? engine.Binding<global::Game.Signals.LuaBinding>().ToLua(self) : default]);
+                        }
+                        catch (global::Looah.LuaException error) when (engine.Options.HandlerError is not null)
+                        {
+                            engine.Options.HandlerError(error);
+                        }
                     }
                 }
             }
@@ -175,7 +207,14 @@ namespace Game
                 {
                     if (base.Engine is { } engine)
                     {
-                        return base.Run<global::Game.Item?, global::Looah.LuaOptionalMarshaler<global::Game.Item, global::Looah.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>([global::Looah.LuaMarshal.ToLua<global::System.Collections.Generic.IReadOnlyList<global::Game.Item>, global::Looah.LuaArrayMarshaler<global::Game.Item, global::Looah.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>(engine, a0), global::Looah.LuaConvert<string>.ToLua(engine, a1)]);
+                        try
+                        {
+                            return base.Run<global::Game.Item?, global::Looah.LuaOptionalMarshaler<global::Game.Item, global::Looah.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>([global::Looah.LuaMarshal.ToLua<global::System.Collections.Generic.IReadOnlyList<global::Game.Item>, global::Looah.LuaArrayMarshaler<global::Game.Item, global::Looah.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>(engine, a0), global::Looah.LuaConvert<string>.ToLua(engine, a1)]);
+                        }
+                        catch (global::Looah.LuaException error) when (engine.Options.HandlerError is not null)
+                        {
+                            engine.Options.HandlerError(error);
+                        }
                     }
 
                     return default;
@@ -190,7 +229,14 @@ namespace Game
                 {
                     if (base.Engine is { } engine)
                     {
-                        return base.Run<bool, global::Looah.LuaValueMarshaler<bool>>([global::Looah.LuaConvert<double>.ToLua(engine, a0)]);
+                        try
+                        {
+                            return base.Run<bool, global::Looah.LuaValueMarshaler<bool>>([global::Looah.LuaConvert<double>.ToLua(engine, a0)]);
+                        }
+                        catch (global::Looah.LuaException error) when (engine.Options.HandlerError is not null)
+                        {
+                            engine.Options.HandlerError(error);
+                        }
                     }
 
                     return default;
@@ -205,7 +251,14 @@ namespace Game
                 {
                     if (base.Engine is { } engine)
                     {
-                        base.Run([]);
+                        try
+                        {
+                            base.Run([]);
+                        }
+                        catch (global::Looah.LuaException error) when (engine.Options.HandlerError is not null)
+                        {
+                            engine.Options.HandlerError(error);
+                        }
                     }
                 }
             }

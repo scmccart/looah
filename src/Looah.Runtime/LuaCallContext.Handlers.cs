@@ -25,10 +25,25 @@ public ref partial struct LuaCallContext
     /// A delegate equal to those that <see cref="Subscribe"/> gave for the function that is argument <paramref name="index"/>,
     /// to remove from an event, or null if .NET has none.
     /// </summary>
+    /// <remarks>
+    /// .NET copies an event's list to take one off. A host's instruction budget couldn't see that work, so it counts as
+    /// instructions.
+    /// </remarks>
     /// <param name="index">The argument.</param>
+    /// <param name="source">The object, as <see cref="Subscribe"/> was given it.</param>
+    /// <param name="remove">What <see cref="Subscribe"/> was given for the event.</param>
     /// <exception cref="LuaException">"bad argument #n to 'name' (function expected, got T)".</exception>
-    public readonly TDelegate? Unsubscribe<TDelegate, THandler>(int index)
+    public readonly TDelegate? Unsubscribe<TDelegate, THandler>(int index, object? source, Action<object?, Delegate> remove)
         where TDelegate : Delegate
-        where THandler : LuaHandler<TDelegate>, new() =>
-        Engine.Handlers.Find<THandler>(CheckFunction(index))?.CreateDelegate();
+        where THandler : LuaHandler<TDelegate>, new()
+    {
+        ArgumentNullException.ThrowIfNull(remove);
+        if (Engine.Handlers.Find<THandler>(CheckFunction(index))?.CreateDelegate() is not { } handler)
+        {
+            return null;
+        }
+
+        Engine.Current.CountSteps(Engine.Subscriptions.Remove(source, handler, remove));
+        return handler;
+    }
 }
