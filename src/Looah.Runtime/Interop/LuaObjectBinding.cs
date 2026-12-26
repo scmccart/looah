@@ -31,7 +31,10 @@ public abstract class LuaObjectBinding
     private protected const int Readable = 1, Writable = 2, FlagBits = 2;
 
     private protected readonly IdentityMap? Identities;
+    private readonly LuaString _name;
     private LuaTable? _lastAccepted;
+    private LuaClassBinding? _statics;
+    private LuaUserdata? _classObject;
 
     private protected LuaObjectBinding(LuaEngine engine, string typeName, bool identity, LuaObjectBinding? extends)
     {
@@ -54,7 +57,7 @@ public abstract class LuaObjectBinding
 
         Metatable[engine.CreateString("__index")] = new MemberAccessor("__index", CallIndex, this);
         Metatable[engine.CreateString("__newindex")] = new MemberAccessor("__newindex", CallNewIndex, this);
-        Metatable[engine.CreateString("__metatable")] = engine.CreateString(typeName);
+        Metatable[engine.CreateString("__metatable")] = _name = engine.CreateString(typeName);
         LuaValue eq = engine.CreateString("__eq");
         if (!identity && Metatable.RawGet(eq).IsNil)
         {
@@ -71,6 +74,15 @@ public abstract class LuaObjectBinding
 
     /// <summary>The binding of a base class, whose members this one offers too, or null.</summary>
     public LuaObjectBinding? Extends { get; }
+
+    /// <summary>
+    /// The class itself as a Lua value, to give to scripts as a global, say: its static members, and its constructors as
+    /// <c>new</c>. It is the same value each time, and scripts can't change it. Static members of a base class aren't on it.
+    /// </summary>
+    public LuaValue ClassObject => new(_classObject ??= Engine.CreateUserdata(this, Statics.Metatable));
+
+    // Made when first needed, as most bindings have no static members. Its own is never asked for.
+    private LuaClassBinding Statics => _statics ??= new LuaClassBinding(this);
 
     /// <summary>What scripts can reach, besides the base binding's: a method's function, or a property's id and flags.</summary>
     private protected LuaTable Members { get; }
@@ -94,6 +106,56 @@ public abstract class LuaObjectBinding
     {
         ArgumentOutOfRangeException.ThrowIfNegative(id);
         Define(name, ((long)id << FlagBits) | (canRead ? Readable : 0L) | (canWrite ? Writable : 0L));
+    }
+
+    /// <summary>
+    /// Makes a function of the class object, which scripts call as <c>Player.name(...)</c>: argument 0 is the first they pass.
+    /// </summary>
+    protected void DefineStaticMethod(string name, LuaHostFunction body) => Statics.DefineMethod(name, body);
+
+    /// <summary>Makes a property of the class object, which scripts use as <c>Player.name</c>.</summary>
+    /// <param name="name">The name scripts use.</param>
+    /// <param name="id">What <see cref="GetStaticProperty"/> and <see cref="SetStaticProperty"/> are given.</param>
+    /// <param name="canRead">Whether a script can read it.</param>
+    /// <param name="canWrite">Whether a script can assign to it.</param>
+    protected void DefineStaticProperty(string name, int id, bool canRead = true, bool canWrite = false) =>
+        Statics.DefineProperty(name, id, canRead, canWrite);
+
+    /// <summary>Reads the static property defined with <paramref name="id"/>. It can call Lua, but not yield.</summary>
+    protected virtual LuaValue GetStaticProperty(int id) => throw NoAccessor(id);
+
+    /// <summary>Assigns to the static property defined with <paramref name="id"/>.</summary>
+    protected virtual void SetStaticProperty(int id, LuaAssignment value) => throw NoAccessor(id);
+
+    // The two for LuaClassBinding. They aren't internal themselves: how to override one would then depend on whether the
+    // host's assembly sees looah's internals, which the generator can't know.
+    internal LuaValue ReadStatic(int id) => GetStaticProperty(id);
+
+    internal void AssignStatic(int id, LuaAssignment value) => SetStaticProperty(id, value);
+
+    private protected InvalidOperationException NoAccessor(int id) =>
+        new($"The binding of {TypeName} defines property {id} but doesn't override its accessor.");
+
+    /// <summary>
+    /// Whether argument <paramref name="index"/> (from 0) names this binding's class, for a generic method: its
+    /// <see cref="ClassObject"/>, or its name as a string.
+    /// </summary>
+    public bool IsTypeArgument(ref LuaCallContext c, int index)
+    {
+        var value = c[index];
+        return value.TryGetUserdata(out var userdata)
+            ? ReferenceEquals(userdata.Value, this)
+            : value.IsString && value.StringUnchecked.Equals(_name);
+    }
+
+    /// <summary>Checks that argument <paramref name="index"/> names this binding's class (<see cref="IsTypeArgument"/>).</summary>
+    /// <exception cref="LuaException">"bad argument #n to 'name' (type Player expected, got T)".</exception>
+    public void TypeArgument(ref LuaCallContext c, int index)
+    {
+        if (!IsTypeArgument(ref c, index))
+        {
+            c.TypeError(index, "type " + TypeName);
+        }
     }
 
     /// <summary>Sets a metamethod other than <c>__index</c>, <c>__newindex</c> and <c>__metatable</c>, such as <c>__tostring</c>.</summary>
@@ -226,6 +288,11 @@ public abstract class LuaObjectBinding
         trace.Mark(Metatable);
         trace.Mark(Members);
         Identities?.MeasureMemory(trace);
+        _statics?.MeasureMemory(trace);
+        if (_classObject is not null)
+        {
+            trace.Mark(_classObject);
+        }
     }
 
     // Whether a message quotes a key. A script chose it, so only a short one is (engine R4).
@@ -450,9 +517,6 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
 
         Extends.SetObjectItem(self, key, value);
     }
-
-    private InvalidOperationException NoAccessor(int id) =>
-        new($"The binding of {TypeName} defines property {id} but doesn't override its accessor.");
 
     // No frame is pushed for a property: the accessor runs as part of the instruction, as a table read does, and an error
     // has the position of the running line. Its other exceptions become Lua errors as a host function's do.

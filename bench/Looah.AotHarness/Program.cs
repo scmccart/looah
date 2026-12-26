@@ -166,6 +166,13 @@ foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "sp
     Console.WriteLine("bound derived " + engine.Eval("m:heal(3) m.mana = 4 return m.health, m.mana, m.friend == p, p.mana, pcall(function() m.friend = 1 end)"));
     Console.WriteLine("bound methods " + engine.Eval("local v = {1, 2, 3} return p:give(1), p:give('x'), p:give(m), p:give(v), v[1], p:join('-', 'a', nil, 'c'), pcall(p.give, p, true)"));
     Console.WriteLine("bound out " + engine.Eval("return p:try_find('rope', 1)"));
+
+    // Class objects (add-class-objects): constructors, static members, an enum's table, and a generic method closed for a
+    // reference and a value type.
+    engine.Globals[engine.CreateString("Mage")] = engine.Binding<HarnessMage.LuaBinding>().ClassObject;
+    engine.Globals[engine.CreateString("Small")] = HarnessSmallLua.CreateTable(engine);
+    Console.WriteLine("class " + engine.Eval("local x = Mage.new(4) Mage.made = Mage.made + 1 return x.mana, Mage.new().mana, Mage.made, Mage.limit, Mage.pick(Small.b), getmetatable(Mage), pcall(function() Mage.new = 1 end)"));
+    Console.WriteLine("class generic " + engine.Eval("return Mage.new(4):get(Mage).mana, Mage.new(4):get('int'), pcall(m.get, m, 'x')"));
 }
 
 // Generated table conversions (add-generated-tables): a shape with collections of value and reference types, init members set
@@ -269,6 +276,7 @@ foreach (var (name, charged, allocated) in Looah.Runtime.Tests.MemoryLayout.Chec
 
 return failed == 0 ? 0 : 1;
 
+[LuaEnum]
 internal enum HarnessSmall : byte
 {
     A,
@@ -379,6 +387,28 @@ internal sealed partial class HarnessMount
 [LuaObject("Mage")]
 internal sealed partial class HarnessMage : HarnessPlayer
 {
+    [LuaMember]
+    public const int Limit = 9;
+
+    [LuaMember]
+    public HarnessMage()
+    {
+    }
+
+    [LuaMember]
+    public HarnessMage(int mana) => Mana = mana;
+
+    [LuaMember]
+    public static int Made { get; set; }
+
+    [LuaMember]
+    public static HarnessSmall Pick(HarnessSmall small) => small;
+
+    [LuaMember]
+    [LuaGeneric(typeof(HarnessMage))]
+    [LuaGeneric(typeof(int))]
+    public T? Get<T>() => this is T self ? self : Mana is T mana ? mana : default;
+
     [LuaMember]
     public int Mana { get; set; }
 

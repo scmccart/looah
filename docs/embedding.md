@@ -285,7 +285,7 @@ Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 8
   class with a binding, or something [copied to a table](#exchange-tables). For others, write an `ILuaMarshaler<T>` and name it in `[LuaMarshal(typeof(...))]` on the member or
   parameter, or in `[assembly: LuaMarshaler(typeof(...))]`.
 - **A method can take `ref LuaCallContext`** alone and return its number of results, to read any arguments itself.
-- **What can't be bound is a build error** at the member. That includes generic methods, constructors and events, for now.
+- **What can't be bound is a build error** at the member. That includes events, for now.
 
 For a class you can't change, mark a partial class as its binding:
 
@@ -365,6 +365,82 @@ Console.WriteLine(engine.Call(chunk.Function).AsString()); // shelf 2, 1 rope, 1
 - **`[LuaInclude]` takes all of a method's overloads.** To pick one, list its types:
   `[LuaInclude("Parse", Parameters = new[] { typeof(string) })]`.
 
+### Give scripts a class, an enum or a generic method
+
+A binding's `ClassObject` is the class itself: its marked constructors, as `new`, and its marked static members. Scripts
+reach a class only if you give them its class object.
+
+```csharp
+[LuaEnum]
+public enum Element
+{
+    Fire,
+    DarkMatter,
+}
+
+[LuaObject]
+public partial class Spell
+{
+    [LuaMember]
+    public const int MaxPower = 9;
+
+    [LuaMember]
+    public Spell(Element element, int power = 1) => (Element, Power) = (element, power);
+
+    [LuaMember]
+    public Element Element { get; }
+
+    [LuaMember]
+    public int Power { get; }
+
+    [LuaMember]
+    public static Spell Combine(Spell a, Spell b) => new(a.Element, Math.Min(a.Power + b.Power, MaxPower));
+}
+
+[LuaObject]
+public partial class Caster
+{
+    private readonly object[] _slots = [new Spell(Element.Fire, 4), "a wand"];
+
+    [LuaMember]
+    [LuaGeneric(typeof(Spell))]
+    [LuaGeneric(typeof(string))]
+    public T? Get<T>() => _slots.OfType<T>().FirstOrDefault();
+}
+```
+
+```csharp
+var engine = new LuaEngine();
+engine.Globals[engine.CreateString("Spell")] = engine.Binding<Spell.LuaBinding>().ClassObject;
+engine.Globals[engine.CreateString("Element")] = ElementLua.CreateTable(engine);
+engine.Globals[engine.CreateString("caster")] = engine.Binding<Caster.LuaBinding>().ToLua(new Caster());
+var chunk = (LuaLoadResult.Loaded)engine.Load(
+    """
+    local dark = Spell.new(Element.dark_matter, 3)
+    local both = Spell.combine(dark, caster:get(Spell))
+    return both.power .. " of " .. Spell.max_power .. ", " .. caster:get("string")
+    """,
+    "=sample");
+Console.WriteLine(engine.Call(chunk.Function).AsString()); // 7 of 9, a wand
+```
+
+- **Static members are called with a dot.** Objects don't have them, and a derived class's object doesn't have its base's.
+- **Scripts can't change a class object,** so one mod can't replace `Spell.new` for the others. It is a userdata, and
+  `pairs` doesn't list it. Static properties with a setter can be assigned to, unless marked `ReadOnly = true`. What they
+  hold is shared by all engines of the process, so don't keep a `LuaTable` or another Lua value in one.
+- **A static method named `New` is an overload of the constructors.** For a class with `required` members, mark the
+  constructor `[SetsRequiredMembers]` or bind such a method.
+- **Scripts can make any number of objects.** Each counts as 64 bytes against `MaxMemory`, whatever it holds. A
+  constructor that allocates much, or a size that a script chooses, should call `engine.ChargeMemory`.
+- **In a `[LuaBinding]` class,** `[LuaInclude("new")]` takes the public constructors, and `[LuaInclude]` static members as
+  it does others. `[LuaMember(Static = true)]` puts a static method of the binding on the class object, and a marked static
+  property or field is always there.
+- **`[LuaEnum]` generates a class** named after the enum, here `ElementLua`. Each `CreateTable` gives a new table, which
+  scripts can change. `[LuaMember("name")]` renames a value and `[LuaIgnore]` leaves it out.
+- **A generic method is bound for the types you list.** A script passes the type first: a class object, or the name as C#
+  writes it, such as `"int"`. For a class with a binding it is the binding's name. `[LuaInclude("Get", TypeArguments = new[] { typeof(int) })]`
+  does the same for a class you don't own.
+
 ### What scripts see
 
 - **Reading, assigning and calling allocate nothing**, and neither does passing an object the script still holds.
@@ -435,6 +511,8 @@ public sealed class DoorBinding : LuaObjectBinding<Door>, ILuaBinding<DoorBindin
 ```
 
 - **For a collection, override `GetItem` and `SetItem`,** which get the keys that aren't members' names.
+- **For the class object,** call `DefineStaticMethod` and `DefineStaticProperty`, and override `GetStaticProperty` and
+  `SetStaticProperty`. A constructor is a static method named `new`. Argument 0 is the first one a script passes.
 - **`extends`,** a parameter of the base constructor, names the binding of a base class. What `GetItem` and `SetItem` refuse
   is no restriction then, as a script can use the object through the base's binding.
 

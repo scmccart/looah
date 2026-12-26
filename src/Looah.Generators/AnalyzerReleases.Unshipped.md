@@ -15,3 +15,4 @@ LUA007 | Looah.Interop | Error | Marshaler doesn't fit
 LUA008 | Looah.Interop | Error | Type can't be converted to a Lua table
 LUA009 | Looah.Interop | Warning | Property copies a collection each time it is read
 LUA010 | Looah.Interop | Error | Type can't be a view of a Lua table
+LUA011 | Looah.Interop | Error | Enum can't be given to Lua

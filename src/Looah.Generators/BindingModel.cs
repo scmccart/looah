@@ -170,9 +170,32 @@ internal sealed record BindingModel(
     EquatableArray<MethodGroup> Methods,
     EquatableArray<MethodGroup> Metamethods) : TypeModel(Namespace, Containers, Declaration, Type)
 {
+    /// <summary>The properties of the class object.</summary>
+    public EquatableArray<PropertyModel> StaticProperties { get; init; }
+
+    /// <summary>The functions of the class object, and its constructors.</summary>
+    public EquatableArray<MethodGroup> StaticMethods { get; init; }
+
     /// <summary>The binding's full name.</summary>
     public string Binding => IsObject ? Type + "." + RuntimeNames.NestedBinding : Type;
 }
+
+/// <summary>An enum to generate a class for, which makes its table.</summary>
+/// <param name="Namespace">Its namespace, or empty.</param>
+/// <param name="Containers">The declarations it is nested in.</param>
+/// <param name="Declaration">The declaration of the class generated beside it.</param>
+/// <param name="Type">The enum's full name.</param>
+/// <param name="Values">Its values, in order.</param>
+internal sealed record EnumModel(
+    string Namespace,
+    EquatableArray<string> Containers,
+    string Declaration,
+    string Type,
+    EquatableArray<EnumValue> Values) : TypeModel(Namespace, Containers, Declaration, Type);
+
+/// <param name="Name">What scripts call it.</param>
+/// <param name="Number">Its number, as C#.</param>
+internal sealed record EnumValue(string Name, string Number);
 
 /// <summary>What reading a marked type gives.</summary>
 /// <param name="Model">The type, or null if it is refused itself.</param>

@@ -89,6 +89,7 @@ internal static class Overloads
 
     private static string Describe(ParameterModel parameter) => parameter.Takes switch
     {
+        _ when parameter.IsType => "type " + parameter.Conversion.Display,
         { Family: LuaFamily.Boolean } => "boolean",
         { Family: LuaFamily.Number, Level: < NumberLevel.Fraction } => "integer",
         { Family: LuaFamily.Number } => "number",
@@ -115,6 +116,15 @@ internal static class Overloads
 
     private static Relation Relate(ParameterModel a, ParameterModel b)
     {
+        if (a.IsType && b.IsType)
+        {
+            // Two of one name can be told apart by their class objects, if they have any.
+            return a.Conversion.Type == b.Conversion.Type
+                || (a.Conversion.Display == b.Conversion.Display && (a.Conversion.Kind != ConversionKind.Binding || b.Conversion.Kind != ConversionKind.Binding))
+                ? Relation.Same
+                : Relation.Apart;
+        }
+
         var (left, right) = (a.Takes, b.Takes);
         if (left.Family != right.Family)
         {

@@ -24,6 +24,8 @@ internal sealed class BindingReader
     private readonly List<PropertyModel> _properties = new();
     private readonly List<MethodModel> _methods = new();
     private readonly List<MethodModel> _metamethods = new();
+    private readonly List<PropertyModel> _staticProperties = new();
+    private readonly List<MethodModel> _staticMethods = new();
 
     private BindingReader(Compilation compilation, INamedTypeSymbol type, INamedTypeSymbol bound, bool isObject, SourcePlace place)
     {
@@ -66,7 +68,7 @@ internal sealed class BindingReader
         context.TargetSymbol.ContainingType is { } type
         && RuntimeNames.TypeMarks.All(m => Attribute(type, m) is null)
             ? new(Diagnostics.Member, SourcePlace.Of(context.TargetSymbol, SourcePlace.Of(context.TargetNode.GetLocation())),
-                $"'{Display(context.TargetSymbol)}' is marked, but '{type.Name}' isn't, so scripts can't reach it. Mark the type [LuaObject] or [LuaTable].")
+                $"'{Display(context.TargetSymbol)}' is marked, but '{type.Name}' isn't, so scripts can't reach it. Mark the type {(type.TypeKind == TypeKind.Enum ? "[LuaEnum]" : "[LuaObject] or [LuaTable]")}.")
             : null;
 
     // Why a class of this assembly can't be bound, or null if it can.
@@ -77,7 +79,7 @@ internal sealed class BindingReader
             return reason;
         }
 
-        var added = isObject ? new[] { RuntimeNames.NestedBinding } : new[] { "Create", "GetProperty", "SetProperty" };
+        var added = isObject ? new[] { RuntimeNames.NestedBinding } : new[] { "Create", "GetProperty", "SetProperty", "GetStaticProperty", "SetStaticProperty" };
         if (WhyNotNamed(type, added) is { } taken)
         {
             return taken;
@@ -101,6 +103,13 @@ internal sealed class BindingReader
         if (bound.TypeKind is not (TypeKind.Class or TypeKind.Interface) || bound.IsStatic || bound.IsUnboundGenericType)
         {
             return $"'{Display(bound)}' can't be bound: only classes and interfaces that aren't static or open generics can.";
+        }
+
+        // C# allows no type argument that lacks an implementation of a static member.
+        if (bound.TypeKind == TypeKind.Interface
+            && SelfAndBases(bound).SelectMany(t => t.GetMembers()).FirstOrDefault(m => m is { IsStatic: true, IsAbstract: true }) is { } missing)
+        {
+            return $"'{Display(bound)}' can't be bound: '{Display(missing)}' is static and abstract, so C# doesn't let the interface be a type argument.";
         }
 
         var reach = ReachOf(bound);
@@ -135,13 +144,20 @@ internal sealed class BindingReader
             Named(attribute, RuntimeNames.Identity) is not false,
             extends,
             _properties.ToEquatable(),
-            _methods.GroupBy(m => m.Name).Select(g => new MethodGroup(g.Key, IsCounted: true, g.ToEquatable())).ToEquatable(),
-            _metamethods.GroupBy(m => m.Name).Select(g => new MethodGroup(g.Key, IsCounted: g.Key == "__call", g.ToEquatable())).ToEquatable());
+            Group(_methods, _ => true),
+            Group(_metamethods, name => name == "__call"))
+        {
+            StaticProperties = _staticProperties.ToEquatable(),
+            StaticMethods = Group(_staticMethods, _ => true),
+        };
 
         // A binding that others can't name is a private matter, for [LuaMarshal] to pick.
         var offered = !_isObject && ReachOf(_class) >= Reach.Assembly ? new BoundType(model.BoundType, model.Binding) : null;
         return new(model, offered, InheritedMembers().ToEquatable(), _problems.ToEquatable());
     }
+
+    private static EquatableArray<MethodGroup> Group(List<MethodModel> methods, Func<string, bool> isCounted) =>
+        methods.GroupBy(m => m.Name).Select(g => new MethodGroup(g.Key, isCounted(g.Key), g.ToEquatable())).ToEquatable();
 
     // The class whose mark gives the binding that the binding of a marked class extends, or null.
     private static INamedTypeSymbol? BaseOf(INamedTypeSymbol marked)
@@ -181,19 +197,25 @@ internal sealed class BindingReader
     }
 
     // The members of the bindings this one extends. Private ones of another assembly aren't in its metadata as the compiler
-    // reads it. The runtime refuses those when the binding is made.
+    // reads it. The runtime refuses those when the binding is made. What is on the class object isn't inherited (D-092).
     private IEnumerable<InheritedMember> InheritedMembers()
     {
         var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default); // Extends can be a cycle, which is an error elsewhere
         for (var type = BaseOf(_class); type is not null && seen.Add(type); type = BaseOf(type))
         {
             var naming = NamingOf(type.ContainingAssembly);
+            BindingOf(type, out var bound);
             foreach (var member in type.GetMembers())
             {
                 foreach (var attribute in member.GetAttributes())
                 {
                     if (Is(attribute, RuntimeNames.MemberAttribute))
                     {
+                        if (IsOfClass(member, attribute, isObject: Attribute(type, RuntimeNames.BindingAttribute) is null))
+                        {
+                            continue;
+                        }
+
                         yield return new(LuaName(attribute, 0, member.Name, naming), Display(member));
                     }
                     else if (Is(attribute, RuntimeNames.PropertyAttribute) && Argument(attribute, 0) is string name)
@@ -205,7 +227,8 @@ internal sealed class BindingReader
 
             foreach (var include in type.GetAttributes().Where(a => Is(a, RuntimeNames.IncludeAttribute)))
             {
-                if (Argument(include, 0) is string member)
+                if (Argument(include, 0) is string member && bound is not null
+                    && SelfAndBases(bound).Any(t => t.GetMembers(member).Any(m => !m.IsStatic)))
                 {
                     yield return new(LuaName(include, 1, member, naming), $"{type.Name}: {member}");
                 }
@@ -255,25 +278,42 @@ internal sealed class BindingReader
             {
                 ReadMetamethod(method, attribute);
             }
+            else if (Is(attribute, RuntimeNames.GenericAttribute) && Attribute(method, RuntimeNames.MemberAttribute) is null)
+            {
+                Report(Diagnostics.Member, SourcePlace.Of(method, _place), $"'{Display(method)}' has a [LuaGeneric], but scripts can't reach it without a [LuaMember].");
+            }
         }
     }
+
+    // Whether a marked member is on the class object, and not on the objects. A method of a binding class takes the object,
+    // unless it says otherwise. A property or field can't.
+    private static bool IsOfClass(ISymbol member, AttributeData mark, bool isObject) => isObject
+        ? member.IsStatic || member is IMethodSymbol { MethodKind: MethodKind.Constructor }
+        : member is not IMethodSymbol || Named(mark, RuntimeNames.Static) is true;
 
     private void ReadMarked(ISymbol member, AttributeData attribute)
     {
         var place = SourcePlace.Of(member, _place);
-        if (_isObject && member.IsStatic)
+        if (_isObject && Named(attribute, RuntimeNames.Static) is true)
         {
-            Report(Diagnostics.Member, place, $"'{Display(member)}' is static. Only an object's own members can be marked.");
+            Report(Diagnostics.Member, place, $"'{Display(member)}': Static is for a method of a [LuaBinding] class. Without it, scripts reach a static member of a [LuaObject] on the class object.");
             return;
         }
 
-        if (!_isObject && member is not IMethodSymbol { IsStatic: true })
+        if (!_isObject && !member.IsStatic)
         {
-            Report(Diagnostics.Member, place, $"'{Display(member)}' must be a static method that takes the '{Display(_bound)}' first.");
+            Report(Diagnostics.Member, place, $"'{Display(member)}' must be static, and if it is a method take the '{Display(_bound)}' first.");
             return;
         }
 
-        Add(member, LuaName(attribute, 0, member.Name, _naming), Named(attribute, RuntimeNames.ReadOnly) is true, place);
+        var name = member is IMethodSymbol { MethodKind: MethodKind.Constructor } ? RuntimeNames.Constructor : member.Name;
+        var types = member.GetAttributes()
+            .Where(a => Is(a, RuntimeNames.GenericAttribute))
+            .Select(a => a.ConstructorArguments.FirstOrDefault())
+            .Where(list => list is { Kind: TypedConstantKind.Array, IsNull: false })
+            .Select(list => list.Values.Select(v => v.Value as ITypeSymbol).ToArray())
+            .ToList();
+        Add(member, LuaName(attribute, 0, name, _naming), Named(attribute, RuntimeNames.ReadOnly) is true, IsOfClass(member, attribute, _isObject), types, place);
     }
 
     private void Include(AttributeData attribute)
@@ -292,34 +332,47 @@ internal sealed class BindingReader
             return;
         }
 
-        var found = MembersNamed(name);
+        var isConstructor = name == RuntimeNames.Constructor;
+        var found = isConstructor ? _bound.InstanceConstructors.Where(Accessible).ToList<ISymbol>() : MembersNamed(name);
+        var types = NamedTypes(attribute, RuntimeNames.TypeArguments);
+        if (types is not null)
+        {
+            found.RemoveAll(m => m is not IMethodSymbol method || method.Arity != types.Length || types.Any(t => t is null));
+        }
+
         var parameters = NamedTypes(attribute, RuntimeNames.Parameters);
         if (parameters is not null)
         {
-            found.RemoveAll(m => m is not IMethodSymbol method || !method.Parameters.Select(p => p.Type).SequenceEqual(parameters, SymbolEqualityComparer.Default));
+            found.RemoveAll(m => m is not IMethodSymbol method || (types is null && method.IsGenericMethod)
+                || !(types is null ? method : Closed(method, types!)).Parameters.Select(p => p.Type).SequenceEqual(parameters, SymbolEqualityComparer.Default));
         }
 
         if (found.Count == 0)
         {
-            var wanted = parameters is null
-                ? $"property, field or method '{name}'"
-                : $"method '{name}({string.Join(", ", parameters.Select(p => p is null ? "null" : Display(p)))})'";
+            var arguments = parameters is null ? "" : $"({string.Join(", ", parameters.Select(Shown))})";
+            var wanted = isConstructor ? $"constructor '{_bound.Name}{arguments}'"
+                : types is not null ? $"method '{name}<{string.Join(", ", types.Select(Shown))}>{arguments}'"
+                : parameters is null ? $"property, field or method '{name}'"
+                : $"method '{name}{arguments}'";
             Report(Diagnostics.Include, place, $"'{Display(_bound)}' has no {wanted} that '{_class.Name}' can use.");
             return;
         }
 
         foreach (var member in found)
         {
-            Add(member, LuaName(attribute, 1, name, _naming), Named(attribute, RuntimeNames.ReadOnly) is true, place);
+            Add(member, LuaName(attribute, 1, name, _naming), Named(attribute, RuntimeNames.ReadOnly) is true,
+                member.IsStatic || isConstructor, types is null ? Array.Empty<ITypeSymbol?[]>() : new[] { types }, place);
         }
     }
+
+    private static string Shown(ITypeSymbol? type) => type is null ? "null" : Display(type);
 
     // The bound class's own and inherited members of a name: one property or field, or methods, without those that one of a
     // class further down overrides or hides.
     private List<ISymbol> MembersNamed(string name)
     {
         var found = new List<ISymbol>();
-        foreach (var member in SelfAndBases(_bound).SelectMany(t => t.GetMembers(name)).Where(m => !m.IsStatic && Accessible(m)))
+        foreach (var member in SelfAndBases(_bound).SelectMany(t => t.GetMembers(name)).Where(Accessible))
         {
             if (member is IPropertySymbol { IsIndexer: false } or IFieldSymbol)
             {
@@ -337,7 +390,7 @@ internal sealed class BindingReader
 
     private static bool HaveOneSignature(IMethodSymbol a, IMethodSymbol b) =>
         a.Arity == b.Arity && a.Parameters.Length == b.Parameters.Length
-        && a.Parameters.Zip(b.Parameters, (p, q) => (p.RefKind == RefKind.None) == (q.RefKind == RefKind.None) && SymbolEqualityComparer.Default.Equals(p.Type, q.Type)).All(same => same);
+        && a.Parameters.Zip(Closed(b, a.TypeArguments).Parameters, (p, q) => (p.RefKind == RefKind.None) == (q.RefKind == RefKind.None) && SymbolEqualityComparer.Default.Equals(p.Type, q.Type)).All(same => same);
 
     private static IEnumerable<INamedTypeSymbol> SelfAndBases(INamedTypeSymbol type)
     {
@@ -355,23 +408,35 @@ internal sealed class BindingReader
         }
     }
 
-    private void Add(ISymbol member, string name, bool readOnly, SourcePlace place)
+    // Adds a member to the objects or to the class object. A generic method is added once for each list of types.
+    private void Add(ISymbol member, string name, bool readOnly, bool isOfClass, IReadOnlyCollection<ITypeSymbol?[]> types, SourcePlace place)
     {
+        if (member is { IsStatic: true, IsVirtual: true })
+        {
+            Report(Diagnostics.Member, place, $"'{Display(member)}' can't be bound: it belongs to the types that implement '{Display(_bound)}', and not to it.");
+            return;
+        }
+
         var target = On("self", member);
+        var properties = isOfClass ? _staticProperties : _properties;
         switch (member)
         {
             case IPropertySymbol { IsIndexer: false, ExplicitInterfaceImplementations.IsEmpty: true } property:
                 var canRead = Usable(property, p => p.GetMethod) is not null;
                 var canWrite = !readOnly && Usable(property, p => p.SetMethod) is { IsInitOnly: false };
-                AddProperty(name, property, property.Type, canRead ? target : null, canWrite ? target : null, place);
+                AddProperty(properties, name, property, property.Type, canRead ? target : null, canWrite ? target : null, place);
                 break;
             case IFieldSymbol { AssociatedSymbol: null } field:
-                AddProperty(name, field, field.Type, target, readOnly || field.IsReadOnly ? null : target, place);
+                AddProperty(properties, name, field, field.Type, target, readOnly || field.IsReadOnly || field.IsConst ? null : target, place);
                 break;
-            case IMethodSymbol { MethodKind: MethodKind.Ordinary } method:
-                if (ReadMethod(method, name, place, method.IsStatic ? SelfForm.FirstArgument : SelfForm.Instance) is { } model)
+            case IMethodSymbol { MethodKind: MethodKind.Ordinary or MethodKind.Constructor } method:
+                var self = isOfClass ? SelfForm.Static : method.IsStatic ? SelfForm.FirstArgument : SelfForm.Instance;
+                foreach (var closed in Close(method, types, place))
                 {
-                    _methods.Add(model);
+                    if (ReadMethod(closed, name, place, self) is { } model)
+                    {
+                        (isOfClass ? _staticMethods : _methods).Add(model);
+                    }
                 }
 
                 break;
@@ -381,9 +446,50 @@ internal sealed class BindingReader
         }
     }
 
-    // A member of an object. An interface can inherit one name from two others, so the one meant is said.
+    // A generic method with each of the lists of types, without those that don't fit it. Another method as it is.
+    private List<IMethodSymbol> Close(IMethodSymbol method, IReadOnlyCollection<ITypeSymbol?[]> types, SourcePlace place)
+    {
+        var closed = new List<IMethodSymbol>();
+        if (method.IsGenericMethod == types.Count > 0)
+        {
+            foreach (var list in types)
+            {
+                if (TypeArguments.WhyNot(_compilation, method, list) is { } reason)
+                {
+                    Report(Diagnostics.Member, place, $"'{Display(method)}' can't be bound for ({string.Join(", ", list.Select(Shown))}): {reason}.");
+                }
+                else
+                {
+                    closed.Add(Closed(method, list!));
+                }
+            }
+
+            if (types.Count == 0)
+            {
+                closed.Add(method);
+            }
+        }
+        else
+        {
+            Report(Diagnostics.Member, place, method.IsGenericMethod
+                ? $"'{Display(method)}' is generic. Name the types to bind it for with [LuaGeneric(typeof(...))], or TypeArguments of [LuaInclude]."
+                : $"'{Display(method)}' has a [LuaGeneric], but isn't generic.");
+        }
+
+        return closed;
+    }
+
+    private static IMethodSymbol Closed(IMethodSymbol method, IEnumerable<ITypeSymbol> types) =>
+        method.IsGenericMethod ? method.ConstructedFrom.Construct(types.ToArray()) : method;
+
+    // A static member, or one of an object. An interface can inherit one name from two others, so the one meant is said.
     private string On(string self, ISymbol member)
     {
+        if (member.IsStatic)
+        {
+            return FullName(member.ContainingType) + "." + Escape(member.Name);
+        }
+
         var from = member is IMethodSymbol method ? DeclaringType(method)
             : _bound.TypeKind == TypeKind.Interface ? member.ContainingType
             : _bound;
@@ -399,15 +505,16 @@ internal sealed class BindingReader
         return _bound.TypeKind == TypeKind.Interface || (Below(root).Any() && IsCallable(root, method)) ? root.ContainingType : _bound;
     }
 
-    // The method that the marked one overrides, from the class that first declared it.
+    // The method that the marked one overrides, from the class that first declared it, for the same types if it is generic.
     private static IMethodSymbol Root(IMethodSymbol method)
     {
-        while (method.OverriddenMethod is { } overridden)
+        var root = method.ConstructedFrom;
+        while (root.OverriddenMethod is { } overridden)
         {
-            method = overridden;
+            root = overridden;
         }
 
-        return method;
+        return Closed(root, method.TypeArguments);
     }
 
     // What has the name of a method in the classes further down than the one that declares it.
@@ -443,12 +550,24 @@ internal sealed class BindingReader
     }
 
     // Whether a call with a method's arguments could be one of another member. If in doubt, it could.
-    private bool Fits(ISymbol member, IMethodSymbol method) =>
-        member is not IMethodSymbol { IsGenericMethod: false } other
-        || other.Parameters.Any(p => p.IsParams)
-        || (other.Parameters.Length >= method.Parameters.Length
-            && other.Parameters.Skip(method.Parameters.Length).All(p => p.IsOptional)
-            && method.Parameters.Zip(other.Parameters, (from, to) => _compilation.ClassifyConversion(from.Type, to.Type).IsImplicit).All(fits => fits));
+    private bool Fits(ISymbol member, IMethodSymbol method)
+    {
+        if (member is not IMethodSymbol other || (other.IsGenericMethod && !method.IsGenericMethod))
+        {
+            return true;
+        }
+
+        if (other.Arity != method.Arity)
+        {
+            return false; // the call says for which types it is
+        }
+
+        other = Closed(other, method.TypeArguments);
+        return other.Parameters.Any(p => p.IsParams)
+            || (other.Parameters.Length >= method.Parameters.Length
+                && other.Parameters.Skip(method.Parameters.Length).All(p => p.IsOptional)
+                && method.Parameters.Zip(other.Parameters, (from, to) => _compilation.ClassifyConversion(from.Type, to.Type).IsImplicit).All(fits => fits));
+    }
 
     private static int PriorityOf(IMethodSymbol method) => Root(method).GetAttributes().FirstOrDefault(a => a.AttributeClass is
     {
@@ -465,7 +584,7 @@ internal sealed class BindingReader
 
     private bool Accessible(ISymbol member) => _compilation.IsSymbolAccessibleWithin(member, _class);
 
-    private void AddProperty(string name, ISymbol member, ITypeSymbol type, string? get, string? set, SourcePlace place)
+    private void AddProperty(List<PropertyModel> properties, string name, ISymbol member, ITypeSymbol type, string? get, string? set, SourcePlace place)
     {
         if (get is null && set is null)
         {
@@ -475,7 +594,7 @@ internal sealed class BindingReader
 
         if (Convert(type, member.GetAttributes(), place) is { } conversion)
         {
-            _properties.Add(new(name, Display(member), conversion, get, set is null ? null : new(set + " = ", ""), place));
+            properties.Add(new(name, Display(member), conversion, get, set is null ? null : new(set + " = ", ""), place));
         }
     }
 
@@ -543,6 +662,12 @@ internal sealed class BindingReader
             return;
         }
 
+        if (method.IsGenericMethod)
+        {
+            Report(Diagnostics.Metamethod, place, $"'{Display(method)}' is generic, and nothing in an operator could say for which type it is.");
+            return;
+        }
+
         var isCall = metamethod.Event == "__call";
         var count = method.Parameters.Length;
         if (!method.IsStatic || (metamethod.Parameters is { } wanted ? count != wanted : count == 0)
@@ -581,14 +706,24 @@ internal sealed class BindingReader
         _ => null,
     };
 
-    // How to call a method: self is Instance, FirstArgument, or None for a metamethod.
+    // Why generated code can't make an object with a constructor, or null if it can.
+    private string? WhyNotNew(IMethodSymbol constructor) =>
+        _bound.IsAbstract ? $"'{_bound.Name}' is abstract"
+        : SelfAndBases(_bound).SelectMany(t => t.GetMembers()).FirstOrDefault(IsRequiredMember) is { } required && !SetsRequiredMembers(constructor)
+            ? $"'{Display(required)}' is required, and the constructor doesn't say that it sets it, with [SetsRequiredMembers]. Bind a static method that does"
+        : null;
+
+    // How to call a method: self is Instance, FirstArgument, Static, or None for a metamethod.
     private MethodModel? ReadMethod(IMethodSymbol method, string name, SourcePlace place, SelfForm self)
     {
-        string Target(string on) => method.IsStatic ? FullName(_class) + "." + Escape(method.Name) : On(on, method);
+        var isConstructor = method.MethodKind == MethodKind.Constructor;
+        string Target(string on) => isConstructor
+            ? "new " + FullName(_bound)
+            : On(on, method) + (method.IsGenericMethod ? $"<{string.Join(", ", method.TypeArguments.Select(FullName))}>" : "");
 
-        if (method.IsGenericMethod)
+        if (isConstructor && WhyNotNew(method) is { } reason)
         {
-            Report(Diagnostics.Member, place, $"'{Display(method)}' is generic, which isn't supported.");
+            Report(Diagnostics.Member, place, $"'{Display(method)}' can't be bound: {reason}.");
             return null;
         }
 
@@ -603,12 +738,14 @@ internal sealed class BindingReader
             return null;
         }
 
-        if (self !=SelfForm.None && method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.Ref
+        if (self != SelfForm.None && method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.Ref
             && IsRuntimeType(method.Parameters[0].Type, RuntimeNames.CallContextType))
         {
-            if (method.ReturnType.SpecialType != SpecialType.System_Int32)
+            if (method.ReturnType.SpecialType != SpecialType.System_Int32 || method.IsGenericMethod)
             {
-                Report(Diagnostics.Member, place, $"'{Display(method)}' takes the call context, so it must return its number of results, an int.");
+                Report(Diagnostics.Member, place, method.IsGenericMethod
+                    ? $"'{Display(method)}' takes the call context, and reads all arguments itself, so it can't be generic."
+                    : $"'{Display(method)}' takes the call context, so it must return its number of results, an int.");
                 return null;
             }
 
@@ -617,13 +754,16 @@ internal sealed class BindingReader
 
         if (self == SelfForm.FirstArgument && !TakesObject(method))
         {
-            Report(Diagnostics.Member, place, $"'{Display(method)}' must take the '{Display(_bound)}' first.");
+            Report(Diagnostics.Member, place, $"'{Display(method)}' must take the '{Display(_bound)}' first, or be marked [LuaMember(Static = true)] to be on the class object.");
             return null;
         }
 
         // All of them, so that each that can't be converted is reported.
-        var parameters = method.Parameters.Skip(self == SelfForm.FirstArgument ? 1 : 0).Select(p => ReadParameter(p, place)).ToList();
-        var result = method.ReturnsVoid ? null : Convert(method.ReturnType, method.GetReturnTypeAttributes(), place);
+        var types = method.TypeArguments.Select(t => (ParameterModel?)new ParameterModel(_conversions.OfTypeArgument(t), Passing.TypeArgument));
+        var parameters = types.Concat(method.Parameters.Skip(self == SelfForm.FirstArgument ? 1 : 0).Select(p => ReadParameter(p, place))).ToList();
+        var result = isConstructor ? ConversionReader.OfBound(_bound, BindingOf(_class, out _)!)
+            : method.ReturnsVoid ? null
+            : Convert(method.ReturnType, method.GetReturnTypeAttributes(), place);
         return !parameters.Contains(null) && (method.ReturnsVoid || result is not null)
             ? new(name, Display(method), Target("self"), self, parameters.Select(p => p!).ToEquatable(), result, place)
             {

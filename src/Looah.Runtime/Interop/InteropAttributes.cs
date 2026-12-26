@@ -46,9 +46,15 @@ public sealed class LuaBindingAttribute(Type type, string? name = null) : Attrib
     public bool Identity { get; set; } = true;
 }
 
-/// <summary>Lets scripts use a property, field or method.</summary>
-/// <param name="name">The name scripts use. By default, the member's by the assembly's <see cref="LuaNamingAttribute"/>.</param>
-[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Method, Inherited = false)]
+/// <summary>
+/// Lets scripts use a property, field, method or constructor. Static members and constructors are on the class object
+/// (<see cref="LuaObjectBinding.ClassObject"/>).
+/// </summary>
+/// <param name="name">
+/// The name scripts use. By default, the member's by the assembly's <see cref="LuaNamingAttribute"/>, and <c>new</c> for a
+/// constructor.
+/// </param>
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Method | AttributeTargets.Constructor, Inherited = false)]
 public sealed class LuaMemberAttribute(string? name = null) : Attribute
 {
     /// <summary>The name scripts use, or null for the default.</summary>
@@ -56,12 +62,39 @@ public sealed class LuaMemberAttribute(string? name = null) : Attribute
 
     /// <summary>Keeps scripts from assigning to a property or field that has a setter they could use.</summary>
     public bool ReadOnly { get; set; }
+
+    /// <summary>
+    /// Puts a static method of a <see cref="LuaBindingAttribute"/> class on the class object, where it takes only what a
+    /// script passes. Without it, the method takes the object first and is one of the object's.
+    /// </summary>
+    public bool Static { get; set; }
 }
 
 /// <summary>
-/// Lets scripts use a public member of the class a <see cref="LuaBindingAttribute"/> names: of a method, all overloads.
+/// Binds a generic method for the types listed. A script names them before the other arguments, by a class object or as a
+/// string: <c>entity:get(Health)</c> or <c>entity:get("int")</c>. Give one for each list of types.
 /// </summary>
-/// <param name="member">The member's name in .NET.</param>
+/// <param name="types">A type for each of the method's type parameters.</param>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true, Inherited = false)]
+public sealed class LuaGenericAttribute(params Type[] types) : Attribute
+{
+    /// <summary>A type for each of the method's type parameters.</summary>
+    public Type[] Types { get; } = types;
+}
+
+/// <summary>
+/// Generates a static class for an enum, <c>ColorLua</c> for <c>Color</c>, whose <c>CreateTable</c> makes a table of the
+/// enum's names and values. <see cref="LuaMemberAttribute"/> gives a value another name, and <see cref="LuaIgnoreAttribute"/>
+/// leaves one out.
+/// </summary>
+[AttributeUsage(AttributeTargets.Enum)]
+public sealed class LuaEnumAttribute : Attribute;
+
+/// <summary>
+/// Lets scripts use a public member of the class a <see cref="LuaBindingAttribute"/> names: of a method, all overloads.
+/// Static ones are on the class object (<see cref="LuaObjectBinding.ClassObject"/>).
+/// </summary>
+/// <param name="member">The member's name in .NET, or <c>new</c> for the constructors.</param>
 /// <param name="name">The name scripts use. By default, the member's by the assembly's <see cref="LuaNamingAttribute"/>.</param>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
 public sealed class LuaIncludeAttribute(string member, string? name = null) : Attribute
@@ -80,6 +113,9 @@ public sealed class LuaIncludeAttribute(string member, string? name = null) : At
     /// by reference, the type it refers to.
     /// </summary>
     public Type[]? Parameters { get; set; }
+
+    /// <summary>The types to bind a generic method for, as <see cref="LuaGenericAttribute"/> does. Include it again for others.</summary>
+    public Type[]? TypeArguments { get; set; }
 }
 
 /// <summary>
@@ -198,7 +234,7 @@ public enum LuaUnknownKeys
     Refuse,
 }
 
-/// <summary>Leaves a public member out of its <see cref="LuaTableAttribute"/> type's table.</summary>
+/// <summary>Leaves a public member out of its <see cref="LuaTableAttribute"/> type's table, or a value out of a <see cref="LuaEnumAttribute"/>'s.</summary>
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Field, Inherited = false)]
 public sealed class LuaIgnoreAttribute : Attribute;
 

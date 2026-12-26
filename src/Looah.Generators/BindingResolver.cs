@@ -176,7 +176,7 @@ internal static class BindingResolver
         MethodModel? ResolveMethod(MethodModel method)
         {
             var parameters = method.Parameters
-                .Select(p => Convert(p.Conversion, method.Place, bound, problems) is { } conversion ? p with { Conversion = conversion } : null)
+                .Select(p => (p.IsType ? NameOf(p.Conversion) : Convert(p.Conversion, method.Place, bound, problems)) is { } conversion ? p with { Conversion = conversion } : null)
                 .ToList();
             var result = method.Result is null ? null : Convert(method.Result, method.Place, bound, problems);
 
@@ -192,6 +192,12 @@ internal static class BindingResolver
                 ? null
                 : method with { Parameters = parameters.Select(p => p!).ToEquatable(), Result = result };
         }
+
+        // A type argument's class object, if the assembly has one binding for it. Otherwise its name has to do.
+        Conversion NameOf(Conversion type) =>
+            type.Kind == ConversionKind.Unknown && bound.Where(b => b.Type == type.Type).ToList() is { Count: 1 } bindings
+                ? type with { Kind = ConversionKind.Binding, Target = bindings[0].Binding }
+                : type;
 
         bool Clashes(MethodModel method, List<MethodModel> others)
         {
@@ -214,29 +220,43 @@ internal static class BindingResolver
             return false;
         }
 
-        var properties = new List<PropertyModel>();
-        foreach (var property in model.Properties)
+        EquatableArray<PropertyModel> ResolveProperties(EquatableArray<PropertyModel> properties, Func<string, string, SourcePlace, bool> take)
         {
-            if (TakeMember(property.Name, property.Display, property.Place) && Convert(property.Conversion, property.Place, bound, problems) is { } conversion)
+            var resolved = new List<PropertyModel>();
+            foreach (var property in properties)
             {
-                properties.Add(property with { Conversion = conversion });
-                if (property.Get is not null && conversion.Copies)
+                if (take(property.Name, property.Display, property.Place) && Convert(property.Conversion, property.Place, bound, problems) is { } conversion)
                 {
-                    problems.Add(new(Diagnostics.Copy, property.Place, conversion.Kind == ConversionKind.View
-                        ? $"'{property.Display}' is a view, but its elements are collections, which are copied each time a script reads one, and changes to the copy are lost. Make the elements IList<T> or IDictionary<TKey, TValue>, which scripts can change, or read them with a method."
-                        : $"'{property.Display}' is copied each time a script reads it, and changes to the copy are lost. Mark it [LuaCollectionView] to give scripts the collection itself, or make it a method."));
+                    resolved.Add(property with { Conversion = conversion });
+                    if (property.Get is not null && conversion.Copies)
+                    {
+                        problems.Add(new(Diagnostics.Copy, property.Place, conversion.Kind == ConversionKind.View
+                            ? $"'{property.Display}' is a view, but its elements are collections, which are copied each time a script reads one, and changes to the copy are lost. Make the elements IList<T> or IDictionary<TKey, TValue>, which scripts can change, or read them with a method."
+                            : $"'{property.Display}' is copied each time a script reads it, and changes to the copy are lost. Mark it [LuaCollectionView] to give scripts the collection itself, or make it a method."));
+                    }
                 }
             }
+
+            return resolved.ToEquatable();
         }
 
+        var properties = ResolveProperties(model.Properties, TakeMember);
         var members = ResolveAll(model.Methods, TakeMember);
 
-        // Events have their own names: a member may be called '__add'.
+        // The class object has names of its own, and inherits none (D-092).
+        names.Clear();
+        var staticProperties = ResolveProperties(model.StaticProperties, Take);
+        var staticMethods = ResolveAll(model.StaticMethods, Take);
+
+        // So do events: a member may be called '__add'.
         names.Clear();
         var metamethods = ResolveAll(model.Metamethods, Take);
         return read with
         {
-            Model = model with { Properties = properties.ToEquatable(), Methods = members, Metamethods = metamethods },
+            Model = model with
+            {
+                Properties = properties, Methods = members, Metamethods = metamethods, StaticProperties = staticProperties, StaticMethods = staticMethods,
+            },
             Problems = problems.ToEquatable(),
         };
     }

@@ -421,6 +421,73 @@ public sealed class ObjectBindingTests
         public static SelfishBinding Create(LuaEngine engine) => new(engine);
     }
 
+    // The class side of a binding written by hand (D-092). The static property has no accessor of its own for id 1.
+    private sealed class QueueBinding : LuaObjectBinding<Queue<double>>, ILuaBinding<QueueBinding>
+    {
+        private double _limit = 3;
+
+        private QueueBinding(LuaEngine engine)
+            : base(engine, "Queue")
+        {
+            DefineProperty("limit", id: 0);
+            DefineStaticProperty("limit", id: 0, canWrite: true);
+            DefineStaticProperty("broken", id: 1, canWrite: true);
+            DefineStaticProperty("secret", id: 2, canRead: false, canWrite: true);
+            DefineStaticMethod("new", New);
+        }
+
+        public static QueueBinding Create(LuaEngine engine) => new(engine);
+
+        public void DefineAgain() => DefineStaticMethod("new", New);
+
+        protected override LuaValue GetProperty(Queue<double> self, int id) => self.Count;
+
+        protected override LuaValue GetStaticProperty(int id) => id == 0 ? _limit : base.GetStaticProperty(id);
+
+        protected override void SetStaticProperty(int id, LuaAssignment value)
+        {
+            if (id == 1)
+            {
+                base.SetStaticProperty(id, value);
+            }
+
+            _limit = value.Convert<double>();
+        }
+
+        private int New(ref LuaCallContext c) => c.Return(ToLua(new Queue<double>([c.CheckNumber(0)])));
+    }
+
+    [Fact]
+    public void A_class_object_has_the_static_members_a_binding_defines()
+    {
+        var lua = new Lua();
+        var binding = lua.Engine.Binding<QueueBinding>();
+        Set(lua, "Queue", binding.ClassObject);
+        Assert.Equal("3\t1\tnil\n", lua.Run("print(Queue.limit, Queue.new(5).limit, Queue.other)"));
+        Assert.Equal("7\n", lua.Run("Queue.limit = 7 print(Queue.limit)"));
+        Assert.Equal("test:1: 'limit' of class Queue can't be a string: a number was expected", Assert.Throws<LuaException>(() => lua.Run("Queue.limit = 'x'")).Message);
+        Assert.Equal("test:1: 'secret' of class Queue can't be read", Assert.Throws<LuaException>(() => lua.Run("print(Queue.secret)")).Message);
+        Assert.Contains("doesn't override its accessor", Assert.Throws<LuaException>(() => lua.Run("print(Queue.broken)")).InnerException?.Message, StringComparison.Ordinal);
+        Assert.Contains("already has a member 'new'", Assert.Throws<ArgumentException>(binding.DefineAgain).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_class_object_isnt_an_object_of_its_class_and_cant_be_forged()
+    {
+        var lua = With(new BoundPlayer());
+        lua.Engine.Open(LuaLibraries.Debug);
+        var binding = lua.Engine.Binding<QueueBinding>();
+        Set(lua, "Queue", binding.ClassObject);
+        Set(lua, "is_type", lua.Engine.CreateFunction("is_type", (ref c) => c.Return(binding.IsTypeArgument(ref c, 0))));
+        Assert.False(binding.TryFromLua(binding.ClassObject, out _));
+        Assert.Equal("true\ttrue\tfalse\tfalse\tfalse\tfalse\n", lua.Run("print(is_type(Queue), is_type('Queue'), is_type(Queue.new(1)), is_type(p), is_type(nil), is_type('Player'))"));
+
+        // Another object under the class object's metatable, which only the debug library can set.
+        Assert.Equal(
+            "false\ttest:1: class Queue expected, got userdata\tfalse\n",
+            lua.Run("local x = newproxy() debug.setmetatable(x, debug.getmetatable(Queue)) local ok, e = pcall(function() return x.limit end) print(ok, e, is_type(x))"));
+    }
+
     [Fact]
     public void An_object_of_the_wrong_type_under_the_metatable_is_refused()
     {

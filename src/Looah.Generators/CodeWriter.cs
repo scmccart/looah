@@ -23,6 +23,8 @@ internal abstract class CodeWriter
             Properties = binding.Properties.Select(p => p with { Place = NoPlace }).ToEquatable(),
             Methods = binding.Methods.Select(WithoutPlaces).ToEquatable(),
             Metamethods = binding.Metamethods.Select(WithoutPlaces).ToEquatable(),
+            StaticProperties = binding.StaticProperties.Select(p => p with { Place = NoPlace }).ToEquatable(),
+            StaticMethods = binding.StaticMethods.Select(WithoutPlaces).ToEquatable(),
         },
         ShapeModel shape => shape with { Members = shape.Members.Select(m => m with { Place = NoPlace }).ToEquatable() },
         TableViewModel view => view with { Properties = view.Properties.Select(p => p with { Place = NoPlace }).ToEquatable() },
@@ -47,6 +49,7 @@ internal abstract class CodeWriter
             BindingModel binding => new BindingWriter(binding),
             ShapeModel shape => new ShapeWriter(shape),
             TableViewModel view => new TableViewWriter(view),
+            EnumModel @enum => new EnumWriter(@enum),
             _ => throw new ArgumentException("No writer for " + model.GetType().Name, nameof(model)),
         };
         writer.File(model);

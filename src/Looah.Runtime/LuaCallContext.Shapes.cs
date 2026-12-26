@@ -150,6 +150,28 @@ public ref partial struct LuaCallContext
     }
 
     /// <summary>
+    /// Whether argument <paramref name="index"/> is the name of a type, for a generic method. A type with a binding is
+    /// asked there (<see cref="LuaObjectBinding.IsTypeArgument"/>), as its class object names it too.
+    /// </summary>
+    /// <param name="index">The argument.</param>
+    /// <param name="name">The name, as UTF-8.</param>
+    public readonly bool IsTypeArgument(int index, ReadOnlySpan<byte> name)
+    {
+        var value = this[index];
+        return value.IsString && value.StringUnchecked.AsSpan().SequenceEqual(name);
+    }
+
+    /// <summary>Checks that argument <paramref name="index"/> is the name of a type (<see cref="IsTypeArgument"/>).</summary>
+    /// <exception cref="LuaException">"bad argument #n to 'name' (type int expected, got T)".</exception>
+    public readonly void TypeArgument(int index, ReadOnlySpan<byte> name)
+    {
+        if (!IsTypeArgument(index, name))
+        {
+            TypeError(index, "type " + Encoding.UTF8.GetString(name));
+        }
+    }
+
+    /// <summary>
     /// Raises the error of a call that no overload takes: "no overload of 'set' takes (boolean): expected (integer) or
     /// (string)".
     /// </summary>

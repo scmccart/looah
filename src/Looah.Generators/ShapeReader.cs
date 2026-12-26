@@ -69,7 +69,7 @@ internal sealed class ShapeReader
     {
         var candidates = Candidates(cancel);
         var constructor = Constructor(candidates);
-        var setsRequired = constructor?.GetAttributes().Any(a => a.AttributeClass?.Name == "SetsRequiredMembersAttribute") is true;
+        var setsRequired = constructor is not null && SetsRequiredMembers(constructor);
         if (constructor is not null && !setsRequired)
         {
             CheckRequired(candidates);

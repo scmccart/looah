@@ -139,6 +139,17 @@ internal sealed class ConversionReader
     public static Conversion OfText(bool bytes) =>
         new(ConversionKind.BuiltIn, bytes ? RuntimeNames.String : "string", "string", TypeForm.Reference, NullForm.None, "") { Takes = new(LuaFamily.String, 1) };
 
+    /// <summary>The conversion of an object that a constructor makes: by the binding it is a constructor of.</summary>
+    public static Conversion OfBound(ITypeSymbol type, string binding) => Make(ConversionKind.Binding, type, binding);
+
+    /// <summary>
+    /// What names a type argument: its binding, which the resolver may find, or its name. It needs no conversion.
+    /// </summary>
+    public Conversion OfTypeArgument(ITypeSymbol type) =>
+        type is INamedTypeSymbol named && Attribute(named, RuntimeNames.ObjectAttribute) is not null && !BindingReader.IsRefused(named, _compilation)
+            ? OfBound(type, BindingReader.NestedBinding(type))
+            : Make(ConversionKind.Unknown, type, "");
+
     private static bool IsViewInterface(ITypeSymbol type) =>
         type.TypeKind == TypeKind.Interface && RuntimeNames.ViewMarshaler(type.MetadataName) is not null && IsGenericCollection(type);
 
