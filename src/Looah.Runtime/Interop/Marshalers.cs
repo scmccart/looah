@@ -81,12 +81,11 @@ public readonly struct LuaStringMarshaler : ILuaMarshaler<string>
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out string result)
     {
         result = null;
-        if (!value.TryGetString(out var text) || !reading.TryTake(text.Length / PerEntry))
+        if (!value.TryGetString(out var text) || !reading.TryTake(text.Length / PerEntry) || !reading.TryCharge<char>(text.Length))
         {
             return false;
         }
 
-        reading.Charge<char>(text.Length);
         result = text.ToString();
         return true;
     }
@@ -187,12 +186,11 @@ public readonly struct LuaArrayMarshaler<T, TMarshaler> : ILuaMarshaler<T[]>, IL
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T[] result)
     {
         result = null;
-        if (!LuaSequence.TryEnter(ref reading, value, out var table, out var count))
+        if (!LuaSequence.TryEnter(ref reading, value, out var table, out var count) || !reading.TryCharge<T>(count))
         {
             return false;
         }
 
-        reading.Charge<T>(count);
         var items = count == 0 ? [] : new T[count];
         if (!LuaSequence.TryFill<T, TMarshaler>(ref reading, table, items))
         {
@@ -227,12 +225,11 @@ public readonly struct LuaListMarshaler<T, TMarshaler> : ILuaMarshaler<List<T>>
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out List<T> result)
     {
         result = null;
-        if (!LuaSequence.TryEnter(ref reading, value, out var table, out var count))
+        if (!LuaSequence.TryEnter(ref reading, value, out var table, out var count) || !reading.TryCharge<T>(count))
         {
             return false;
         }
 
-        reading.Charge<T>(count);
         var items = new List<T>(count);
         System.Runtime.InteropServices.CollectionsMarshal.SetCount(items, count);
         if (!LuaSequence.TryFill<T, TMarshaler>(ref reading, table, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(items)))
@@ -276,7 +273,7 @@ internal static class LuaSequence
         {
             // A table of other keys is a mistake, and not an empty list.
             LuaValue key = default;
-            return !table.Next(ref key, out _) || reading.Refuse("table without an entry [1] is not a list");
+            return reading.TryVisit(table) && (!table.Next(ref key, out _) || reading.Refuse("table without an entry [1] is not a list"));
         }
 
         // A border can be far past the entries (t[2^30] = 1), and storage of that length is not to be allocated.
@@ -344,7 +341,7 @@ public readonly struct LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValu
     public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out Dictionary<TKey, TValue> result)
     {
         result = null;
-        if (!reading.TryEnter(value, out var table))
+        if (!reading.TryEnter(value, out var table) || !reading.TryVisit(table))
         {
             return false;
         }
@@ -355,14 +352,12 @@ public readonly struct LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValu
             count++;
         }
 
-        if (!reading.TryTake(count))
+        if (!reading.TryTake(count) || !reading.TryCharge<(TKey, TValue)>(count) || !reading.TryCharge<byte>((long)count * EntryOverhead))
         {
             return false;
         }
 
-        reading.Charge<(TKey, TValue)>(count);
-        reading.Charge<byte>((long)count * EntryOverhead);
-        var items = new Dictionary<TKey, TValue>(count);
+        var items = new Dictionary<TKey, TValue>(count, KeyedComparer<TKey>.For(count));
         foreach (var (key, item) in table)
         {
             if (!TKeyMarshaler.TryFromLua(ref reading, key, out var k))

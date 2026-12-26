@@ -219,6 +219,88 @@ public sealed class TableConversionTests
     }
 
     [Fact]
+    public void A_conversion_makes_no_more_than_the_memory_limit_in_all()
+    {
+        // 300 lists of 1,000 objects each, from a script that holds one of each table: no single one is too large.
+        const string many = "local u, t = {}, {} for i = 1, 1000 do u[i] = {} end for i = 1, 300 do t[i] = { items = u } end return { items = t }";
+        Assert.Equal(300, Run<Crate>(many).Items.Count);
+        var limited = WithCrates(new LuaEngineOptions { MaxMemory = 16 << 20 });
+        Assert.Contains("table too large to convert", Assert.Throws<LuaException>(() => Run<Crate>(limited, many)).Message, StringComparison.Ordinal);
+    }
+
+    // Its million slots are empty, so no entry counts them.
+    [Theory]
+    [InlineData("items")]
+    [InlineData("scores")]
+    [InlineData("others")]
+    public void Visiting_one_large_empty_table_many_times_is_refused(string how)
+    {
+        var lua = WithCrates();
+        var engine = lua.Engine;
+        engine.RegisterMarshaler<List<Dictionary<string, int>>, LuaListMarshaler<Dictionary<string, int>, LuaDictionaryMarshaler<string, int, LuaStringMarshaler, LuaValueMarshaler<int>>>>();
+        engine.RegisterMarshaler<List<int[]>, LuaListMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>>();
+        engine.RegisterMarshaler<List<Strict>, LuaListMarshaler<Strict, Strict>>();
+        const string source = "local e, t = {}, {} for i = 1, 1e6 do e[i] = 1 end for i = 1, 1e6 do e[i] = nil end for i = 1, 1000 do t[i] = e end return t";
+        var error = Assert.Throws<LuaException>(() => how switch
+        {
+            "items" => Run<List<int[]>>(lua, source).Count,
+            "scores" => Run<List<Dictionary<string, int>>>(lua, source).Count,
+            _ => Run<List<Strict>>(lua, source).Count,
+        });
+        Assert.Contains("table too large to convert", error.Message, StringComparison.Ordinal);
+    }
+
+    private readonly struct Strict : ILuaMarshaler<Strict>
+    {
+        public static string Expected => "nothing";
+
+        public static LuaValue ToLua(LuaEngine engine, Strict value) => default;
+
+        public static bool TryFromLua(ref LuaReading reading, LuaValue value, out Strict result)
+        {
+            result = default;
+            if (!reading.TryEnter(value, out var table) || !reading.RefuseOthers(table, []))
+            {
+                return false;
+            }
+
+            reading.Leave();
+            return true;
+        }
+    }
+
+    // .NET's hash of a long is its halves combined, so these all have the hash 0, and of a double nearly the same.
+    [Fact]
+    public void Keys_that_collide_in_NET_dont_in_a_dictionary()
+    {
+        var lua = WithCrates();
+        lua.Engine.RegisterMarshaler<Dictionary<long, int>, LuaDictionaryMarshaler<long, int, LuaValueMarshaler<long>, LuaValueMarshaler<int>>>();
+        lua.Engine.RegisterMarshaler<Dictionary<double, int>, LuaDictionaryMarshaler<double, int, LuaValueMarshaler<double>, LuaValueMarshaler<int>>>();
+        const string source = "local t = {} for i = 1, 1000 do t[i * 2 ^ 32 + i] = i end return t";
+        var longs = Run<Dictionary<long, int>>(lua, source);
+        Assert.Equal(1000, longs[(1000L << 32) + 1000]);
+        Assert.Single(longs.Keys.Select(k => k.GetHashCode()).Distinct());
+        Assert.InRange(longs.Keys.Select(longs.Comparer.GetHashCode).Distinct().Count(), 990, 1000);
+        var doubles = Run<Dictionary<double, int>>(lua, source);
+        Assert.InRange(doubles.Keys.Select(doubles.Comparer.GetHashCode).Distinct().Count(), 990, 1000);
+    }
+
+    [Fact]
+    public void A_dictionary_finds_every_form_of_a_number()
+    {
+        var lua = WithCrates();
+        lua.Engine.RegisterMarshaler<Dictionary<double, int>, LuaDictionaryMarshaler<double, int, LuaValueMarshaler<double>, LuaValueMarshaler<int>>>();
+        lua.Engine.RegisterMarshaler<Dictionary<decimal, int>, LuaDictionaryMarshaler<decimal, int, LuaValueMarshaler<decimal>, LuaValueMarshaler<int>>>();
+        const string source = "local t = {} for i = 0, 100 do t[i / 2] = i end return t";
+        var doubles = Run<Dictionary<double, int>>(lua, source);
+        Assert.Equal((0, 0, 3), (doubles[0.0], doubles[-0.0], doubles[1.5]));
+        doubles[double.NaN] = 7;
+        Assert.Equal(7, doubles[BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(double.NaN) + 1)]);
+        var decimals = Run<Dictionary<decimal, int>>(lua, source);
+        Assert.Equal((0, 0, 3, 100), (decimals[0m], decimals[-0.00m], decimals[1.500m], decimals[50.00m]));
+    }
+
+    [Fact]
     public void Objects_that_contain_themselves_are_an_exception()
     {
         var crate = new Crate();

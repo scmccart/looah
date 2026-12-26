@@ -15,8 +15,17 @@ namespace Looah;
 /// </remarks>
 public ref struct LuaReading
 {
+    private const string TooLarge = "table too large to convert";
+
+    // Visiting an empty slot costs about this much less than converting an entry.
+    private const int SlotsPerEntry = 8;
+
+    // What the object made of a table is taken to be, beside its arrays and strings.
+    private const int ObjectSize = 64;
+
     private int _depth;
     private long _entries;
+    private long _bytes;
     private ReadingFailure? _failure;
 
     /// <summary>Starts a conversion.</summary>
@@ -51,7 +60,7 @@ public ref struct LuaReading
         }
 
         _depth++;
-        return TryTake(1);
+        return TryTake(1) && TryCharge<byte>(ObjectSize);
     }
 
     /// <summary>Ends what <see cref="TryEnter"/> began. A failed conversion needn't.</summary>
@@ -59,7 +68,7 @@ public ref struct LuaReading
 
     /// <summary>Counts <paramref name="count"/> entries about to be converted, or fails if that is too many.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool TryTake(long count) => (_entries -= count) >= 0 || Refuse("table too large to convert");
+    public bool TryTake(long count) => (_entries -= count) >= 0 || Refuse(TooLarge);
 
     /// <summary>Converts the entry <paramref name="key"/> of a table, without metamethods. A missing one is nil.</summary>
     /// <returns>False if it didn't convert: then the marshaler returns false too.</returns>
@@ -85,6 +94,11 @@ public ref struct LuaReading
     public bool RefuseOthers(LuaTable table, ReadOnlySpan<LuaString> keys)
     {
         ArgumentNullException.ThrowIfNull(table);
+        if (!TryVisit(table))
+        {
+            return false;
+        }
+
         foreach (var (key, _) in table)
         {
             if (!TryTake(1))
@@ -107,6 +121,11 @@ public ref struct LuaReading
     {
         ArgumentNullException.ThrowIfNull(table);
         others = null;
+        if (!TryVisit(table))
+        {
+            return false;
+        }
+
         foreach (var (key, value) in table)
         {
             if (!TryTake(1))
@@ -176,8 +195,24 @@ public ref struct LuaReading
         return false;
     }
 
-    // Charged before it is allocated, as what a script allocates is, though the host is who will hold it.
-    internal readonly void Charge<T>(long count) => Engine.Memory.Charge(MemoryBudget.ArrayHeader + (count * Unsafe.SizeOf<T>()));
+    /// <summary>
+    /// Counts a traversal of a table by the slots it visits: a table can have a million empty ones, and be converted many
+    /// times over.
+    /// </summary>
+    internal bool TryVisit(LuaTable table) => TryTake(table.Capacity / SlotsPerEntry);
+
+    /// <summary>
+    /// Charges an array of <paramref name="count"/> about to be allocated to the script, though the host is who will hold it.
+    /// The memory limit alone would only stop one that is too large by itself, as what a conversion has made so far is
+    /// nothing the engine can see. So all of it together may be no more than the limit.
+    /// </summary>
+    internal bool TryCharge<T>(long count)
+    {
+        var bytes = MemoryBudget.ArrayHeader + (count * Unsafe.SizeOf<T>());
+        Engine.Memory.Charge(bytes);
+        _bytes += bytes;
+        return _bytes <= Engine.Memory.Max || Refuse(TooLarge);
+    }
 }
 
 /// <summary>Why a conversion failed, and where: the keys that lead to it, from the inside out.</summary>

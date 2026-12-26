@@ -281,8 +281,8 @@ Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 8
   offers, whatever type a member declares. A derived class that isn't marked looks like its base. It can't redefine a member
   of its base's; an override of a marked member needs no mark.
 - **A C# operator can be a metamethod,** as can any static method: put `[LuaMetamethod(LuaMetamethod.Add)]` on it.
-- **A type converts** if it is a number, a string, `bool`, `char`, an enum, one of looah's own types such as `LuaTable`, or a
-  class with a binding. For others, write an `ILuaMarshaler<T>` and name it in `[LuaMarshal(typeof(...))]` on the member or
+- **A type converts** if it is a number, a string, `bool`, `char`, an enum, one of looah's own types such as `LuaTable`, a
+  class with a binding, or something [copied to a table](#exchange-tables). For others, write an `ILuaMarshaler<T>` and name it in `[LuaMarshal(typeof(...))]` on the member or
   parameter, or in `[assembly: LuaMarshaler(typeof(...))]`.
 - **A method can take `ref LuaCallContext`** alone and return its number of results, to read any arguments itself.
 - **What can't be bound is a build error** at the member. That includes overloads, and optional, `params`, `ref` and `out`
@@ -381,6 +381,64 @@ public sealed class DoorBinding : LuaObjectBinding<Door>, ILuaBinding<DoorBindin
 - **`extends`,** a parameter of the base constructor, names the binding of a base class. What `GetItem` and `SetItem` refuse
   is no restriction then, as a script can use the object through the base's binding.
 
+## Exchange tables
+
+Mark a partial class, struct or record `[LuaTable]`, and it converts to and from a Lua table by copying. The generator writes
+the conversion, the nested struct `LuaShape`:
+
+```csharp
+[LuaTable]
+public partial class Level
+{
+    public required string Name { get; set; } // the table must have it
+    public int Width { get; set; } = 80;      // 80 if the table lacks it
+    public List<Spawn> Spawns { get; set; } = [];
+    public Dictionary<string, double>? Prices { get; set; }
+}
+
+[LuaTable(UnknownKeys = LuaUnknownKeys.Refuse)] // a misspelt key is an error
+public readonly partial record struct Spawn(string Kind, double X, double Y, int Count = 1);
+```
+
+Register it to use the type in calls. A configuration file is then a chunk that returns a table:
+
+```csharp
+var engine = new LuaEngine();
+engine.RegisterMarshaler<Level, Level.LuaShape>();
+var file = (LuaLoadResult.Loaded)engine.Load("return { name = 'Cave', spawns = { { kind = 'bat', x = 1, y = 2 } } }", "=cave");
+Level level = engine.Invoke<Level>(file.Function);
+Console.WriteLine($"{level.Name} {level.Width} {level.Spawns[0].Kind}"); // Cave 80 bat
+var wrong = (LuaLoadResult.Loaded)engine.Load("return { name = 'Cave', spawns = { { kind = 'bat', x = 1 } } }", "=wrong");
+try
+{
+    engine.Invoke<Level>(wrong.Function);
+}
+catch (LuaException e)
+{
+    Console.WriteLine(e.Message); // result #1 of main chunk wrong: 'spawns[1].y' is nil: a number was expected
+}
+```
+
+Members and parameters of a bound object can have these types with no registration.
+
+- **The entries are the public properties and fields that can be read and set,** base classes' included, with names as for
+  bindings. `[LuaIgnore]` leaves one out. `[LuaMember]` renames one, or adds one that is private. One that can only be read
+  is written to the table and not read back.
+- **A missing key and nil are the same.** The member keeps the value a new object has. A `required` member, or a constructor
+  parameter without a default, must be there unless it can be null.
+- **The object is made** with the constructor without parameters, or else with its only one, whose parameters are matched to
+  members by name.
+- **Other keys are ignored,** unless the type refuses them or a `LuaTable` member marked `[LuaExtra]` collects them.
+- **Arrays, `List<T>`, `IReadOnlyList<T>`, `Dictionary<K, V>` and `IReadOnlyDictionary<K, V>` are copied too.** A list has the
+  entries 1 to n, so a table with only other keys isn't one. To use one in a call, register its marshaler:
+  `engine.RegisterMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>()`.
+- **A copy is a copy.** `player.items[1] = x` changes a table made for that one expression, and not the player's list. The
+  script has to take the list, change it and assign it back.
+- **No Lua code runs.** Metamethods are ignored, so a table that inherits defaults through `__index` seems to lack them.
+- **What a table can cost is bounded.** Tables nested deeper than `MaxNesting`, which ends one that contains itself, or with
+  more than `MaxConvertedEntries` entries in all, 10 million by default, are errors. A .NET object that contains itself is an
+  `InvalidOperationException`.
+
 ## Run coroutines
 
 A coroutine is a `LuaThread`. The host makes one from a function, resumes it, and reads what it yielded or
@@ -476,7 +534,7 @@ LuaCallResult r = engine.TryCall(chunk.Function, [], []);
 Console.WriteLine(r.Error.AsString()); // sample:1: stack overflow
 ```
 
-Two more limits bound what one library call can do, since a host can't interrupt it:
+Three more limits bound what one library call or conversion can do, since a host can't interrupt it:
 
 - **`MaxStringLength`:** the longest string a script can build, 256 MB by default. `string.rep`, `gsub` and `format`
   check their result against it before building it, and raise "string length overflow".
@@ -484,6 +542,8 @@ Two more limits bound what one library call can do, since a host can't interrupt
   Past it, the call raises "pattern too complex", so a pattern that backtracks exponentially fails instead of running
   for minutes. An honest `gsub` takes one to two steps per byte, so the default covers subjects up to about 50 MB. A
   host that allows longer strings should raise this limit too.
+- **`MaxConvertedEntries`:** the most entries one [conversion of a table](#exchange-tables) reads, 10 million by default. Past
+  it, the conversion fails with "table too large to convert".
 
 ### Memory
 

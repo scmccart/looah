@@ -1,7 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
+using Level = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
+using Player =Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
 
 namespace Looah.StdLib.Tests;
 
@@ -388,9 +389,43 @@ public sealed partial class EmbeddingSampleTests
         engine.Call(chunk.Function);
     }
 
+    [Fact]
+    public void Exchange_tables()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        engine.RegisterMarshaler<Level, Level.LuaShape>();
+        var file = (LuaLoadResult.Loaded)engine.Load("return { name = 'Cave', spawns = { { kind = 'bat', x = 1, y = 2 } } }", "=cave");
+        Level level = engine.Invoke<Level>(file.Function);
+        Console.WriteLine($"{level.Name} {level.Width} {level.Spawns[0].Kind}"); // Cave 80 bat
+        var wrong = (LuaLoadResult.Loaded)engine.Load("return { name = 'Cave', spawns = { { kind = 'bat', x = 1 } } }", "=wrong");
+        try
+        {
+            engine.Invoke<Level>(wrong.Function);
+        }
+        catch (LuaException e)
+        {
+            Console.WriteLine(e.Message); // result #1 of main chunk wrong: 'spawns[1].y' is nil: a number was expected
+        }
+
+        Assert.Equal(["Cave 80 bat", "result #1 of main chunk wrong: 'spawns[1].y' is nil: a number was expected"], Console.Lines);
+    }
+
     // The classes of the guide's samples, at the indentation the samples are looked for with.
     public static partial class BindingSamples
     {
+        [LuaTable]
+        public partial class Level
+        {
+            public required string Name { get; set; } // the table must have it
+            public int Width { get; set; } = 80;      // 80 if the table lacks it
+            public List<Spawn> Spawns { get; set; } = [];
+            public Dictionary<string, double>? Prices { get; set; }
+        }
+
+        [LuaTable(UnknownKeys = LuaUnknownKeys.Refuse)] // a misspelt key is an error
+        public readonly partial record struct Spawn(string Kind, double X, double Y, int Count = 1);
+
         [LuaObject]
         public partial class Player
         {
