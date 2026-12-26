@@ -150,6 +150,7 @@ These change how far the numbers in the results files can be trusted.
 - **Revisit if:** a needed API (for example, newer incremental-pipeline helpers) only exists in a later version.
 
 ### D-013 Shape member semantics on read
+- **Revised by D-087:** an optional `init` member keeps its default too. Its setter is called through an `UnsafeAccessor`, which NativeAOT supports, if the table has the key.
 - **Decided:** a missing key leaves a settable member at its initializer value; a `required` member, or a positional-constructor parameter that is non-nullable and has no default, must be present (error `missing required key`); an `init`-only optional member that is missing gets `default(T)`, because an object initializer can't skip a member conditionally.
 - **Alternatives:** generate one constructor call per presence combination (exponential); reflection-style post-construction assignment of `init` members (`Unsafe`/reflection, not AOT-friendly).
 - **Evidence:** `Null_and_missing_optionals_are_nil_and_defaults`, `Required_members_must_be_present`, `Positional_record_uses_its_constructor`.
@@ -157,6 +158,7 @@ These change how far the numbers in the results files can be trusted.
 
 ### D-014 Generated code calls marshalers' statics directly
 - **Built in M3** (D-086): the methods also take the engine, which a marshaler needs to make a string or a table, and `Expected` gives the text for messages.
+- **Revised by D-087:** marshalers compose as type arguments, so they are called through `ILuaMarshaler<T>`, and reading goes through a `LuaReading`.
 - **Decided:** for `[LuaMarshal(typeof(M))]` and assembly `[LuaMarshaler]`s, the generator knows `M` and emits `M.ToLua(x)` / `M.TryFromLua(...)`; `ILuaMarshaler<T>` (static abstract) is the contract the generator checks, not a call site.
 - **Alternatives:** a constrained generic helper `Convert<TM>()` (same code after specialisation for struct marshalers, more indirection to read); instance marshalers in static fields (interface dispatch per call).
 - **Evidence:** `MarshalerBenchmarks` TwoMembers_* (static vs instance) in `RESULTS.md`.
@@ -177,6 +179,7 @@ These change how far the numbers in the results files can be trusted.
 - **Revisit if:** overload walks show up in profiles (switch on the Lua type first), or users hit the hash-only-table-as-empty-list case (add `[LuaPreferred]`).
 
 ### D-030 Collections copy by default; views are opt-in userdata
+- **Copies built in M3** (D-087). Views and the analyzer come with `add-generated-views`, class tables, enums and events with `add-generated-method-shapes`.
 - **Decided:** `List<T>`, `T[]` and `Dictionary<string, T>` cross as copied tables. `[LuaCollectionView]`, or an interface type (`IList<T>`, `IDictionary<string, T>`), makes a live userdata view: 1-based indexing, `#`, appending only at `#v + 1`, and `v:iter()` for a generic `for`. Views are generic over a generated `ILuaElement<T>`, so they need no reflection, and they are identity-cached. Static members, constructors and `[LuaEnum]` enums live on class tables (`Type.LuaClass`, with `__type`). Events become `add_<name>`/`remove_<name>`, and a per-function delegate cache makes removal work.
 - **Alternatives:** views by default (Lua code expects tables, and views let Lua mutate host state invisibly); proxy tables with `__index` (no `#` on tables in 5.1, and they cost the same as userdata).
 - **Evidence:** `CollectionTests`, `ClassTableTests` and `EventTests` in `RESULTS-coverage.md`.
@@ -1071,3 +1074,33 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - What a derived binding's `GetItem` or `SetItem` refuses can still be reached through the base's. That is documented, not checked.
   - The generator doesn't see private marked members of a base class in another assembly. A clash with one is an exception when the binding is made.
 - **Revisit if:** hosts need a restricted view that shares a base with the full one (the base could then give an object back under the binding it came in with).
+
+### D-087 Tables convert by copying, through marshaler structs that compose, within limits
+- **Decided:** `[LuaTable]` on a partial type generates its conversion, the nested struct `LuaShape`. Arrays, lists and dictionaries of convertible types are copied too.
+  - **Every conversion is an `ILuaMarshaler<T>`, and they compose as type arguments:** `LuaListMarshaler<Item, Item.LuaShape>`. The generator names a type and writes no loop. This changes the interface: reading goes through a `LuaReading`, which has the engine, the limits and the place of a failure.
+  - **One conversion is bounded,** as no hook can interrupt it: `MaxNesting` tables deep; `MaxConvertedEntries` entries in all, 10 million by default, with empty slots visited and long strings counting too; and `MaxMemory` for all it makes. Dictionaries with more than 32 number keys hash them with the process's secret (D-082).
+  - **Conversions are raw.** No metamethod runs, so a table can't change meanwhile.
+  - **A missing key leaves a member's default,** those of `init` members included: their setters are called through an `UnsafeAccessor`, only if the table has the key. A `required` member must be there.
+  - **A list with nils goes on to the last value in the array part,** where `#` may stop at the first nil. A table with only other keys isn't a list. Two dictionary keys that become one are an error, both ways.
+  - **What can't be converted is an error at its place,** LUA008 for the type itself. An abstract class can be marked for its members' attributes, and gets no conversion.
+- **Alternatives:** a generated loop per collection, which repeats the bounds in every host; the reading's state in the engine, which an exception from a host's marshaler would leave wrong; an initializer for `init` members, which loses their defaults, or a build error for those with one, which misses defaults from a constructor or another assembly; following `__index`, which runs script code inside a conversion.
+- **Evidence:** `TableCopyBenchmarks`, against code by hand that checks types but bounds nothing. AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, three launches of six 250 ms iterations on two cores, with other work on the machine:
+
+  | | Generated | Written by hand | Allocated by each |
+  |---|---:|---:|---:|
+  | a configuration with 5 tables in it, to Lua | 390 ns | 322 ns | 1,048 B |
+  | the same, from Lua | 192 ns | 131 ns | 464 B |
+  | 1,000 numbers, to Lua | 2.68 µs | 3.00 µs | 16,104 B |
+  | the same, from Lua | 0.97 µs | 1.41 µs (1.09 to 1.11 in other runs) | 8,024 B |
+  | 1,000 strings, from Lua | 14.8 µs | 11.1 µs | 40,024 B |
+
+  Using a member of a bound object, which went through the changed code, costs what it did (D-086): 23.3, 18.8 and 41.9 µs for 1,000 reads, assignments and calls.
+- **Costs:**
+  - The limits cost about 10 ns a table and 4 ns a string.
+  - The loop over a list is a method of its own. Inlined with the rest into its caller, the JIT's inlining budget ran out before the conversion of an item, and it took twice as long.
+  - A script that gets a list has a copy, and changing it has no effect on the host's. Views come with `add-generated-views`.
+  - A list's nulls at the end are lost.
+  - An `init` member of a generic base class can't be named by an `UnsafeAccessor`, so an optional one there is a build error.
+  - A key type a host converts itself is hashed by its own `GetHashCode`, which a script may be able to make collide. The guide says so.
+  - An error in a member of a marked base class is reported again for each marked class derived from it.
+- **Revisit if:** hosts need tables of classes they don't own (a `[LuaTable(typeof(T))]`, as `[LuaBinding]` has).

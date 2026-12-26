@@ -18,6 +18,10 @@ The system SHALL leave a member whose key is missing at the value a new object h
 - **WHEN** a member has the initializer `= 10` and the table has no such key
 - **THEN** the member is 10
 
+#### Scenario: Default of an init member
+- **WHEN** an `init` member gets 5 in the constructor and the table has no such key
+- **THEN** the member is 5
+
 #### Scenario: Required
 - **WHEN** a table lacks the key of a `required` member
 - **THEN** the conversion fails and names the key
@@ -35,6 +39,14 @@ The system SHALL convert arrays, lists and dictionaries of convertible types to 
 #### Scenario: Nested
 - **WHEN** a member is a `List<Item>`, `Item` is marked, and a script assigns `{ { count = 1 }, { count = 2 } }`
 - **THEN** the list has two items
+
+#### Scenario: Nils in a list
+- **WHEN** a list of optional numbers is expected and the table is `{ 1, nil, 3, nil }`
+- **THEN** the list is 1, null, 3
+
+#### Scenario: Keys that become one
+- **WHEN** two keys of a table become the same key of the dictionary, or the other way round
+- **THEN** the conversion fails, and no entry is lost
 
 #### Scenario: Not a list
 - **WHEN** a list is expected and the table has only string keys

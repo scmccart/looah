@@ -427,16 +427,20 @@ Members and parameters of a bound object can have these types with no registrati
 - **A missing key and nil are the same.** The member keeps the value a new object has. A `required` member, or a constructor
   parameter without a default, must be there unless it can be null.
 - **The object is made** with the constructor without parameters, or else with its only one, whose parameters are matched to
-  members by name.
+  members by name. An abstract class can be marked too, for the attributes of its members, but gets no conversion. A member
+  is converted as its declared type: of an object of a derived class, only the base's members are in the table.
 - **Other keys are ignored,** unless the type refuses them or a `LuaTable` member marked `[LuaExtra]` collects them.
 - **Arrays, `List<T>`, `IReadOnlyList<T>`, `Dictionary<K, V>` and `IReadOnlyDictionary<K, V>` are copied too.** A list has the
-  entries 1 to n, so a table with only other keys isn't one. To use one in a call, register its marshaler:
+  entries 1 to n, so a table with only other keys isn't one. Nulls at its end are lost, as a table can't hold them. Keys are
+  strings, numbers, enums, `bool` or `char`; if you write a marshaler for another key type, give the type a hash code that a
+  script can't make collide. A `[LuaBinding]` for a collection's type makes it live instead. To use a copy in a call, register its marshaler:
   `engine.RegisterMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>()`.
 - **A copy is a copy.** `player.items[1] = x` changes a table made for that one expression, and not the player's list. The
   script has to take the list, change it and assign it back.
 - **No Lua code runs.** Metamethods are ignored, so a table that inherits defaults through `__index` seems to lack them.
 - **What a table can cost is bounded.** Tables nested deeper than `MaxNesting`, which ends one that contains itself, or with
-  more than `MaxConvertedEntries` entries in all, 10 million by default, are errors. A .NET object that contains itself is an
+  more than `MaxConvertedEntries` entries in all, 10 million by default, are errors. So is a conversion that would make more
+  than `MaxMemory`. A .NET object that contains itself is an
   `InvalidOperationException`.
 
 ## Run coroutines
