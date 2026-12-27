@@ -3,11 +3,11 @@
   <metadata>
     <id>Looah</id>
     <version>$version$</version>
-    <authors>The looah contributors</authors>
+    <authors>Sean McCarthy</authors>
     <description>Lua 5.1 with LuaJIT's extensions for .NET: a fast interpreter, a sandboxed standard library, and source generators that expose .NET objects to scripts and compile scripts with your program. For game engines, modding and plugin hosts. Works under NativeAOT and trimming.</description>
     <license type="expression">MIT</license>
     <readme>README.md</readme>
-    <copyright>Copyright (c) 2026 The looah contributors</copyright>
+    <copyright>Copyright (c) 2026 Sean McCarthy</copyright>
     <projectUrl>https://github.com/scmccart/looah</projectUrl>
     <repository type="git" url="https://github.com/scmccart/looah" commit="$commit$" />
     <tags>lua luajit scripting interpreter modding game sandbox source-generator nativeaot</tags>

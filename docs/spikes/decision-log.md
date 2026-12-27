@@ -1571,5 +1571,5 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - An instruction budget as the setup for mods, as the guide had it: it doesn't bound time. The guide and the skill now start with a time limit, a clock checked in the count hook.
 - **Evidence:**
   - `claude plugin validate` and `agy plugin validate` accept both packages.
-  - **The time limit** (AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, a stopwatch): of ten hostile scripts under 50 ms, with the sample's options, the worst returned after 451 ms (`gsub` in a loop), seven within 110 ms. Under a budget of 1,000,000 instructions and similar limits, a loop over a backtracking pattern ran for more than 12 s.
+  - **The time limit** (AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, a stopwatch): of ten hostile scripts under 50 ms, with the sample's options, the worst returned after 250 to 296 ms in three runs (`gsub` in a loop), the others within 103 ms. Under a budget of 1,000,000 instructions and similar limits, a loop over a backtracking pattern ran for more than 12 s.
 - **Revisit if:** `agent-plugins` changes its tool or its layout, or another agent needs a package.
