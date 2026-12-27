@@ -54,7 +54,8 @@ jobs:
     outputs:
       tag: ${{ steps.release.outputs.tag_name }}
     steps:
-      - uses: googleapis/release-please-action@v5
+      # Actions that aren't GitHub's are pinned to a commit, since a tag can be moved, and these two get a credential.
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc   # v5.0.4
         id: release
         with:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
@@ -128,7 +129,7 @@ jobs:
         with:
           name: packages
           path: packages
-      - uses: NuGet/login@v1
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841   # v1.2.0
         id: login
         with:
           user: ${{ vars.NUGET_USER }}
