@@ -1479,7 +1479,8 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Compiled against interpreted** (1 round): loops 8.1 against 21.2 ms, tailcalls 62 against 88, nbody 44.7 against 59.2, frame_particles 0.095 against 0.123, fib 13.7 against 17.3, frame_events 0.0104 against 0.0130, spectral 20.0 against 24.3, closures 8.4 against 10.2, frame_ui 0.034 against 0.040, strings 2.49 against 2.77, frame_ai 0.0140 against 0.0154, coroutines 2.40 against 2.58. pcall_error (1.11 against 1.05) and pcall_ok (4.74 against 4.22) are slower: each `pcall` leaves the compiled code and enters it again. Allocations are equal.
   - **NativeAOT:** the harness prints what the JIT prints, with no publish warnings and nothing of the compiler in the binary. It is 5,143,304 B.
 - **Since D-100:** fields, globals, calls and `pcall` are faster in compiled code, and `pcall` doesn't leave it any more.
-- **Revisit if:** hosts want compiled code under an instruction budget, or a new .NET version moves the JIT's limits.
+- **Since D-101:** a thread whose hook has only count events runs compiled code too.
+- **Revisit if:** a new .NET version moves the JIT's limits.
 
 ### D-100 Compiled code remembers where each field was, by number, and has short paths for calls
 - **Decided** (`speed-up-compiled-code` has the full design):
@@ -1499,3 +1500,20 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Allocations** are the same in both tiers.
   - **Behaviour:** `tables/fields-from-one-place.lua`, recorded from PUC-Rio, sends one instruction through every kind of table and change. A review compared the tiers on 2,640 generated scripts. It found one difference, in when a `__gc` handler runs, which is fixed and tested.
 - **Revisit if:** scripts are found whose instructions meet many layouts, or profiles show the frame's bookkeeping, which is still most of a call, holding real scripts back (registers in .NET locals).
+
+### D-101 Under a count hook, a second compiled form counts its instructions ahead
+- **Decided** (`compile-under-count-hook` has the full design), because a host that runs untrusted scripts always sets an instruction budget, and D-099 left those interpreted:
+  - **A function has two compiled forms,** one that counts and one that doesn't, each compiled when it is needed. Code without a hook costs what it did.
+  - **Instructions without a jump in or out between them pay together, at their start.** If an event would come within them, the code returns to the loop, which interprets up to the event and runs the hook. So the hook comes before the same instruction as in the interpreter, with the same frames.
+  - **Whatever can see the countdown finds it exact.** What always calls into the runtime ends such a segment, and a slow path in the middle of one gives the rest back first.
+  - **Only for hooks with count events alone.** Under line, call or return events everything is interpreted, and compiled code that is running is left when a hook gets one of those.
+- **Alternatives:**
+  - One form that tests for a hook: every script would pay.
+  - Counting only at jumps back and calls: cheaper still, but the hook would come elsewhere than without a compiler, and tiers must not differ.
+- **Evidence** (AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, a quiet machine; 2 rounds, each 3 launches of 6 iterations; medians; before is 4065000):
+  - **With a hook every 10,000 instructions** (`BudgetBenchmarks`), interpreted and compiled, in ms: loops 22.1 and 8.63 (0.39), nbody 60.5 and 39.3 (0.65), fib 18.0 and 12.0 (0.67), closures 10.8 and 7.25 (0.67), tailcalls 90.6 and 62.2 (0.69), frame_events 0.0132 and 0.0092 (0.70), spectral 24.7 and 17.8 (0.72), frame_particles 0.126 and 0.097 (0.77), frame_ui 0.0405 and 0.0320 (0.79), pcall_ok 4.35 and 3.60 (0.83), coroutines 2.65 and 2.25 (0.85), frame_ai 0.0155 and 0.0133 (0.86), strings 2.70 and 2.40 (0.89), pcall_error 1.06 and 0.96 (0.90). Allocations are the same.
+  - **What counting costs compiled code:** from 0.98 to 1.07 of the time without a hook.
+  - **Without a hook:** the interpreter takes 0.99 to 1.01 of the time before. Compiled code takes 0.91 (pcall_ok) to 1.02 (fib, 11.3 and 11.6 ms).
+  - **With a hook every few instructions** (a stopwatch, five scripts), compiled is no gain below about 20: 1.00 to 1.08 of the interpreter's time at 1, and 1.03 to 1.21 at 5. At 100 it is 0.49 to 0.81.
+  - **Behaviour:** `CountHookTests` compares each event over the conformance corpus at three counts; with the give-back off by one, 267 of its 366 cases fail. A fuzzer compared events, frames, registers and output on generated programs whose hooks change, stop or raise. It found one difference, a hook that gets line events while compiled code runs, which is fixed and tested; 10,000 more programs then showed none.
+- **Revisit if:** hosts want line or call events from compiled code.

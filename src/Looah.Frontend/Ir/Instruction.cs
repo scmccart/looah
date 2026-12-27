@@ -86,6 +86,10 @@ internal static class Instruction
     /// <summary>Whether the next word is not an instruction but this <see cref="OpCode.SetList"/>'s batch number.</summary>
     public static bool HasDataWord(uint i) => GetOp(i) == OpCode.SetList && GetC(i) == 0;
 
+    /// <summary>Whether <paramref name="op"/> tests something and skips the <see cref="OpCode.Jmp"/> that always follows it, or doesn't.</summary>
+    public static bool IsTest(OpCode op) =>
+        op is OpCode.Eq or OpCode.Lt or OpCode.Le or OpCode.Test or OpCode.TestSet or OpCode.TForLoop;
+
     /// <summary>Gets the opcode. A word that is not an instruction (after a <see cref="OpCode.SetList"/> with C = 0) may give any value.</summary>
     public static OpCode GetOp(uint i) => (OpCode)(i & 0x3F);
 

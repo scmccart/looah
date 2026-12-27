@@ -14,6 +14,7 @@
     <!-- A back end runs the frames and calls the helpers that the interpreter does (engine R1, R2). -->
     <InternalsVisibleTo Include="Looah.IlTier" />
     <InternalsVisibleTo Include="Looah.Runtime.Tests" />
+    <InternalsVisibleTo Include="Looah.Conformance.Tests" />
     <InternalsVisibleTo Include="Looah.Benchmarks" />
     <InternalsVisibleTo Include="Looah.AotHarness" />
   </ItemGroup>

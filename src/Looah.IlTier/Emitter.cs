@@ -17,6 +17,12 @@ namespace Looah;
 /// The method's arguments are the function's <see cref="CompiledData"/>, which the delegate is bound to, and the thread. Its locals:
 /// the frame's base; a reference to register 0, taken again after everything that can move the stack; what the last helper
 /// returned; and the closure, if an instruction needs it.
+/// <para>
+/// Code for threads with a count hook also counts (compile-under-count-hook D2 and D3). A segment, instructions that run
+/// from the first to the last without a jump in or out, takes its length from the countdown at its start. Whoever can see
+/// the countdown must find it exact, so what always calls such code ends a segment, and a slow path in the middle of one
+/// gives the rest back first.
+/// </para>
 /// </remarks>
 [RequiresDynamicCode("Compiles Lua functions with DynamicMethod.")]
 internal sealed class Emitter
@@ -35,8 +41,24 @@ internal sealed class Emitter
 
     // What a helper returned, while it is tested. One local, where a dup would make a new one for the JIT each time.
     private readonly LocalBuilder _result;
+
+    // Where to go to run from a pc on. In code that counts, the rest of its segment is paid for there.
     private readonly Label[] _labels;
     private readonly Label _exit;
+
+    // Code that counts: for each pc, how many instructions its segment has from there on, and whether it is the first.
+    // Null in other code.
+    private readonly int[]? _rest;
+    private readonly bool[] _heads = [];
+
+    // Code that counts: where an instruction in the middle of its segment starts, once it is paid for.
+    private readonly Label[] _paid = [];
+
+    // Code that counts: where to leave when a segment, or the rest of one, can't be paid for.
+    private readonly List<(Label Start, int Pc)> _due = [];
+
+    private static readonly FieldInfo Countdown =
+        typeof(LuaThread).GetField(nameof(LuaThread.HookCountdown), BindingFlags.NonPublic | BindingFlags.Instance)!;
 
     // Where a saved frame can go on (add-il-tier D2): the start, the targets of jumps back, and what follows an instruction
     // that can leave. There a block starts in any case, so an entry costs a place in the switch.
@@ -53,9 +75,14 @@ internal sealed class Emitter
     // The index of the FieldSite of each instruction that has one, by pc.
     private readonly Dictionary<int, int> _sites = [];
 
-    private Emitter(LuaProto proto)
+    private Emitter(LuaProto proto, bool counting)
     {
         _proto = proto;
+        if (counting)
+        {
+            (_heads, _rest) = Segments(proto.Code);
+        }
+
         _method = new DynamicMethod(
             "lua:" + proto.LineDefined, typeof(CompiledResult), [typeof(CompiledData), typeof(LuaThread)], typeof(Emitter).Module, skipVisibility: true);
         _il = new CountingIL(_method.GetILGenerator((proto.Code.Length * 48) + 128));
@@ -63,23 +90,91 @@ internal sealed class Emitter
         _registers = _il.DeclareLocal(typeof(LuaValue).MakeByRefType());
         _closure = _il.DeclareLocal(typeof(LuaClosure));
         _result = _il.DeclareLocal(typeof(int));
-        _labels = new Label[proto.Code.Length];
-        for (var i = 0; i < _labels.Length; i++)
+        _labels = Labels();
+        if (counting)
         {
-            _labels[i] = _il.DefineLabel();
+            _paid = Labels();
         }
 
         _exit = _il.DefineLabel();
         _entries = new bool[proto.Code.Length];
+
+        Label[] Labels() => [.. proto.Code.Select(_ => _il.DefineLabel())];
+    }
+
+    // Divides a function into segments (compile-under-count-hook D2). What remains of its segment is 0 for a word that needs no
+    // code: a batch number after SETLIST, and a JMP after a test, which goes on past it, that nothing else jumps to.
+    private static (bool[] Heads, int[] Remaining) Segments(uint[] code)
+    {
+        // One more, for what "follows" the last instruction.
+        var heads = new bool[code.Length + 1];
+        heads[0] = heads[^1] = true;
+        for (var pc = 0; pc < code.Length; pc = Next(pc))
+        {
+            var i = code[pc];
+            switch (Instruction.GetOp(i))
+            {
+                case OpCode.Jmp or OpCode.ForPrep or OpCode.ForLoop:
+                    heads[Interpreter.TakeJump(code, pc)] = true;
+                    break;
+
+                case var op when Instruction.IsTest(op):
+                    heads[pc + 2] = heads[Interpreter.TakeJump(code, pc + 1)] = true;
+                    pc++;   // the JMP
+                    continue;
+
+                case OpCode.LoadBool when Instruction.GetC(i) != 0:
+                    heads[pc + 2] = true;
+                    break;
+
+                // These always call what can call, throw or charge memory.
+                case OpCode.Call or OpCode.TailCall or OpCode.Return or OpCode.Concat or OpCode.NewTable or OpCode.SetList
+                    or OpCode.Closure or OpCode.VarArg:
+                    break;
+
+                default:
+                    continue;
+            }
+
+            heads[Next(pc)] = true;
+        }
+
+        // From each head on, to a test or the next head: the first of n instructions has n, the last 1.
+        var remaining = new int[code.Length];
+        for (var head = 0; head < code.Length;)
+        {
+            var length = 0;
+            var end = head;
+            bool test;
+            do
+            {
+                length++;
+                test = Instruction.IsTest(Instruction.GetOp(code[end]));
+                end = Next(end);
+            }
+            while (!test && !heads[end]);
+
+            for (var pc = head; pc < end; pc = Next(pc))
+            {
+                remaining[pc] = length--;
+            }
+
+            head = heads[end] ? end : end + 1;
+        }
+
+        return (heads, remaining);
+
+        int Next(int pc) => Instruction.HasDataWord(code[pc]) ? pc + 2 : pc + 1;
     }
 
     /// <summary>
-    /// Compiles <paramref name="proto"/>. The .NET JIT runs in here too, so that the engine's thread doesn't wait for it
-    /// when another thread calls this. Returns null for a function that comes out too large for the JIT to optimize.
+    /// Compiles <paramref name="proto"/>, for threads without a hook, or with a count hook if <paramref name="counting"/>.
+    /// The .NET JIT runs in here too, so that the engine's thread doesn't wait for it when another thread calls this.
+    /// Returns null for a function that comes out too large for the JIT to optimize.
     /// </summary>
-    public static CompiledFunction? Compile(LuaProto proto, out bool[] entries)
+    public static CompiledFunction? Compile(LuaProto proto, bool counting, out bool[] entries)
     {
-        var emitter = new Emitter(proto);
+        var emitter = new Emitter(proto, counting);
         emitter.Emit();
         entries = emitter._entries;
         if (!emitter._il.IsOptimizable)
@@ -116,12 +211,29 @@ internal sealed class Emitter
         _entries[0] = true;
         for (var pc = 0; pc < code.Length; pc++)
         {
-            _il.MarkLabel(_labels[pc]);
+            if (_rest is not null && _rest[pc] == 0)
+            {
+                continue;
+            }
+
+            var head = _rest is null || _heads[pc];
+            _il.MarkLabel(head ? _labels[pc] : _paid[pc]);
+            if (_rest is not null && head)
+            {
+                Pay(pc);
+            }
+
             EmitInstruction(pc, code[pc]);
+            if (_rest is not null && IsTest(code[pc]))
+            {
+                var next = PcAfterTest(pc);
+                _entries[next] |= next <= pc + 1;   // as in Jump
+                _il.Emit(IL.Br, _labels[next]);
+            }
+
             if (Instruction.HasDataWord(code[pc]))
             {
                 pc++;   // the batch number: not an instruction, and nothing jumps to it
-                _il.MarkLabel(_labels[pc]);
             }
         }
 
@@ -129,6 +241,31 @@ internal sealed class Emitter
         {
             _il.MarkLabel(start);
             EmitSlow(pc, code[pc]);
+        }
+
+        if (_rest is not null)
+        {
+            // What follows a slow path is an entry, so these are all the places in the middle that anything goes to.
+            for (var pc = 0; pc < code.Length; pc++)
+            {
+                if (_entries[pc] && !_heads[pc])
+                {
+                    // A call, where Pay would add blocks, of which the JIT optimizes a limited number.
+                    _il.MarkLabel(_labels[pc]);
+                    CallWithThread(nameof(CompiledOps.PayRest), pc, _rest[pc]);
+                    _il.Emit(IL.Stloc, _result);
+                    _il.Emit(IL.Ldloc, _result);
+                    _il.Emit(IL.Brfalse, _paid[pc]);
+                    _il.Emit(IL.Br, _exit);
+                }
+            }
+
+            foreach (var (start, pc) in _due)
+            {
+                _il.MarkLabel(start);
+                CallWithThread(nameof(CompiledOps.Due), pc);
+                _il.Emit(IL.Ret);
+            }
         }
 
         _il.MarkLabel(_exit);
@@ -145,6 +282,35 @@ internal sealed class Emitter
         Call(nameof(CompiledOps.BadEntry));
         _il.Emit(IL.Ret);
     }
+
+    // Takes the rest of the segment from the countdown, or leaves if an event comes in it: when it would get to 0.
+    private void Pay(int pc)
+    {
+        var due = _il.DefineLabel();
+        _due.Add((due, pc));
+        _il.Emit(IL.Ldarg_1);
+        _il.Emit(IL.Ldfld, Countdown);
+        Int(_rest![pc]);
+        _il.Emit(IL.Ble, due);
+        AddToCountdown(-_rest[pc]);
+    }
+
+    private void AddToCountdown(int count)
+    {
+        _il.Emit(IL.Ldarg_1);
+        _il.Emit(IL.Ldarg_1);
+        _il.Emit(IL.Ldfld, Countdown);
+        Int(count);
+        _il.Emit(IL.Add);
+        _il.Emit(IL.Stfld, Countdown);
+    }
+
+    // A test but for TFORLOOP, whose helper takes the JMP in any code.
+    private static bool IsTest(uint i) => Instruction.GetOp(i) is var op && op != OpCode.TForLoop && Instruction.IsTest(op);
+
+    // Where a test that didn't skip the JMP after it goes on. In the hooked loop it takes the JMP, which then isn't an
+    // instruction to count (compile-under-count-hook D4).
+    private int PcAfterTest(int pc) => _rest is null ? pc + 1 : Interpreter.TakeJump(_proto.Code, pc + 1);
 
     private void EmitInstruction(int pc, uint i)
     {
@@ -358,12 +524,12 @@ internal sealed class Emitter
                 break;
 
             case OpCode.Call:
-                CallWithThread(nameof(CompiledOps.Call), a, b, c, pc + 1);
+                CallWithThread(_rest is null ? nameof(CompiledOps.Call) : nameof(CompiledOps.CallCounting), a, b, c, pc + 1);
                 LeaveUnlessReturned(pc + 1);
                 break;
 
             case OpCode.TailCall:
-                CallWithThread(nameof(CompiledOps.TailCall), a, b, pc + 1);
+                CallWithThread(nameof(CompiledOps.TailCall), a, b, pc + 1, _rest is null ? 0 : 1);
                 LeaveUnlessReturned(pc + 1);
                 break;
 
@@ -423,18 +589,21 @@ internal sealed class Emitter
     // What an instruction does when its fast path didn't apply, and then the way back to the next instruction.
     private void EmitSlow(int pc, uint i)
     {
-        var op = Instruction.GetOp(i);
-        if (op is OpCode.Eq or OpCode.Lt or OpCode.Le)
+        if (IsTest(i))
         {
-            CallWithThread(nameof(CompiledOps.CompareSlow), (int)i, pc + 1);
-            LeaveIfLarger(pc + 1, pc + 2);
+            CallWithThread(nameof(CompiledOps.CompareSlow), (int)i, pc + 1, _rest is null ? 0 : 1);
+            LeaveIfLarger(PcAfterTest(pc), pc + 2);
             _il.Emit(Instruction.GetA(i) != 0 ? IL.Brfalse : IL.Brtrue, _labels[pc + 2]);
-        }
-        else
-        {
-            EmitHelper(pc, i);
+            _il.Emit(IL.Br, _labels[PcAfterTest(pc)]);
+            return;
         }
 
+        if (_rest is not null && _rest[pc] > 1)
+        {
+            AddToCountdown(_rest[pc] - 1);   // what comes next pays for itself again
+        }
+
+        EmitHelper(pc, i);
         _il.Emit(IL.Br, _labels[pc + 1]);
     }
 
@@ -447,7 +616,9 @@ internal sealed class Emitter
             OpCode.GetGlobal => nameof(CompiledOps.GetGlobalSlow),
             OpCode.SetGlobal => nameof(CompiledOps.SetGlobalSlow),
             OpCode.GetTable or OpCode.Self => hasSite ? nameof(CompiledOps.GetFieldSlow) : nameof(CompiledOps.IndexSlow),
-            OpCode.SetTable => hasSite ? nameof(CompiledOps.SetFieldSlow) : nameof(CompiledOps.SetTableSlow),
+            OpCode.SetTable => hasSite ? nameof(CompiledOps.SetFieldSlow)
+                : _rest is null ? nameof(CompiledOps.SetTableSlow)
+                : nameof(CompiledOps.SetTableSlowCounting),
             OpCode.Len => nameof(CompiledOps.LengthSlow),
             OpCode.BAnd or OpCode.BOr or OpCode.BXor or OpCode.Shl or OpCode.Shr or OpCode.Sar or OpCode.BNot =>
                 nameof(CompiledOps.BitsSlow),
@@ -568,7 +739,7 @@ internal sealed class Emitter
         Register(a);
         SiteOrKey(pc, named, b);
         RK(c);
-        Call(named ? nameof(CompiledOps.SetField) : nameof(CompiledOps.SetTable));
+        Call(named ? nameof(CompiledOps.SetField) : _rest is null ? nameof(CompiledOps.SetTable) : nameof(CompiledOps.SetItem));
         _il.Emit(IL.Brfalse, Slow(pc));
     }
 
@@ -594,7 +765,15 @@ internal sealed class Emitter
             return true;
         }
 
-        EmitHelper(pc, _proto.Code[pc]);
+        if (_rest is null)
+        {
+            EmitHelper(pc, _proto.Code[pc]);
+        }
+        else
+        {
+            _il.Emit(IL.Br, Slow(pc));   // as any slow path, for the countdown
+        }
+
         return false;
     }
 

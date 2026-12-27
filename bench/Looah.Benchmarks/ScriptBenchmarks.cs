@@ -45,6 +45,10 @@ public class ScriptBenchmarks
     public static (LuaEngine Engine, LuaValue Bench) LoadLooah(string source, params LuaLibrary[] others) =>
         LoadLooah(new LuaEngine(), source, others);
 
+    /// <summary>The same with the runtime compiler, on this thread at the usual thresholds, so that the warmup's last iterations have all of it.</summary>
+    public static (LuaEngine Engine, LuaValue Bench) LoadCompiled(string source) =>
+        LoadLooah(new LuaEngine(new LuaEngineOptions { Compiler = new LuaIlCompiler(new LuaIlCompilerOptions { Background = false }) }), source);
+
     private static (LuaEngine Engine, LuaValue Bench) LoadLooah(LuaEngine engine, string source, params LuaLibrary[] others)
     {
         engine.Open(LuaLibraries.Safe);
@@ -59,10 +63,7 @@ public class ScriptBenchmarks
     {
         var source = Read(Script);
         (_looah, _looahBench) = LoadLooah(source);
-
-        // Compiled on this thread at the usual thresholds, so that the warmup's last iterations have all of it.
-        var compiler = new LuaIlCompiler(new LuaIlCompilerOptions { Background = false });
-        (_compiled, _compiledBench) = LoadLooah(new LuaEngine(new LuaEngineOptions { Compiler = compiler }), source);
+        (_compiled, _compiledBench) = LoadCompiled(source);
 
         _spike = new MiniVm.LuaEngine(MiniVm.Variant.Resumable);
         _spike.Run(source);

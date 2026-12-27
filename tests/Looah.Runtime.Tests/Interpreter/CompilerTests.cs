@@ -283,6 +283,183 @@ public class CompilerTests
     }
 
     [Fact]
+    public void Functions_run_compiled_under_a_count_hook()
+    {
+        var compiler = Compiler(calls: 1000, iterations: 1_000);
+        var engine = Engine(compiler);
+        var events = 0;
+        var hook = engine.CreateFunction("hook", (ref LuaCallContext _) =>
+        {
+            events++;
+            return 0;
+        });
+        const string Source = """
+            local interpreted = 0
+            for i = 1, 100000 do if i % 100 == 0 and not compiled() then interpreted = interpreted + 1 end end
+            return interpreted
+            """;
+        var f = engine.Compile(Source);
+        engine.MainThread.SetHook(hook, LuaHookMask.Count, 10_000);
+        Assert.InRange(engine.Call(f).AsNumber(), 5, 50);   // the first 1,000 iterations, and what comes before each event
+        Assert.InRange(events, 25, 35);   // three instructions a round
+        Assert.NotNull(Proto(f).CompiledCounting);
+        Assert.Null(Proto(f).Compiled);
+
+        // Without the hook the function has another form, for itself.
+        engine.MainThread.SetHook(default, LuaHookMask.None);
+        Assert.InRange(engine.Call(f).AsNumber(), 5, 50);
+        Assert.Equal(0, engine.Call(f).AsNumber());
+        Assert.NotNull(Proto(f).Compiled);
+        Assert.Equal(2, compiler.CompiledFunctions);
+    }
+
+    [Fact]
+    public void Counting_allocates_nothing()
+    {
+        var engine = Engine(Compiler());
+        var events = 0;
+        var hook = engine.CreateFunction("hook", (ref LuaCallContext _) =>
+        {
+            events++;
+            return 0;
+        });
+        var f = (LuaFunction)engine.Run("""
+            local t = { x = 1, 2, 3 }
+            local meta = setmetatable({}, { __index = function(_, k) return k end })
+            local function add(a, b) return a + b end
+            return function()
+              for i = 1, 10000 do
+                t.x = add(t.x, meta[i])
+                t[i % 2 + 1] = t.x
+                local ok, v = pcall(add, i, t[1])
+                if ok and v ~= i then t.x = i end
+              end
+            end
+            """)[0].AsObject()!;
+        engine.MainThread.SetHook(hook, LuaHookMask.Count, 100);
+        engine.Call(f);
+        Assert.NotNull(Proto(f).CompiledCounting);
+
+        events = 0;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        engine.Call(f);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.InRange(events, 1_000, 5_000);
+    }
+
+    [Theory]
+    [InlineData(LuaHookMask.Line)]
+    [InlineData(LuaHookMask.Call)]
+    [InlineData(LuaHookMask.Return)]
+    [InlineData(LuaHookMask.Count | LuaHookMask.Line)]
+    public void Functions_are_interpreted_under_other_hooks(LuaHookMask mask)
+    {
+        var compiler = Compiler();
+        var engine = Engine(compiler);
+        var hook = engine.CreateFunction("hook", static (ref LuaCallContext _) => 0);
+        engine.MainThread.SetHook(hook, mask, 1_000_000);
+        Assert.False(engine.Run("for i = 1, 100 do end return compiled()")[0].AsBoolean());
+        Assert.Equal(0, compiler.CompiledFunctions);
+    }
+
+    [Theory]
+    [InlineData(LuaHookMask.Line)]
+    [InlineData(LuaHookMask.Count | LuaHookMask.Line)]
+    [InlineData(LuaHookMask.Count | LuaHookMask.Call | LuaHookMask.Return)]
+    public void Compiled_code_that_counts_is_left_when_the_hook_gets_other_events(LuaHookMask mask)
+    {
+        static List<int> Run(LuaIlCompiler? compiler, LuaHookMask mask)
+        {
+            var engine = Engine(compiler);
+            var events = new List<int>();
+            var hook = engine.CreateFunction("hook", (ref LuaCallContext c) =>
+            {
+                events.Add(c.RunningThread.Frames[c.RunningThread.HookDepth].Pc);
+                return 0;
+            });
+            engine.Define("watch", (ref LuaCallContext c) =>
+            {
+                c.SetHook(hook, mask, 1_000_000);
+                return 0;
+            });
+            var f = engine.Compile("""
+                local function add(a, b) return a + b end
+                local n = add(0, 0)
+                watch()
+                for i = 1, 5 do
+                  n = add(n, i)
+                end
+                """);
+            engine.MainThread.SetHook(hook, LuaHookMask.Count, 1_000);
+            engine.Call(f);
+            return events;
+        }
+
+        var events = Run(null, mask);
+        Assert.InRange(events.Count, 5, 50);
+        Assert.Equal(events, Run(Compiler(), mask));
+    }
+
+    // The memory of what a loop makes is measured again and again, which comes out of the countdown (CountSteps). The
+    // stores make arrays, shapes and nodes grow in the middle of a segment.
+    [Fact]
+    public void Measuring_memory_moves_the_events_of_compiled_code_alike()
+    {
+        static (List<(int, int)> Events, double Rounds) Run(LuaIlCompiler? compiler)
+        {
+            var engine = Engine(compiler, new LuaEngineOptions { MaxMemory = 4_000_000 });
+            var events = new List<(int, int)>();
+            var hook = engine.CreateFunction("hook", (ref LuaCallContext c) =>
+            {
+                var thread = c.RunningThread;
+                events.Add((thread.HookDepth, thread.Frames[thread.HookDepth].Pc));
+                return 0;
+            });
+            var f = engine.Compile("""
+                rounds = 0
+                local kept, last = {}, {}
+                while true do
+                  local t, n = {}, 1
+                  for i = 1, 200 do
+                    local x = i * 2
+                    t[i] = x n = n + x t[-i] = n x = n - i last[i % 7] = t
+                    if i % 50 == 0 then t['k' .. i] = { x = x, y = n } n = n + 1 end
+                  end
+                  if rounds % 10 == 0 then kept[#kept + 1] = t end
+                  rounds = rounds + 1
+                end
+                """);
+            engine.MainThread.SetHook(hook, LuaHookMask.Count, 997);
+            Assert.Equal("not enough memory", Assert.Throws<LuaException>(() => engine.Call(f)).Message);
+            return (events, engine.Global("rounds").AsNumber());
+        }
+
+        var (events, rounds) = Run(null);
+        Assert.InRange(rounds, 100, 1_000_000);
+        var (compiledEvents, compiledRounds) = Run(Compiler());
+        Assert.Equal(rounds, compiledRounds);
+        Assert.Equal(events, compiledEvents);
+    }
+
+    [Fact]
+    public void A_hook_that_stops_itself_leaves_the_loop_as_it_found_it()
+    {
+        static double[] Run(LuaIlCompiler? compiler)
+        {
+            var engine = Engine(compiler);
+            var hook = engine.CreateFunction("hook", static (ref LuaCallContext c) =>
+            {
+                c.SetHook(default, LuaHookMask.None);
+                return 0;
+            });
+            engine.MainThread.SetHook(hook, LuaHookMask.Count, 100);
+            return [.. engine.Run("local a, b = 0, 1 for i = 1, 1000 do a = a + b if a > 10 then b = -b end end return a, b").Select(v => v.AsNumber())];
+        }
+
+        Assert.Equal(Run(null), Run(Compiler()));
+    }
+
+    [Fact]
     public void Recursion_ends_at_the_same_depth()
     {
         const string Source = "local function f() depth = depth + 1 return 1 + f() end depth = 0 local ok, e = pcall(f) return depth, e";
@@ -290,7 +467,10 @@ public class CompilerTests
         Assert.Equal(Engine(null, options).Run(Source).Select(v => v.ToString()), Engine(Compiler(), options).Run(Source).Select(v => v.ToString()));
     }
 
-    public static TheoryData<string> Statements =>
+    // For code that doesn't count its instructions and code that does.
+    public static MatrixTheoryData<string, bool> Statements => new(LongStatements, [false, true]);
+
+    private static readonly string[] LongStatements =
     [
         "t.x = t.y + t[i] ",
         "i = i + 1 ",
@@ -305,14 +485,19 @@ public class CompilerTests
         "if i < x then x = i end do return end do return end do return end do return end ",
     ];
 
-    // The longest function made of a statement that is compiled.
-    private static LuaFunction Longest(LuaIlCompiler compiler, LuaEngine engine, string source, string statement)
+    // The longest function made of a statement that is compiled. If counting, the engine's thread gets a hook to run it.
+    private static LuaFunction Longest(LuaIlCompiler compiler, LuaEngine engine, string source, string statement, bool counting)
     {
+        if (counting)
+        {
+            engine.MainThread.SetHook(engine.CreateFunction("hook", static (ref LuaCallContext _) => 0), LuaHookMask.Count, int.MaxValue);
+        }
+
         for (var count = LuaIlCompiler.MaxLength; ; count = count * 19 / 20)
         {
             var f = engine.Compile(string.Format(System.Globalization.CultureInfo.InvariantCulture, source, Repeat(statement, count)));
-            compiler.Request(engine, Proto(f));
-            if (Proto(f).Compiled is not null)
+            compiler.Request(engine, Proto(f), counting);
+            if (Proto(f).CompiledFor(counting) is not null)
             {
                 return f;
             }
@@ -323,7 +508,7 @@ public class CompilerTests
     // the levels of nesting the front end takes unasked (StackGuard): on 256 KB, which is less than any host gives.
     [Theory]
     [MemberData(nameof(Statements))]
-    public void The_longest_functions_fit_the_smallest_stack(string statement)
+    public void The_longest_functions_fit_the_smallest_stack(string statement, bool counting)
     {
         TestThread.Run(
             () =>
@@ -338,7 +523,7 @@ public class CompilerTests
                 });
 
                 const string Source = "local i, x, t = 1, 2, {{}} n = n + 1 if n % 50 == 0 then nest(f) else f() end do return end {0}";
-                var f = Longest(compiler, engine, Source, statement);
+                var f = Longest(compiler, engine, Source, statement, counting);
                 engine.Globals[engine.CreateString("f")] = f;
                 engine.Globals[engine.CreateString("n")] = 0;
                 var e = Assert.Throws<LuaException>(() => engine.Call(f));
@@ -352,8 +537,12 @@ public class CompilerTests
     // process tells how a dynamic method was compiled, but its .NET frame does: unoptimized, these take 3 to 13 KB.
     [Theory]
     [MemberData(nameof(Statements))]
-    public void The_longest_functions_are_optimized(string statement)
+    public void The_longest_functions_are_optimized(string statement, bool counting)
     {
+#if DEBUG
+        Assert.Skip("The runtime's helpers aren't inlined in a Debug build, which makes the frames larger.");
+#endif
+
         var compiler = Compiler();
         var engine = Engine(compiler);
         var stack = new List<nuint>();
@@ -363,11 +552,11 @@ public class CompilerTests
             return 0;
         });
 
-        var f = Longest(compiler, engine, "local i, x, t = 1, 2, {{}} n = n + 1 here() if n < 3 then f() end do return end {0}", statement);
+        var f = Longest(compiler, engine, "local i, x, t = 1, 2, {{}} n = n + 1 here() if n < 3 then f() end do return end {0}", statement, counting);
         engine.Globals[engine.CreateString("f")] = f;
         engine.Globals[engine.CreateString("n")] = 0;
         engine.Call(f);
-        Assert.True(Proto(f).Code.Length > 300, $"only {Proto(f).Code.Length} instructions");
+        Assert.True(Proto(f).Code.Length > (counting ? 250 : 300), $"only {Proto(f).Code.Length} instructions");
         Assert.InRange((long)(stack[1] - stack[2]), 100, 2_500);
     }
 
@@ -377,12 +566,12 @@ public class CompilerTests
         var engine = Engine(Compiler());
         var room = engine.CompiledRoom!;
         var proto = Proto(engine.Compile("return 1"));
-        Assert.True(room.TryEnqueue(proto, out var start) && start);
-        Assert.True(room.TryEnqueue(proto, out start) && !start);
+        Assert.True(room.TryEnqueue(proto, counting: false, out var start) && start);
+        Assert.True(room.TryEnqueue(proto, counting: true, out start) && !start);
         Assert.True(room.TryNext(out _));
         engine.Dispose();
         Assert.False(room.TryNext(out _));
-        Assert.False(room.TryEnqueue(proto, out start) || start);
+        Assert.False(room.TryEnqueue(proto, counting: false, out start) || start);
     }
 
     [Fact]
@@ -427,7 +616,7 @@ public class CompilerTests
 
         var f = engine.Compile("local x = 1 return x + 1");
         var proto = Proto(f);
-        engine.Options.Compiler!.Request(engine, proto);
+        engine.Options.Compiler!.Request(engine, proto, counting: false);
         Assert.NotNull(proto.Compiled);
         engine.MainThread.EnsureStack(100);
         var before = JitInfo.GetCompiledMethodCount(currentThread: true);

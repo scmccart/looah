@@ -75,6 +75,12 @@ internal sealed class CountingIL(ILGenerator il)
         Count();
     }
 
+    public void Emit(OpCode op, FieldInfo field)
+    {
+        il.Emit(op, field);
+        Count();
+    }
+
     public void Emit(OpCode op, MethodInfo method)
     {
         il.Emit(op, method);

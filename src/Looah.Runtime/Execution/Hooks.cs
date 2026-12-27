@@ -14,7 +14,10 @@ internal interface IHookMode
     /// <summary>Whether the loop tests the thread's hook mask.</summary>
     static abstract bool Enabled { get; }
 
-    /// <summary>Whether the loop runs compiled code, and asks for it. Never with <see cref="Enabled"/>.</summary>
+    /// <summary>
+    /// Whether the loop runs compiled code, and asks for it. With <see cref="Enabled"/>, only code that counts its
+    /// instructions, while the thread's hook has count events and no others (compile-under-count-hook D5).
+    /// </summary>
     static abstract bool Tiered { get; }
 }
 
@@ -27,14 +30,14 @@ internal readonly struct HooksOff : IHookMode
 }
 
 /// <summary>
-/// The loop for a thread with a hook: tests its mask before each instruction and at calls and returns. It interprets
-/// everything, as compiled code has no events.
+/// The loop for a thread with a hook: tests its mask before each instruction and at calls and returns. Every event comes
+/// from here: compiled code has none, and comes back before one is due.
 /// </summary>
 internal readonly struct HooksOn : IHookMode
 {
     public static bool Enabled => true;
 
-    public static bool Tiered => false;
+    public static bool Tiered => true;
 }
 
 /// <summary>The loop for a thread with no hook, in an engine with a compiler (<see cref="LuaEngineOptions.Compiler"/>).</summary>
@@ -157,30 +160,6 @@ internal static class LuaHooks
         if ((thread.HookMask & LuaHookMask.Return) != 0)
         {
             Fire(thread, HookEvent.Return);
-        }
-    }
-
-    /// <summary>
-    /// <see cref="Interpreter.CompleteMeta"/> for the hooked loop: a comparison whose test passed also takes the JMP
-    /// after it, as PUC-Rio's OP_EQ, OP_LT and OP_LE do, so the JMP isn't counted or traced (D-075).
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void CompleteMeta(LuaThread thread, int func, int aux)
-    {
-        var depth = thread.Depth;
-        Interpreter.CompleteMeta(thread, func, aux);
-        if (thread.Depth != depth)
-        {
-            return; // a CONCAT pushed its next metamethod frame: not a comparison
-        }
-
-        ref var ci = ref thread.Frames[depth];
-        var code = Unsafe.As<LuaClosure>(ci.Function).Proto.Code;
-
-        // A failed test skipped the JMP, so the instruction before the next is the JMP; a passed one left it next.
-        if (Instruction.GetOp(code[ci.Pc - 1]) is OpCode.Eq or OpCode.Lt or OpCode.Le)
-        {
-            ci.Pc = Interpreter.TakeJump(code, ci.Pc);
         }
     }
 

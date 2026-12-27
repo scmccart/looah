@@ -293,10 +293,7 @@ internal sealed class FuncState
         return offset == ExpDesc.NoJump ? ExpDesc.NoJump : pc + 1 + offset;
     }
 
-    private int JumpControl(int pc) => pc >= 1 && IsTest(Instruction.GetOp(_code[pc - 1])) ? pc - 1 : pc;
-
-    private static bool IsTest(OpCode op) =>
-        op is OpCode.Eq or OpCode.Lt or OpCode.Le or OpCode.Test or OpCode.TestSet or OpCode.TForLoop;
+    private int JumpControl(int pc) => pc >= 1 && Instruction.IsTest(Instruction.GetOp(_code[pc - 1])) ? pc - 1 : pc;
 
     private bool NeedValue(int list)
     {

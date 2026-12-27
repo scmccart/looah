@@ -50,7 +50,7 @@ public class LayerTests
     {
         // The IL tier runs the interpreter's frames through its helpers, and reads the front end's IR (engine R1, R6).
         Assert.Equal(["Looah.Benchmarks", "Looah.Frontend.Tests", "Looah.IlTier", "Looah.Runtime", "Looah.Runtime.Tests"], Friends("Looah.Frontend"));
-        Assert.Equal(["Looah.AotHarness", "Looah.Benchmarks", "Looah.IlTier", "Looah.Runtime.Tests"], Friends("Looah.Runtime"));
+        Assert.Equal(["Looah.AotHarness", "Looah.Benchmarks", "Looah.Conformance.Tests", "Looah.IlTier", "Looah.Runtime.Tests"], Friends("Looah.Runtime"));
     }
 
     [Fact]

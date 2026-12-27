@@ -323,6 +323,21 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         SetInHash(key, value);
     }
 
+    /// <summary>Stores to a slot that the array part has, or returns false. Allocates and charges nothing.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TrySetItem(double key, in LuaValue value)
+    {
+        var i = (int)key;
+        var array = _array;
+        if (i != key || (uint)(i - 1) >= (uint)array.Length || _meta is not null)
+        {
+            return false;
+        }
+
+        array[i - 1] = value;
+        return true;
+    }
+
     /// <summary>Whether <paramref name="site"/> says where this shaped table has the site's key: <see cref="FieldAt"/> then has it.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool HasFieldAt(ref FieldSite site) => _shape is { } shape && shape.Id == site.Shape;

@@ -147,9 +147,10 @@ public static class Conformance
 
     /// <summary>
     /// Runs <paramref name="script"/> on <paramref name="tier"/> as the stand-alone <paramref name="interpreter"/> would,
-    /// from the script's directory: what it prints, then the first line of an uncaught error.
+    /// from the script's directory: what it prints, then the first line of an uncaught error. The engine is ready for the
+    /// script when <paramref name="prepare"/> gets it.
     /// </summary>
-    public static byte[] Run(Tier tier, ConformanceScript script, ReferenceInterpreter interpreter)
+    public static byte[] Run(Tier tier, ConformanceScript script, ReferenceInterpreter interpreter, Action<LuaEngine>? prepare = null)
     {
         var output = new MemoryStream();
         var engine = tier.Create(new LuaEngineOptions { Output = new StreamOutput(output) });
@@ -164,6 +165,7 @@ public static class Conformance
         }
 
         engine.Open(HostLibraries(script));
+        prepare?.Invoke(engine);
         try
         {
             switch (engine.Load(File.ReadAllBytes(script.Path), "@" + Path.GetFileName(script.Path)))

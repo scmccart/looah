@@ -163,11 +163,24 @@ internal sealed class LuaProto
     /// <summary>Whether the compiler has this function in its queue. Only the engine's thread sets it.</summary>
     internal volatile bool Queued;
 
+    /// <summary><see cref="Queued"/> for <see cref="CompiledCounting"/>.</summary>
+    internal volatile bool QueuedCounting;
+
     /// <summary>
     /// The function's compiled code, once there is some. The thread that compiles writes it, once, with a volatile write;
     /// a plain read then sees a whole object, as .NET orders reads through a reference after the read of it.
     /// </summary>
     internal CompiledCode? Compiled;
+
+    /// <summary>
+    /// The same for code that counts its instructions, which threads run whose hook has count events and no others
+    /// (compile-under-count-hook D1).
+    /// </summary>
+    internal CompiledCode? CompiledCounting;
+
+    /// <summary><see cref="CompiledCounting"/> or <see cref="Compiled"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal CompiledCode? CompiledFor(bool counting) => counting ? CompiledCounting : Compiled;
 
     /// <summary>The loaded chunk, which every function in it refers to.</summary>
     public LuaChunk Chunk { get; }
