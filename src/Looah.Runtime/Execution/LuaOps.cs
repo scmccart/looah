@@ -113,16 +113,19 @@ internal static class LuaOps
 
     /// <summary><c>t[key]</c> with <c>__index</c> (luaV_gettable).</summary>
     public static bool Index(LuaThread thread, LuaValue t, LuaValue key, int register, bool frames, out LuaValue result) =>
-        Index(thread, t, key, register, frames, default(ByKey), out result);
+        Index(thread, t, key, register, frames, missed: false, default(ByKey), out result);
 
-    /// <summary><see cref="Index(LuaThread, LuaValue, LuaValue, int, bool, out LuaValue)"/> for a compiled instruction with a string constant.</summary>
+    /// <summary>
+    /// <see cref="Index(LuaThread, LuaValue, LuaValue, int, bool, out LuaValue)"/> for a compiled instruction with a string
+    /// constant. <paramref name="missed"/> says that <paramref name="t"/> is a table just found not to have the key.
+    /// </summary>
     public static bool IndexField(
-        LuaThread thread, LuaValue t, LuaValue key, int register, bool frames, ref FieldSite site, out LuaValue result) =>
-        Index(thread, t, key, register, frames, new BySite(ref site), out result);
+        LuaThread thread, LuaValue t, LuaValue key, int register, bool frames, bool missed, ref FieldSite site, out LuaValue result) =>
+        Index(thread, t, key, register, frames, missed, new BySite(ref site), out result);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool Index<TAccess>(
-        LuaThread thread, LuaValue t, LuaValue key, int register, bool frames, TAccess access, out LuaValue result)
+        LuaThread thread, LuaValue t, LuaValue key, int register, bool frames, bool missed, TAccess access, out LuaValue result)
         where TAccess : struct, IRawAccess, allows ref struct
     {
         for (var loop = 0; loop < MaxTagLoop; loop++)
@@ -130,7 +133,8 @@ internal static class LuaOps
             LuaValue tm;
             if (t.TryGetTable(out var table))
             {
-                var value = access.Get(table, key);
+                var value = missed ? default : access.Get(table, key);
+                missed = false;
                 if (!value.IsNil || table.Metatable is not { } mt || (tm = mt.GetMetamethod(MetaMethod.Index)).IsNil)
                 {
                     result = value;

@@ -15,4 +15,10 @@ internal struct FieldSite
 
     /// <summary>The <see cref="Looah.Shape.Id"/> of tables that don't have the key, or 0.</summary>
     public int Absent;
+
+    /// <summary>
+    /// The one before <see cref="Absent"/>: a method inherited from a base class is looked for in the object and in its
+    /// class first.
+    /// </summary>
+    public int AbsentBefore;
 }

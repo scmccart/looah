@@ -161,13 +161,13 @@ internal static class CompiledOps
         ci.Pc = pc;
         var to = ci.Base + Instruction.GetA(i);
         var closure = Unsafe.As<LuaClosure>(ci.Function);
-        if (TryGetRaw(closure.Env, closure.Proto.Constants[Instruction.GetBx(i)], ref site, ref th.Stack[to]))
+        var name = closure.Proto.Constants[Instruction.GetBx(i)];
+        if (TryGetRaw(closure.Env, name, ref site, ref th.Stack[to]))
         {
             return CompiledResult.Returned;
         }
 
-        if (!LuaOps.IndexField(
-            th, closure.Env, closure.Proto.Constants[Instruction.GetBx(i)], -1, frames: true, ref site, out var value))
+        if (!LuaOps.IndexField(th, closure.Env, name, -1, frames: true, missed: true, ref site, out var value))
         {
             return CompiledResult.Switched;
         }
@@ -294,12 +294,13 @@ internal static class CompiledOps
         var b = Instruction.GetB(i);
         var name = Unsafe.As<LuaClosure>(ci.Function).Proto.Constants[Instruction.ConstantIndex(Instruction.GetC(i))];
         var t = th.Stack[ci.Base + b];
-        if (t.TryGetTable(out var table) && TryGetRaw(table, name, ref site, ref th.Stack[to]))
+        var isTable = t.TryGetTable(out var table);
+        if (isTable && TryGetRaw(table!, name, ref site, ref th.Stack[to]))
         {
             return CompiledResult.Returned;
         }
 
-        if (!LuaOps.IndexField(th, t, name, b, frames: true, ref site, out var value))
+        if (!LuaOps.IndexField(th, t, name, b, frames: true, missed: isTable, ref site, out var value))
         {
             return CompiledResult.Switched;
         }
@@ -741,19 +742,8 @@ internal static class CompiledOps
         var @base = ci.Base;
         var first = @base + a;
         th.CloseUpvalues(@base);
-        if (b is 1 or 2 && (uint)ci.Results <= 1 && ci.Kind == FrameKind.Call && !ci.Protected)
+        if (b is 1 or 2 && Interpreter.TryReturnOne(th, ref ci, depth, first, hasResult: b == 2))
         {
-            // At most one result, for at most one wanted: Interpreter.Return's work without its cases. The frame's slots,
-            // from the function's to its top, are in the stack (engine R12), and the result is one of its registers.
-            ref var func = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(th.Stack), ci.Func);
-            var results = ci.Results;
-            if (results != 0)
-            {
-                func = b == 2 ? Unsafe.Add(ref func, first - ci.Func) : default;
-            }
-
-            LuaThread.Clear(MemoryMarshal.CreateSpan(ref Unsafe.Add(ref func, results), ci.Top - ci.Func - results));
-            th.Depth = depth - 1;
             return CompiledResult.Returned;
         }
 

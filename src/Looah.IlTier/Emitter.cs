@@ -15,8 +15,8 @@ namespace Looah;
 /// </summary>
 /// <remarks>
 /// The method's arguments are the function's <see cref="CompiledData"/>, which the delegate is bound to, and the thread. Its locals:
-/// the frame's base; a reference to register 0, taken again after everything that can move the stack; and the closure, if
-/// an instruction needs it.
+/// the frame's base; a reference to register 0, taken again after everything that can move the stack; what the last helper
+/// returned; and the closure, if an instruction needs it.
 /// </remarks>
 [RequiresDynamicCode("Compiles Lua functions with DynamicMethod.")]
 internal sealed class Emitter
@@ -219,25 +219,7 @@ internal sealed class Emitter
                 break;
 
             case OpCode.SetTable:
-                if (IsStringConstant(b))
-                {
-                    if (TakeSite(pc))
-                    {
-                        Register(a);
-                        Site(pc);
-                        RK(c);
-                        Call(nameof(CompiledOps.SetField));
-                        _il.Emit(IL.Brfalse, Slow(pc));
-                    }
-
-                    break;
-                }
-
-                Register(a);
-                RK(b);
-                RK(c);
-                Call(nameof(CompiledOps.SetTable));
-                _il.Emit(IL.Brfalse, Slow(pc));
+                SetIndex(pc, a, b, c);
                 break;
 
             case OpCode.NewTable:
@@ -550,25 +532,44 @@ internal sealed class Emitter
 
     private void Index(int pc, int a, int b, int c)
     {
-        if (IsStringConstant(c))
+        var named = IsStringConstant(c);
+        if (named && !TakeSite(pc))
         {
-            if (TakeSite(pc))
-            {
-                Register(a);
-                Register(b);
-                Site(pc);
-                Call(nameof(CompiledOps.GetField));
-                _il.Emit(IL.Brfalse, Slow(pc));
-            }
-
             return;
         }
 
         Register(a);
         Register(b);
-        RK(c);
-        Call(nameof(CompiledOps.GetTable));
+        SiteOrKey(pc, named, c);
+        Call(named ? nameof(CompiledOps.GetField) : nameof(CompiledOps.GetTable));
         _il.Emit(IL.Brfalse, Slow(pc));
+    }
+
+    private void SetIndex(int pc, int a, int b, int c)
+    {
+        var named = IsStringConstant(b);
+        if (named && !TakeSite(pc))
+        {
+            return;
+        }
+
+        Register(a);
+        SiteOrKey(pc, named, b);
+        RK(c);
+        Call(named ? nameof(CompiledOps.SetField) : nameof(CompiledOps.SetTable));
+        _il.Emit(IL.Brfalse, Slow(pc));
+    }
+
+    private void SiteOrKey(int pc, bool named, int key)
+    {
+        if (named)
+        {
+            Site(pc);
+        }
+        else
+        {
+            RK(key);
+        }
     }
 
     // Gives the instruction a FieldSite. Returns false if the function has too many for another fast path, and the

@@ -13,11 +13,11 @@ Compiled code runs the frames and helpers of the interpreter (engine R1, R2). A 
 ## Decisions
 
 ### D1. A site per instruction, which holds numbers
-Every GETTABLE, SETTABLE, SELF, GETGLOBAL and SETGLOBAL with a string constant has a `FieldSite`: the id of a layout with the key and the slot there, or the index of a node; and the id of a layout without the key. The delegate is bound to a `CompiledData` with the constants and the sites.
+Every GETTABLE, SETTABLE, SELF, GETGLOBAL and SETGLOBAL with a string constant has a `FieldSite`: the id of a layout with the key and the slot there, or the index of a node; and the ids of the last two layouts without the key. The delegate is bound to a `CompiledData` with the constants and the sites.
 
 - **It is a hint.** A slot is used only if the table's layout has the remembered id, and a node only if it holds the very key. A layout never changes, and a key is in one node at most, so nothing has to be told when a table changes.
 - **An id, not the `Shape`.** A site that held a layout would keep it from being collected, and with it the engine's room for layouts. Ids count up from 1 in each tree and aren't used twice. After two billion, tables get no new layouts.
-- **The layout without the key** makes a method call cheap: the object is known not to have the name, and the slot is the class's.
+- **The layouts without the key** make a method call cheap: the object is known not to have the name, and the slot is the class's. There are two for a method inherited from a base class, which neither the object nor its class has.
 - **Alternatives:** the slot alone, checked by the key found there (one more load each time, and nothing for absent keys); several layouts per site (more code at each access; no script measured needs it).
 
 ### D2. What is inline
@@ -42,4 +42,4 @@ The frame that `pcall` pushes is a call's, so its return is handled like any oth
 
 - **A stale site gives a wrong value** → `tables/fields-from-one-place.lua` sends one instruction through every kind of table and change, recorded from PUC-Rio.
 - **Tables of two engines** could have the same id for different layouts → an engine's tables aren't for another (engine R8); slots stay bounds-checked, so memory is safe in any case.
-- **More memory:** 12 bytes per site.
+- **More memory:** 16 bytes per site.

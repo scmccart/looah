@@ -344,7 +344,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal ref LuaValue NodeAt(ref FieldSite site) => ref _nodes[site.Index].Value;
 
-    /// <summary>Whether metamethods may be cached here, which only <see cref="RawSet(LuaValue, LuaValue)"/> resets.</summary>
+    /// <summary>Whether metamethods may be cached here. A write in place doesn't drop them, so it must be a <c>RawSet</c> then.</summary>
     internal bool HasMetaCache
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -370,6 +370,11 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     /// <summary><see cref="RawSet(LuaValue, LuaValue)"/> for a string, as <see cref="RawGet(LuaString, ref FieldSite)"/>.</summary>
     internal void RawSet(LuaString key, LuaValue value, ref FieldSite site)
     {
+        if (_meta is { } meta)
+        {
+            meta.Valid = 0;
+        }
+
         if (_shape is { } shape)
         {
             if (Locate(shape, key, ref site))
@@ -388,12 +393,6 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         else
         {
             RawSet(new LuaValue(key), value);
-            return;
-        }
-
-        if (_meta is { } meta)
-        {
-            meta.Valid = 0;
         }
     }
 
@@ -405,7 +404,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             return true;
         }
 
-        if (id == site.Absent)
+        if (id == site.Absent || id == site.AbsentBefore)
         {
             return false;
         }
@@ -413,6 +412,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         var slot = shape.IndexOf(key);
         if (slot < 0)
         {
+            site.AbsentBefore = site.Absent;
             site.Absent = id;
             return false;
         }
