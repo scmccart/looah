@@ -6,6 +6,7 @@
     <authors>The looah contributors</authors>
     <description>The optional runtime compiler of Looah: turns Lua functions that run often into .NET code while they run. Where .NET can't make code at run time, as under NativeAOT, scripts stay interpreted.</description>
     <license type="expression">MIT</license>
+    <readme>README.md</readme>
     <copyright>Copyright (c) 2026 The looah contributors</copyright>
     <projectUrl>https://github.com/scmccart/looah</projectUrl>
     <repository type="git" url="https://github.com/scmccart/looah" commit="$commit$" />
@@ -21,5 +22,6 @@
     <file src="src/Looah.IlTier/bin/$configuration$/net10.0/Looah.IlTier.dll" target="lib/net10.0" />
     <file src="src/Looah.IlTier/bin/$configuration$/net10.0/Looah.IlTier.xml" target="lib/net10.0" />
     <file src="LICENSE" target="LICENSE" />
+    <file src="README.md" target="README.md" />
   </files>
 </package>

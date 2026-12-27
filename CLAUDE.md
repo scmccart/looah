@@ -38,6 +38,12 @@ dotnet test --solution spikes/value-representation/Spike.slnx -c Release   # a s
 - **Performance claims need a BenchmarkDotNet result**, compared against MoonSharp, NLua/KeraLua and Lua-CSharp where they apply. Watch allocations as well as time: hosts are games, where GC pauses are visible.
 - **.NET 10 only.** Current Unity (Mono, .NET Standard 2.1) is deliberately not supported; don't add multi-targeting or downlevel fallbacks.
 
+## Documentation
+
+- **`README.md` and `docs/guide/` are for users,** one page per topic, listed in `docs/README.md`. A change that a user would notice updates its page.
+- **Each C# sample there is copied verbatim into `EmbeddingSampleTests`,** which runs it. The readme is also in the packages, so its links are absolute.
+- **`docs/api.md` shows every public declaration.** After changing the public API, update it with `LOOAH_UPDATE_API=1 dotnet test --project tests/Looah.Generators.Tests -- --filter-class '*ApiDocumentTests'`.
+
 ## Architecture
 
 `docs/architecture/` is normative: read its [README](docs/architecture/README.md) and the doc for the layer you touch before a non-trivial change. The reasons and measurements are in `docs/spikes/decision-log.md` (`D-nnn`).

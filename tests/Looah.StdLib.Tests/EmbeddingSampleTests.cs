@@ -8,36 +8,136 @@ using ElementLua = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Elemen
 using FloatFunctions = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.FloatFunctions;
 using GameApi = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.GameApi;
 using GameScripts = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.GameScripts;
+using Hero = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Hero;
 using Level = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
 using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
 using IEnemy = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.IEnemy;
 using IEnemyLua = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.IEnemyLua;
 using Shop = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Shop;
 using Spell = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Spell;
+using Tower = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Tower;
 using UnitView =Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.UnitView;
 using World = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.World;
 
 namespace Looah.StdLib.Tests;
 
 /// <summary>
-/// The C# samples of <c>docs/embedding.md</c>, each copied verbatim into a test here and run, with its printed lines
-/// checked. <see cref="Every_sample_in_the_guide_is_tested"/> fails if the guide and these copies drift apart.
+/// The C# samples of <c>README.md</c> and <c>docs/guide/</c>, each copied verbatim into a test here and run, with its printed
+/// lines checked. <see cref="Every_sample_is_tested"/> fails if a page and these copies drift apart.
 /// </summary>
 public sealed partial class EmbeddingSampleTests
 {
-    [Fact]
-    public void Every_sample_in_the_guide_is_tested()
+    public static TheoryData<string> Pages =>
+    [
+        "README.md",
+        .. Directory.GetFiles(Path.Combine(RepositoryRoot(), "docs", "guide"), "*.md").Select(p => "docs/guide/" + Path.GetFileName(p)).Order(StringComparer.Ordinal),
+    ];
+
+    [Theory]
+    [MemberData(nameof(Pages))]
+    public void Every_sample_is_tested(string page)
     {
-        var guide = File.ReadAllText(Path.Combine(RepositoryRoot(), "docs", "embedding.md")).ReplaceLineEndings("\n");
+        var text = File.ReadAllText(Path.Combine(RepositoryRoot(), page)).ReplaceLineEndings("\n");
         var here = File.ReadAllText(ThisFile()).ReplaceLineEndings("\n");
-        var samples = SampleBlock().Matches(guide).Select(m => m.Groups[1].Value).ToList();
-        Assert.NotEmpty(samples);
+        var samples = SampleBlock().Matches(text).Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(text.Split("```csharp").Length - 1, samples.Count);
         foreach (var sample in samples)
         {
             // The copies here are indented by eight spaces, inside a test method.
             var indented = string.Join("\n", sample.TrimEnd('\n').Split('\n').Select(l => l.Length == 0 ? l : "        " + l));
             Assert.True(here.Contains(indented, StringComparison.Ordinal), "Not tested verbatim:\n" + sample);
         }
+    }
+
+    [Fact]
+    public void Readme()
+    {
+        var Console = new Output();
+        using var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe); // string, table, math and the like: nothing that reaches outside the engine
+        engine.Globals[engine.CreateString("tower")] = engine.Binding<Tower.LuaBinding>().ToLua(new Tower());
+
+        var mod = (LuaLoadResult.Loaded)engine.Load(
+            """
+            function on_wave(number)
+              if number % 5 == 0 then return tower:upgrade(1) end
+              return "wave " .. number
+            end
+            """,
+            "@mod.lua");
+        engine.Call(mod.Function);
+
+        LuaValue onWave = engine.Globals[engine.CreateString("on_wave")];
+        Console.WriteLine(engine.Invoke<int, string>(onWave, 4)); // wave 4
+        Console.WriteLine(engine.Invoke<int, string>(onWave, 5)); // range is now 7
+
+        Assert.Equal(["wave 4", "range is now 7"], Console.Lines);
+    }
+
+    [Fact]
+    public void Get_started_with_a_script()
+    {
+        var Console = new Output();
+        using var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        var hello = (LuaLoadResult.Loaded)engine.Load("return ('hello '):rep(2) .. 'world'", "=hello");
+        Console.WriteLine(engine.Call(hello.Function).AsString()); // hello hello world
+
+        Assert.Equal(["hello hello world"], Console.Lines);
+    }
+
+    [Fact]
+    public void Get_started_with_mistakes()
+    {
+        var Console = new Output();
+        using var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        foreach (var source in new[] { "return 1 +", "return missing.field" })
+        {
+            switch (engine.Load(source, "@mod.lua"))
+            {
+                case LuaLoadResult.Loaded loaded:
+                    LuaCallResult result = engine.TryCall(loaded.Function, [], []);
+                    Console.WriteLine(result.Succeeded ? "fine" : result.Error);
+                    break;
+                case LuaLoadResult.Rejected rejected:
+                    Console.WriteLine(rejected.Message);
+                    break;
+            }
+        }
+
+        // mod.lua:1: unexpected symbol near '<eof>'
+        // mod.lua:1: attempt to index global 'missing' (a nil value)
+
+        Assert.Equal(["mod.lua:1: unexpected symbol near '<eof>'", "mod.lua:1: attempt to index global 'missing' (a nil value)"], Console.Lines);
+    }
+
+    [Fact]
+    public void Get_started_with_an_object()
+    {
+        var Console = new Output();
+        using var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        var hero = new Hero();
+        engine.Globals[engine.CreateString("hero")] = engine.Binding<Hero.LuaBinding>().ToLua(hero);
+        var quest = (LuaLoadResult.Loaded)engine.Load("hero:earn(20) return hero.name .. ' has ' .. hero.gold", "=quest");
+        Console.WriteLine(engine.Call(quest.Function).AsString()); // Ada has 20
+        Console.WriteLine(hero.Gold); // 20
+
+        Assert.Equal(["Ada has 20", "20"], Console.Lines);
+    }
+
+    [Fact]
+    public void Get_started_with_a_call()
+    {
+        var Console = new Output();
+        using var engine = new LuaEngine();
+        var script = (LuaLoadResult.Loaded)engine.Load("function damage(base, armor) return base * 10 / (10 + armor) end", "=rules");
+        engine.Call(script.Function); // runs the script, which defines the function
+        LuaValue damage = engine.Globals[engine.CreateString("damage")];
+        Console.WriteLine(engine.Invoke<double, double, double>(damage, 30, 5)); // 20
+
+        Assert.Equal(["20"], Console.Lines);
     }
 
     [Fact]
@@ -459,19 +559,37 @@ public sealed partial class EmbeddingSampleTests
     public void An_instruction_budget()
     {
         var Console = new Output();
-        var engine = new LuaEngine();
+        var engine = new LuaEngine(new LuaEngineOptions { AllowCollect = false });
         engine.Open(LuaLibraries.Safe);
-        var budget = engine.CreateFunction("budget", static (ref LuaCallContext c) =>
+        LuaValue spent = engine.CreateFunction("budget", static (ref LuaCallContext c) => throw new LuaExitException(1));
+        var stubborn = (LuaLoadResult.Loaded)engine.Load("while true do pcall(function() while true do end end) end", "=mod");
+        try
         {
-            c.Error(c.Engine.CreateString("instruction budget spent"), 0);
-            return 0;
-        });
-        engine.MainThread.SetHook(budget, LuaHookMask.Count, count: 1_000_000);
-        var chunk = (LuaLoadResult.Loaded)engine.Load("while true do end", "=sample");
-        LuaCallResult r = engine.TryCall(chunk.Function, [], []);
-        Console.WriteLine(r.Error.AsString()); // instruction budget spent
+            engine.MainThread.SetHook(spent, LuaHookMask.Count, count: 1_000_000); // before each call: the count starts again
+            engine.TryCall(stubborn.Function, [], []);
+        }
+        catch (LuaExitException)
+        {
+            Console.WriteLine("stopped"); // the engine can still be used
+        }
 
-        Assert.Equal(["instruction budget spent"], Console.Lines);
+        Assert.Equal(["stopped"], Console.Lines);
+
+        // What the page says of an honest script: with the hook set again it never reaches the count, however often it runs.
+        var honest = (LuaLoadResult.Loaded)engine.Load("for i = 1, 1000 do end return true", "=honest");
+        for (var call = 0; call < 2_000; call++)
+        {
+            engine.MainThread.SetHook(spent, LuaHookMask.Count, count: 1_000_000);
+            Assert.True(engine.TryCall(honest.Function, [], []).Succeeded);
+        }
+
+        Assert.Throws<LuaExitException>(() =>
+        {
+            for (var call = 0; call < 2_000; call++)
+            {
+                engine.TryCall(honest.Function, [], []);
+            }
+        });
     }
 
     [Fact]
@@ -668,6 +786,33 @@ public sealed partial class EmbeddingSampleTests
     {
         [LuaScripts("scripts")]
         internal static partial class GameScripts;
+
+        [LuaObject]
+        public partial class Tower
+        {
+            [LuaMember]
+            public int Range { get; set; } = 5;
+
+            [LuaMember]
+            public string Upgrade(int levels)
+            {
+                Range += levels * 2;
+                return $"range is now {Range}";
+            }
+        }
+
+        [LuaObject]
+        public partial class Hero
+        {
+            [LuaMember]
+            public string Name { get; set; } = "Ada";
+
+            [LuaMember]
+            public int Gold { get; private set; }
+
+            [LuaMember]
+            public void Earn(int amount) => Gold += amount;
+        }
 
         [LuaModule("world")]
         public partial class World(Func<string, Task<int>> load)
