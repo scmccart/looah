@@ -5,6 +5,7 @@ Every C# sample in the guide is run as a test.
 ## Start here
 
 - [Getting started](guide/getting-started.md): install, run a script, give it an object, handle its errors.
+- [The agent plugin](guide/agent-plugin.md): skills that teach Claude Code and Antigravity to use looah.
 
 ## Run scripts
 

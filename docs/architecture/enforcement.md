@@ -74,6 +74,7 @@ What the build and tests check today, and what relies on review. When a rule gai
 | The public API is as `docs/api.md` shows it | `ApiDocumentTests`: each public type of the packages is there, with its declaration |
 | The guide (`README.md`, `docs/guide/`) is right | `EmbeddingSampleTests`: every C# sample is run as it stands there; `DocumentLinkTests`: links within the repository lead somewhere, and every page is in the index |
 | The packages' contents (D-103) | CI's `packages` job: `tools/pack.sh` makes them, and `tests/PackageConsumer` uses them from outside the repository, under the JIT and NativeAOT |
+| The agent plugin is right, and built from its sources (D-104) | `EmbeddingSampleTests` and `PluginExampleTests`: its C# samples are tested ones, and its Lua examples do what they say; `DocumentLinkTests`: its links are absolute and lead somewhere; CI's `plugin` job: the committed packages are current |
 
 Suppressing one of these in code needs a comment that names the rule and an entry under "Exceptions in force" in the [README](README.md).
 

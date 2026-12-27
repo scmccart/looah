@@ -99,9 +99,9 @@ the host, the original is the `InnerException`. Out-of-memory, and faults inside
 `pcall` doesn't catch them, and they reach the host unchanged.
 
 **Messages and tracebacks are text that the script controls.** It can raise any message, and a line directive
-(`# 1 "host/core.lua"`) makes its errors name another file. To tell which script a function is from, use `ChunkName` of
-`LuaFunction` or `LuaCallLevel`: it is the name the chunk was loaded with, and no script can change it. Escape control
-characters before you log a message.
+(`# 1 "host/core.lua"`) makes its errors name another file. `ChunkName` of `LuaFunction` and `LuaCallLevel` isn't changed by that: it is the name the
+chunk was loaded with. But a script chooses that name for code that it loads itself, with `load`. To be sure which mod a
+function is from, give each mod an engine. Escape control characters before you log a message.
 
 ```csharp
 var engine = new LuaEngine();

@@ -22,8 +22,8 @@ using World = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.World;
 namespace Looah.StdLib.Tests;
 
 /// <summary>
-/// The C# samples of <c>README.md</c> and <c>docs/guide/</c>, each copied verbatim into a test here and run, with its printed
-/// lines checked. <see cref="Every_sample_is_tested"/> fails if a page and these copies drift apart.
+/// The C# samples of <c>README.md</c>, <c>docs/guide/</c> and the agent plugin's skills, each copied verbatim into a test here
+/// and run, with its printed lines checked. <see cref="Every_sample_is_tested"/> fails if a page and these copies drift apart.
 /// </summary>
 public sealed partial class EmbeddingSampleTests
 {
@@ -31,6 +31,7 @@ public sealed partial class EmbeddingSampleTests
     [
         "README.md",
         .. Directory.GetFiles(Path.Combine(RepositoryRoot(), "docs", "guide"), "*.md").Select(p => "docs/guide/" + Path.GetFileName(p)).Order(StringComparer.Ordinal),
+        .. PluginExampleTests.PluginPages(),
     ];
 
     [Theory]
@@ -556,6 +557,63 @@ public sealed partial class EmbeddingSampleTests
     }
 
     [Fact]
+    public void A_time_limit()
+    {
+        var Console = new Output();
+        var TimeProvider = new { System = new SteppingClock() };
+        var engine = new LuaEngine(new LuaEngineOptions
+        {
+            AllowCollect = false,
+            MaxMemory = 64 << 20,       // what the mod may keep
+            MaxStringLength = 1 << 20,  // these two bound a single library call, which no hook can interrupt
+            MaxPatternSteps = 100_000,
+        });
+        engine.Open(LuaLibraries.Safe);
+
+        var clock = TimeProvider.System;
+        var limit = TimeSpan.FromMilliseconds(50);
+        long start = 0;
+        LuaValue watch = engine.CreateFunction("time limit", (ref LuaCallContext c) =>
+            clock.GetElapsedTime(start) < limit ? 0 : throw new LuaExitException(1));
+        engine.MainThread.SetHook(watch, LuaHookMask.Count, count: 1_000); // once, before there are coroutines or jobs
+
+        var mod = (LuaLoadResult.Loaded)engine.Load("while true do pcall(function() while true do end end) end", "=mod");
+        try
+        {
+            start = clock.GetTimestamp(); // each time you enter Lua
+            engine.TryCall(mod.Function, [], []);
+        }
+        catch (LuaExitException)
+        {
+            Console.WriteLine("stopped"); // the engine can still be used
+        }
+
+        Assert.Equal(["stopped"], Console.Lines);
+
+        // What the page says of coroutines: they have the limit too, and a new start time renews it without a new hook.
+        var body = (LuaLoadResult.Loaded)engine.Load("while true do for i = 1, 5000 do end coroutine.yield() end", "=job");
+        var thread = engine.CreateThread(body.Function);
+        for (var frame = 0; frame < 100; frame++)
+        {
+            start = clock.GetTimestamp();
+            thread.Resume([], []);
+        }
+
+        var endless = engine.CreateThread(mod.Function);
+        Assert.Throws<LuaExitException>(() => endless.Resume([], []));
+    }
+
+    // Each look at it finds a millisecond gone.
+    private sealed class SteppingClock : TimeProvider
+    {
+        private long _now;
+
+        public override long TimestampFrequency => 1_000;
+
+        public override long GetTimestamp() => ++_now;
+    }
+
+    [Fact]
     public void An_instruction_budget()
     {
         var Console = new Output();
@@ -1051,7 +1109,7 @@ public sealed partial class EmbeddingSampleTests
 
     private static string ThisFile([CallerFilePath] string path = "") => path;
 
-    private static string RepositoryRoot() =>
+    internal static string RepositoryRoot() =>
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(ThisFile())!, "..", ".."));
 
     // Stands in for System.Console in the samples, so the test reads what they print.

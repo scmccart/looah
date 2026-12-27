@@ -7,11 +7,9 @@ give it, but some of the limits are yours to choose.
 
 1. **Open only `LuaLibraries.Safe`,** and add to it what a mod needs, one library at a time. A new engine has no
    libraries at all, and none of the safe ones reaches files, the process or the clock.
-2. **Set an [instruction budget](#an-instruction-budget) before each call,** one that `pcall` can't catch. Without it,
-   `while true do end` never returns.
-3. **Lower [`MaxStringLength` and `MaxPatternSteps`](#limits).** A budget counts Lua instructions, and one call into the library
-   is one instruction however long it takes. With the defaults, a loop over `s:upper()` on a huge string can take many
-   seconds within a small budget.
+2. **Set a [time limit](#a-time-limit) for each call,** one that `pcall` can't catch. Without it, `while true do end` never returns.
+3. **Lower [`MaxStringLength` and `MaxPatternSteps`](#limits).** Nothing can interrupt a single call into the library. With the
+   defaults, one call can take seconds.
 4. **Set `AllowCollect = false`.** Otherwise `collectgarbage()`, which is one of the safe functions, stalls your program with a
    full .NET collection each time a script calls it. The cost is that a script with weak tables, or one that gives your
    objects many values, can be [refused memory](#memory) that a collection would have freed.
@@ -24,8 +22,10 @@ give it, but some of the limits are yours to choose.
    string metatable.
 9. **Check what your own functions and objects allow.** The sandbox ends where your code begins: a bound method that
    takes a path or a count has to check it. Call `engine.ChargeMemory` before allocating what a script asked for.
-10. **Treat messages and tracebacks as the script's text.** Escape control characters before you log them, and use
-    [`ChunkName`](scripts.md#handle-errors) to tell which script a function is from.
+10. **Let `LuaExitException` through** where your code catches exceptions around a script's callback or an event:
+    `catch (Exception e) when (e is not LuaExitException)`. Otherwise the script goes on after its time is up.
+11. **Treat messages and tracebacks as the script's text.** Escape control characters before you log them. See
+    [`ChunkName`](scripts.md#handle-errors) for which script a function is from.
 
 One thing about your program does show through the safe libraries: `collectgarbage("count")` gives the size of the whole
 process's managed heap. Replace that global if it matters.
@@ -59,10 +59,53 @@ Three more limits bound what one library call or conversion can do, since a host
 - **`MaxConvertedEntries`:** the most entries one [conversion of a table](tables.md#exchange-tables) reads, 10 million by default. Past
   it, the conversion fails with "table too large to convert".
 
-## An instruction budget
+## A time limit
 
 A count [hook](debugging.md#hooks) is called every so many Lua instructions, and what it throws stops the script. The
-host sets it, and the script needs no `debug` library for it:
+host sets it, and the script needs no `debug` library for it. This one looks at a clock:
+
+```csharp
+var engine = new LuaEngine(new LuaEngineOptions
+{
+    AllowCollect = false,
+    MaxMemory = 64 << 20,       // what the mod may keep
+    MaxStringLength = 1 << 20,  // these two bound a single library call, which no hook can interrupt
+    MaxPatternSteps = 100_000,
+});
+engine.Open(LuaLibraries.Safe);
+
+var clock = TimeProvider.System;
+var limit = TimeSpan.FromMilliseconds(50);
+long start = 0;
+LuaValue watch = engine.CreateFunction("time limit", (ref LuaCallContext c) =>
+    clock.GetElapsedTime(start) < limit ? 0 : throw new LuaExitException(1));
+engine.MainThread.SetHook(watch, LuaHookMask.Count, count: 1_000); // once, before there are coroutines or jobs
+
+var mod = (LuaLoadResult.Loaded)engine.Load("while true do pcall(function() while true do end end) end", "=mod");
+try
+{
+    start = clock.GetTimestamp(); // each time you enter Lua
+    engine.TryCall(mod.Function, [], []);
+}
+catch (LuaExitException)
+{
+    Console.WriteLine("stopped"); // the engine can still be used
+}
+```
+
+- **Set the start time each time you enter Lua,** and be ready to catch `LuaExitException` there. That is not only `Call`, `TryCall`
+  and `Invoke`, but also `Resume`; a scheduler's `Start`, `RunAsync`, `Tick` and `RunPending`; `RunFinalizers`; raising an event or
+  calling a delegate that a script handles; and any member of a contract. Don't do it in a function that a script called, or
+  the script can renew its own limit.
+- **Set the hook before you create threads or start jobs.** They inherit it when they are made, and have none otherwise.
+- **`LuaExitException` passes every `pcall`,** and `TryCall` and `HandlerError` too. It is also what `os.exit` throws, if you open
+  `OsProcess` with a port that returns.
+- **The limit is passed a little,** by what 1,000 instructions and the library calls among them take. The worst script we tried took
+  half a second with these options. Lower the count or the options to come closer.
+
+## An instruction budget
+
+A budget counts instructions instead of time, so it stops a script at the same place in every run and on every machine:
 
 ```csharp
 var engine = new LuaEngine(new LuaEngineOptions { AllowCollect = false });
@@ -81,13 +124,12 @@ catch (LuaExitException)
 ```
 
 - **Set the hook again before each call.** The count goes on from one call to the next, so otherwise a harmless script that is
-  called every frame reaches it too, sooner or later.
-- **`LuaExitException` passes every `pcall`,** and `TryCall` too, so catch it around the call. It is also what `os.exit` throws, if you
-  open `OsProcess` with a port that returns.
+  called every frame reaches it too, sooner or later. Use the same function and count each time: only then does it renew
+  the budget of coroutines and jobs, too.
+- **It doesn't bound time.** A library call is one instruction, however long it takes, so within a million instructions a
+  hostile script can run for a minute, even with low [limits](#limits). Use a time limit for scripts that you don't trust.
 - **A Lua error is the gentler way:** `c.Error("…")` in the hook. A script can catch that one and go on for another
   million instructions, for ever if it likes. Use it for scripts that you trust to stop.
-- **It doesn't count time.** For a time limit, use a smaller count and check a clock in the hook. That can't interrupt a
-  single library call either, which is what the [limits](#limits) above are for.
 
 Coroutines that the script starts share the countdown. The [runtime compiler](performance.md#compile-hot-functions) works under a count hook.
 
