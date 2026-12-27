@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -33,14 +35,21 @@ internal static class PublicApi
         propertyStyle: SymbolDisplayPropertyStyle.ShowReadWriteDescriptor,
         miscellaneousOptions: Names);
 
+    // The attributes that a caller or the compiler goes by.
+    private static readonly HashSet<string> _attributes =
+    [
+        "AttributeUsageAttribute", "DoesNotReturnAttribute", "EditorBrowsableAttribute", "ExperimentalAttribute", "FlagsAttribute",
+        "MaybeNullAttribute", "MaybeNullWhenAttribute", "NotNullAttribute", "NotNullWhenAttribute", "ObsoleteAttribute",
+        "RequiresDynamicCodeAttribute", "RequiresUnreferencedCodeAttribute",
+    ];
+
+    private static readonly Assembly[] _shipped = [typeof(LuaEngine).Assembly, typeof(LuaLibraries).Assembly, typeof(LuaIlCompiler).Assembly];
+
     /// <summary>Each public type's name, such as <c>LuaTable.Enumerator</c>, and its declaration.</summary>
     public static SortedDictionary<string, string> Types()
     {
-        var shipped = new[] { typeof(LuaEngine), typeof(LuaLibraries), typeof(LuaIlCompiler) }.Select(t => t.Assembly.Location);
-        var platform = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Where(p => Path.GetFileName(p).StartsWith("System.", StringComparison.Ordinal));
-        var references = shipped.Select(p => MetadataReference.CreateFromFile(p)).ToList();
-        var compilation = CSharpCompilation.Create("api", references: [.. references, .. platform.Select(p => MetadataReference.CreateFromFile(p))]);
+        var references = _shipped.Select(a => MetadataReference.CreateFromFile(a.Location)).ToList();
+        var compilation = CSharpCompilation.Create("api", references: [.. references, .. Generation.LoadedReferences()]);
         var types = new SortedDictionary<string, string>(StringComparer.Ordinal);
         foreach (var reference in references)
         {
@@ -72,10 +81,13 @@ internal static class PublicApi
         {
             var invoke = type.DelegateInvokeMethod!;
             var signature = invoke.ToDisplayString(_member);
-            return "public delegate " + signature[(signature.IndexOf(' ') + 1)..].Replace("Invoke(", type.ToDisplayString(_type) + "(") + ";\n";
+            return Attributes(type, "\n") + "public delegate " + signature[(signature.IndexOf(' ') + 1)..].Replace("Invoke(", type.ToDisplayString(_type) + "(") + ";\n";
         }
 
-        var text = new StringBuilder("public ");
+        // A record struct is only known by the operators the compiler wrote.
+        var isRecord = type.IsRecord || (type.TypeKind == TypeKind.Struct && type.GetMembers("op_Equality").Any(IsCompilerGenerated));
+        var defaults = Defaults(type);
+        var text = new StringBuilder(Attributes(type, "\n")).Append("public ");
         text.Append(type switch
         {
             { TypeKind: TypeKind.Interface or TypeKind.Enum or TypeKind.Struct } => "",
@@ -89,13 +101,13 @@ internal static class PublicApi
             text.Append(type.IsReadOnly ? "readonly " : "").Append(type.IsRefLikeType ? "ref " : "");
         }
 
-        text.Append(type.IsRecord ? "record " : "")
+        text.Append(isRecord ? "record " : "")
             .Append(type.TypeKind switch
             {
                 TypeKind.Interface => "interface ",
                 TypeKind.Enum => "enum ",
                 TypeKind.Struct => "struct ",
-                _ => type.IsRecord ? "" : "class ",
+                _ => isRecord ? "" : "class ",
             })
             .Append(type.ToDisplayString(_nameOnly));
 
@@ -118,6 +130,11 @@ internal static class PublicApi
         }
 
         text.Append(bases.Count > 0 ? " : " + string.Join(", ", bases) : "").Append(Constraints(type)).Append("\n{\n");
+        if (type is { TypeKind: TypeKind.Class, IsStatic: false } && !type.InstanceConstructors.Any(IsVisible))
+        {
+            text.Append("    // No public or protected constructor.\n");
+        }
+
         foreach (var member in type.GetMembers().Where(IsShown).OrderBy(Kind))
         {
             text.Append("    ");
@@ -127,6 +144,7 @@ internal static class PublicApi
                 continue;
             }
 
+            text.Append(Attributes(member, " "));
             if (type.TypeKind != TypeKind.Interface)
             {
                 text.Append(member.DeclaredAccessibility == Accessibility.Public ? "public " : "protected ");
@@ -145,7 +163,7 @@ internal static class PublicApi
             text.Append("    extension(").Append(extension.ExtensionParameter!.ToDisplayString(_member)).Append(")\n    {\n");
             foreach (var member in extension.GetMembers().Where(IsShown))
             {
-                text.Append("        public ");
+                text.Append("        ").Append(Attributes(member, " ")).Append("public ");
                 AppendMember(member);
             }
 
@@ -157,9 +175,59 @@ internal static class PublicApi
         void AppendMember(ISymbol member)
         {
             var line = member.ToDisplayString(_member);
-            text.Append(line).Append(line.EndsWith('}') ? "\n" : ";\n");
+            foreach (var parameter in (member as IMethodSymbol)?.Parameters ?? [])
+            {
+                if (Attributes(parameter, " ") is { Length: > 0 } attributes)
+                {
+                    var plain = parameter.ToDisplayString(_member);
+                    line = line.Replace(plain, attributes + plain);
+                }
+            }
+
+            text.Append(line).Append(defaults.GetValueOrDefault(member.Name)).Append(line.EndsWith('}') && !defaults.ContainsKey(member.Name) ? "\n" : ";\n");
         }
     }
+
+    // What an options type's properties are when a host sets none, as " = 200" by name.
+    private static Dictionary<string, string> Defaults(INamedTypeSymbol type)
+    {
+        var defaults = new Dictionary<string, string>();
+        if (type.Name.EndsWith("Options", StringComparison.Ordinal))
+        {
+            var loaded = _shipped.Select(a => a.GetType(type.ToDisplayString())).Single(t => t is not null)!;
+            var options = Activator.CreateInstance(loaded);
+            foreach (var property in loaded.GetProperties())
+            {
+                if (property.GetValue(options) is { } value && (value is bool || value.GetType().IsPrimitive))
+                {
+                    defaults.Add(property.Name, " = " + (value is bool on ? (on ? "true" : "false") : Convert.ToString(value, CultureInfo.InvariantCulture)));
+                }
+            }
+        }
+
+        return defaults;
+    }
+
+    private static string Attributes(ISymbol symbol, string end)
+    {
+        var text = new StringBuilder();
+        foreach (var attribute in symbol.GetAttributes().Where(a => _attributes.Contains(a.AttributeClass!.Name)))
+        {
+            var arguments = attribute.ConstructorArguments.Select(Shown).Concat(attribute.NamedArguments.Select(a => $"{a.Key} = {Shown(a.Value)}")).ToList();
+            text.Append('[').Append(attribute.AttributeClass!.Name[..^"Attribute".Length])
+                .Append(arguments.Count > 0 ? $"({string.Join(", ", arguments)})" : "").Append(']').Append(end);
+        }
+
+        return text.ToString();
+
+        // An enum's value without its namespace: AttributeTargets.Class.
+        static string Shown(TypedConstant value) => value.Kind == TypedConstantKind.Enum
+            ? string.Join(" | ", value.ToCSharpString().Split(" | ").Select(v => string.Join('.', v.Split('.')[^2..])))
+            : value.ToCSharpString();
+    }
+
+    private static bool IsCompilerGenerated(ISymbol member) =>
+        member.GetAttributes().Any(a => a.AttributeClass?.Name == nameof(CompilerGeneratedAttribute));
 
     // With the constraints only: a type's own format has none in a name.
     private static string Constraints(INamedTypeSymbol type)
@@ -175,8 +243,8 @@ internal static class PublicApi
 
     private static bool IsShown(ISymbol member)
     {
-        if (!IsVisible(member) || member is INamedTypeSymbol || member.IsOverride
-            || member.GetAttributes().Any(a => a.AttributeClass?.Name == nameof(CompilerGeneratedAttribute)))
+        // Of what the compiler writes for a record, all have the same but Deconstruct.
+        if (!IsVisible(member) || member is INamedTypeSymbol || (IsCompilerGenerated(member) && member.Name != "Deconstruct"))
         {
             return false;
         }

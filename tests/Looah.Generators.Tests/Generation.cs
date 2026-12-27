@@ -122,12 +122,13 @@ internal sealed class Generation
 
     // What this process runs on, but not the generator, which has the front end's types too.
     // Read once: it takes longer than most tests.
-    private static readonly MetadataReference[] _references =
-    [
-        .. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Where(p => Path.GetFileNameWithoutExtension(p) is var name && (name.StartsWith("System.", StringComparison.Ordinal) || name is "Looah.Runtime" or "Looah.Frontend" or "netstandard"))
-            .Select(p => MetadataReference.CreateFromFile(p)),
-    ];
+    private static readonly MetadataReference[] _references = [.. LoadedReferences("Looah.Runtime", "Looah.Frontend", "netstandard")];
+
+    /// <summary>.NET's assemblies that this process can load, and others by name.</summary>
+    internal static IEnumerable<MetadataReference> LoadedReferences(params string[] others) =>
+        ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Where(p => Path.GetFileNameWithoutExtension(p) is var name && (name.StartsWith("System.", StringComparison.Ordinal) || others.Contains(name)))
+            .Select(p => MetadataReference.CreateFromFile(p));
 
     /// <summary>Checks a text against the one recorded in <c>Snapshots</c>, and writes it beside that for copying.</summary>
     public static void AssertRecorded(string name, string actual)

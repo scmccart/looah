@@ -2,7 +2,8 @@
 
 Every public type of the packages `Looah` and `Looah.IlTier`, in one place, for reviewing the API before the first release.
 The declarations are generated from the built assemblies, and a test fails when they differ from the code. So a change to
-the public API always shows in this file's diff.
+the public API shows in this file's diff. Options show their defaults. Of the attributes, only those are shown that a caller or
+the compiler goes by.
 
 - **Start with [Points to decide](#points-to-decide).** They are what I would settle before 0.1.0, with a recommendation for each.
 - **Then skim the parts by audience.** Parts 1 to 8 are for people who embed looah. [Part 9](#9-for-generated-code) is public only
@@ -55,14 +56,16 @@ engine.Globals[engine.CreateString("player")] = engine.Binding<Player.LuaBinding
 `LuaTable` has indexers for `LuaValue` and `int` but not for `string`, because a string belongs to an engine and a table doesn't know
 its engine. And `LuaBinding` is a generated name that has to be known.
 
-**Recommendation:** add `engine.SetGlobal(string name, T value)` and `engine.GetGlobal<T>(string name)`, which convert as `Invoke` does.
+**Recommendation:** add `engine.SetGlobal<T>(string name, T value)` and `engine.GetGlobal<T>(string name)`, which convert as `Invoke` does.
+That alone still needs `engine.RegisterBinding<Player, Player.LuaBinding>()` first, since `Invoke` throws for a type that isn't
+registered. So also let a `[LuaObject]` class tell the engine its binding, through an interface that the generator adds to it.
 
 ### 3. Chunk names use Lua's prefixes
 
 The second argument of `Load` is `"@file.lua"` for a file and `"=name"` for any other name, as in Lua's C API. Without a prefix it is
-taken as source text, and errors read `[string "file.lua"]:1:`. It is accurate, and .NET developers won't know it.
+taken as source text, and errors read `[string "file.lua"]:1:`. `Load`'s documentation says so, but .NET developers won't expect it.
 
-**Recommendation:** keep the raw form, document it on `Load` itself, and let `Run` from point 1 take a plain file name.
+**Recommendation:** keep the raw form in `Load`, and let `Run` from point 1 take a plain file name.
 
 ### 4. `LuaCallContext` serves two audiences
 
@@ -107,14 +110,13 @@ the attributes also accept. What is lost is a conversion that keeps state in an 
 ### 9. Two ways to raise an error in a function
 
 `LuaCallContext.Error`, `ArgumentError`, `TypeError` and `ConversionError` throw. `Raise` returns a value the function has to
-return, and is much cheaper when Lua catches the error. The names don't say which is which, and since the first group returns `void`,
-the compiler asks for a `return` after it that never runs.
+return, and is much cheaper when Lua catches the error. The names don't say which is which.
 
-**Recommendation:** rename the first group `Throw…` (`ThrowError`, `ThrowArgumentError`, …) and mark them `[DoesNotReturn]`.
+**Recommendation:** rename the first group `Throw…` (`ThrowError`, `ThrowArgumentError`, …), and `LuaAssignment.TypeError` with them.
 
-### 10. `ReadOnly` on an event does nothing
+### 10. `ReadOnly` does nothing on an event or a method
 
-`[LuaMember(ReadOnly = true)]` and `[LuaInclude(…, ReadOnly = true)]` are accepted on an event and ignored.
+`[LuaMember(ReadOnly = true)]` and `[LuaInclude(…, ReadOnly = true)]` are accepted there and ignored.
 
 **Recommendation:** make it a build error, like the other marks that can't apply.
 
@@ -124,14 +126,26 @@ Summaries that users see in their editor cite `D-026`, `engine R4` or a change's
 
 **Recommendation:** move those references from the public XML documentation to ordinary comments.
 
-### 12. Smaller questions
+### 12. Nothing stops an endless loop by default
 
-- **Default limits:** 256 MB of memory and 200,000 calls deep per engine. There is no default instruction budget, so a script can loop for
-  ever unless the host sets a hook. Should `LuaEngineOptions` have a `MaxInstructions`?
-- **`LuaCallLevel` and `LuaFunction`** both give `What`, `Source`, `ShortSource`, `ChunkName` and the line numbers. The former could give its
-  `Function` only.
+An engine limits memory (256 MB) and call depth (200,000 on each thread), but not running time. `while true do end` never returns
+unless the host writes a count hook that raises an error. For hosts that run untrusted scripts that is easy to miss.
+
+**Recommendation:** add `LuaEngineOptions.MaxInstructions`, unlimited by default, with a way to renew it before each call.
+
+### 13. A disposed engine still runs scripts
+
+After `Dispose`, `Load` and `Call` still work, while `Own`, a scheduler and the files of `io` refuse.
+
+**Recommendation:** throw `ObjectDisposedException` from every entry point: loading, calling and resuming.
+
+### 14. Smaller questions
+
+- **`LuaCallLevel` and `LuaFunction`** both give `What`, `Source`, `ShortSource`, `ChunkName` and the line numbers. The level needs its own,
+  as some levels have no function: a tail call, for one. Is the repetition fine?
 - **`Invoke`** has 36 overloads: up to 8 arguments, and 0 to 3 results. Up to 4 arguments would leave 20.
-- **`LuaIoResult`** has POSIX error numbers as `int` constants. An `enum LuaIoError` would show what a port may return.
+- **`LuaIoResult`** has POSIX error numbers as `int` constants. An `enum LuaIoError` would show what a port usually returns, but it would
+  have to allow others, since the operating system's own numbers pass through.
 
 ## 1. Engine and scripts
 
@@ -234,17 +248,17 @@ The limits have defaults, and none can be turned off.
 public sealed record LuaEngineOptions : IEquatable<LuaEngineOptions>
 {
     public LuaEngineOptions();
-    public int MaxCallDepth { get; init; }
-    public int MaxStackSlots { get; init; }
-    public int MaxNesting { get; init; }
-    public int MaxStringLength { get; init; }
-    public long MaxMemory { get; init; }
-    public bool CheckedMode { get; init; }
+    public int MaxCallDepth { get; init; } = 200000;
+    public int MaxStackSlots { get; init; } = 16777216;
+    public int MaxNesting { get; init; } = 200;
+    public int MaxStringLength { get; init; } = 268435456;
+    public long MaxMemory { get; init; } = 268435456;
+    public bool CheckedMode { get; init; } = false;
     public ILuaOutput? Output { get; init; }
-    public bool AllowCollect { get; init; }
-    public long MaxPatternSteps { get; init; }
-    public long MaxConvertedEntries { get; init; }
-    public double RandomSeed { get; init; }
+    public bool AllowCollect { get; init; } = true;
+    public long MaxPatternSteps { get; init; } = 100000000;
+    public long MaxConvertedEntries { get; init; } = 10000000;
+    public double RandomSeed { get; init; } = 0;
     public Action<LuaException>? HandlerError { get; init; }
     public LuaRuntimeCompiler? Compiler { get; init; }
 }
@@ -256,6 +270,7 @@ Loading gives one of two results:
 ```csharp
 public abstract class LuaLoadResult
 {
+    // No public or protected constructor.
 }
 ```
 
@@ -263,6 +278,7 @@ public abstract class LuaLoadResult
 ```csharp
 public sealed class Loaded : LuaLoadResult
 {
+    // No public or protected constructor.
     public LuaFunction Function { get; }
 }
 ```
@@ -271,6 +287,7 @@ public sealed class Loaded : LuaLoadResult
 ```csharp
 public sealed class Rejected : LuaLoadResult
 {
+    // No public or protected constructor.
     public string Message { get; }
     public string ChunkName { get; }
     public int Line { get; }
@@ -299,6 +316,7 @@ public readonly struct LuaCallResult
 
 <!-- api LuaScriptsAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class LuaScriptsAttribute : Attribute
 {
     public LuaScriptsAttribute(string folder);
@@ -313,7 +331,7 @@ public sealed class LuaScriptSet : IReadOnlyCollection<LuaScript>, IEnumerable<L
     public LuaScriptSet(IEnumerable<LuaScript> scripts);
     public int Count { get; }
     public LuaScript this[string name] { get; }
-    public bool TryGet(string name, out LuaScript? script);
+    public bool TryGet(string name, [NotNullWhen(true)] out LuaScript? script);
     public IEnumerator<LuaScript> GetEnumerator();
 }
 ```
@@ -322,11 +340,12 @@ public sealed class LuaScriptSet : IReadOnlyCollection<LuaScript>, IEnumerable<L
 ```csharp
 public sealed class LuaScript
 {
-    public LuaScript(string name, string chunkName, CompiledScript code);
+    [EditorBrowsable(EditorBrowsableState.Never)] public LuaScript(string name, string chunkName, CompiledScript code);
     public string Name { get; }
     public string ChunkName { get; }
     public ReadOnlySpan<byte> Source { get; }
-    public CompiledScript Code { get; }
+    [EditorBrowsable(EditorBrowsableState.Never)] public CompiledScript Code { get; }
+    public override string ToString();
 }
 ```
 
@@ -371,13 +390,16 @@ public readonly struct LuaValue : IEquatable<LuaValue>
     public LuaObject? AsObject();
     public bool TryGetNumber(out double number);
     public bool TryGetBoolean(out bool boolean);
-    public bool TryGetString(out LuaString? value);
-    public bool TryGetTable(out LuaTable? value);
-    public bool TryGetFunction(out LuaFunction? value);
-    public bool TryGetThread(out LuaThread? value);
-    public bool TryGetUserdata(out LuaUserdata? value);
+    public bool TryGetString([NotNullWhen(true)] out LuaString? value);
+    public bool TryGetTable([NotNullWhen(true)] out LuaTable? value);
+    public bool TryGetFunction([NotNullWhen(true)] out LuaFunction? value);
+    public bool TryGetThread([NotNullWhen(true)] out LuaThread? value);
+    public bool TryGetUserdata([NotNullWhen(true)] out LuaUserdata? value);
     public static bool RawEquals(LuaValue a, LuaValue b);
     public bool Equals(LuaValue other);
+    public override bool Equals(object? obj);
+    public override int GetHashCode();
+    public override string ToString();
     public static bool operator ==(LuaValue a, LuaValue b);
     public static bool operator !=(LuaValue a, LuaValue b);
     public static implicit operator LuaValue(double number);
@@ -417,6 +439,7 @@ public static class LuaTypeNames
 ```csharp
 public abstract class LuaObject
 {
+    // No public or protected constructor.
     public abstract LuaType Type { get; }
 }
 ```
@@ -427,6 +450,8 @@ Every member of `LuaTable` is raw: none calls a metamethod.
 ```csharp
 public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, LuaValue>>, IEnumerable
 {
+    // No public or protected constructor.
+    public override LuaType Type { get; }
     public LuaTable? Metatable { get; set; }
     public bool IsWeak { get; }
     public LuaValue this[LuaValue key] { get; set; }
@@ -440,6 +465,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     public void Presize(int arrayCount, int recordCount);
     public void Clear();
     public LuaTable.Enumerator GetEnumerator();
+    public override string ToString();
 }
 ```
 
@@ -460,16 +486,21 @@ A Lua string is bytes, not characters.
 ```csharp
 public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<LuaString>
 {
+    // No public or protected constructor.
     public const int ShortLength = 40;
     public static LuaString Empty { get; }
     public int Length { get; }
     public byte this[int index] { get; }
+    public override LuaType Type { get; }
     public static LuaString Create(ReadOnlySpan<byte> bytes);
     public static LuaString FromString(string text);
     public ReadOnlySpan<byte> AsSpan();
     public byte[] ToArray();
+    public override string ToString();
     public bool TryParseNumber(out double value);
     public bool Equals(LuaString? other);
+    public override bool Equals(object? obj);
+    public override int GetHashCode();
     public int CompareTo(LuaString? other);
     public static bool operator ==(LuaString? a, LuaString? b);
     public static bool operator !=(LuaString? a, LuaString? b);
@@ -480,6 +511,8 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
 ```csharp
 public abstract class LuaFunction : LuaObject
 {
+    // No public or protected constructor.
+    public override sealed LuaType Type { get; }
     public string What { get; }
     public string ChunkName { get; }
     public string Source { get; }
@@ -490,6 +523,7 @@ public abstract class LuaFunction : LuaObject
     public int UpvalueCount { get; }
     public int ParameterCount { get; }
     public bool IsVararg { get; }
+    public override string ToString();
     public string? GetUpvalue(int index, out LuaValue value);
     public string? SetUpvalue(int index, LuaValue value);
     public string? GetParameterName(int index);
@@ -502,8 +536,11 @@ public abstract class LuaFunction : LuaObject
 ```csharp
 public sealed class LuaUserdata : LuaObject
 {
+    // No public or protected constructor.
     public object Value { get; }
     public LuaTable? Metatable { get; set; }
+    public override LuaType Type { get; }
+    public override string ToString();
 }
 ```
 
@@ -515,7 +552,7 @@ public static class LuaConvert<T>
 {
     public static bool IsSupported(LuaEngine engine);
     public static LuaValue ToLua(LuaEngine engine, T value);
-    public static bool TryFromLua(LuaEngine engine, LuaValue value, out T result);
+    public static bool TryFromLua(LuaEngine engine, LuaValue value, [MaybeNullWhen(false)] out T result);
 }
 ```
 
@@ -526,7 +563,7 @@ public abstract class LuaConverter<T>
     protected LuaConverter();
     public virtual string Expected { get; }
     public abstract LuaValue ToLua(LuaEngine engine, T value);
-    public abstract bool TryFromLua(LuaEngine engine, LuaValue value, out T result);
+    public abstract bool TryFromLua(LuaEngine engine, LuaValue value, [MaybeNullWhen(false)] out T result);
 }
 ```
 
@@ -598,12 +635,12 @@ public ref struct LuaCallContext
     public readonly LuaFunction CheckFunction(int index);
     public readonly T Argument<T>(int index);
     public readonly T Argument<T, TMarshaler>(int index) where TMarshaler : ILuaMarshaler<T>;
-    public readonly void ConversionError(int index, string expected);
+    [DoesNotReturn] public readonly void ConversionError(int index, string expected);
     public readonly LuaValue CheckAny(int index);
-    public readonly void TypeError(int index, string expected);
-    public readonly void ArgumentError(int index, string message);
-    public readonly void Error(string message);
-    public readonly void Error(LuaString message, int level = 1);
+    [DoesNotReturn] public readonly void TypeError(int index, string expected);
+    [DoesNotReturn] public readonly void ArgumentError(int index, string message);
+    [DoesNotReturn] public readonly void Error(string message);
+    [DoesNotReturn] public readonly void Error(LuaString message, int level = 1);
     public readonly int Call(LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results);
     public readonly LuaValue CaughtValue(LuaException error);
     public readonly int CallThen(LuaValue function, ReadOnlySpan<LuaValue> arguments, LuaContinuation then);
@@ -624,10 +661,10 @@ public ref struct LuaCallContext
     public readonly ReadOnlySpan<LuaValue> Pushed(int count);
     public readonly TDelegate Subscribe<TDelegate, THandler>(int index, object? source, Action<object?, Delegate> remove) where TDelegate : Delegate where THandler : LuaHandler<TDelegate>, new();
     public readonly TDelegate? Unsubscribe<TDelegate, THandler>(int index) where TDelegate : Delegate where THandler : LuaHandler<TDelegate>, new();
-    public readonly bool TryArgument<T>(int index, out T result);
-    public readonly bool TryArgument<T, TMarshaler>(int index, out T result) where TMarshaler : ILuaMarshaler<T>;
+    public readonly bool TryArgument<T>(int index, [MaybeNullWhen(false)] out T result);
+    public readonly bool TryArgument<T, TMarshaler>(int index, [MaybeNullWhen(false)] out T result) where TMarshaler : ILuaMarshaler<T>;
     public readonly T[] Rest<T, TMarshaler>(int index) where TMarshaler : ILuaMarshaler<T>;
-    public readonly bool TryRest<T, TMarshaler>(int index, out T[]? result) where TMarshaler : ILuaMarshaler<T>;
+    public readonly bool TryRest<T, TMarshaler>(int index, [NotNullWhen(true)] out T[]? result) where TMarshaler : ILuaMarshaler<T>;
     public readonly LuaSpanArgument<T, TMarshaler> RestSpan<T, TMarshaler>(int index) where TMarshaler : ILuaMarshaler<T>;
     public readonly bool TryRestSpan<T, TMarshaler>(int index, out LuaSpanArgument<T, TMarshaler> result) where TMarshaler : ILuaMarshaler<T>;
     public readonly LuaSpanArgument<T, TMarshaler> SpanArgument<T, TMarshaler>(int index, bool stored) where TMarshaler : ILuaMarshaler<T>;
@@ -654,6 +691,7 @@ public class LuaException : Exception
     public LuaException(LuaValue value, Exception? inner);
     public LuaValue Value { get; }
     public string? LuaTraceback { get; }
+    public override string Message { get; }
 }
 ```
 
@@ -673,6 +711,7 @@ The generators read these attributes. The first group chooses what kind of thing
 
 <!-- api LuaObjectAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class LuaObjectAttribute : Attribute
 {
     public LuaObjectAttribute(string? name = null);
@@ -683,6 +722,7 @@ public sealed class LuaObjectAttribute : Attribute
 
 <!-- api LuaBindingAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class LuaBindingAttribute : Attribute
 {
     public LuaBindingAttribute(Type type, string? name = null);
@@ -695,6 +735,7 @@ public sealed class LuaBindingAttribute : Attribute
 
 <!-- api LuaModuleAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class LuaModuleAttribute : Attribute
 {
     public LuaModuleAttribute(string? name = null);
@@ -706,6 +747,7 @@ public sealed class LuaModuleAttribute : Attribute
 
 <!-- api LuaTableAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
 public sealed class LuaTableAttribute : Attribute
 {
     public LuaTableAttribute();
@@ -724,6 +766,7 @@ public enum LuaUnknownKeys
 
 <!-- api LuaTableViewAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
 public sealed class LuaTableViewAttribute : Attribute
 {
     public LuaTableViewAttribute();
@@ -732,6 +775,7 @@ public sealed class LuaTableViewAttribute : Attribute
 
 <!-- api LuaContractAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Interface, Inherited = false)]
 public sealed class LuaContractAttribute : Attribute
 {
     public LuaContractAttribute();
@@ -741,6 +785,7 @@ public sealed class LuaContractAttribute : Attribute
 
 <!-- api LuaEnumAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Enum)]
 public sealed class LuaEnumAttribute : Attribute
 {
     public LuaEnumAttribute();
@@ -751,6 +796,7 @@ The second group chooses members, and how they look.
 
 <!-- api LuaMemberAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Constructor | AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Event, Inherited = false)]
 public sealed class LuaMemberAttribute : Attribute
 {
     public LuaMemberAttribute(string? name = null);
@@ -762,6 +808,7 @@ public sealed class LuaMemberAttribute : Attribute
 
 <!-- api LuaIncludeAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
 public sealed class LuaIncludeAttribute : Attribute
 {
     public LuaIncludeAttribute(string member, string? name = null);
@@ -775,6 +822,7 @@ public sealed class LuaIncludeAttribute : Attribute
 
 <!-- api LuaPropertyAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Method, Inherited = false)]
 public sealed class LuaPropertyAttribute : Attribute
 {
     public LuaPropertyAttribute(string name);
@@ -784,6 +832,7 @@ public sealed class LuaPropertyAttribute : Attribute
 
 <!-- api LuaMetamethodAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Method, Inherited = false)]
 public sealed class LuaMetamethodAttribute : Attribute
 {
     public LuaMetamethodAttribute(LuaMetamethod metamethod);
@@ -814,6 +863,7 @@ public enum LuaMetamethod
 
 <!-- api LuaGenericAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true, Inherited = false)]
 public sealed class LuaGenericAttribute : Attribute
 {
     public LuaGenericAttribute(params Type[] types);
@@ -823,6 +873,7 @@ public sealed class LuaGenericAttribute : Attribute
 
 <!-- api LuaIgnoreAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Event, Inherited = false)]
 public sealed class LuaIgnoreAttribute : Attribute
 {
     public LuaIgnoreAttribute();
@@ -831,6 +882,7 @@ public sealed class LuaIgnoreAttribute : Attribute
 
 <!-- api LuaExtraAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field, Inherited = false)]
 public sealed class LuaExtraAttribute : Attribute
 {
     public LuaExtraAttribute();
@@ -839,6 +891,7 @@ public sealed class LuaExtraAttribute : Attribute
 
 <!-- api LuaCollectionViewAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter | AttributeTargets.ReturnValue)]
 public sealed class LuaCollectionViewAttribute : Attribute
 {
     public LuaCollectionViewAttribute();
@@ -848,6 +901,7 @@ public sealed class LuaCollectionViewAttribute : Attribute
 
 <!-- api LuaNamingAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Assembly)]
 public sealed class LuaNamingAttribute : Attribute
 {
     public LuaNamingAttribute(LuaNaming naming);
@@ -869,6 +923,7 @@ The third group is for a conversion of your own.
 
 <!-- api LuaMarshalAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Field | AttributeTargets.Parameter | AttributeTargets.ReturnValue)]
 public sealed class LuaMarshalAttribute : Attribute
 {
     public LuaMarshalAttribute(Type marshaler);
@@ -878,6 +933,7 @@ public sealed class LuaMarshalAttribute : Attribute
 
 <!-- api LuaMarshalerAttribute -->
 ```csharp
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
 public sealed class LuaMarshalerAttribute : Attribute
 {
     public LuaMarshalerAttribute(Type marshaler);
@@ -891,7 +947,7 @@ public interface ILuaMarshaler<T>
 {
     static abstract string Expected { get; }
     static abstract LuaValue ToLua(LuaEngine engine, T value);
-    static abstract bool TryFromLua(ref LuaReading reading, LuaValue value, out T result);
+    static abstract bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result);
 }
 ```
 
@@ -901,11 +957,11 @@ public ref struct LuaReading
 {
     public LuaReading(LuaEngine engine);
     public readonly LuaEngine Engine { get; }
-    public bool TryEnter(LuaValue value, out LuaTable? table);
+    public bool TryEnter(LuaValue value, [NotNullWhen(true)] out LuaTable? table);
     public void Leave();
     public bool TryTake(long count);
-    public bool Read<T, TMarshaler>(LuaTable table, LuaString key, out T result) where TMarshaler : ILuaMarshaler<T>;
-    public bool Try<T, TMarshaler>(LuaValue value, out T result) where TMarshaler : ILuaMarshaler<T>;
+    public bool Read<T, TMarshaler>(LuaTable table, LuaString key, [MaybeNullWhen(false)] out T result) where TMarshaler : ILuaMarshaler<T>;
+    public bool Try<T, TMarshaler>(LuaValue value, [MaybeNullWhen(false)] out T result) where TMarshaler : ILuaMarshaler<T>;
     public bool RefuseOthers(LuaTable table, ReadOnlySpan<LuaString> keys);
     public bool TakeOthers(LuaTable table, ReadOnlySpan<LuaString> keys, out LuaTable? others);
     public bool Fail(string expected, LuaValue value);
@@ -919,6 +975,8 @@ public ref struct LuaReading
 ```csharp
 public sealed class LuaThread : LuaObject
 {
+    // No public or protected constructor.
+    public override LuaType Type { get; }
     public LuaThreadStatus Status { get; }
     public bool IsMain { get; }
     public LuaTable Environment { get; set; }
@@ -926,6 +984,7 @@ public sealed class LuaThread : LuaObject
     public LuaCallLevel GetLevel(int level);
     public void SetHook(LuaValue function, LuaHookMask mask, int count = 0, bool inherited = true);
     public LuaHook GetHook();
+    public override string ToString();
 }
 ```
 
@@ -970,8 +1029,10 @@ The scheduler is itself a library: opening it gives scripts `wait`.
 public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
 {
     public LuaScheduler(LuaEngine engine);
+    public override string Name { get; }
     public double Time { get; }
     public int Count { get; }
+    public override void Install(LuaEngine engine);
     public LuaJob Start(LuaFunction function, params ReadOnlySpan<LuaValue> arguments);
     public Task<T> RunAsync<T>(LuaFunction function, ReadOnlySpan<LuaValue> arguments = default(ReadOnlySpan<LuaValue>), CancellationToken cancel = default(CancellationToken));
     public Task RunAsync(LuaFunction function, ReadOnlySpan<LuaValue> arguments = default(ReadOnlySpan<LuaValue>), CancellationToken cancel = default(CancellationToken));
@@ -985,6 +1046,7 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
 ```csharp
 public class LuaJob
 {
+    // No public or protected constructor.
     public bool IsDone { get; }
     public void Stop();
 }
@@ -1133,8 +1195,8 @@ public static class LuaPath
     public const string NotAllowed = "path not allowed";
     public const int MaxLength = 32767;
     public static LuaIoResult Refused { get; }
-    public static bool TryNormalize(string path, out string? normalized);
-    public static bool TryNormalize(ReadOnlySpan<byte> path, out string? normalized);
+    public static bool TryNormalize(string path, [NotNullWhen(true)] out string? normalized);
+    public static bool TryNormalize(ReadOnlySpan<byte> path, [NotNullWhen(true)] out string? normalized);
     public static bool IsWithin(string root, string path, StringComparison comparison = Ordinal);
 }
 ```
@@ -1146,7 +1208,7 @@ public sealed class LuaIoOptions
     public LuaIoOptions();
     public Stream? Input { get; init; }
     public ILuaOutput? ErrorOutput { get; init; }
-    public int MaxOpenFiles { get; init; }
+    public int MaxOpenFiles { get; init; } = 64;
     public long? MaxBytesWritten { get; init; }
 }
 ```
@@ -1256,17 +1318,19 @@ A hook with a count is also how a host limits a script's running time.
 
 <!-- api LuaHook -->
 ```csharp
-public readonly struct LuaHook : IEquatable<LuaHook>
+public readonly record struct LuaHook : IEquatable<LuaHook>
 {
     public LuaHook(LuaValue Function, LuaHookMask Mask, int Count);
     public LuaValue Function { get; init; }
     public LuaHookMask Mask { get; init; }
     public int Count { get; init; }
+    public void Deconstruct(out LuaValue Function, out LuaHookMask Mask, out int Count);
 }
 ```
 
 <!-- api LuaHookMask -->
 ```csharp
+[Flags]
 public enum LuaHookMask : byte
 {
     None = 0,
@@ -1330,7 +1394,7 @@ public readonly ref struct LuaMemoryMeter
 ```csharp
 public sealed class LuaIlCompiler : LuaRuntimeCompiler
 {
-    public LuaIlCompiler(LuaIlCompilerOptions? options = null);
+    [RequiresDynamicCode("Compiles Lua functions with DynamicMethod. Create one only if RuntimeFeature.IsDynamicCodeSupported.")] public LuaIlCompiler(LuaIlCompilerOptions? options = null);
     public static bool IsEnabled { get; }
     public int CompiledFunctions { get; }
 }
@@ -1341,10 +1405,10 @@ public sealed class LuaIlCompiler : LuaRuntimeCompiler
 public sealed record LuaIlCompilerOptions : IEquatable<LuaIlCompilerOptions>
 {
     public LuaIlCompilerOptions();
-    public int CallThreshold { get; init; }
-    public int LoopThreshold { get; init; }
-    public bool Background { get; init; }
-    public long MaxCodeSize { get; init; }
+    public int CallThreshold { get; init; } = 1000;
+    public int LoopThreshold { get; init; } = 10000;
+    public bool Background { get; init; } = true;
+    public long MaxCodeSize { get; init; } = 33554432;
 }
 ```
 
@@ -1352,6 +1416,7 @@ public sealed record LuaIlCompilerOptions : IEquatable<LuaIlCompilerOptions>
 ```csharp
 public abstract class LuaRuntimeCompiler
 {
+    // No public or protected constructor.
 }
 ```
 
@@ -1382,6 +1447,7 @@ public interface ILuaBinding<TSelf> where TSelf : LuaObjectBinding, ILuaBinding<
 ```csharp
 public abstract class LuaObjectBinding
 {
+    // No public or protected constructor.
     public LuaEngine Engine { get; }
     public string TypeName { get; }
     public LuaObjectBinding? Extends { get; }
@@ -1404,10 +1470,10 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding where T : class
 {
     protected LuaObjectBinding(LuaEngine engine, string typeName, bool identity = true, LuaObjectBinding? extends = null);
     public LuaValue ToLua(T? value);
-    public bool TryFromLua(LuaValue value, out T? result);
+    public bool TryFromLua(LuaValue value, [NotNullWhen(true)] out T? result);
     protected T Self(ref LuaCallContext c);
     public T Argument(ref LuaCallContext c, int index);
-    public bool TryArgument(ref LuaCallContext c, int index, out T? result);
+    public bool TryArgument(ref LuaCallContext c, int index, [NotNullWhen(true)] out T? result);
     public T Assigned(LuaAssignment value);
     protected virtual LuaValue GetProperty(T self, int id);
     protected virtual void SetProperty(T self, int id, LuaAssignment value);
@@ -1423,7 +1489,7 @@ public readonly ref struct LuaAssignment
     public LuaValue Value { get; }
     public TValue Convert<TValue>();
     public TValue Convert<TValue, TMarshaler>() where TMarshaler : ILuaMarshaler<TValue>;
-    public void TypeError(string expected);
+    [DoesNotReturn] public void TypeError(string expected);
 }
 ```
 
@@ -1449,7 +1515,7 @@ public interface ILuaTableKeys
 
 <!-- api LuaTableAccess -->
 ```csharp
-public readonly struct LuaTableAccess : IEquatable<LuaTableAccess>
+public readonly record struct LuaTableAccess : IEquatable<LuaTableAccess>
 {
     public LuaTableAccess(LuaEngine engine, LuaTable table);
     public static bool TryFromLua<TView>(ref LuaReading reading, LuaValue value, out LuaTableAccess result);
@@ -1475,6 +1541,8 @@ public abstract class LuaContract
     protected LuaContract(LuaContract contract);
     public LuaEngine Engine { get; }
     public LuaTable Table { get; }
+    public override sealed bool Equals(object? obj);
+    public override sealed int GetHashCode();
     protected LuaValue Find<TKeys>(int key) where TKeys : ILuaTableKeys;
     protected void Call<TKeys>(int key, string contract, LuaValue function, params ReadOnlySpan<LuaValue> arguments) where TKeys : ILuaTableKeys;
     protected T Call<TKeys, T, TMarshaler>(int key, string contract, LuaValue function, params ReadOnlySpan<LuaValue> arguments) where TKeys : ILuaTableKeys where TMarshaler : ILuaMarshaler<T>;
@@ -1489,6 +1557,7 @@ public abstract class LuaContract
 ```csharp
 public abstract class LuaHandler
 {
+    // No public or protected constructor.
     protected LuaEngine? Engine { get; }
     protected bool Reports { get; }
     protected void Run(params ReadOnlySpan<LuaValue> arguments);
@@ -1525,7 +1594,7 @@ public readonly struct LuaValueMarshaler<T> : ILuaMarshaler<T>
 {
     public static string Expected { get; }
     public static LuaValue ToLua(LuaEngine engine, T value);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out T result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result);
 }
 ```
 
@@ -1535,7 +1604,7 @@ public readonly struct LuaStringMarshaler : ILuaMarshaler<string>
 {
     public static string Expected { get; }
     public static LuaValue ToLua(LuaEngine engine, string value);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out string result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out string result);
 }
 ```
 
@@ -1545,7 +1614,7 @@ public readonly struct LuaBindingMarshaler<T, TBinding> : ILuaMarshaler<T> where
 {
     public static string Expected { get; }
     public static LuaValue ToLua(LuaEngine engine, T value);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out T result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result);
 }
 ```
 
@@ -1576,8 +1645,8 @@ public readonly struct LuaArrayMarshaler<T, TMarshaler> : ILuaMarshaler<T[]>, IL
     public static string Expected { get; }
     public static LuaValue ToLua(LuaEngine engine, T[] value);
     public static LuaValue ToLua(LuaEngine engine, IReadOnlyList<T> value);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out T[] result);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out IReadOnlyList<T> result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T[] result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out IReadOnlyList<T> result);
 }
 ```
 
@@ -1587,7 +1656,7 @@ public readonly struct LuaListMarshaler<T, TMarshaler> : ILuaMarshaler<List<T>> 
 {
     public static string Expected { get; }
     public static LuaValue ToLua(LuaEngine engine, List<T> value);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out List<T> result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out List<T> result);
 }
 ```
 
@@ -1598,8 +1667,8 @@ public readonly struct LuaDictionaryMarshaler<TKey, TValue, TKeyMarshaler, TValu
     public static string Expected { get; }
     public static LuaValue ToLua(LuaEngine engine, Dictionary<TKey, TValue> value);
     public static LuaValue ToLua(LuaEngine engine, IReadOnlyDictionary<TKey, TValue> value);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out Dictionary<TKey, TValue> result);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out IReadOnlyDictionary<TKey, TValue> result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out Dictionary<TKey, TValue> result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out IReadOnlyDictionary<TKey, TValue> result);
 }
 ```
 
@@ -1609,7 +1678,7 @@ public readonly struct LuaListViewMarshaler<TList, T, TMarshaler> : ILuaMarshale
 {
     public static string Expected { get; }
     public static LuaValue ToLua(LuaEngine engine, TList value);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out TList result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out TList result);
 }
 ```
 
@@ -1619,7 +1688,7 @@ public readonly struct LuaReadOnlyListViewMarshaler<TList, T, TMarshaler> : ILua
 {
     public static string Expected { get; }
     public static LuaValue ToLua(LuaEngine engine, TList value);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out TList result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out TList result);
 }
 ```
 
@@ -1629,7 +1698,7 @@ public readonly struct LuaDictionaryViewMarshaler<TDictionary, TKey, TValue, TKe
 {
     public static string Expected { get; }
     public static LuaValue ToLua(LuaEngine engine, TDictionary value);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out TDictionary result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out TDictionary result);
 }
 ```
 
@@ -1639,7 +1708,7 @@ public readonly struct LuaReadOnlyDictionaryViewMarshaler<TDictionary, TKey, TVa
 {
     public static string Expected { get; }
     public static LuaValue ToLua(LuaEngine engine, TDictionary value);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out TDictionary result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out TDictionary result);
 }
 ```
 
@@ -1649,7 +1718,7 @@ public readonly struct LuaHandlerMarshaler<TDelegate, THandler> : ILuaMarshaler<
 {
     public static string Expected { get; }
     public static LuaValue ToLua(LuaEngine engine, TDelegate value);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out TDelegate result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out TDelegate result);
 }
 ```
 
@@ -1659,7 +1728,7 @@ public readonly struct LuaContractMarshaler<T, TContract> : ILuaMarshaler<T> whe
 {
     public static string Expected { get; }
     public static LuaValue ToLua(LuaEngine engine, T value);
-    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out T result);
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, [MaybeNullWhen(false)] out T result);
 }
 ```
 
@@ -1670,6 +1739,7 @@ corrupt memory.
 
 <!-- api CompiledScript -->
 ```csharp
+[EditorBrowsable(EditorBrowsableState.Never)]
 public abstract class CompiledScript
 {
     protected CompiledScript();
@@ -1681,19 +1751,23 @@ public abstract class CompiledScript
 
 <!-- api CompiledFunctions -->
 ```csharp
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class CompiledFunctions
 {
+    // No public or protected constructor.
     public void Add(int index, CompiledFunction code, ReadOnlySpan<byte> entries);
 }
 ```
 
 <!-- api CompiledFunction -->
 ```csharp
+[EditorBrowsable(EditorBrowsableState.Never)]
 public delegate CompiledResult CompiledFunction(LuaThread thread);
 ```
 
 <!-- api CompiledData -->
 ```csharp
+[EditorBrowsable(EditorBrowsableState.Never)]
 public class CompiledData
 {
     protected CompiledData(CompiledFunctions functions, int index, int sites);
@@ -1702,6 +1776,7 @@ public class CompiledData
 
 <!-- api CompiledResult -->
 ```csharp
+[EditorBrowsable(EditorBrowsableState.Never)]
 public enum CompiledResult
 {
     Returned = 0,
@@ -1714,6 +1789,7 @@ public enum CompiledResult
 
 <!-- api FieldSite -->
 ```csharp
+[EditorBrowsable(EditorBrowsableState.Never)]
 public struct FieldSite
 {
 }
@@ -1721,6 +1797,7 @@ public struct FieldSite
 
 <!-- api CompiledOps -->
 ```csharp
+[EditorBrowsable(EditorBrowsableState.Never)]
 public static class CompiledOps
 {
     public static int Base(LuaThread th);

@@ -18,8 +18,10 @@ public sealed partial class ApiDocumentTests
         var document = File.ReadAllText(path).ReplaceLineEndings("\n");
         var marks = Declaration().Matches(document).Select(m => m.Groups["name"].Value).ToList();
         Assert.Equal(marks.Distinct(), marks);
-        Assert.True(types.Keys.Except(marks).ToList() is [], "Not in docs/api.md: " + string.Join(", ", types.Keys.Except(marks)));
-        Assert.True(marks.Except(types.Keys).ToList() is [], "In docs/api.md but not public: " + string.Join(", ", marks.Except(types.Keys)));
+        var missing = string.Join(", ", types.Keys.Except(marks));
+        Assert.True(missing.Length == 0, "Not in docs/api.md: " + missing);
+        var stale = string.Join(", ", marks.Except(types.Keys));
+        Assert.True(stale.Length == 0, "In docs/api.md but not public: " + stale);
 
         var current = Declaration().Replace(document, m => $"<!-- api {m.Groups["name"].Value} -->\n```csharp\n{types[m.Groups["name"].Value]}```");
         if (Environment.GetEnvironmentVariable("LOOAH_UPDATE_API") == "1")
