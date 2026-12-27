@@ -223,7 +223,7 @@ public sealed class LuaThread : LuaObject
             HookOwed = 0;
         }
 
-        var wasOn = HookMask != LuaHookMask.None;
+        var (wasOn, wasCounting) = (HookMask != LuaHookMask.None, HookMask == LuaHookMask.Count);
         HookFunction = function;
         HookMask = mask;
         HookCount = count;
@@ -232,9 +232,10 @@ public sealed class LuaThread : LuaObject
         TracePc = 0;
 
         // Loops running now chose their form when they were entered: when that changes, make them leave and choose
-        // again (Interpreter.Run). The hooked form reads the mask, count and function live, so other changes need
-        // nothing; a budget hook that re-arms itself doesn't force a re-entry.
-        if (wasOn != (mask != LuaHookMask.None))
+        // again (Interpreter.Run). So must compiled code that counts when the hook gets other events, which it doesn't
+        // give. The hooked form reads the mask, count and function live, so other changes need nothing; a budget hook
+        // that re-arms itself doesn't force a re-entry.
+        if (wasOn != (mask != LuaHookMask.None) || wasCounting != (mask == LuaHookMask.Count))
         {
             Engine.HookEpoch++;
             if (Engine.Interpreting > 0)

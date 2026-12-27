@@ -362,6 +362,44 @@ public class CompilerTests
         Assert.Equal(0, compiler.CompiledFunctions);
     }
 
+    [Theory]
+    [InlineData(LuaHookMask.Line)]
+    [InlineData(LuaHookMask.Count | LuaHookMask.Line)]
+    [InlineData(LuaHookMask.Count | LuaHookMask.Call | LuaHookMask.Return)]
+    public void Compiled_code_that_counts_is_left_when_the_hook_gets_other_events(LuaHookMask mask)
+    {
+        static List<int> Run(LuaIlCompiler? compiler, LuaHookMask mask)
+        {
+            var engine = Engine(compiler);
+            var events = new List<int>();
+            var hook = engine.CreateFunction("hook", (ref LuaCallContext c) =>
+            {
+                events.Add(c.RunningThread.Frames[c.RunningThread.HookDepth].Pc);
+                return 0;
+            });
+            engine.Define("watch", (ref LuaCallContext c) =>
+            {
+                c.SetHook(hook, mask, 1_000_000);
+                return 0;
+            });
+            var f = engine.Compile("""
+                local function add(a, b) return a + b end
+                local n = add(0, 0)
+                watch()
+                for i = 1, 5 do
+                  n = add(n, i)
+                end
+                """);
+            engine.MainThread.SetHook(hook, LuaHookMask.Count, 1_000);
+            engine.Call(f);
+            return events;
+        }
+
+        var events = Run(null, mask);
+        Assert.InRange(events.Count, 5, 50);
+        Assert.Equal(events, Run(Compiler(), mask));
+    }
+
     // The memory of what a loop makes is measured again and again, which comes out of the countdown (CountSteps). The
     // stores make arrays, shapes and nodes grow in the middle of a segment.
     [Fact]
