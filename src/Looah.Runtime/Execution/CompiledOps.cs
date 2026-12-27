@@ -108,6 +108,7 @@ internal static class CompiledOps
     private static CompiledResult Pushed(LuaThread th) =>
         th.Engine.Interrupted ? CompiledResult.Stopped : CompiledResult.Switched;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ref readonly LuaValue RK(LuaThread th, ref CallInfo ci, int x) =>
         ref Instruction.IsConstant(x)
             ? ref Unsafe.As<LuaClosure>(ci.Function).Proto.Constants[Instruction.ConstantIndex(x)]
@@ -201,14 +202,14 @@ internal static class CompiledOps
 
     // The same for a store.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool TrySetRaw(LuaTable table, LuaValue name, LuaValue value, ref FieldSite site)
+    private static bool TrySetRaw(LuaTable table, in LuaValue name, in LuaValue value, ref FieldSite site)
     {
         if (table.Metatable is not null)
         {
             return false;
         }
 
-        table.RawSet(name.StringUnchecked, value, ref site);
+        table.RawSet(name.StringUnchecked, in value, ref site);
         return true;
     }
 
@@ -365,10 +366,12 @@ internal static class CompiledOps
         ref var ci = ref th.Frames[th.Depth];
         ci.Pc = pc;
         var a = Instruction.GetA(i);
-        var t = th.Stack[ci.Base + a];
-        var name = RK(th, ref ci, Instruction.GetB(i));
-        var value = RK(th, ref ci, Instruction.GetC(i));
-        if (t.TryGetTable(out var table) && TrySetRaw(table, name, value, ref site))
+
+        // No copies on the way to the table: a constructor sets each of its fields here.
+        ref var t = ref th.Stack[ci.Base + a];
+        ref readonly var name = ref RK(th, ref ci, Instruction.GetB(i));
+        ref readonly var value = ref RK(th, ref ci, Instruction.GetC(i));
+        if (t.TryGetTable(out var table) && TrySetRaw(table, in name, in value, ref site))
         {
             return CompiledResult.Returned;
         }

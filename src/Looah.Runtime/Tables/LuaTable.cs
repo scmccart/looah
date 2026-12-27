@@ -368,7 +368,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     }
 
     /// <summary><see cref="RawSet(LuaValue, LuaValue)"/> for a string, as <see cref="RawGet(LuaString, ref FieldSite)"/>.</summary>
-    internal void RawSet(LuaString key, LuaValue value, ref FieldSite site)
+    internal void RawSet(LuaString key, in LuaValue value, ref FieldSite site)
     {
         if (_meta is { } meta)
         {
@@ -383,7 +383,7 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
             }
             else if (!value.IsNil)
             {
-                AddShaped(shape, new LuaValue(key), value);
+                AddShaped(shape, key, in value);
             }
         }
         else if (Weak is null && LocateNode(key, ref site))
@@ -798,20 +798,20 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
 
         if (!value.IsNil)
         {
-            AddShaped(shape, key, value);
+            AddShaped(shape, name, in value);
         }
     }
 
     // A key the shape doesn't have. Apart, so that RawSet, which SetShaped is inlined into, has only what every write to an
-    // existing field needs.
+    // existing field needs. The value comes by reference, as every field of every constructor passes here.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void AddShaped(Shape shape, LuaValue key, LuaValue value)
+    private void AddShaped(Shape shape, LuaString key, in LuaValue value)
     {
-        var next = shape.Tree.Extend(shape, key.StringUnchecked);
+        var next = shape.Tree.Extend(shape, key);
         if (next is null)
         {
             LeaveShape();
-            SetInHash(key, value);
+            SetInHash(new LuaValue(key), value);
             return;
         }
 

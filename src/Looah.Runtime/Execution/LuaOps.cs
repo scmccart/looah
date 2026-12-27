@@ -108,7 +108,7 @@ internal static class LuaOps
 
         public LuaValue Get(LuaTable table, LuaValue key) => table.RawGet(key.StringUnchecked, ref _site);
 
-        public void Set(LuaTable table, LuaValue key, LuaValue value) => table.RawSet(key.StringUnchecked, value, ref _site);
+        public void Set(LuaTable table, LuaValue key, LuaValue value) => table.RawSet(key.StringUnchecked, in value, ref _site);
     }
 
     /// <summary><c>t[key]</c> with <c>__index</c> (luaV_gettable).</summary>
