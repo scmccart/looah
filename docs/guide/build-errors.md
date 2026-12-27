@@ -7,13 +7,13 @@ or member and usually says what to do. This page says what each code is about.
 | --- | --- | --- |
 | `LUA001` | The type of a member, parameter or result has no Lua conversion. | Mark that type `[LuaObject]` or `[LuaTable]`, or name a marshaler for it with `[LuaMarshal]` or `[assembly: LuaMarshaler]`. A dictionary's keys must be strings, numbers, enums, `bool` or `char`. |
 | `LUA002` | The class can't be bound. It isn't partial, for example, or `[LuaBinding]` names no class. | Do what the message says. |
-| `LUA003` | Two members would have one name in Lua, such as `MaxHP` and `MaxHp`. | Give one another name: `[LuaMember("name")]`. |
+| `LUA003` | Two members would have one name in Lua. They can also be overloads that a call can't tell apart, such as `Give(float)` and `Give(double)`, or a member and one of its base class's. | Give one another name: `[LuaMember("name")]`. Don't mark an override of a member that is marked already. |
 | `LUA004` | One member can't be bound. It is generic, for example, or two overloads look alike to C#. | Leave the mark off, or change the member as the message says. A generic method needs `[LuaGeneric(typeof(...))]`. |
 | `LUA005` | A method doesn't fit its metamethod. | Make it static, with the parameters and result that the message lists. |
 | `LUA006` | `[LuaInclude]` names a member that doesn't exist or can't be used. | Check the name. For your own members use `[LuaMember]`. |
 | `LUA007` | A marshaler isn't an `ILuaMarshaler<T>` for that type, or generated code can't reach it. | Check its type argument, and that it isn't local to a file. |
 | `LUA008` | A `[LuaTable]` type can't be made from a table. | Give it a constructor without parameters, or only one constructor, whose parameters match its properties. |
-| `LUA009` | Warning: a property copies a collection each time a script reads it, and changes to the copy are lost. | Mark it [`[LuaCollectionView]`](tables.md#let-scripts-change-a-collection), or make it a method. |
+| `LUA009` | Warning: a property copies a collection each time a script reads it, and changes to the copy are lost. | Mark it [`[LuaCollectionView]`](tables.md#let-scripts-change-a-collection), or make it a method. If it is a view already, its elements are what is copied: make them `IList<T>` or `IDictionary<TKey, TValue>`. |
 | `LUA010` | The type can't be a `[LuaTableView]`. | Do what the message says. |
 | `LUA011` | An enum, or one of its values, can't be given to scripts. Lua's numbers don't hold every 64-bit value. | Leave the value out with `[LuaIgnore]`. |
 | `LUA012` | The class can't be a `[LuaModule]`. | Do what the message says. |

@@ -9,7 +9,7 @@ builds and trusted tools, not to mods.
 
 ## Read the stack from .NET
 
-The same information is host API. A host's own debugger or error reporter doesn't need the library:
+What the `debug` table shows is also host API. A host's own debugger or error reporter doesn't need the library:
 
 - **`LuaCallContext.GetLevel(n)` and `LuaThread.GetLevel(n)`:** the level's `Source`, `ShortSource`, `CurrentLine`,
   `Name` and `NameWhat`, and `GetLocal`/`SetLocal`. A suspended coroutine's levels can be read too, and

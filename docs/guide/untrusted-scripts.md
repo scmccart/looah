@@ -7,18 +7,28 @@ give it, but some of the limits are yours to choose.
 
 1. **Open only `LuaLibraries.Safe`,** and add to it what a mod needs, one library at a time. A new engine has no
    libraries at all, and none of the safe ones reaches files, the process or the clock.
-2. **Set an [instruction budget](#an-instruction-budget).** Without one, `while true do end` never returns.
-3. **Lower [`MaxMemory`](#memory)** to what one mod may use, and set .NET's heap limit if the process needs a hard bound.
-4. **Give files through a `LuaFolder` or a `LuaMemoryFileSystem`,** read-only if you can, with `MaxBytesWritten` if not. See
+2. **Set an [instruction budget](#an-instruction-budget) before each call,** one that `pcall` can't catch. Without it,
+   `while true do end` never returns.
+3. **Lower [`MaxStringLength` and `MaxPatternSteps`](#limits).** A budget counts Lua instructions, and one call into the library
+   is one instruction however long it takes. With the defaults, a loop over `s:upper()` on a huge string can take many
+   seconds within a small budget.
+4. **Set `AllowCollect = false`.** Otherwise `collectgarbage()`, which is one of the safe functions, stalls your program with a
+   full .NET collection each time a script calls it. The cost is that a script with weak tables, or one that gives your
+   objects many values, can be [refused memory](#memory) that a collection would have freed.
+5. **Lower [`MaxMemory`](#memory)** to what one mod may use, and set .NET's heap limit if the process needs a hard bound.
+6. **Give files through a `LuaFolder` or a `LuaMemoryFileSystem`,** read-only if you can, with `MaxBytesWritten` if not. See
    [files, a clock or the process](standard-library.md#give-scripts-files-a-clock-or-the-process).
-5. **Leave out `Debug`, `Environments`, `OsProcess` and `OsEnvironment`.** Read [the note on `Package`](modules.md) if some of
+7. **Leave out `Debug`, `Environments`, `OsProcess` and `OsEnvironment`.** Read [the note on `Package`](modules.md) if some of
    your own code has an environment that mods must not see.
-6. **Give each mod its own engine** if mods must not affect each other. Within one engine they share the globals and the
+8. **Give each mod its own engine** if mods must not affect each other. Within one engine they share the globals and the
    string metatable.
-7. **Check what your own functions and objects allow.** The sandbox ends where your code begins: a bound method that
+9. **Check what your own functions and objects allow.** The sandbox ends where your code begins: a bound method that
    takes a path or a count has to check it. Call `engine.ChargeMemory` before allocating what a script asked for.
-8. **Treat messages and tracebacks as the script's text.** Escape control characters before you log them, and use
-   [`ChunkName`](scripts.md#handle-errors) to tell which script a function is from.
+10. **Treat messages and tracebacks as the script's text.** Escape control characters before you log them, and use
+    [`ChunkName`](scripts.md#handle-errors) to tell which script a function is from.
+
+One thing about your program does show through the safe libraries: `collectgarbage("count")` gives the size of the whole
+process's managed heap. Replace that global if it matters.
 
 ## Limits
 
@@ -51,29 +61,35 @@ Three more limits bound what one library call or conversion can do, since a host
 
 ## An instruction budget
 
-A count [hook](debugging.md#hooks) is called every so many Lua instructions, and an error it raises stops the script. The
+A count [hook](debugging.md#hooks) is called every so many Lua instructions, and what it throws stops the script. The
 host sets it, and the script needs no `debug` library for it:
 
 ```csharp
-var engine = new LuaEngine();
+var engine = new LuaEngine(new LuaEngineOptions { AllowCollect = false });
 engine.Open(LuaLibraries.Safe);
-var budget = engine.CreateFunction("budget", static (ref LuaCallContext c) =>
+LuaValue spent = engine.CreateFunction("budget", static (ref LuaCallContext c) => throw new LuaExitException(1));
+var stubborn = (LuaLoadResult.Loaded)engine.Load("while true do pcall(function() while true do end end) end", "=mod");
+try
 {
-    c.Error(c.Engine.CreateString("instruction budget spent"), 0);
-    return 0;
-});
-engine.MainThread.SetHook(budget, LuaHookMask.Count, count: 1_000_000);
-var chunk = (LuaLoadResult.Loaded)engine.Load("while true do end", "=sample");
-LuaCallResult r = engine.TryCall(chunk.Function, [], []);
-Console.WriteLine(r.Error.AsString()); // instruction budget spent
+    engine.MainThread.SetHook(spent, LuaHookMask.Count, count: 1_000_000); // before each call: the count starts again
+    engine.TryCall(stubborn.Function, [], []);
+}
+catch (LuaExitException)
+{
+    Console.WriteLine("stopped"); // the engine can still be used
+}
 ```
 
-A script can catch that error with `pcall`, but the hook fires again on the next million instructions, including the
-ones after the `pcall`. A host that wants the script to stop for good keeps raising the error once the budget is
-spent, or throws a `LuaExitException`, which no `pcall` catches.
+- **Set the hook again before each call.** The count goes on from one call to the next, so otherwise a harmless script that is
+  called every frame reaches it too, sooner or later.
+- **`LuaExitException` passes every `pcall`,** and `TryCall` too, so catch it around the call. It is also what `os.exit` throws, if you
+  open `OsProcess` with a port that returns.
+- **A Lua error is the gentler way:** `c.Error("…")` in the hook. A script can catch that one and go on for another
+  million instructions, for ever if it likes. Use it for scripts that you trust to stop.
+- **It doesn't count time.** For a time limit, use a smaller count and check a clock in the hook. That can't interrupt a
+  single library call either, which is what the [limits](#limits) above are for.
 
-For a limit in time rather than instructions, use a smaller count and check a clock in the hook. Coroutines that the script
-starts share the countdown. The [runtime compiler](performance.md#compile-hot-functions) works under a count hook.
+Coroutines that the script starts share the countdown. The [runtime compiler](performance.md#compile-hot-functions) works under a count hook.
 
 ## Memory
 

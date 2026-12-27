@@ -23,6 +23,14 @@ public sealed partial class DocumentLinkTests
     }
 
     [Fact]
+    public void The_readmes_links_are_absolute()
+    {
+        var links = Link().Matches(Prose(Path.Combine(Root, "README.md"))).Select(m => m.Groups["to"].Value).ToList();
+        Assert.NotEmpty(links);
+        Assert.All(links, l => Assert.StartsWith("https://", l, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Every_guide_page_is_in_the_index()
     {
         var index = File.ReadAllText(Path.Combine(Root, "docs", "README.md"));

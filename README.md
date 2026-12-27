@@ -5,8 +5,9 @@ Lua for .NET games and applications: fast, sandboxed, and written entirely in C#
 looah runs Lua 5.1 with LuaJIT's extensions inside your program. It is made for game engines, modding and plugin hosts,
 where scripts must be quick, must not make the garbage collector busy, and may come from people you don't know.
 
-- **Fast.** On our 22 benchmark scripts it beats MoonSharp on every one, by 3.5 times or more, and Lua-CSharp on all but one,
-  where they are level. Native Lua called through NLua is faster on 12 of them, by up to 2.1 times.
+- **Fast.** On our 22 benchmark scripts, its interpreter alone beats MoonSharp on every one, by 3.3 times or more, and Lua-CSharp on
+  all but one, where they are level. With hot functions compiled it also beats native Lua, called through NLua, on 8 scripts and
+  matches it on 2. Native Lua is faster on the other 12, by up to 2.1 times.
   [All figures](https://github.com/scmccart/looah/blob/main/docs/benchmarks/m4.md).
 - **Accurate.** Interpreted or compiled, it runs the official Lua 5.1 test suite. The few parts left out, such as tests of the C API, are
   [listed with reasons](https://github.com/scmccart/looah/blob/main/tests/Looah.Conformance.Tests/official-skips.txt).

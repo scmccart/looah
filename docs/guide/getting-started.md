@@ -9,10 +9,11 @@ packages: make a [personal access token (classic)](https://github.com/settings/t
 the source once:
 
 ```sh
-dotnet nuget add source https://nuget.pkg.github.com/scmccart/index.json --name looah --username YOUR_GITHUB_NAME --password YOUR_TOKEN
+dotnet nuget add source https://nuget.pkg.github.com/scmccart/index.json --name looah --username YOUR_GITHUB_NAME --password "$GITHUB_PACKAGES_TOKEN"
 ```
 
-On Linux and macOS add `--store-password-in-clear-text`, as NuGet can't encrypt it there. Then, in your project:
+Here the token is in an environment variable, which keeps it out of your shell's history. On Linux and macOS add
+`--store-password-in-clear-text`, as NuGet can't encrypt it there. Then, in your project:
 
 ```sh
 dotnet add package Looah --prerelease
@@ -21,7 +22,7 @@ dotnet add package Looah --prerelease
 `Looah` has the engine, the standard library and the source generators. `Looah.IlTier` is an optional second package that
 makes [hot functions faster](performance.md#compile-hot-functions). Both must have the same version.
 
-Everything you need is in the namespace `Looah`.
+Everything you need is in one namespace, so start each file with `using Looah;`. The samples leave that line out.
 
 ## Run a script
 
@@ -34,6 +35,8 @@ Console.WriteLine(engine.Call(hello.Function).AsString()); // hello hello world
 
 - **`LuaEngine`** is one Lua state, with its own globals. Use it from one thread at a time, and dispose it at the end.
 - **`Open`** adds libraries. A new engine has none, not even `print`. `LuaLibraries.Safe` has those that reach nothing outside.
+- **`print` writes nowhere** until you say where, since a game rarely has a console. For one, make the engine with
+  `new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(Console.OpenStandardOutput()) })`.
 - **`Load`** compiles. It returns `Loaded` with a function, or `Rejected` with the syntax error. The cast here is for scripts
   that you know are right; the next sample handles both.
 - **`"=hello"`** is the name used in messages. For a file, write `"@hello.lua"`.

@@ -58,7 +58,8 @@ loads code for a script can pass `c.ThreadEnvironment` to `Load`.
 ### Garbage collection
 
 `collectgarbage()` runs a full, blocking .NET collection, which a script can ask for in a loop.
-`LuaEngineOptions.AllowCollect = false` makes it do nothing.
+`LuaEngineOptions.AllowCollect = false` makes it do nothing. `collectgarbage("count")` gives the size of the whole process's
+managed heap, not the engine's: for that, a host calls `engine.MeasureMemory()`.
 
 ## Give scripts files, a clock or the process
 

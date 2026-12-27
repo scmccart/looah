@@ -39,7 +39,9 @@ public sealed partial class EmbeddingSampleTests
     {
         var text = File.ReadAllText(Path.Combine(RepositoryRoot(), page)).ReplaceLineEndings("\n");
         var here = File.ReadAllText(ThisFile()).ReplaceLineEndings("\n");
-        foreach (var sample in SampleBlock().Matches(text).Select(m => m.Groups[1].Value))
+        var samples = SampleBlock().Matches(text).Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(text.Split("```csharp").Length - 1, samples.Count);
+        foreach (var sample in samples)
         {
             // The copies here are indented by eight spaces, inside a test method.
             var indented = string.Join("\n", sample.TrimEnd('\n').Split('\n').Select(l => l.Length == 0 ? l : "        " + l));
@@ -557,19 +559,37 @@ public sealed partial class EmbeddingSampleTests
     public void An_instruction_budget()
     {
         var Console = new Output();
-        var engine = new LuaEngine();
+        var engine = new LuaEngine(new LuaEngineOptions { AllowCollect = false });
         engine.Open(LuaLibraries.Safe);
-        var budget = engine.CreateFunction("budget", static (ref LuaCallContext c) =>
+        LuaValue spent = engine.CreateFunction("budget", static (ref LuaCallContext c) => throw new LuaExitException(1));
+        var stubborn = (LuaLoadResult.Loaded)engine.Load("while true do pcall(function() while true do end end) end", "=mod");
+        try
         {
-            c.Error(c.Engine.CreateString("instruction budget spent"), 0);
-            return 0;
-        });
-        engine.MainThread.SetHook(budget, LuaHookMask.Count, count: 1_000_000);
-        var chunk = (LuaLoadResult.Loaded)engine.Load("while true do end", "=sample");
-        LuaCallResult r = engine.TryCall(chunk.Function, [], []);
-        Console.WriteLine(r.Error.AsString()); // instruction budget spent
+            engine.MainThread.SetHook(spent, LuaHookMask.Count, count: 1_000_000); // before each call: the count starts again
+            engine.TryCall(stubborn.Function, [], []);
+        }
+        catch (LuaExitException)
+        {
+            Console.WriteLine("stopped"); // the engine can still be used
+        }
 
-        Assert.Equal(["instruction budget spent"], Console.Lines);
+        Assert.Equal(["stopped"], Console.Lines);
+
+        // What the page says of an honest script: with the hook set again it never reaches the count, however often it runs.
+        var honest = (LuaLoadResult.Loaded)engine.Load("for i = 1, 1000 do end return true", "=honest");
+        for (var call = 0; call < 2_000; call++)
+        {
+            engine.MainThread.SetHook(spent, LuaHookMask.Count, count: 1_000_000);
+            Assert.True(engine.TryCall(honest.Function, [], []).Succeeded);
+        }
+
+        Assert.Throws<LuaExitException>(() =>
+        {
+            for (var call = 0; call < 2_000; call++)
+            {
+                engine.TryCall(honest.Function, [], []);
+            }
+        });
     }
 
     [Fact]
