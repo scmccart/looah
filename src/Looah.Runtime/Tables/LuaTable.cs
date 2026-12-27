@@ -323,6 +323,123 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
         SetInHash(key, value);
     }
 
+    /// <summary>Whether <paramref name="site"/> says where this shaped table has the site's key: <see cref="FieldAt"/> then has it.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool HasFieldAt(ref FieldSite site) => _shape is { } shape && shape.Id == site.Shape;
+
+    /// <summary>The slot that <see cref="HasFieldAt"/> found. The key can be absent all the same: its value is then nil.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ref LuaValue FieldAt(ref FieldSite site) => ref _slots[site.Index];
+
+    /// <summary>The same as <see cref="HasFieldAt"/> for a table with nodes, whose value is then <see cref="NodeAt"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool HasNodeAt(LuaString key, ref FieldSite site)
+    {
+        // A key is in one node at most, and a node that has the key is in its chain, live or dead: what Find would find.
+        var nodes = _nodes;
+        return (uint)site.Index < (uint)nodes.Length && ReferenceEquals(nodes[site.Index].Key.AsObject(), key);
+    }
+
+    /// <summary>The value in the node that <see cref="HasNodeAt"/> found.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ref LuaValue NodeAt(ref FieldSite site) => ref _nodes[site.Index].Value;
+
+    /// <summary>Whether metamethods may be cached here. A write in place doesn't drop them, so it must be a <c>RawSet</c> then.</summary>
+    internal bool HasMetaCache
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _meta is not null;
+    }
+
+    /// <summary><see cref="RawGet(LuaString)"/> that looks where <paramref name="site"/> says first, and brings it up to date.</summary>
+    internal LuaValue RawGet(LuaString key, ref FieldSite site)
+    {
+        if (_shape is { } shape)
+        {
+            return Locate(shape, key, ref site) ? _slots[site.Index] : default;
+        }
+
+        if (Weak is { } weak)
+        {
+            return weak.Get(new LuaValue(key));
+        }
+
+        return LocateNode(key, ref site) ? _nodes[site.Index].Value : default;
+    }
+
+    /// <summary><see cref="RawSet(LuaValue, LuaValue)"/> for a string, as <see cref="RawGet(LuaString, ref FieldSite)"/>.</summary>
+    internal void RawSet(LuaString key, in LuaValue value, ref FieldSite site)
+    {
+        if (_meta is { } meta)
+        {
+            meta.Valid = 0;
+        }
+
+        if (_shape is { } shape)
+        {
+            if (Locate(shape, key, ref site))
+            {
+                _slots[site.Index] = value;
+            }
+            else if (!value.IsNil)
+            {
+                AddShaped(shape, key, in value);
+            }
+        }
+        else if (Weak is null && LocateNode(key, ref site))
+        {
+            _nodes[site.Index].Value = value;
+        }
+        else
+        {
+            RawSet(new LuaValue(key), value);
+        }
+    }
+
+    private static bool Locate(Shape shape, LuaString key, ref FieldSite site)
+    {
+        var id = shape.Id;
+        if (id == site.Shape)
+        {
+            return true;
+        }
+
+        if (id == site.Absent || id == site.AbsentBefore)
+        {
+            return false;
+        }
+
+        var slot = shape.IndexOf(key);
+        if (slot < 0)
+        {
+            site.AbsentBefore = site.Absent;
+            site.Absent = id;
+            return false;
+        }
+
+        site.Index = slot;
+        site.Shape = id;
+        return true;
+    }
+
+    private bool LocateNode(LuaString key, ref FieldSite site)
+    {
+        if (HasNodeAt(key, ref site))
+        {
+            return true;
+        }
+
+        var node = Find(new LuaValue(key));
+        if (node < 0)
+        {
+            return false;
+        }
+
+        site.Shape = 0;   // Index is no slot any more
+        site.Index = node;
+        return true;
+    }
+
     /// <summary>
     /// Lua's <c>next</c>: from nil, gives the first entry; from a key, the entry after it. Entries may be changed or
     /// removed during a traversal; adding keys during one has undefined order, as in Lua.
@@ -681,20 +798,20 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
 
         if (!value.IsNil)
         {
-            AddShaped(shape, key, value);
+            AddShaped(shape, name, in value);
         }
     }
 
     // A key the shape doesn't have. Apart, so that RawSet, which SetShaped is inlined into, has only what every write to an
-    // existing field needs.
+    // existing field needs. The value comes by reference, as every field of every constructor passes here.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void AddShaped(Shape shape, LuaValue key, LuaValue value)
+    private void AddShaped(Shape shape, LuaString key, in LuaValue value)
     {
-        var next = shape.Tree.Extend(shape, key.StringUnchecked);
+        var next = shape.Tree.Extend(shape, key);
         if (next is null)
         {
             LeaveShape();
-            SetInHash(key, value);
+            SetInHash(new LuaValue(key), value);
             return;
         }
 

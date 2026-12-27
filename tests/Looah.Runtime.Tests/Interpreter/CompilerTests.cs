@@ -455,6 +455,41 @@ public class CompilerTests
         engine.Call(round);
     }
 
+    // Leaving compiled code for the loop and entering it again made pcall slower than in the interpreter.
+    [Fact]
+    public void A_function_called_by_pcall_runs_without_the_loop()
+    {
+        var engine = Engine(Compiler());
+        var frames = new List<int>();
+        engine.Define("frames", (ref LuaCallContext _) =>
+        {
+            frames.Add(new StackTrace().GetFrames().Count(f => f.GetMethod()?.Name.StartsWith("lua:", StringComparison.Ordinal) ?? false));
+            return 0;
+        });
+        engine.Run("""
+            local callable = setmetatable({}, { __call = function() frames() return 1 end })
+            local function f() frames() return 1 end
+            local function g() local ok, v = pcall(f) frames() return v end
+            for i = 1, 2 do g() local x = callable() end
+            """);
+        Assert.Equal([3, 2, 2], frames.TakeLast(3));   // f, called by g, called by the chunk; g again; __call
+    }
+
+    // A fast path for each of them would leave the JIT short of registers for all.
+    [Theory]
+    [InlineData("n = n + g ", 60)]
+    [InlineData("n = n + t.x ", 60)]
+    [InlineData("t.x = i ", 180)]
+    public void A_function_with_many_fields_computes_the_same(string statement, int count)
+    {
+        var compiler = Compiler();
+        var source = "g, n = 2, 0 local t = { x = 3 } local function f(i) " + Repeat(statement, count)
+            + " return n + t.x end return f(1) + f(2) + f(3)";
+        var expected = TestLua.Engine().Eval(source);
+        Assert.Equal(expected, Engine(compiler).Eval(source));
+        Assert.Equal(2, compiler.CompiledFunctions);
+    }
+
     [Fact]
     public void Engines_share_a_compiler()
     {

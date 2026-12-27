@@ -24,6 +24,31 @@ public class ShapeTests
         Assert.Same(tree.Root, a.Shape.Parent!.Parent);
     }
 
+    // Compiled code compares numbers where it once saw a shape, which can be gone since.
+    [Fact]
+    public void No_two_shapes_of_a_tree_have_the_same_id()
+    {
+        var tree = new ShapeTree(maxShapes: 8);
+        var ids = new HashSet<int> { 0, tree.Root.Id };
+        for (var round = 0; round < 3; round++)
+        {
+            for (var i = 0; i < 7; i++)
+            {
+                Assert.True(ids.Add(IdWith($"r{round}k{i}")));
+            }
+
+            GC.Collect();   // frees the shapes, so that the next round has room
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        int IdWith(string key)
+        {
+            var t = new LuaTable(tree);
+            t[S(key)] = 1;
+            return t.Shape!.Id;
+        }
+    }
+
     [Fact]
     public void A_different_order_is_a_different_shape()
     {

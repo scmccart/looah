@@ -84,15 +84,57 @@ internal static class LuaOps
     public static LuaValue GetMetamethod(LuaEngine engine, LuaValue value, MetaMethod method) =>
         GetMetatable(engine, value)?.GetMetamethod(method) ?? default;
 
+    // Raw access to one key, for Index and NewIndex: by the key alone, or first where a compiled instruction last found it.
+    private interface IRawAccess
+    {
+        LuaValue Get(LuaTable table, LuaValue key);
+
+        void Set(LuaTable table, LuaValue key, LuaValue value);
+    }
+
+    private readonly struct ByKey : IRawAccess
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public LuaValue Get(LuaTable table, LuaValue key) => table.RawGet(key);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Set(LuaTable table, LuaValue key, LuaValue value) => table.RawSet(key, value);
+    }
+
+    // The key is a string.
+    private readonly ref struct BySite(ref FieldSite site) : IRawAccess
+    {
+        private readonly ref FieldSite _site = ref site;
+
+        public LuaValue Get(LuaTable table, LuaValue key) => table.RawGet(key.StringUnchecked, ref _site);
+
+        public void Set(LuaTable table, LuaValue key, LuaValue value) => table.RawSet(key.StringUnchecked, in value, ref _site);
+    }
+
     /// <summary><c>t[key]</c> with <c>__index</c> (luaV_gettable).</summary>
-    public static bool Index(LuaThread thread, LuaValue t, LuaValue key, int register, bool frames, out LuaValue result)
+    public static bool Index(LuaThread thread, LuaValue t, LuaValue key, int register, bool frames, out LuaValue result) =>
+        Index(thread, t, key, register, frames, missed: false, default(ByKey), out result);
+
+    /// <summary>
+    /// <see cref="Index(LuaThread, LuaValue, LuaValue, int, bool, out LuaValue)"/> for a compiled instruction with a string
+    /// constant. <paramref name="missed"/> says that <paramref name="t"/> is a table just found not to have the key.
+    /// </summary>
+    public static bool IndexField(
+        LuaThread thread, LuaValue t, LuaValue key, int register, bool frames, bool missed, ref FieldSite site, out LuaValue result) =>
+        Index(thread, t, key, register, frames, missed, new BySite(ref site), out result);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool Index<TAccess>(
+        LuaThread thread, LuaValue t, LuaValue key, int register, bool frames, bool missed, TAccess access, out LuaValue result)
+        where TAccess : struct, IRawAccess, allows ref struct
     {
         for (var loop = 0; loop < MaxTagLoop; loop++)
         {
             LuaValue tm;
             if (t.TryGetTable(out var table))
             {
-                var value = table.RawGet(key);
+                var value = missed ? default : access.Get(table, key);
+                missed = false;
                 if (!value.IsNil || table.Metatable is not { } mt || (tm = mt.GetMetamethod(MetaMethod.Index)).IsNil)
                 {
                     result = value;
@@ -125,7 +167,18 @@ internal static class LuaOps
     }
 
     /// <summary><c>t[key] = value</c> with <c>__newindex</c> (luaV_settable).</summary>
-    public static bool NewIndex(LuaThread thread, LuaValue t, LuaValue key, LuaValue value, int register, bool frames)
+    public static bool NewIndex(LuaThread thread, LuaValue t, LuaValue key, LuaValue value, int register, bool frames) =>
+        NewIndex(thread, t, key, value, register, frames, default(ByKey));
+
+    /// <summary><see cref="NewIndex(LuaThread, LuaValue, LuaValue, LuaValue, int, bool)"/> for a compiled instruction with a string constant.</summary>
+    public static bool NewIndexField(
+        LuaThread thread, LuaValue t, LuaValue key, LuaValue value, int register, bool frames, ref FieldSite site) =>
+        NewIndex(thread, t, key, value, register, frames, new BySite(ref site));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool NewIndex<TAccess>(
+        LuaThread thread, LuaValue t, LuaValue key, LuaValue value, int register, bool frames, TAccess access)
+        where TAccess : struct, IRawAccess, allows ref struct
     {
         for (var loop = 0; loop < MaxTagLoop; loop++)
         {
@@ -133,10 +186,10 @@ internal static class LuaOps
             if (t.TryGetTable(out var table))
             {
                 CheckKey(thread, key);
-                if (table.Metatable is not { } mt || !table.RawGet(key).IsNil
+                if (table.Metatable is not { } mt || !access.Get(table, key).IsNil
                     || (tm = mt.GetMetamethod(MetaMethod.NewIndex)).IsNil)
                 {
-                    table.RawSet(key, value);
+                    access.Set(table, key, value);
                     return true;
                 }
             }

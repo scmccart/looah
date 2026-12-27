@@ -45,7 +45,7 @@ Compiled code runs the frame on top of the thread, from its saved pc. It calls o
 | Lua objects as .NET interfaces | a generated class per interface, which finds each member through the table's metatable at each use; members with a body are optional | D-095 |
 | Jobs that wait | pooled coroutines that only a scheduler resumes, and only when the host pumps it. Time is what the host passes, and each pump looks at the tasks that jobs wait for | D-028, D-096 |
 | Calling Lua | rented stack slots, typed `Invoke` | D-027 |
-| IL tier | one `DynamicMethod` per function, compiled in the background when a counter of calls and iterations runs out, and entered in the middle of a running loop. A thread with a hook is interpreted | D-032, D-033, D-099 |
+| IL tier | one `DynamicMethod` per function, compiled in the background when a counter of calls and iterations runs out, and entered in the middle of a running loop. Each access by a constant name remembers where the name was, by a layout's number or a node's index, never by a reference. A thread with a hook is interpreted | D-032, D-033, D-099, D-100 |
 | Tail calls | the frame is replaced; compiled code returns `TailCall` to a trampoline | D-042 |
 
 ## Rules
@@ -62,7 +62,7 @@ Compiled code runs the frame on top of the thread, from its saved pc. It calls o
 - **R7. Interop MUST NOT use reflection** to find or call members. Generated code does it. A reflective convenience API needs a design, trimming annotations and no trim or AOT warnings.
 - **R8. An engine is single-threaded, and Lua MUST resume only on the thread its host drives it from.** Work finishing elsewhere only enqueues. Background tier compilation reads the immutable `Proto` alone and publishes its result with a volatile write (D-028, D-033).
 - **R9. Mutable state MUST belong to an engine, not to a static.** Static data is immutable or computed once. A static cache that scripts can fill leaks between engines and never shrinks (D-038).
-- **R10. Slots above the live frames MUST be cleared** before they can keep garbage alive or show a reused thread's old values (D-024, D-040).
+- **R10. Slots above the live frames MUST be cleared** before they can keep garbage alive or show a reused thread's old values (D-024, D-040). A new frame still clears all of its registers, since the slots above its caller's can hold old temporaries of a larger frame further down (D-100).
 - **R11. The layout of `Value` MUST stay inside `Value` and its helpers.** Other code asks for a type or a payload; it doesn't decode bits. This keeps a later 5.4 mode possible (D-009).
 - **R12. Unchecked access (`Unsafe`, `ref` arithmetic, `MemoryMarshal`) MUST rest on an invariant stated beside it**, such as "the compiler bounds `A` by `Proto.MaxStack` and the frame reserved that many slots". Bytecode that did not come from our compiler doesn't have that guarantee, so loading it stays opt-in for the host.
 - **R13. Line numbers, tracebacks and error messages MUST be the same in every tier.**

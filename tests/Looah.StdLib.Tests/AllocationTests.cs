@@ -29,6 +29,8 @@ public sealed class AllocationTests
     [InlineData("error table", "local e = {} local f = function() error(e) end return function() for i = 1, 100 do pcall(f) end end")]
     [InlineData("error message", "local f = function() error('bad') end return function() for i = 1, 100 do pcall(f) end end")]
     [InlineData("assert fails", "local f = function() assert(false, 'bad') end return function() for i = 1, 100 do pcall(f) end end")]
+    [InlineData("fields", "local a, b = { x = 1 }, { y = 1, x = 2 } return function() for i = 1, 100 do local t = i % 2 == 0 and a or b t.x = t.x + 1 G = t.x + (G or 0) end end")]
+    [InlineData("methods", "local C = {} C.__index = C function C:add(n) self.n = self.n + n end local o = setmetatable({ n = 0 }, C) return function() for i = 1, 100 do o:add(i) end end")]
     // The string library's simple functions: short results come from the engine's string cache (add-string-library D5).
     [InlineData("string.byte", "local s = 'hello' return function() for i = 1, 100 do local a, b = string.byte(s, 1, 2) end end")]
     [InlineData("string.len", "local s = 'hello' return function() for i = 1, 100 do local n = string.len(s) + s:len() end end")]

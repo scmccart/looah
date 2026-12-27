@@ -545,9 +545,11 @@ internal static class Interpreter
     /// Arranges the stack for a call to <paramref name="closure"/> at <paramref name="func"/> with
     /// <paramref name="nargs"/> arguments, and returns the new frame's base. Missing parameters and every register above
     /// the parameters become nil. For a vararg function the extra arguments stay below the base, so <c>...</c>
-    /// allocates nothing (design D1).
+    /// allocates nothing (design D1). Slots above the frame become nil up to <paramref name="used"/>, the end of the
+    /// arguments or of what else lies there.
     /// </summary>
-    public static int PrepareFrame(LuaThread thread, LuaClosure closure, int func, int nargs)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int PrepareFrame(LuaThread thread, LuaClosure closure, int func, int nargs, int used)
     {
         var p = closure.Proto;
         var numParams = p.NumParams;
@@ -560,14 +562,14 @@ internal static class Interpreter
 
             // Arguments past the parameters are dead, and may lie above the frame's top, where no return would clear
             // them (engine R10): clear them too.
-            LuaThread.Clear(thread.Stack.AsSpan(from, Math.Max(top, @base + nargs) - from));
+            LuaThread.Clear(thread.Stack.AsSpan(from, Math.Max(top, used) - from));
             return @base;
         }
 
-        return PrepareVarargFrame(thread, closure, func, nargs);
+        return PrepareVarargFrame(thread, closure, func, nargs, used);
     }
 
-    private static int PrepareVarargFrame(LuaThread thread, LuaClosure closure, int func, int nargs)
+    private static int PrepareVarargFrame(LuaThread thread, LuaClosure closure, int func, int nargs, int used)
     {
         var p = closure.Proto;
         var numParams = p.NumParams;
@@ -583,7 +585,7 @@ internal static class Interpreter
             stack[func + 1 + i] = default;
         }
 
-        LuaThread.Clear(stack.AsSpan(@base + numParams, top - @base - numParams));
+        LuaThread.Clear(stack.AsSpan(@base + numParams, Math.Max(top, used) - @base - numParams));
         if (p.Varargs == VarargKind.VarargWithArgTable)
         {
             // Lua 5.1's compatibility 'arg': a table of the extra arguments, with their count in n.
@@ -614,20 +616,36 @@ internal static class Interpreter
     /// </summary>
     internal static int PushLuaFrame(LuaThread thread, LuaClosure closure, int func, int nargs, int results, FrameKind kind)
     {
-        var @base = PrepareFrame(thread, closure, func, nargs);
+        var @base = PrepareFrame(thread, closure, func, nargs, used: func + 1 + nargs);
         var depth = thread.PushFrame();
-        ref var ci = ref thread.Frames[depth];
-        ci.Function = closure;
-        ci.Func = func;
-        ci.Base = @base;
-        ci.Top = @base + closure.Proto.MaxStack;
-        ci.Pc = 0;
-        ci.Results = results;
-        ci.TailCalls = 0;
-        ci.Aux = 0;
-        ci.Kind = kind;
-        ci.Protected = false;
+        thread.Frames[depth].Start(closure, func, @base, @base + closure.Proto.MaxStack, results, kind);
         return depth;
+    }
+
+    /// <summary>
+    /// <see cref="PushLuaFrame"/> of a call instruction with <paramref name="nargs"/> written in it, in the usual case: no
+    /// varargs, and room in both arrays. Returns false, having done nothing, in any other.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryPushLuaFrame(LuaThread thread, LuaClosure closure, int func, int nargs, int results)
+    {
+        var p = closure.Proto;
+        var depth = thread.Depth + 1;
+        var frames = thread.Frames;
+        var @base = func + 1;
+        var top = @base + p.MaxStack;
+        if (p.Varargs != VarargKind.None || (uint)depth >= (uint)frames.Length || top > thread.Stack.Length)
+        {
+            return false;
+        }
+
+        // As in PrepareFrame. Arguments past the parameters are among the caller's registers, so in the stack too.
+        var from = @base + Math.Min(nargs, p.NumParams);
+        LuaThread.Clear(MemoryMarshal.CreateSpan(
+            ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(thread.Stack), from), Math.Max(top, @base + nargs) - from));
+        thread.Depth = depth;
+        frames[depth].Start(closure, func, @base, top, results, FrameKind.Call);
+        return true;
     }
 
     /// <summary>Pushes a frame for a Lua metamethod, placed above the running frame's registers (design D2).</summary>
@@ -797,19 +815,12 @@ internal static class Interpreter
     {
         var depth = thread.PushFrame();
         ref var ci = ref thread.Frames[depth];
-        ci.Function = function;
-        ci.Func = func;
-        ci.Base = func + 1;
-        ci.Top = func + 1 + nargs;
-        ci.Pc = 0;
-        ci.Results = results;
-        ci.TailCalls = 0;
+        var argsEnd = func + 1 + nargs;
+        ci.Start(function, func, func + 1, argsEnd, results, kind);
         ci.Aux = handler ? 1 : 0;
-        ci.Kind = kind;
         ci.Protected = protect;
         ci.Continuation = null;
 
-        var argsEnd = func + 1 + nargs;
         thread.Top = argsEnd;
         thread.EnsureStack(argsEnd + MinStack);
         CallHook(thread);
@@ -1384,6 +1395,33 @@ internal static class Interpreter
         return false;
     }
 
+    /// <summary>
+    /// <see cref="Return"/> from the running frame, <paramref name="ci"/>, for the usual case: at most one result
+    /// (<paramref name="hasResult"/>, at <paramref name="first"/>), of which at most one is wanted, from an ordinary call.
+    /// Returns false, having done nothing, in any other.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryReturnOne(LuaThread thread, ref CallInfo ci, int depth, int first, bool hasResult)
+    {
+        var results = ci.Results;
+        if ((uint)results > 1 || ci.Kind != FrameKind.Call || ci.Protected)
+        {
+            return false;
+        }
+
+        // The frame's slots, from the function's to its top, are in the stack (engine R12), and the result is one of its
+        // registers.
+        ref var func = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(thread.Stack), ci.Func);
+        if (results != 0)
+        {
+            func = hasResult ? Unsafe.Add(ref func, first - ci.Func) : default;
+        }
+
+        LuaThread.Clear(MemoryMarshal.CreateSpan(ref Unsafe.Add(ref func, results), ci.Top - ci.Func - results));
+        thread.Depth = depth - 1;
+        return true;
+    }
+
     // Completes a returned frame's results for its caller. Returns what kind of frame it was.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static FrameKind Return(LuaThread thread, int depth, int first, int count, out int func, out int aux)
@@ -1662,7 +1700,8 @@ internal static class Interpreter
             moving[destination + j] = moving[func + j];
         }
 
-        var newBase = PrepareFrame(th, callee, destination, nargs);
+        // What the replaced frame used, including open arguments past its top, is cleared with the new one's registers.
+        var newBase = PrepareFrame(th, callee, destination, nargs, used: Math.Max(oldTop, func + 1 + nargs));
         ci.Function = callee;
         ci.Base = newBase;
         ci.Top = newBase + callee.Proto.MaxStack;
@@ -1674,8 +1713,6 @@ internal static class Interpreter
             ci.TailCalls++;
         }
 
-        // What the replaced frame used above the new one, including open arguments past its top.
-        th.ClearSlots(ci.Top, Math.Max(oldTop, func + 1 + nargs));
         return newBase;
     }
 

@@ -37,7 +37,7 @@ internal static class MemoryLayout
         yield return ("coroutine", LuaThread.NewCoroutineBytes, Measure(() => new LuaThread(engine, function, engine.MainThread)));
 
         yield return ("host function", MemoryBudget.HostFunctionObjectSize, Measure(() => new HostFunction("f", body)));
-        yield return ("shape", MemoryBudget.ShapeObjectSize + 8 + MemoryBudget.ArrayHeader, Measure(() => new Shape(engine.Shapes, engine.Shapes.Root, [key])));
+        yield return ("shape", MemoryBudget.ShapeObjectSize + 8 + MemoryBudget.ArrayHeader, Measure(() => new Shape(engine.Shapes, engine.Shapes.Root, [key], id: 0)));
     }
 
     // The bytes one call allocates: the average of many, after one that runs what only happens once.

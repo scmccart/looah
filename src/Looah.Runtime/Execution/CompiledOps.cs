@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Looah.Frontend;
 using Looah.Frontend.Ir;
 
 namespace Looah;
@@ -34,7 +35,11 @@ internal static class CompiledOps
     /// half of the 128 KB, or 64 KB in a 32-bit process, that .NET makes sure of when a loop is nested
     /// (<see cref="LuaEngine.EnterNested"/>).
     /// </summary>
-    public static nuint MaxStack => (nuint)nuint.Size * 8 * 1024;
+    public static nuint MaxStack
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => (nuint)nuint.Size * 8 * 1024;
+    }
 
     /// <summary>Whether compiled code may start here on the .NET stack.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -72,8 +77,13 @@ internal static class CompiledOps
 
     /// <summary>Constant <paramref name="index"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static ref LuaValue Constant(LuaValue[] constants, int index) =>
-        ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(constants), index);
+    public static ref LuaValue Constant(CompiledData data, int index) =>
+        ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(data.Constants), index);
+
+    /// <summary>Site <paramref name="index"/>, one of those that the compiler has counted.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ref FieldSite Site(CompiledData data, int index) =>
+        ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(data.Sites), index);
 
     /// <summary>The code was entered at a pc that isn't one of its <see cref="CompiledCode.Entries"/>: a bug.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -98,6 +108,7 @@ internal static class CompiledOps
     private static CompiledResult Pushed(LuaThread th) =>
         th.Engine.Interrupted ? CompiledResult.Stopped : CompiledResult.Switched;
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ref readonly LuaValue RK(LuaThread th, ref CallInfo ci, int x) =>
         ref Instruction.IsConstant(x)
             ? ref Unsafe.As<LuaClosure>(ci.Function).Proto.Constants[Instruction.ConstantIndex(x)]
@@ -123,13 +134,18 @@ internal static class CompiledOps
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void SetUpvalue(ref LuaValue from, LuaClosure closure, int index) => closure.Upvalues[index].Value = from;
 
-    /// <summary>GETGLOBAL when the environment has the name, or has no metatable.</summary>
+    /// <summary>GETGLOBAL of a name that is where it was, in an environment with nodes: more than a few names, as most have.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool GetGlobal(ref LuaValue to, LuaClosure closure, ref LuaValue name)
+    public static bool GetGlobal(ref LuaValue to, LuaClosure closure, ref LuaValue name, ref FieldSite site)
     {
         var env = closure.Env;
-        var value = env.RawGet(name.StringUnchecked);
-        if (value.IsNil && env.Metatable is not null)
+        if (!env.HasNodeAt(name.StringUnchecked, ref site))
+        {
+            return false;
+        }
+
+        ref var value = ref env.NodeAt(ref site);
+        if (value.IsNil)
         {
             return false;
         }
@@ -139,13 +155,20 @@ internal static class CompiledOps
     }
 
     [MethodImpl(Slow)]
-    public static CompiledResult GetGlobalSlow(LuaThread th, uint i, int pc)
+    public static CompiledResult GetGlobalSlow(LuaThread th, uint i, int pc, CompiledData data, int index)
     {
+        ref var site = ref Site(data, index);
         ref var ci = ref th.Frames[th.Depth];
         ci.Pc = pc;
         var to = ci.Base + Instruction.GetA(i);
         var closure = Unsafe.As<LuaClosure>(ci.Function);
-        if (!LuaOps.Index(th, closure.Env, closure.Proto.Constants[Instruction.GetBx(i)], -1, frames: true, out var value))
+        var name = closure.Proto.Constants[Instruction.GetBx(i)];
+        if (TryGetRaw(closure.Env, name, ref site, ref th.Stack[to]))
+        {
+            return CompiledResult.Returned;
+        }
+
+        if (!LuaOps.IndexField(th, closure.Env, name, -1, frames: true, missed: true, ref site, out var value))
         {
             return CompiledResult.Switched;
         }
@@ -154,30 +177,72 @@ internal static class CompiledOps
         return After(th, pc);
     }
 
-    /// <summary>SETGLOBAL when the environment has no metatable.</summary>
+    /// <summary>SETGLOBAL of a name that is where it was, as <see cref="GetGlobal"/>, unless a metamethod may have a say.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool SetGlobal(ref LuaValue from, LuaClosure closure, ref LuaValue name)
+    public static bool SetGlobal(LuaThread th, ref LuaValue from, LuaClosure closure, ref LuaValue name, ref FieldSite site)
     {
         var env = closure.Env;
-        if (env.Metatable is not null)
+        return env.HasNodeAt(name.StringUnchecked, ref site) && SetInPlace(th, env, ref env.NodeAt(ref site), ref from);
+    }
+
+    // Gets the field when no metamethod can have a say. The instruction is then done, without a look at whether the loop is
+    // to be left (After): the interpreter doesn't look either, and what waits for it, such as __gc, comes at the same calls.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryGetRaw(LuaTable table, LuaValue name, ref FieldSite site, ref LuaValue to)
+    {
+        var value = table.RawGet(name.StringUnchecked, ref site);
+        if (value.IsNil && table.Metatable is not null)
         {
             return false;
         }
 
-        env.RawSet(name, from);
+        to = value;
+        return true;
+    }
+
+    // The same for a store.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TrySetRaw(LuaTable table, in LuaValue name, in LuaValue value, ref FieldSite site)
+    {
+        if (table.Metatable is not null)
+        {
+            return false;
+        }
+
+        table.RawSet(name.StringUnchecked, in value, ref site);
+        return true;
+    }
+
+    // Writes to a slot that has the key, unless the value is absent and __newindex may be asked, or the table's cached
+    // metamethods must be dropped. With a metatable, the interpreter looks at whether the loop is to be left even if no
+    // metamethod ran, so the slow path does it here.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool SetInPlace(LuaThread th, LuaTable table, ref LuaValue slot, ref LuaValue value)
+    {
+        if (table.HasMetaCache || (table.Metatable is not null && (slot.IsNil || th.Engine.Interrupted)))
+        {
+            return false;
+        }
+
+        slot = value;
         return true;
     }
 
     [MethodImpl(Slow)]
-    public static CompiledResult SetGlobalSlow(LuaThread th, uint i, int pc)
+    public static CompiledResult SetGlobalSlow(LuaThread th, uint i, int pc, CompiledData data, int index)
     {
+        ref var site = ref Site(data, index);
         ref var ci = ref th.Frames[th.Depth];
         ci.Pc = pc;
         var closure = Unsafe.As<LuaClosure>(ci.Function);
-        return LuaOps.NewIndex(
-            th, closure.Env, closure.Proto.Constants[Instruction.GetBx(i)], th.Stack[ci.Base + Instruction.GetA(i)], -1, frames: true)
-            ? After(th, pc)
-            : CompiledResult.Switched;
+        var name = closure.Proto.Constants[Instruction.GetBx(i)];
+        var value = th.Stack[ci.Base + Instruction.GetA(i)];
+        if (TrySetRaw(closure.Env, name, value, ref site))
+        {
+            return CompiledResult.Returned;
+        }
+
+        return LuaOps.NewIndexField(th, closure.Env, name, value, -1, frames: true, ref site) ? After(th, pc) : CompiledResult.Switched;
     }
 
     // ---- Tables ----
@@ -201,23 +266,49 @@ internal static class CompiledOps
         return true;
     }
 
-    /// <summary><see cref="GetTable"/> for a key that is a string constant.</summary>
+    /// <summary>GETTABLE with a string constant, when it is where it was in a table with a shape.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool GetField(ref LuaValue to, ref LuaValue t, ref LuaValue name)
+    public static bool GetField(ref LuaValue to, ref LuaValue t, ref FieldSite site)
     {
-        if (!t.TryGetTable(out var table))
+        if (!t.TryGetTable(out var table) || !table.HasFieldAt(ref site))
         {
             return false;
         }
 
-        var value = table.RawGet(name.StringUnchecked);
-        if (value.IsNil && table.Metatable is not null)
+        ref var value = ref table.FieldAt(ref site);
+        if (value.IsNil)
         {
             return false;
         }
 
         to = value;
         return true;
+    }
+
+    /// <summary>The rest of <see cref="GetField"/>, for GETTABLE and SELF, as <see cref="IndexSlow"/>.</summary>
+    [MethodImpl(Slow)]
+    public static CompiledResult GetFieldSlow(LuaThread th, uint i, int pc, CompiledData data, int index)
+    {
+        ref var site = ref Site(data, index);
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        var to = ci.Base + Instruction.GetA(i);
+        var b = Instruction.GetB(i);
+        var name = Unsafe.As<LuaClosure>(ci.Function).Proto.Constants[Instruction.ConstantIndex(Instruction.GetC(i))];
+        var t = th.Stack[ci.Base + b];
+        var isTable = t.TryGetTable(out var table);
+        if (isTable && TryGetRaw(table!, name, ref site, ref th.Stack[to]))
+        {
+            return CompiledResult.Returned;
+        }
+
+        if (!LuaOps.IndexField(th, t, name, b, frames: true, missed: isTable, ref site, out var value))
+        {
+            return CompiledResult.Switched;
+        }
+
+        th.Stack[to] = value;
+        return After(th, pc);
     }
 
     /// <summary>The slow path of GETTABLE and SELF, which has copied R(B) to R(A+1) already.</summary>
@@ -263,6 +354,31 @@ internal static class CompiledOps
             : CompiledResult.Switched;
     }
 
+    /// <summary>SETTABLE with a string constant for the key, as <see cref="GetField"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool SetField(LuaThread th, ref LuaValue t, ref FieldSite site, ref LuaValue value) =>
+        t.TryGetTable(out var table) && table.HasFieldAt(ref site) && SetInPlace(th, table,ref table.FieldAt(ref site), ref value);
+
+    [MethodImpl(Slow)]
+    public static CompiledResult SetFieldSlow(LuaThread th, uint i, int pc, CompiledData data, int index)
+    {
+        ref var site = ref Site(data, index);
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        var a = Instruction.GetA(i);
+
+        // No copies on the way to the table: a constructor sets each of its fields here.
+        ref var t = ref th.Stack[ci.Base + a];
+        ref readonly var name = ref RK(th, ref ci, Instruction.GetB(i));
+        ref readonly var value = ref RK(th, ref ci, Instruction.GetC(i));
+        if (t.TryGetTable(out var table) && TrySetRaw(table, in name, in value, ref site))
+        {
+            return CompiledResult.Returned;
+        }
+
+        return LuaOps.NewIndexField(th, t, name, value, a, frames: true, ref site) ? After(th, pc) : CompiledResult.Switched;
+    }
+
     [MethodImpl(Slow)]
     public static void SetList(LuaThread th, int a, int b, int batch)
     {
@@ -304,12 +420,35 @@ internal static class CompiledOps
         return After(th, pc);
     }
 
-    /// <summary>LuaJIT's bit operators. They run no metamethod, so nothing moves.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void Bits(LuaThread th, uint i, int pc, ref LuaValue registers, LuaValue[] constants)
+    public static double BAnd(double x, double y) => LuaArithmetic.BAnd(x, y);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double BOr(double x, double y) => LuaArithmetic.BOr(x, y);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double BXor(double x, double y) => LuaArithmetic.BXor(x, y);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double Shl(double x, double y) => LuaArithmetic.Shl(x, y);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double Shr(double x, double y) => LuaArithmetic.Shr(x, y);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double Sar(double x, double y) => LuaArithmetic.Sar(x, y);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double BNot(double x) => LuaArithmetic.BNot(x);
+
+    /// <summary>A bit operator on what isn't a number. They have no metamethods, so this raises the error.</summary>
+    [MethodImpl(Slow)]
+    public static CompiledResult BitsSlow(LuaThread th, uint i, int pc)
     {
-        th.Frames[th.Depth].Pc = pc;
-        Interpreter.Bits(th, i, ref registers, constants);
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        Interpreter.Bits(th, i, ref th.Stack[ci.Base], Unsafe.As<LuaClosure>(ci.Function).Proto.Constants);
+        return CompiledResult.Returned;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -514,9 +653,19 @@ internal static class CompiledOps
             return CallOther(th, func, nargs, c - 1, a);
         }
 
-        Interpreter.PushLuaFrame(th, callee, func, nargs, c - 1, FrameKind.Call);
-        var engine = th.Engine;
-        if (callee.Proto.Compiled is not { } code || !HasStack(engine))
+        if (b == 0 || !Interpreter.TryPushLuaFrame(th, callee, func, nargs, c - 1))
+        {
+            Interpreter.PushLuaFrame(th, callee, func, nargs, c - 1, FrameKind.Call);
+        }
+
+        return Run(th, callee);
+    }
+
+    // Runs the frame just pushed for the function, from its start, if it is compiled. The loop does otherwise.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static CompiledResult Run(LuaThread th, LuaClosure callee)
+    {
+        if (callee.Proto.Compiled is not { } code || !HasStack(th.Engine))
         {
             return CompiledResult.Switched;
         }
@@ -549,7 +698,9 @@ internal static class CompiledOps
         var depth = th.Depth;
         if (Interpreter.CallOther(th, func, nargs, results, register, FrameKind.Call))
         {
-            return Pushed(th);
+            // pcall's function, one with __call, or one that a .NET function asked for. If it is this call's, it returns
+            // here as from Call; otherwise its return goes on in the loop (FinishReturn). An error in it does so too.
+            return th.Engine.Interrupted ? CompiledResult.Stopped : Run(th, Closure(th));
         }
 
         if (!th.Engine.Interrupted)
@@ -591,12 +742,18 @@ internal static class CompiledOps
     public static CompiledResult Return(LuaThread th, int a, int b)
     {
         var depth = th.Depth;
-        var @base = th.Frames[depth].Base;
+        ref var ci = ref th.Frames[depth];
+        var @base = ci.Base;
         var first = @base + a;
-        var count = b != 0 ? b - 1 : th.Top - first;
         th.CloseUpvalues(@base);
-        var kind = Interpreter.Return(th, depth, first, count, out var func, out var aux);
-        return kind == FrameKind.Call ? CompiledResult.Returned : FinishReturn(th, kind, func, aux);
+        if (b is 1 or 2 && Interpreter.TryReturnOne(th, ref ci, depth, first, hasResult: b == 2))
+        {
+            return CompiledResult.Returned;
+        }
+
+        var count = b != 0 ? b - 1 : th.Top - first;
+        var kind = Interpreter.Return(th, depth, first, count, out var target, out var aux);
+        return kind == FrameKind.Call ? CompiledResult.Returned : FinishReturn(th, kind, target, aux);
     }
 
     // The frame was one that only the loop starts, so it goes on from here, or stops.

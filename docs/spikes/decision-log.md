@@ -1478,4 +1478,24 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **The interpreter is unchanged** (2 rounds): each script takes 0.95 to 1.01 of the time before, with the same allocations. `frame_ui` isn't comparable, since its runs before were disturbed.
   - **Compiled against interpreted** (1 round): loops 8.1 against 21.2 ms, tailcalls 62 against 88, nbody 44.7 against 59.2, frame_particles 0.095 against 0.123, fib 13.7 against 17.3, frame_events 0.0104 against 0.0130, spectral 20.0 against 24.3, closures 8.4 against 10.2, frame_ui 0.034 against 0.040, strings 2.49 against 2.77, frame_ai 0.0140 against 0.0154, coroutines 2.40 against 2.58. pcall_error (1.11 against 1.05) and pcall_ok (4.74 against 4.22) are slower: each `pcall` leaves the compiled code and enters it again. Allocations are equal.
   - **NativeAOT:** the harness prints what the JIT prints, with no publish warnings and nothing of the compiler in the binary. It is 5,143,304 B.
-- **Revisit if:** table access and calls stay the bottleneck (inline caches are the next change), hosts want compiled code under an instruction budget, or a new .NET version moves the JIT's limits.
+- **Since D-100:** fields, globals, calls and `pcall` are faster in compiled code, and `pcall` doesn't leave it any more.
+- **Revisit if:** hosts want compiled code under an instruction budget, or a new .NET version moves the JIT's limits.
+
+### D-100 Compiled code remembers where each field was, by number, and has short paths for calls
+- **Decided** (`speed-up-compiled-code` has the full design):
+  - **Each instruction with a constant name has a `FieldSite`:** the id of a layout (D-038) that has the key and its slot, or the index of a node; and the ids of the last two layouts without the key, for inherited methods. It is a hint, tested at each use, so nothing is told when a table changes.
+  - **Ids, not references.** A site that held a layout would keep it alive, and with it room under the engine's cap. An engine never uses an id twice.
+  - **The first 128 sites of a function are inline.** Each takes some of the 1,024 locals that the JIT keeps in registers; with 700, a frame took 13 KB. The rest call a helper, which uses the site too.
+  - **Calls, returns and tail calls have a short path** for a fixed number of arguments, no varargs and at most one result. `pcall`, `xpcall` and `__call` run a compiled function without the loop.
+  - **Handlers of `__gc` run at the same instructions in each tier.** So an access that no metamethod can affect doesn't look at whether the loop is to be left, and a store to a table with a metatable does.
+- **Alternatives:**
+  - Checking the key found in the remembered slot instead of an id: one more load each time, and nothing for absent keys.
+  - Several layouts for each site: more code at each access, and no script measured needs it.
+  - Clearing only the new frame's registers that the caller didn't have: wrong, since old temporaries of a larger frame further down can lie there. The official suite found it in a Debug build.
+  - Sites in the interpreter: left out, as they need room in the bytecode or beside it.
+- **Evidence** (AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, a quiet machine; `ScriptBenchmarks`, 2 rounds in turn, each 3 launches of 6 iterations; medians; before is dc6798b):
+  - **Compiled, before and after, in ms:** fib 13.6 and 11.2 (0.82), nbody 45.0 and 37.6 (0.84), pcall_ok 4.54 and 3.82 (0.84), closures 8.10 and 7.03 (0.87), spectral 19.9 and 17.6 (0.88), frame_events 0.0104 and 0.0092 (0.88), frame_ui 0.0342 and 0.0313 (0.92), tailcalls 61.6 and 58.0 (0.94), coroutines 2.40 and 2.29 (0.96), frame_ai 0.0139 and 0.0134 (0.97), frame_particles 0.0959 and 0.0934 (0.97), pcall_error 1.05 and 1.03 (0.98), strings 2.47 and 2.46 (0.99), loops 8.09 and 8.10 (1.00).
+  - **The interpreter** takes 0.97 to 1.02 of the time before, except coroutines with 1.04 (2.50 and 2.60 ms). fib takes 1.02. Their instructions grew by less than 1%, and the loop itself didn't change, so the rest is probably where the JIT put the code.
+  - **Allocations** are the same in both tiers.
+  - **Behaviour:** `tables/fields-from-one-place.lua`, recorded from PUC-Rio, sends one instruction through every kind of table and change. A review compared the tiers on 2,640 generated scripts. It found one difference, in when a `__gc` handler runs, which is fixed and tested.
+- **Revisit if:** scripts are found whose instructions meet many layouts, or profiles show the frame's bookkeeping, which is still most of a call, holding real scripts back (registers in .NET locals).

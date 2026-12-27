@@ -14,9 +14,9 @@ namespace Looah;
 /// (add-il-tier D7). It reads only what never changes in a <see cref="LuaProto"/>, so it can run on any thread (engine R8).
 /// </summary>
 /// <remarks>
-/// The method's arguments are the function's constants, which the delegate is bound to, and the thread. Its locals:
-/// the frame's base; a reference to register 0, taken again after everything that can move the stack; and the closure, if
-/// an instruction needs it.
+/// The method's arguments are the function's <see cref="CompiledData"/>, which the delegate is bound to, and the thread. Its locals:
+/// the frame's base; a reference to register 0, taken again after everything that can move the stack; what the last helper
+/// returned; and the closure, if an instruction needs it.
 /// </remarks>
 [RequiresDynamicCode("Compiles Lua functions with DynamicMethod.")]
 internal sealed class Emitter
@@ -32,6 +32,9 @@ internal sealed class Emitter
     private readonly LocalBuilder _base;
     private readonly LocalBuilder _registers;
     private readonly LocalBuilder _closure;
+
+    // What a helper returned, while it is tested. One local, where a dup would make a new one for the JIT each time.
+    private readonly LocalBuilder _result;
     private readonly Label[] _labels;
     private readonly Label _exit;
 
@@ -42,15 +45,24 @@ internal sealed class Emitter
     // The slow paths, put after the function's code so that the fast paths follow each other.
     private readonly List<(Label Start, int Pc)> _slow = [];
 
+    // How many instructions of a function have the fast path for a field or a global. The JIT keeps the first 1,024 locals
+    // in registers, its own among them, and every fast path adds some. With all 700 globals that fit in a function, its
+    // frame took 13 KB, which it clears at each call.
+    private const int MaxInlineSites = 128;
+
+    // The index of the FieldSite of each instruction that has one, by pc.
+    private readonly Dictionary<int, int> _sites = [];
+
     private Emitter(LuaProto proto)
     {
         _proto = proto;
         _method = new DynamicMethod(
-            "lua:" + proto.LineDefined, typeof(CompiledResult), [typeof(LuaValue[]), typeof(LuaThread)], typeof(Emitter).Module, skipVisibility: true);
+            "lua:" + proto.LineDefined, typeof(CompiledResult), [typeof(CompiledData), typeof(LuaThread)], typeof(Emitter).Module, skipVisibility: true);
         _il = new CountingIL(_method.GetILGenerator((proto.Code.Length * 48) + 128));
         _base = _il.DeclareLocal(typeof(int));
         _registers = _il.DeclareLocal(typeof(LuaValue).MakeByRefType());
         _closure = _il.DeclareLocal(typeof(LuaClosure));
+        _result = _il.DeclareLocal(typeof(int));
         _labels = new Label[proto.Code.Length];
         for (var i = 0; i < _labels.Length; i++)
         {
@@ -75,7 +87,8 @@ internal sealed class Emitter
             return null;
         }
 
-        var function = (CompiledFunction)emitter._method.CreateDelegate(typeof(CompiledFunction), proto.Constants);
+        var data = new CompiledData(proto.Constants, emitter._sites.Count);
+        var function = (CompiledFunction)emitter._method.CreateDelegate(typeof(CompiledFunction), data);
         RuntimeHelpers.PrepareDelegate(function);   // or the JIT would run at the first call
         return function;
     }
@@ -118,8 +131,8 @@ internal sealed class Emitter
             EmitSlow(pc, code[pc]);
         }
 
-        // With the result on the IL stack.
         _il.MarkLabel(_exit);
+        _il.Emit(IL.Ldloc, _result);
         _il.Emit(IL.Ret);
 
         _il.MarkLabel(elsewhere);
@@ -187,11 +200,11 @@ internal sealed class Emitter
                 break;
 
             case OpCode.GetGlobal:
-                Global(pc, a, Instruction.GetBx(i), nameof(CompiledOps.GetGlobal));
+                Global(pc, a, Instruction.GetBx(i), store: false);
                 break;
 
             case OpCode.SetGlobal:
-                Global(pc, a, Instruction.GetBx(i), nameof(CompiledOps.SetGlobal));
+                Global(pc, a, Instruction.GetBx(i), store: true);
                 break;
 
             case OpCode.GetTable:
@@ -206,11 +219,7 @@ internal sealed class Emitter
                 break;
 
             case OpCode.SetTable:
-                Register(a);
-                RK(b);
-                RK(c);
-                Call(nameof(CompiledOps.SetTable));
-                _il.Emit(IL.Brfalse, Slow(pc));
+                SetIndex(pc, a, b, c);
                 break;
 
             case OpCode.NewTable:
@@ -245,13 +254,35 @@ internal sealed class Emitter
                 break;
 
             case OpCode.Unm:
-                Register(b);
-                Call(nameof(CompiledOps.IsNumber));
-                _il.Emit(IL.Brfalse, Slow(pc));
-                Register(a);
-                Number(b);
-                _il.Emit(IL.Neg);
-                Call(nameof(CompiledOps.LoadNumber));
+                Unary(pc, a, b, () => _il.Emit(IL.Neg));
+                break;
+
+            case OpCode.BNot:
+                Unary(pc, a, b, () => Call(nameof(CompiledOps.BNot)));
+                break;
+
+            case OpCode.BAnd:
+                Arithmetic(pc, a, b, c, null, nameof(CompiledOps.BAnd));
+                break;
+
+            case OpCode.BOr:
+                Arithmetic(pc, a, b, c, null, nameof(CompiledOps.BOr));
+                break;
+
+            case OpCode.BXor:
+                Arithmetic(pc, a, b, c, null, nameof(CompiledOps.BXor));
+                break;
+
+            case OpCode.Shl:
+                Arithmetic(pc, a, b, c, null, nameof(CompiledOps.Shl));
+                break;
+
+            case OpCode.Shr:
+                Arithmetic(pc, a, b, c, null, nameof(CompiledOps.Shr));
+                break;
+
+            case OpCode.Sar:
+                Arithmetic(pc, a, b, c, null, nameof(CompiledOps.Sar));
                 break;
 
             case OpCode.Not:
@@ -384,15 +415,6 @@ internal sealed class Emitter
                 Reload();
                 break;
 
-            case OpCode.BAnd or OpCode.BOr or OpCode.BXor or OpCode.Shl or OpCode.Shr or OpCode.Sar or OpCode.BNot:
-                _il.Emit(IL.Ldarg_1);
-                Int((int)i);
-                Int(pc + 1);
-                _il.Emit(IL.Ldloc, _registers);
-                _il.Emit(IL.Ldarg_0);
-                Call(nameof(CompiledOps.Bits));
-                break;
-
             default:
                 throw new System.Diagnostics.UnreachableException($"Unknown opcode {Instruction.GetOp(i)}.");
         }
@@ -410,18 +432,27 @@ internal sealed class Emitter
         }
         else
         {
-            Leaving(pc, i, op switch
-            {
-                OpCode.GetGlobal => nameof(CompiledOps.GetGlobalSlow),
-                OpCode.SetGlobal => nameof(CompiledOps.SetGlobalSlow),
-                OpCode.GetTable or OpCode.Self => nameof(CompiledOps.IndexSlow),
-                OpCode.SetTable => nameof(CompiledOps.SetTableSlow),
-                OpCode.Len => nameof(CompiledOps.LengthSlow),
-                _ => nameof(CompiledOps.ArithSlow),
-            });
+            EmitHelper(pc, i);
         }
 
         _il.Emit(IL.Br, _labels[pc + 1]);
+    }
+
+    // Calls the helper that does all of an instruction.
+    private void EmitHelper(int pc, uint i)
+    {
+        var hasSite = _sites.ContainsKey(pc);
+        Leaving(pc, i, Instruction.GetOp(i) switch
+        {
+            OpCode.GetGlobal => nameof(CompiledOps.GetGlobalSlow),
+            OpCode.SetGlobal => nameof(CompiledOps.SetGlobalSlow),
+            OpCode.GetTable or OpCode.Self => hasSite ? nameof(CompiledOps.GetFieldSlow) : nameof(CompiledOps.IndexSlow),
+            OpCode.SetTable => hasSite ? nameof(CompiledOps.SetFieldSlow) : nameof(CompiledOps.SetTableSlow),
+            OpCode.Len => nameof(CompiledOps.LengthSlow),
+            OpCode.BAnd or OpCode.BOr or OpCode.BXor or OpCode.Shl or OpCode.Shr or OpCode.Sar or OpCode.BNot =>
+                nameof(CompiledOps.BitsSlow),
+            _ => nameof(CompiledOps.ArithSlow),
+        });
     }
 
     private Label Slow(int pc)
@@ -431,10 +462,19 @@ internal sealed class Emitter
         return label;
     }
 
-    // Calls a helper that takes the instruction, and leaves if it says so.
+    // Calls a helper that takes the instruction, and its site if it has one, and leaves if it says so.
     private void Leaving(int pc, uint i, string helper)
     {
-        CallWithThread(helper, (int)i, pc + 1);
+        _il.Emit(IL.Ldarg_1);
+        Int((int)i);
+        Int(pc + 1);
+        if (_sites.TryGetValue(pc, out var site))
+        {
+            _il.Emit(IL.Ldarg_0);
+            Int(site);
+        }
+
+        Call(helper);
         LeaveUnlessReturned(pc + 1);
     }
 
@@ -450,9 +490,9 @@ internal sealed class Emitter
     private void LeaveUnlessReturned(int next)
     {
         _entries[next] = true;
-        _il.Emit(IL.Dup);
+        _il.Emit(IL.Stloc, _result);
+        _il.Emit(IL.Ldloc, _result);
         _il.Emit(IL.Brtrue, _exit);
-        _il.Emit(IL.Pop);
         Reload();
     }
 
@@ -461,10 +501,12 @@ internal sealed class Emitter
     private void LeaveIfLarger(int next, int other)
     {
         _entries[next] = _entries[other] = true;
-        _il.Emit(IL.Dup);
+        _il.Emit(IL.Stloc, _result);
+        _il.Emit(IL.Ldloc, _result);
         Int(1);
         _il.Emit(IL.Bgt, _exit);
         Reload();
+        _il.Emit(IL.Ldloc, _result);
     }
 
     private void Upvalue(int a, int index, string helper)
@@ -475,24 +517,96 @@ internal sealed class Emitter
         Call(helper);
     }
 
-    private void Global(int pc, int a, int name, string helper)
+    private void Global(int pc, int a, int name, bool store)
     {
+        if (!TakeSite(pc))
+        {
+            return;
+        }
+
+        if (store)
+        {
+            _il.Emit(IL.Ldarg_1);
+        }
+
         Register(a);
         _il.Emit(IL.Ldloc, _closure);
         Constant(name);
-        Call(helper);
+        Site(pc);
+        Call(store ? nameof(CompiledOps.SetGlobal) : nameof(CompiledOps.GetGlobal));
         _il.Emit(IL.Brfalse, Slow(pc));
     }
 
     private void Index(int pc, int a, int b, int c)
     {
+        var named = IsStringConstant(c);
+        if (named && !TakeSite(pc))
+        {
+            return;
+        }
+
         Register(a);
         Register(b);
-        RK(c);
-        Call(Instruction.IsConstant(c) && _proto.Constants[Instruction.ConstantIndex(c)].IsString
-            ? nameof(CompiledOps.GetField)
-            : nameof(CompiledOps.GetTable));
+        SiteOrKey(pc, named, c);
+        Call(named ? nameof(CompiledOps.GetField) : nameof(CompiledOps.GetTable));
         _il.Emit(IL.Brfalse, Slow(pc));
+    }
+
+    private void SetIndex(int pc, int a, int b, int c)
+    {
+        var named = IsStringConstant(b);
+        if (named && !TakeSite(pc))
+        {
+            return;
+        }
+
+        if (named)
+        {
+            _il.Emit(IL.Ldarg_1);
+        }
+
+        Register(a);
+        SiteOrKey(pc, named, b);
+        RK(c);
+        Call(named ? nameof(CompiledOps.SetField) : nameof(CompiledOps.SetTable));
+        _il.Emit(IL.Brfalse, Slow(pc));
+    }
+
+    private void SiteOrKey(int pc, bool named, int key)
+    {
+        if (named)
+        {
+            Site(pc);
+        }
+        else
+        {
+            RK(key);
+        }
+    }
+
+    // Gives the instruction a FieldSite. Returns false if the function has too many for another fast path, and the
+    // instruction is a call of its helper, which looks at the site too.
+    private bool TakeSite(int pc)
+    {
+        _sites[pc] = _sites.Count;
+        if (_sites.Count <= MaxInlineSites)
+        {
+            return true;
+        }
+
+        EmitHelper(pc, _proto.Code[pc]);
+        return false;
+    }
+
+    private void Unary(int pc, int a, int b, Action operation)
+    {
+        Register(b);
+        Call(nameof(CompiledOps.IsNumber));
+        _il.Emit(IL.Brfalse, Slow(pc));
+        Register(a);
+        Number(b);
+        operation();
+        Call(nameof(CompiledOps.LoadNumber));
     }
 
     // Emits the instruction, or a call of the helper, on the operands' numbers.
@@ -555,6 +669,9 @@ internal sealed class Emitter
     private bool IsPlainConstant(int rk) =>
         Instruction.IsConstant(rk) && !_proto.Constants[Instruction.ConstantIndex(rk)].IsNumber;
 
+    private bool IsStringConstant(int rk) =>
+        Instruction.IsConstant(rk) && _proto.Constants[Instruction.ConstantIndex(rk)].IsString;
+
     // The number that an operand, tested before, holds.
     private void Number(int rk)
     {
@@ -593,6 +710,14 @@ internal sealed class Emitter
         _il.Emit(IL.Ldarg_0);
         Int(index);
         Call(nameof(CompiledOps.Constant));
+    }
+
+    // The instruction's own FieldSite.
+    private void Site(int pc)
+    {
+        _il.Emit(IL.Ldarg_0);
+        Int(_sites[pc]);
+        Call(nameof(CompiledOps.Site));
     }
 
     private void RK(int x)
