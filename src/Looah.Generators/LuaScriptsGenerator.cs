@@ -43,35 +43,18 @@ public sealed class LuaScriptsGenerator : IIncrementalGenerator
         var resolved = sets.Combine(projectFolder).Combine(scripts.Collect())
             .Select(static (pair, _) => ScriptReader.Resolve(pair.Left.Left, pair.Left.Right, pair.Right));
 
-        context.RegisterSourceOutput(read.Select(static (r, _) => r.Problem), Report);
-        context.RegisterSourceOutput(scripts.SelectMany(static (s, _) => s.Problems), Report);
-        context.RegisterSourceOutput(resolved.SelectMany(static (s, _) => s.Problems), Report);
+        context.RegisterSourceOutput(read.Select(static (r, _) => r.Problem), Problem.Report);
+        context.RegisterSourceOutput(scripts.SelectMany(static (s, _) => s.Problems), Problem.Report);
+        context.RegisterSourceOutput(resolved.SelectMany(static (s, _) => s.Problems), Problem.Report);
 
-        // Names only: the set's own part doesn't change when a script's text does. Places aren't printed.
+        // Names only: the set's own part doesn't change when a script's text does.
         context.RegisterSourceOutput(
-            resolved.Select(static (s, _) => new ScriptSet(WithoutPlace(s.Model), s.Scripts.Select(WithoutContent).ToEquatable(), default)),
-            static (c, set) => c.AddSource(FileName(set.Model), ScriptWriter.Write(set)));
+            resolved.Select(static (s, _) => new ScriptSet(s.Model, s.Scripts.Select(WithoutContent).ToEquatable(), default)),
+            static (c, set) => c.AddSource(CodeWriter.FileName(set.Model.Type), ScriptWriter.Write(set)));
         context.RegisterSourceOutput(
-            resolved.SelectMany(static (s, _) => s.Scripts.Select(e => e with { Set = WithoutPlace(e.Set) })).WithTrackingName(EntryStep),
-            static (c, entry) => c.AddSource(FileName(entry.Set, entry.Class + "."), ScriptWriter.Write(entry)));
+            resolved.SelectMany(static (s, _) => s.Scripts).WithTrackingName(EntryStep),
+            static (c, entry) => c.AddSource(CodeWriter.FileName(entry.Set.Type, entry.Class + "."), ScriptWriter.Write(entry)));
     }
 
-    private static ScriptSetModel WithoutPlace(ScriptSetModel set) => set with { Place = new SourcePlace("", default, default) };
-
-    private static ScriptEntry WithoutContent(ScriptEntry entry) => entry with
-    {
-        Set = WithoutPlace(entry.Set),
-        Script = new ScriptModel("", "", 0, default, true, default),
-    };
-
-    private static string FileName(ScriptSetModel set, string part = "") =>
-        set.Type.Replace("global::", "").Replace("@", "") + "." + part + "Lua.g.cs";
-
-    private static void Report(SourceProductionContext context, Problem? problem)
-    {
-        if (problem is not null)
-        {
-            context.ReportDiagnostic(problem.ToDiagnostic());
-        }
-    }
+    private static ScriptEntry WithoutContent(ScriptEntry entry) => entry with { Script = new ScriptModel("", "", 0, default, true, default) };
 }

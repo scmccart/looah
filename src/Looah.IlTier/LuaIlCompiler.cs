@@ -129,7 +129,7 @@ public sealed class LuaIlCompiler : LuaRuntimeCompiler
             if (Emitter.Compile(proto, counting, out var entries) is { } function)
             {
                 ref var compiled = ref counting ? ref proto.CompiledCounting : ref proto.Compiled;
-                Volatile.Write(ref compiled, new CompiledCode(function, entries, room, size));
+                Volatile.Write(ref compiled, new CompiledCode(function, entries, new CompiledLease(room, size)));
                 Interlocked.Increment(ref _compiled);
                 return;
             }

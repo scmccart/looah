@@ -7,6 +7,7 @@ using Caster = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Caster;
 using ElementLua = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.ElementLua;
 using FloatFunctions = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.FloatFunctions;
 using GameApi = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.GameApi;
+using GameScripts = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.GameScripts;
 using Level = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
 using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
 using IEnemy = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.IEnemy;
@@ -89,6 +90,19 @@ public sealed partial class EmbeddingSampleTests
 
         Assert.Equal(["500000500000"], Console.Lines);
         Assert.NotNull(options.Compiler);
+    }
+
+    [Fact]
+    public void Compile_scripts_with_the_program()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        engine.Open(LuaLibraries.Safe);
+        engine.Open(LuaLibraries.Package(options: new LuaPackageOptions { Scripts = GameScripts.All }));
+        var main = (LuaLoadResult.Loaded)engine.Load(GameScripts.All["main"]);
+        Console.WriteLine(engine.Call(main.Function).AsString()); // [start]
+
+        Assert.Equal(["[start]"], Console.Lines);
     }
 
     [Fact]
@@ -652,6 +666,9 @@ public sealed partial class EmbeddingSampleTests
     // The classes of the guide's samples, at the indentation the samples are looked for with.
     public static partial class BindingSamples
     {
+        [LuaScripts("scripts")]
+        internal static partial class GameScripts;
+
         [LuaModule("world")]
         public partial class World(Func<string, Task<int>> load)
         {

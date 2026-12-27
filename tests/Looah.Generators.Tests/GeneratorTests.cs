@@ -268,15 +268,8 @@ public sealed class GeneratorTests
     [InlineData("Bag", Bag)]
     [InlineData("Config", Config)]
     [InlineData("Plugins", Plugins)]
-    public void Output_is_as_recorded(string name, string source)
-    {
-        var actual = new Generation([source, Item]).Text;
-        var recorded = Path.Combine(AppContext.BaseDirectory, "Snapshots", name + ".txt");
-        File.WriteAllText(recorded + ".actual", actual);
-        Assert.True(
-            File.Exists(recorded) && File.ReadAllText(recorded).ReplaceLineEndings("\n") == actual,
-            $"The output changed. If that is intended, copy {recorded}.actual to tests/Looah.Generators.Tests/Snapshots/{name}.txt.");
-    }
+    public void Output_is_as_recorded(string name, string source) =>
+        Generation.AssertRecorded(name, new Generation([source, Item]).Text);
 
     // Under the strictest settings a host may have: every warning is an error, and there are no implicit usings.
     [Theory]

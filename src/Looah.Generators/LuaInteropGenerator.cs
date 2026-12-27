@@ -53,7 +53,7 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
 
         var stray = context.SyntaxProvider.ForAttributeWithMetadataName(
             RuntimeNames.MemberAttribute, static (_, _) => true, static (c, _) => BindingReader.StrayMark(c));
-        context.RegisterSourceOutput(stray, Report);
+        context.RegisterSourceOutput(stray, Problem.Report);
     }
 
     private static IncrementalValuesProvider<ReadResult> Read(
@@ -66,7 +66,7 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
     {
         var resolved = read.Combine(bound).Select(static (pair, _) => BindingResolver.Resolve(pair.Left, pair.Right));
         var problems = resolved.SelectMany(static (r, _) => r.Problems);
-        context.RegisterSourceOutput(problems.Where(static p => !p.IsWarning), Report);
+        context.RegisterSourceOutput(problems.Where(static p => !p.IsWarning), Problem.Report);
 
         // The one step that sees the compilation, and so runs after every edit: once for all the warnings there are.
         context.RegisterSourceOutput(
@@ -91,13 +91,5 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(
             models.Combine(ambiguous),
             static (c, pair) => c.AddSource(CodeWriter.FileName(pair.Left, pair.Right), CodeWriter.Write(pair.Left)));
-    }
-
-    private static void Report(SourceProductionContext context, Problem? problem)
-    {
-        if (problem is not null)
-        {
-            context.ReportDiagnostic(problem.ToDiagnostic());
-        }
     }
 }

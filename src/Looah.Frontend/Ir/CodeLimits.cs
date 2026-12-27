@@ -9,4 +9,19 @@ internal static class CodeLimits
     /// frame took 13 KB, which it clears at each call.
     /// </summary>
     public const int MaxInlineSites = 128;
+
+    // The JIT makes unoptimized code of a method over one of its DEFAULT_MIN_OPTS_* limits (compiler.h). These are less by a
+    // little, and tests of each back end check that what passes is optimized.
+
+    /// <summary>The most bytes of IL.</summary>
+    public const int MaxSize = 59_000;
+
+    /// <summary>The most instructions of IL.</summary>
+    public const int MaxInstructions = 19_500;
+
+    /// <summary>The most basic blocks.</summary>
+    public const int MaxBlocks = 1_950;
+
+    /// <summary>The most uses of locals and arguments.</summary>
+    public const int MaxReferences = 7_900;
 }

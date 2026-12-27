@@ -22,10 +22,6 @@ internal sealed class FunctionWriter
     // Aliases for the file, with names that no type of a host has: a plain one could clash.
     private const string Ops = "__Ops", Unsafe = "__Unsafe", Value = "__Value", Thread = "__Thread", Function = "__Function", Result = "__Result";
 
-    // The .NET JIT doesn't optimize a method over its DEFAULT_MIN_OPTS_* limits (compiler.h): 60,000 bytes of IL, 2,000
-    // blocks, 8,000 uses of locals. What is counted here is no less than what the C# compiler gives, which a test checks.
-    private const int MaxSize = 59_000, MaxBlocks = 1_950, MaxReferences = 7_900;
-
     private readonly Proto _proto;
     private readonly uint[] _code;
     private readonly List<string>[] _statements;
@@ -38,6 +34,9 @@ internal sealed class FunctionWriter
 
     private List<string> _current = new();
     private bool _exits;
+
+    // Counted for CodeLimits, and no less than what the C# compiler gives, which a test checks. A method within these has
+    // no more than MaxInstructions.
     private int _size = 40;
     private int _blocks = 4;
     private int _references = 10;
@@ -77,13 +76,13 @@ internal sealed class FunctionWriter
         for (var pc = 0; pc < _code.Length; pc++)
         {
             _statements[pc] = _current = new List<string>();
-            Instruction(pc, _code[pc]);
-            if (Frontend.Ir.Instruction.HasDataWord(_code[pc]))
+            Fast(pc, _code[pc]);
+            if (Instruction.HasDataWord(_code[pc]))
             {
                 pc++;   // the batch number: not an instruction, and nothing jumps to it
             }
 
-            if (_size > MaxSize)
+            if (_size > CodeLimits.MaxSize)
             {
                 return false;
             }
@@ -108,7 +107,7 @@ internal sealed class FunctionWriter
         }
 
         _blocks += _labels.Count + _slow.Count;
-        return _size <= MaxSize && _blocks <= MaxBlocks && _references <= MaxReferences;
+        return _size <= CodeLimits.MaxSize && _blocks <= CodeLimits.MaxBlocks && _references <= CodeLimits.MaxReferences;
     }
 
     private GeneratedFunction Print(int index)
@@ -120,8 +119,7 @@ internal sealed class FunctionWriter
         Line("{");
         Line($"    int b = {Ops}.Base(t){(_exits ? ", x" : "")};");
         Line($"    ref {Value} r = ref {Ops}.Registers(t, b);");
-        if (_code.Any(i => Frontend.Ir.Instruction.GetOp(i)
-            is OpCode.GetGlobal or OpCode.SetGlobal or OpCode.GetUpval or OpCode.SetUpval or OpCode.Closure))
+        if (_code.Any(i => Instruction.UsesClosure(Instruction.GetOp(i))))
         {
             Line($"    {Function} c = {Ops}.Closure(t);");
         }
@@ -183,13 +181,14 @@ internal sealed class FunctionWriter
         return string.Join(", ", bits.Select(b => Number(b)));
     }
 
-    private void Instruction(int pc, uint i)
+    // An instruction, up to where its fast path gives up.
+    private void Fast(int pc, uint i)
     {
-        var a = Frontend.Ir.Instruction.GetA(i);
-        var b = Frontend.Ir.Instruction.GetB(i);
-        var c = Frontend.Ir.Instruction.GetC(i);
-        var bx = Frontend.Ir.Instruction.GetBx(i);
-        switch (Frontend.Ir.Instruction.GetOp(i))
+        var a = Instruction.GetA(i);
+        var b = Instruction.GetB(i);
+        var c = Instruction.GetC(i);
+        var bx = Instruction.GetBx(i);
+        switch (Instruction.GetOp(i))
         {
             case OpCode.Move:
                 Do(Call("Move", Register(a), Register(b)));
@@ -319,7 +318,7 @@ internal sealed class FunctionWriter
             case OpCode.Eq when IsPlainConstant(b) != IsPlainConstant(c):
             {
                 var (value, constant) = IsPlainConstant(b) ? (c, b) : (b, c);
-                var equal = _proto.Constants[Frontend.Ir.Instruction.ConstantIndex(constant)] is LuaConstant.Nil
+                var equal = _proto.Constants[Instruction.ConstantIndex(constant)] is LuaConstant.Nil
                     ? Call("IsNil", RK(value))
                     : Call("EqualConstant", RK(value), RK(constant));
                 GotoIf(a != 0 ? "!" + equal : equal, pc + 2);
@@ -353,7 +352,7 @@ internal sealed class FunctionWriter
                 break;
 
             case OpCode.TailCall:
-                LeaveUnlessReturned(pc + 1, Call("TailCall", Local("t"), Int(a), Int(b), Int(pc + 1), "false"));
+                LeaveUnlessReturned(pc + 1, Call("TailCall", Local("t"), Int(a), Int(b), Int(pc + 1)));
                 break;
 
             case OpCode.Return:
@@ -371,7 +370,7 @@ internal sealed class FunctionWriter
 
             case OpCode.TForLoop:
             {
-                var body = Frontend.Ir.Instruction.TargetOf(_code[pc + 1], pc + 1);
+                var body = Instruction.TargetOf(_code[pc + 1], pc + 1);
                 LeaveIfLarger(body, pc + 2, Call("ForIn", Local("t"), Word(i), Int(pc + 1), Int(body)));
                 GotoIf(Local("x") + " != 0", body);
                 Goto(pc + 2);
@@ -396,17 +395,17 @@ internal sealed class FunctionWriter
                 break;
 
             default:
-                throw new System.Diagnostics.UnreachableException($"Unknown opcode {Frontend.Ir.Instruction.GetOp(i)}.");
+                throw new System.Diagnostics.UnreachableException($"Unknown opcode {Instruction.GetOp(i)}.");
         }
     }
 
     // What an instruction does when its fast path didn't apply, and then the way back to the next instruction.
     private void Slow(int pc, uint i)
     {
-        if (Frontend.Ir.Instruction.IsTest(Frontend.Ir.Instruction.GetOp(i)))
+        if (Instruction.IsTest(Instruction.GetOp(i)))
         {
-            LeaveIfLarger(pc + 1, pc + 2, Call("CompareSlow", Local("t"), Word(i), Int(pc + 1), "false"));
-            GotoIf(Local("x") + (Frontend.Ir.Instruction.GetA(i) != 0 ? " == 0" : " != 0"), pc + 2);
+            LeaveIfLarger(pc + 1, pc + 2, Call("CompareSlow", Local("t"), Word(i), Int(pc + 1)));
+            GotoIf(Local("x") + (Instruction.GetA(i) != 0 ? " == 0" : " != 0"), pc + 2);
             Goto(pc + 1);
             return;
         }
@@ -419,7 +418,7 @@ internal sealed class FunctionWriter
     private void Helper(int pc, uint i)
     {
         var hasSite = _sites.ContainsKey(pc);
-        Leaving(pc, i, Frontend.Ir.Instruction.GetOp(i) switch
+        Leaving(pc, i, Instruction.GetOp(i) switch
         {
             OpCode.GetGlobal => "GetGlobalSlow",
             OpCode.SetGlobal => "SetGlobalSlow",
@@ -513,7 +512,7 @@ internal sealed class FunctionWriter
 
         foreach (var x in b == c ? new[] { b } : new[] { b, c })
         {
-            if (!Frontend.Ir.Instruction.IsConstant(x))
+            if (!Instruction.IsConstant(x))
             {
                 UnlessSlow(pc, Call("IsNumber", Register(x)));
             }
@@ -524,16 +523,16 @@ internal sealed class FunctionWriter
 
     // A constant that isn't a number.
     private bool IsPlainConstant(int rk) =>
-        Frontend.Ir.Instruction.IsConstant(rk) && _proto.Constants[Frontend.Ir.Instruction.ConstantIndex(rk)] is not LuaConstant.Number;
+        Instruction.IsConstant(rk) && _proto.Constants[Instruction.ConstantIndex(rk)] is not LuaConstant.Number;
 
     private bool IsStringConstant(int rk) =>
-        Frontend.Ir.Instruction.IsConstant(rk) && _proto.Constants[Frontend.Ir.Instruction.ConstantIndex(rk)] is LuaConstant.String;
+        Instruction.IsConstant(rk) && _proto.Constants[Instruction.ConstantIndex(rk)] is LuaConstant.String;
 
     // The number that an operand, tested before, holds. If the other one is a constant too, this one is read at run time:
     // the C# compiler would work out the result, whose NaN could have another sign than the processor gives it.
     private string Operand(int rk, int other = 0) =>
-        Frontend.Ir.Instruction.IsConstant(rk) && !Frontend.Ir.Instruction.IsConstant(other)
-            ? Literal(((LuaConstant.Number)_proto.Constants[Frontend.Ir.Instruction.ConstantIndex(rk)]).Value)
+        Instruction.IsConstant(rk) && !Instruction.IsConstant(other)
+            ? Literal(((LuaConstant.Number)_proto.Constants[Instruction.ConstantIndex(rk)]).Value)
             : Call("Number", RK(rk));
 
     // ---- Statements ----
@@ -562,7 +561,7 @@ internal sealed class FunctionWriter
     // The jump of an instruction with an sBx. The interpreter enters at the target of one that goes back.
     private void Jump(int pc, uint i, string? condition)
     {
-        var target = Frontend.Ir.Instruction.TargetOf(i, pc);
+        var target = Instruction.TargetOf(i, pc);
         _entries[target] |= target <= pc;
         if (condition is null)
         {
@@ -626,7 +625,7 @@ internal sealed class FunctionWriter
     private string Site(int pc) => "ref " + Call("Site", Local("this"), Int(_sites[pc]));
 
     private string RK(int x) =>
-        Frontend.Ir.Instruction.IsConstant(x) ? Constant(Frontend.Ir.Instruction.ConstantIndex(x)) : Register(x);
+        Instruction.IsConstant(x) ? Constant(Instruction.ConstantIndex(x)) : Register(x);
 
     private string Int(int value)
     {
@@ -647,7 +646,7 @@ internal sealed class FunctionWriter
         var bits = BitConverter.DoubleToInt64Bits(value);
         return Math.Abs(value) < 1e15 && value == Math.Truncate(value) && bits != long.MinValue
             ? ((long)value).ToString(CultureInfo.InvariantCulture) + "d"
-            : $"global::System.BitConverter.Int64BitsToDouble({(bits < 0 ? "unchecked((long)" : "")}0x{bits.ToString("X16", CultureInfo.InvariantCulture)}{(bits < 0 ? ")" : "")})";
+            : $"global::System.BitConverter.UInt64BitsToDouble(0x{bits.ToString("X16", CultureInfo.InvariantCulture)}UL)";
     }
 
     private static string Number(int value) => CodeWriter.Number(value);

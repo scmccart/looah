@@ -20,7 +20,7 @@ internal static class BuiltScripts
         var entries = scripts.Select((s, i) =>
         {
             var literal = $"new byte[] {{ {string.Join(", ", s.Source.Select(b => b.ToString(CultureInfo.InvariantCulture)))} }}";
-            var script = ScriptReader.WriteFunctions(s.Name, literal, Compile(s.Source), out _, TestContext.Current.CancellationToken);
+            var (script, _) = ScriptReader.WriteFunctions(s.Name, literal, Compile(s.Source), TestContext.Current.CancellationToken);
             return new ScriptEntry(set, "Script_" + i.ToString(CultureInfo.InvariantCulture), s.Name, "@" + s.Name, script);
         }).ToArray();
         var generation = new Generation(

@@ -262,7 +262,7 @@ namespace Game
                     L63:
                         __Ops.Move(ref __Unsafe.Add(ref r, 8), ref __Unsafe.Add(ref r, 4));
                         __Ops.Move(ref __Unsafe.Add(ref r, 9), ref __Unsafe.Add(ref r, 5));
-                        x = (int)__Ops.TailCall(t, 6, 4, 66, false);
+                        x = (int)__Ops.TailCall(t, 6, 4, 66);
                         if (x != 0) goto Exit;
                         r = ref __Ops.Registers(t, b);
                     L66:
@@ -290,7 +290,7 @@ namespace Game
                         r = ref __Ops.Registers(t, b);
                         goto L13;
                     S13:
-                        x = __Ops.CompareSlow(t, 0x04418017u, 14, false);
+                        x = __Ops.CompareSlow(t, 0x04418017u, 14);
                         if (x > 1) goto Exit;
                         r = ref __Ops.Registers(t, b);
                         if (x != 0) goto L15;
@@ -321,13 +321,13 @@ namespace Game
                         r = ref __Ops.Registers(t, b);
                         goto L25;
                     S30:
-                        x = __Ops.CompareSlow(t, 0x04418057u, 31, false);
+                        x = __Ops.CompareSlow(t, 0x04418057u, 31);
                         if (x > 1) goto Exit;
                         r = ref __Ops.Registers(t, b);
                         if (x == 0) goto L32;
                         goto L31;
                     S37:
-                        x = __Ops.CompareSlow(t, 0x0142C018u, 38, false);
+                        x = __Ops.CompareSlow(t, 0x0142C018u, 38);
                         if (x > 1) goto Exit;
                         r = ref __Ops.Registers(t, b);
                         if (x != 0) goto L39;
@@ -368,7 +368,7 @@ namespace Game
                         r = ref __Ops.Registers(t, b);
                         goto L52;
                     S52:
-                        x = __Ops.CompareSlow(t, 0x0100C059u, 53, false);
+                        x = __Ops.CompareSlow(t, 0x0100C059u, 53);
                         if (x > 1) goto Exit;
                         r = ref __Ops.Registers(t, b);
                         if (x == 0) goto L54;

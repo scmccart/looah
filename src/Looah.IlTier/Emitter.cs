@@ -191,8 +191,7 @@ internal sealed class Emitter
         Call(nameof(CompiledOps.Base));
         _il.Emit(IL.Stloc, _base);
         Reload();
-        if (code.Any(i => Instruction.GetOp(i)
-            is OpCode.GetGlobal or OpCode.SetGlobal or OpCode.GetUpval or OpCode.SetUpval or OpCode.Closure))
+        if (code.Any(i => Instruction.UsesClosure(Instruction.GetOp(i))))
         {
             _il.Emit(IL.Ldarg_1);
             Call(nameof(CompiledOps.Closure));
@@ -525,7 +524,7 @@ internal sealed class Emitter
                 break;
 
             case OpCode.TailCall:
-                CallWithThread(nameof(CompiledOps.TailCall), a, b, pc + 1, _rest is null ? 0 : 1);
+                CallWithThread(_rest is null ? nameof(CompiledOps.TailCall) : nameof(CompiledOps.TailCallCounting), a, b, pc + 1);
                 LeaveUnlessReturned(pc + 1);
                 break;
 
@@ -587,7 +586,7 @@ internal sealed class Emitter
     {
         if (IsTest(i))
         {
-            CallWithThread(nameof(CompiledOps.CompareSlow), (int)i, pc + 1, _rest is null ? 0 : 1);
+            CallWithThread(_rest is null ? nameof(CompiledOps.CompareSlow) : nameof(CompiledOps.CompareSlowCounting), (int)i, pc + 1);
             LeaveIfLarger(PcAfterTest(pc), pc + 2);
             _il.Emit(Instruction.GetA(i) != 0 ? IL.Brfalse : IL.Brtrue, _labels[pc + 2]);
             _il.Emit(IL.Br, _labels[PcAfterTest(pc)]);

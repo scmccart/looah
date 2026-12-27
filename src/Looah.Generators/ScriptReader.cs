@@ -6,7 +6,6 @@ using System.Threading;
 using Looah.Frontend;
 using Looah.Frontend.Ir;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
 
 namespace Looah.Generators;
@@ -104,13 +103,13 @@ internal static class ScriptReader
         }
 
         var main = ((CompileResult.Compiled)result).Main;
-        var literal = SymbolDisplay.FormatLiteral(content, quote: true) + "u8";
+        var literal = CodeWriter.Literal(content) + "u8";
         if (!optimize)
         {
             return new ScriptModel(file.Path, literal, 0, default, true, default);
         }
 
-        var script = WriteFunctions(file.Path, literal, main, out var tooLong, cancel);
+        var (script, tooLong) = WriteFunctions(file.Path, literal, main, cancel);
         return script with
         {
             Problems = tooLong.Select(proto => new Problem(
@@ -123,15 +122,15 @@ internal static class ScriptReader
     /// <param name="path">The file.</param>
     /// <param name="source">The source text as a C# expression of bytes.</param>
     /// <param name="main">What the source compiled to.</param>
-    /// <param name="tooLong">The functions that get no C#.</param>
     /// <param name="cancel">Cancels.</param>
-    internal static ScriptModel WriteFunctions(string path, string source, Proto main, out List<Proto> tooLong, CancellationToken cancel)
+    /// <returns>The model, and the functions that get no C#.</returns>
+    internal static (ScriptModel Script, List<Proto> TooLong) WriteFunctions(string path, string source, Proto main, CancellationToken cancel)
     {
         var functions = new List<GeneratedFunction>();
-        var skipped = tooLong = new List<Proto>();
+        var tooLong = new List<Proto>();
         var index = 0;
         Write(main);
-        return new ScriptModel(path, source, functions.Count > 0 ? ProtoFingerprint.Of(main) : 0, functions.ToEquatable(), true, default);
+        return (new ScriptModel(path, source, functions.Count > 0 ? ProtoFingerprint.Of(main) : 0, functions.ToEquatable(), true, default), tooLong);
 
         // In the order of the runtime's CompiledFunctions.
         void Write(Proto proto)
@@ -143,7 +142,7 @@ internal static class ScriptReader
             }
             else
             {
-                skipped.Add(proto);
+                tooLong.Add(proto);
             }
 
             foreach (var child in proto.Protos)
@@ -180,7 +179,9 @@ internal static class ScriptReader
     public static ScriptSet Resolve(ScriptSetModel set, string? projectFolder, IEnumerable<ScriptModel> scripts)
     {
         var problems = new List<Problem>();
-        void Refuse(string message) => problems.Add(new Problem(Diagnostics.Scripts, set.Place, message));
+        var place = set.Place;
+        void Refuse(string message) => problems.Add(new Problem(Diagnostics.Scripts, place, message));
+        set = set with { Place = SourcePlace.None };
 
         var entries = new List<ScriptEntry>();
         if (projectFolder is null)
@@ -192,13 +193,11 @@ internal static class ScriptReader
         var folder = Normalize(projectFolder, set.Folder);
         var modules = new Dictionary<string, string>(StringComparer.Ordinal);
         var classes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // they are file names too
-        var isEmpty = true;
         foreach (var (script, path) in scripts
             .Select(s => (Script: s, Path: PathWithin(Normalize("", s.Path), folder)))
             .Where(s => s.Path is not null)
             .OrderBy(s => s.Path, StringComparer.Ordinal))
         {
-            isEmpty = false;
             var module = ModuleOf(path!);
             if (modules.TryGetValue(module, out var other))
             {
@@ -213,7 +212,7 @@ internal static class ScriptReader
             }
         }
 
-        if (isEmpty)
+        if (modules.Count == 0)
         {
             Refuse($"There is no .lua file in the folder '{set.Folder}' among the project's AdditionalFiles. "
                 + $"Add <AdditionalFiles Include=\"{set.Folder.Replace('\\', '/').TrimEnd('/')}/**/*.lua\" /> to the project.");

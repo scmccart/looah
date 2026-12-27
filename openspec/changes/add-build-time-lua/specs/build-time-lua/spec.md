@@ -15,6 +15,10 @@ The system SHALL give a static partial class marked with `LuaScriptsAttribute` a
 - **WHEN** a set's folder has `ui.lua` and `ui/init.lua`
 - **THEN** the build fails and names both
 
+#### Scenario: Not UTF-8
+- **WHEN** a script of a set has bytes that aren't UTF-8 text
+- **THEN** the build fails at that script
+
 ### Requirement: Scripts of a set behave as from source
 The system SHALL run a script loaded from a set with the results, error messages, tracebacks, memory limits, yields and hook events that it has when loaded from its source.
 
@@ -43,6 +47,13 @@ The system SHALL interpret a script whose generated code was made from other ins
 #### Scenario: Another version of looah
 - **WHEN** a library with a set was built with a looah whose compiler gives other instructions
 - **THEN** its scripts load and run interpreted
+
+### Requirement: Functions too long to optimize stay interpreted
+The system SHALL generate no code for a function that .NET wouldn't optimize, and SHALL say so in the build at the function's line, without a warning. The script's other functions SHALL be compiled.
+
+#### Scenario: Long function
+- **WHEN** a script has a function of thousands of instructions and a short one
+- **THEN** the build has an information message at the long one, and both give the results they give from source
 
 ### Requirement: Debug builds interpret
 The system SHALL generate no code for functions when the project is compiled without optimization. The scripts SHALL still be in the set.

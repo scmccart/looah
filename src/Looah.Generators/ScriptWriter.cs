@@ -69,10 +69,7 @@ internal sealed class ScriptWriter : CodeWriter
                 Line();
             }
 
-            foreach (var line in script.Functions[i].Code.TrimEnd('\n').Split('\n'))
-            {
-                Line(line);
-            }
+            Lines(script.Functions[i].Code);
         }
     }
 }

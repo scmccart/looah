@@ -45,7 +45,7 @@ internal sealed class Generation
         var options = new CSharpCompilationOptions(
             OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: nullable, generalDiagnosticOption: ReportDiagnostic.Error, warningLevel: 9999,
             allowUnsafe: true, optimizationLevel: optimize ? OptimizationLevel.Release : OptimizationLevel.Debug);
-        var references = References();
+        IEnumerable<MetadataReference> references = _references;
         if (library is not null)
         {
             var compiled = CSharpCompilation.Create("Library", [Tree(library, -1)], references, options);
@@ -118,10 +118,23 @@ internal sealed class Generation
     private static SyntaxTree Tree(string source, int index) => CSharpSyntaxTree.ParseText(source, Parse, $"File{index}.cs");
 
     // What this process runs on, but not the generator, which has the front end's types too.
-    private static IEnumerable<MetadataReference> References() =>
-        ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+    // Read once: it takes longer than most tests.
+    private static readonly MetadataReference[] _references =
+    [
+        .. ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Where(p => Path.GetFileNameWithoutExtension(p) is var name && (name.StartsWith("System.", StringComparison.Ordinal) || name is "Looah.Runtime" or "Looah.Frontend" or "netstandard"))
-            .Select(p => MetadataReference.CreateFromFile(p));
+            .Select(p => MetadataReference.CreateFromFile(p)),
+    ];
+
+    /// <summary>Checks a text against the one recorded in <c>Snapshots</c>, and writes it beside that for copying.</summary>
+    public static void AssertRecorded(string name, string actual)
+    {
+        var recorded = Path.Combine(AppContext.BaseDirectory, "Snapshots", name + ".txt");
+        File.WriteAllText(recorded + ".actual", actual);
+        Assert.True(
+            File.Exists(recorded) && File.ReadAllText(recorded).ReplaceLineEndings("\n") == actual,
+            $"The output changed. If that is intended, copy {recorded}.actual to tests/Looah.Generators.Tests/Snapshots/{name}.txt.");
+    }
 
     // What MSBuild tells a generator.
     private sealed class BuildOptions : AnalyzerConfigOptionsProvider

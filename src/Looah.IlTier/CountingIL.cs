@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Reflection.Emit;
+using CodeLimits = Looah.Frontend.Ir.CodeLimits;
 using IL = System.Reflection.Emit.OpCodes;
 
 namespace Looah;
@@ -13,9 +14,6 @@ namespace Looah;
 [RequiresDynamicCode("Emits IL.")]
 internal sealed class CountingIL(ILGenerator il)
 {
-    // The JIT's DEFAULT_MIN_OPTS_* (compiler.h), less a little. CompilerTests checks that what passes is optimized.
-    private const int MaxSize = 59_000, MaxInstructions = 19_500, MaxBlocks = 1_950, MaxReferences = 7_900;
-
     private readonly Dictionary<Label, int> _marks = [];
     private readonly HashSet<Label> _targets = [];
     private readonly HashSet<int> _blocks = [0];
@@ -32,8 +30,8 @@ internal sealed class CountingIL(ILGenerator il)
                 _blocks.Add(_marks[target]);
             }
 
-            return il.ILOffset <= MaxSize && _instructions <= MaxInstructions && _references <= MaxReferences
-                && _blocks.Count <= MaxBlocks;
+            return il.ILOffset <= CodeLimits.MaxSize && _instructions <= CodeLimits.MaxInstructions
+                && _references <= CodeLimits.MaxReferences && _blocks.Count <= CodeLimits.MaxBlocks;
         }
     }
 

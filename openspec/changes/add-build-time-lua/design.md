@@ -35,7 +35,7 @@ Each script embeds its source and a fingerprint of the IR the generator made fro
 The fingerprint covers the code, constants, upvalues and shape of every function, and a version number of the helpers' contract, which changes when the meaning of a helper does.
 
 ### D3. Lowering
-Each Lua function becomes a static method with the signature of `CompiledFunction`, over the same helpers as the IL tier. What both back ends need to know of the IR is written once in the front end: jump targets, tests, and the entries where a saved frame can go on. A function past a size limit gets no method and is interpreted: the JIT would not optimize it.
+Each Lua function becomes a method with the signature of `CompiledFunction`, over the same helpers as the IL tier. The method is in a private class that derives from `CompiledData`, the function's constants and field sites, so its delegate is an ordinary one with that data as its target. What both back ends need to know of the IR is written once in the front end: jump targets, tests, and the number of inline sites. The pcs where a saved frame can go on are those that the generated code has labels for, so the generated code tells them to the runtime. A function past a size limit gets no method and is interpreted, since the JIT would not optimize it; the build says so with LUA017.
 
 Methods are ordinary ones, without `AggressiveOptimization`: ReadyToRun can hold them, and tiering works. Their .NET frames before optimization must fit the stack that `HasStack` leaves, which a test checks with the largest functions.
 
@@ -56,4 +56,4 @@ One step per file turns text into a model of strings: C# text, fingerprint, prob
 - **Two lowerings, IL and C#, drift apart** → the whole conformance corpus and the official suite run as a build-time tier too, against the same recorded output.
 - **Public helpers with unchecked access** → hidden and documented; calling them wrongly is like using `Unsafe`.
 - **Size:** about 200 B of native code for each Lua instruction → opt-in by folder, and measured.
-- **Text that isn't UTF-8** reaches a generator already decoded → a warning, and the script isn't in the set.
+- **Text that isn't UTF-8** reaches a generator already decoded, with its bytes lost → an error. With a warning, a script missing from its set would show only when something requires it.

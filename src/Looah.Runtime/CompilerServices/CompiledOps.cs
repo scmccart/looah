@@ -141,7 +141,8 @@ public static class CompiledOps
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LoadNil(ref LuaValue from, int count) => MemoryMarshal.CreateSpan(ref from, count).Clear();
 
-    // The running function, which is always a Lua function (engine R12).
+    // Below, "closure" is what Closure gave: the running function, which is always a Lua function, so that the unchecked
+    // casts are right (engine R12).
 
     /// <summary>GETUPVAL.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -576,10 +577,17 @@ public static class CompiledOps
     /// <summary>
     /// EQ, LT or LE of operands that aren't both numbers. Returns 0 or 1 for the comparison's result, or the
     /// <see cref="CompiledResult"/> to return with, which is larger: a comparison never makes a tail call. When it stops
-    /// after comparing, the saved pc is where the test leads: from code that counts, past the JMP, as in the hooked loop.
+    /// after comparing, the saved pc is where the test leads.
     /// </summary>
     [MethodImpl(Slow)]
-    public static int CompareSlow(LuaThread th, uint i, int pc, bool counting)
+    public static int CompareSlow(LuaThread th, uint i, int pc) => Compare(th, i, pc, counting: false);
+
+    /// <summary>The same from code that counts: the saved pc is past the JMP, as in the hooked loop.</summary>
+    [MethodImpl(Slow)]
+    internal static int CompareSlowCounting(LuaThread th, uint i, int pc) => Compare(th, i, pc, counting: true);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int Compare(LuaThread th, uint i, int pc, bool counting)
     {
         ref var ci = ref th.Frames[th.Depth];
         ref readonly var x = ref RK(th, ref ci, Instruction.GetB(i));
@@ -824,7 +832,14 @@ public static class CompiledOps
     /// returns.
     /// </summary>
     [MethodImpl(Slow)]
-    public static CompiledResult TailCall(LuaThread th, int a, int b, int pc, bool counting)
+    public static CompiledResult TailCall(LuaThread th, int a, int b, int pc) => TailCall(th, a, b, pc, counting: false);
+
+    /// <summary>TAILCALL from code that counts.</summary>
+    [MethodImpl(Slow)]
+    internal static CompiledResult TailCallCounting(LuaThread th, int a, int b, int pc) => TailCall(th, a, b, pc, counting: true);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static CompiledResult TailCall(LuaThread th, int a, int b, int pc, bool counting)
     {
         ref var ci = ref th.Frames[th.Depth];
         ci.Pc = pc;

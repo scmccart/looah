@@ -10,8 +10,6 @@ namespace Looah.Generators;
 /// <summary>Prints a resolved model as C#. It decides nothing (pure-core R6).</summary>
 internal abstract class CodeWriter
 {
-    private static readonly SourcePlace NoPlace = new("", default, default);
-
     private readonly StringBuilder _text = new();
     private int _indent;
 
@@ -24,25 +22,27 @@ internal abstract class CodeWriter
             OfClass = WithoutPlaces(binding.OfClass),
             Metamethods = WithoutPlaces(binding.Metamethods),
         },
-        ShapeModel shape => shape with { Members = shape.Members.Select(m => m with { Place = NoPlace }).ToEquatable() },
-        TableViewModel view => view with { Properties = view.Properties.Select(p => p with { Place = NoPlace }).ToEquatable() },
-        ContractModel contract => contract with { Members = contract.Members.Select(m => m with { Place = NoPlace }).ToEquatable() },
+        ShapeModel shape => shape with { Members = shape.Members.Select(m => m with { Place = SourcePlace.None }).ToEquatable() },
+        TableViewModel view => view with { Properties = view.Properties.Select(p => p with { Place = SourcePlace.None }).ToEquatable() },
+        ContractModel contract => contract with { Members = contract.Members.Select(m => m with { Place = SourcePlace.None }).ToEquatable() },
         _ => model,
     };
 
     private static MemberSet WithoutPlaces(MemberSet members) =>
-        new(members.Properties.Select(p => p with { Place = NoPlace }).ToEquatable(), WithoutPlaces(members.Methods));
+        new(members.Properties.Select(p => p with { Place = SourcePlace.None }).ToEquatable(), WithoutPlaces(members.Methods));
 
     private static EquatableArray<MethodGroup> WithoutPlaces(EquatableArray<MethodGroup> groups) =>
-        groups.Select(g => g with { Overloads = g.Overloads.Select(m => m with { Place = NoPlace }).ToEquatable() }).ToEquatable();
+        groups.Select(g => g with { Overloads = g.Overloads.Select(m => m with { Place = SourcePlace.None }).ToEquatable() }).ToEquatable();
 
     /// <summary>The name of a type's file, with a number if it is one of the <paramref name="ambiguous"/> types.</summary>
     public static string FileName(TypeModel model, EquatableArray<string> ambiguous)
     {
-        var name = model.Type.Replace("global::", "").Replace("@", "");
         var index = ambiguous.ToList().IndexOf(model.Type);
-        return index < 0 ? name + ".Lua.g.cs" : $"{name}.{Number(index)}.Lua.g.cs";
+        return FileName(model.Type, index < 0 ? "" : Number(index) + ".");
     }
+
+    /// <summary>The name of a file for <paramref name="type"/>, with a <paramref name="part"/> that ends with a dot or is empty.</summary>
+    public static string FileName(string type, string part = "") => type.Replace("global::", "").Replace("@", "") + "." + part + "Lua.g.cs";
 
     public static string Write(TypeModel model)
     {
@@ -132,7 +132,7 @@ internal abstract class CodeWriter
     /// <summary>The binding a type converts through, as an engine has it.</summary>
     protected static string BindingIn(string engine, Conversion conversion) => $"{engine}.Binding<{conversion.Target}>()";
 
-    protected static string Literal(string text) => SymbolDisplay.FormatLiteral(text, quote: true);
+    public static string Literal(string text) => SymbolDisplay.FormatLiteral(text, quote: true);
 
     public static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
@@ -153,11 +153,23 @@ internal abstract class CodeWriter
         Line("}" + after);
     }
 
-    protected void Line(string line = "")
+    protected void Line(string line = "") => Line(line, 0, line.Length);
+
+    /// <summary>Prints text that has lines of its own, each ended.</summary>
+    protected void Lines(string text)
     {
-        if (line.Length > 0)
+        for (int start = 0, end; start < text.Length; start = end + 1)
         {
-            _text.Append(' ', _indent * 4).Append(line);
+            end = text.IndexOf('\n', start);
+            Line(text, start, end - start);
+        }
+    }
+
+    private void Line(string text, int start, int length)
+    {
+        if (length > 0)
+        {
+            _text.Append(' ', _indent * 4).Append(text, start, length);
         }
 
         _text.Append('\n');

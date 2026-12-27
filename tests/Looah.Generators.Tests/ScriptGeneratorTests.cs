@@ -61,12 +61,7 @@ public sealed class ScriptGeneratorTests
         var generation = Generate(Set, new Script("scripts/everything.lua", Everything), new Script("scripts/ui/init.lua", ""));
         Assert.Empty(generation.Refused);
         Assert.Empty(generation.CompilerDiagnostics);
-        var recorded = Path.Combine(AppContext.BaseDirectory, "Snapshots", "Scripts.txt");
-        File.WriteAllText(recorded + ".actual", generation.Text);
-        Assert.True(
-            File.Exists(recorded) && File.ReadAllText(recorded).ReplaceLineEndings("\n") == generation.Text,
-            $"The output changed. If that is intended, copy {recorded}.actual to tests/Looah.Generators.Tests/Snapshots/Scripts.txt. "
-            + "If the runtime's helpers mean something else now, raise ProtoFingerprint.Contract too.");
+        Generation.AssertRecorded("Scripts", generation.Text);   // if the helpers mean something else now, raise ProtoFingerprint.Contract too
     }
 
     [Fact]

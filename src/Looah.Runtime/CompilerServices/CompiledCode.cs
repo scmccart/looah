@@ -67,49 +67,37 @@ public enum CompiledResult
 }
 
 /// <summary>
-/// The compiled form of a function, which the function holds. When it is collected, its room in the engine's
-/// <see cref="CompiledRoom"/> is given back.
+/// The compiled form of a function, which the function holds.
 /// </summary>
-internal sealed class CompiledCode
+/// <param name="function">The code.</param>
+/// <param name="entries">For each pc, whether the code can be entered there.</param>
+/// <param name="lease">The room it takes, or null for code generated at build time: it is part of the host's assembly.</param>
+internal sealed class CompiledCode(CompiledFunction function, bool[] entries, CompiledLease? lease = null)
 {
-    private readonly CompiledRoom? _room;
-    private readonly long _size;
-
-    /// <summary>Code generated at build time, which takes no room: it is part of the host's assembly.</summary>
-    public CompiledCode(CompiledFunction function, bool[] entries)
-    {
-        Function = function;
-        Entries = entries;
-        GC.SuppressFinalize(this);
-    }
-
-    /// <param name="function">The code.</param>
-    /// <param name="entries">For each pc, whether the code can be entered there.</param>
-    /// <param name="room">Where <paramref name="size"/> bytes were taken for it.</param>
-    /// <param name="size">The estimated size.</param>
-    public CompiledCode(CompiledFunction function, bool[] entries, CompiledRoom room, long size)
-    {
-        Function = function;
-        Entries = entries;
-        _room = room;
-        _size = size;
-    }
-
-    ~CompiledCode() => _room?.Release(_size);
+    // Collected with this.
+    private readonly CompiledLease? _lease = lease;
 
     /// <summary>The code.</summary>
-    public CompiledFunction Function { get; }
+    public CompiledFunction Function { get; } = function;
 
     /// <summary>
     /// For each pc, whether <see cref="Function"/> can be entered there: the start, every jump target, and after every
     /// instruction that can leave (add-il-tier D2). A frame saved elsewhere goes on in the interpreter to the next one.
     /// </summary>
-    public bool[] Entries { get; }
+    public bool[] Entries { get; } = entries;
+}
+
+/// <summary>Room taken for one function's code. When it is collected, <paramref name="room"/> gets it back.</summary>
+/// <param name="room">Where <paramref name="size"/> bytes were taken.</param>
+/// <param name="size">The estimated size of the code.</param>
+internal sealed class CompiledLease(CompiledRoom room, long size)
+{
+    ~CompiledLease() => room.Release(size);
 }
 
 /// <summary>
 /// How much compiled code an engine may still hold. An object of its own, without a reference to the engine, since the
-/// finalizers of <see cref="CompiledCode"/> and the thread that compiles use it. Script memory
+/// finalizers of <see cref="CompiledLease"/> and the thread that compiles use it. Script memory
 /// (<see cref="LuaEngineOptions.MaxMemory"/>) doesn't count compiled code: a script would then run out of it in one tier
 /// and not in the other (D5).
 /// </summary>

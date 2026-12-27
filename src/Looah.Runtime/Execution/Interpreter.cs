@@ -1765,13 +1765,13 @@ internal static class Interpreter
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static CompiledCode? Compile(LuaThread th, LuaProto proto, bool counting)
     {
-        // Deep on the .NET stack the code couldn't start, and the JIT, which may run on this thread, needs room as well.
         if (th.Engine.Options.Compiler is not { } compiler)
         {
             proto.Heat = int.MaxValue;   // the loop is here for code generated at build time, which this function hasn't
         }
         else if (proto.CompiledFor(counting) is null && CompiledOps.HasStack(th.Engine))
         {
+            // Deep on the .NET stack the code couldn't start, and the JIT, which may run on this thread, needs room as well.
             compiler.Request(th.Engine, proto, counting);
         }
 
