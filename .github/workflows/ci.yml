@@ -75,7 +75,9 @@ jobs:
       - run: cat aot.txt
 
   # The NuGet packages, used by a project outside the repository, under the JIT and as a NativeAOT binary (D-103).
+  # On main, release.yml does the same before it publishes them.
   packages:
+    if: github.event_name != 'push'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7

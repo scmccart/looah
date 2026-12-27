@@ -8,7 +8,7 @@ looah can only be used from its source. Hosts need NuGet packages, and the sourc
 
 - **Two packages.** `Looah` has the runtime, the standard library and the generators. `Looah.IlTier` has the optional runtime compiler.
 - **CI makes and uses them:** a project outside the repository installs both, and runs under the JIT and as a NativeAOT binary.
-- **Publishing.** Each push to `main` puts a preview on GitHub Packages. A release goes to GitHub Packages, then to nuget.org.
+- **Publishing.** A push to `main` puts a preview on GitHub Packages. A release goes to GitHub Packages, then to nuget.org.
 - **An MIT licence file.**
 
 **Out of scope:** cutting the first release, signing packages, an icon.

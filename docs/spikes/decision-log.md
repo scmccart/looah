@@ -1550,7 +1550,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **`Looah.IlTier` is a package of its own,** as it is an assembly of its own (D-034), and depends on exactly its version of `Looah`, whose internals it uses.
   - **Symbols are in the assemblies.** GitHub Packages takes no symbol packages.
   - **The contents are a hand-written `.nuspec`** in `packaging/`, since a project file can't express the exact dependency without relying on NuGet's internal targets.
-  - **Each push to `main` publishes a preview to GitHub Packages.** Only releases go to nuget.org, where a version can't be deleted. It is reached by trusted publishing, without a stored key.
+  - **Pushes to `main` publish previews to GitHub Packages.** Only releases go to nuget.org, where a version can't be deleted. It is reached by trusted publishing, without a stored key.
 - **Alternatives:**
   - One package per assembly: `Looah.Frontend` would have no public type, and NuGet would accept versions that don't fit together.
   - Everything in one package: hosts that can't use dynamic code would ship the compiler too, unless they trim.

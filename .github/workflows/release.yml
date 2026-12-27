@@ -16,6 +16,11 @@
 # - a push that made a release: its version, from its tag, to GitHub Packages
 #   and then to nuget.org;
 # - any other: a preview, such as 0.1.1-preview.42, to GitHub Packages only.
+#   Pushes in quick succession may share the last one's.
+#
+# If publishing a release fails, use "Re-run failed jobs". Re-running all jobs
+# wouldn't find the release, as it exists by then: run the workflow by hand
+# with its tag instead. What was already published is skipped.
 #
 # nuget.org is skipped until the repository variable NUGET_USER has the name
 # of the nuget.org profile that publishes. It takes no stored key: nuget.org
@@ -26,6 +31,11 @@ name: Release
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The tag of a release whose packages are to be published, such as v0.1.0'
+        required: true
 
 permissions:
   contents: read
@@ -37,9 +47,9 @@ concurrency:
 
 jobs:
   release-please:
+    if: github.event_name == 'push'
     runs-on: ubuntu-26.04
     outputs:
-      created: ${{ steps.release.outputs.release_created }}
       tag: ${{ steps.release.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@v5
@@ -51,23 +61,39 @@ jobs:
 
   github-packages:
     needs: release-please
+    # Skipped is what release-please is when the workflow is run by hand.
+    if: ${{ !cancelled() && contains(fromJSON('["success", "skipped"]'), needs.release-please.result) }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: write
+    env:
+      TAG: ${{ inputs.tag || needs.release-please.outputs.tag }}   # empty for a preview
+    outputs:
+      tag: ${{ env.TAG }}
     steps:
       # A release is built from its tag, as main may have moved on.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.release-please.outputs.tag || github.sha }}
+          ref: ${{ env.TAG && format('refs/tags/{0}', env.TAG) || github.sha }}
+      - name: Choose the version
+        run: |
+          if [[ -z "$TAG" ]]; then
+            version="$(tools/package-version.sh preview "$GITHUB_RUN_NUMBER")"
+          else
+            version="$(tools/package-version.sh release)"
+            if [[ "$TAG" != "v$version" ]]; then
+              echo "::error::The tag's sources have version $version"
+              exit 1
+            fi
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
       - run: dotnet test --solution Looah.slnx -c Release
       - name: Make and check the packages
-        env:
-          KIND: ${{ needs.release-please.outputs.created == 'true' && 'release' || 'preview' }}
-        run: tools/pack.sh "$(tools/package-version.sh "$KIND" "$GITHUB_RUN_NUMBER")"
+        run: tools/pack.sh "$VERSION"
       - uses: actions/upload-artifact@v7
         with:
           name: packages
@@ -81,8 +107,9 @@ jobs:
         run: dotnet nuget push 'artifacts/packages/*.nupkg' --source "$SOURCE" --api-key "$TOKEN" --skip-duplicate
 
   nuget-org:
-    needs: [release-please, github-packages]
-    if: needs.release-please.outputs.created == 'true' && vars.NUGET_USER != ''
+    needs: github-packages
+    # !cancelled() because release-please, further up, may have been skipped.
+    if: ${{ !cancelled() && needs.github-packages.result == 'success' && needs.github-packages.outputs.tag != '' && vars.NUGET_USER != '' }}
     runs-on: ubuntu-26.04
     permissions:
       id-token: write
