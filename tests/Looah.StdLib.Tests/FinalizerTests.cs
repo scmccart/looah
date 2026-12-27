@@ -415,7 +415,9 @@ public sealed class FinalizerTests
               {{store}}
               i = i + 1
             end
+            rounds = i
             """);
+        Assert.InRange(Number(lua, "rounds"), 1, 3e6 - 1);
         Assert.Equal(2, Number(lua, "n"));
     }
 
