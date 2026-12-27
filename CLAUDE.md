@@ -18,7 +18,7 @@ looah aims to be the fastest and most accurate Lua implementation for .NET, for 
 ```sh
 dotnet build Looah.slnx -c Release
 dotnet test --solution Looah.slnx -c Release
-dotnet test --solution spikes/mini-vm/Spike.slnx -c Release   # a spike; each has its own solution
+dotnet test --solution spikes/value-representation/Spike.slnx -c Release   # a spike; each has its own solution
 ```
 
 - Tests run on Microsoft.Testing.Platform (set in `global.json`), so `dotnet test` needs `--solution` or `--project`; a bare path is rejected.
@@ -65,7 +65,7 @@ The rules most easily broken:
 
 ## Direction
 
-- **Milestones:** M0 (done) spiked the competing designs and set the architecture. M1 (done) built the interpreter core: front end, values, strings, tables, interpreter, calls and coroutines. M2 (done) completed the language and standard library, passes the official Lua 5.1 suite, and bounds what untrusted scripts can use. M3 (done) added generated interop, a scheduler, finalizers and LuaJIT 3's syntax. M4 adds the IL and build-time tiers.
+- **Milestones:** M0 (done) spiked the competing designs and set the architecture. M1 (done) built the interpreter core: front end, values, strings, tables, interpreter, calls and coroutines. M2 (done) completed the language and standard library, passes the official Lua 5.1 suite, and bounds what untrusted scripts can use. M3 (done) added generated interop, a scheduler, finalizers and LuaJIT 3's syntax. M4 (done) added the two compiled tiers: `Looah.IlTier` compiles hot functions at run time, and `[LuaScripts]` compiles scripts with the project.
 - **Spike code is throwaway** and stays under `spikes/` until the product replaces it; its `RESULTS*.md` stay, since the decision log cites them. Reuse its ideas and tests, but write product code to the architecture docs.
 - **An open design question gets a spike or a benchmark**, and its answer goes in the decision log.
 - **Out of scope for now:** Lua 5.2–5.4 semantics (integers, `_ENV`, `utf8`, `<close>`) - keep the value layer from ruling them out, but don't implement them; LuaJIT's C FFI; binding native Lua.

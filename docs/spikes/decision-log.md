@@ -1,6 +1,6 @@
 # Spike decision log
 
-Decisions from the M0 spikes (`openspec/changes/archive/*-spike-*`) that shape the results or the product as a user sees it. Each entry: what was decided, the alternatives, the evidence, and when to revisit. Results files (`spikes/*/RESULTS*.md`) hold the full numbers.
+Decisions from the M0 spikes (`openspec/changes/archive/*-spike-*`) that shape the results or the product as a user sees it. Each entry: what was decided, the alternatives, the evidence, and when to revisit. Results files (`spikes/*/RESULTS*.md`) hold the full numbers. The code of the spikes that the product has replaced is in git history: `generated-marshalers` at 9bf284a, and `mini-vm` at bbe3113.
 
 Numbers are kept from the original log, so gaps are expected. Process and tooling entries (D-001, D-002, D-004, D-005, D-006, D-012) were removed; D-015 was folded into D-029, D-020 into D-037 and D-022 into D-021. The full log is in git history.
 
