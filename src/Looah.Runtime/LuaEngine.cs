@@ -450,8 +450,12 @@ public sealed partial class LuaEngine : IDisposable
 
                 if (script is { Fingerprint: not 0 } && script.Fingerprint == ProtoFingerprint.Of(compiled.Main))
                 {
-                    script.Bind(new CompiledFunctions(proto));
-                    RunCompiled();
+                    var functions = new CompiledFunctions(proto);
+                    script.Bind(functions);
+                    if (functions.TryBind(_boundRoom))
+                    {
+                        RunCompiled();
+                    }
                 }
 
                 return new LuaLoadResult.Loaded(new LuaClosure(proto, environment ?? Globals, LuaClosure.NoUpvalues));
@@ -870,6 +874,10 @@ public sealed partial class LuaEngine : IDisposable
 
     /// <summary>What the engine may still hold of its compiler's code; null without one.</summary>
     internal readonly CompiledRoom? CompiledRoom;
+
+    // What binds scripts' functions to the code generated for them at build time, made anew at each load. A script can load
+    // one as often as it likes, and past this much it is interpreted (R4). Not charged, for the reason CompiledRoom gives.
+    private readonly CompiledRoom _boundRoom = new(32 << 20);
 
     /// <summary>A collection was asked for while the interpreter ran; it runs when the innermost loop next leaves.</summary>
     internal bool CollectRequested;

@@ -1234,7 +1234,8 @@ Console.WriteLine(engine.Call(main.Function).AsString()); // [start]
 ```
 
 Here `scripts/main.lua` is `return require("ui.button").label("start")`, and `scripts/ui/button.lua` returns a table with
-that function. `scripts/ui/init.lua` would be the module `ui`.
+that function. `scripts/ui/init.lua` would be the module `ui`. `require` finds a script by that name only, while a module
+source also takes `ui/button` for the same file.
 
 - **Scripts behave as if loaded from source.** Results, error messages, tracebacks, memory limits, yields and hooks are the
   same.
@@ -1247,8 +1248,8 @@ that function. `scripts/ui/init.lua` would be the module `ui`.
   same: its scripts are then interpreted until it is built again.
 - **It makes the program larger and the build longer.** Generated C# is many times the size of the Lua text. Compile the
   scripts that take time each frame, and leave data and one-time setup to a module source.
-- **Very long functions are interpreted,** from about 300 Lua instructions on, depending on what they do. The build says so
-  with LUA017, which is a message and not a warning.
+- **Very long functions are interpreted,** from about 500 to 3,000 Lua instructions, depending on what they do. The build
+  says so with LUA017, which is a message and not a warning.
 - **With an instruction budget, scripts are interpreted.** To run them compiled under a count hook too, add the compiler
   of the last section, where the platform allows it.
 - **Files must be UTF-8.** Write other bytes in strings as escapes, such as `"\255"`.

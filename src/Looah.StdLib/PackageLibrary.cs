@@ -203,7 +203,7 @@ internal sealed class PackageLibrary : LuaLibrary
 
             if (state.Scripts is not null && state.Scripts.TryGet(key, out var script))
             {
-                return Compiled(ref c, state, name, script.ChunkName[1..], c.Engine.Load(script, c.ThreadEnvironment));
+                return Compiled(ref c, state, name, script.ChunkName.TrimStart('@'), c.Engine.Load(script, c.ThreadEnvironment));
             }
         }
 

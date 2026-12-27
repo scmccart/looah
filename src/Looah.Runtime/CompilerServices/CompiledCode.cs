@@ -71,11 +71,11 @@ public enum CompiledResult
 /// </summary>
 /// <param name="function">The code.</param>
 /// <param name="entries">For each pc, whether the code can be entered there.</param>
-/// <param name="lease">The room it takes, or null for code generated at build time: it is part of the host's assembly.</param>
-internal sealed class CompiledCode(CompiledFunction function, bool[] entries, CompiledLease? lease = null)
+/// <param name="lease">The room it takes, alone or with the other functions of a script generated at build time.</param>
+internal sealed class CompiledCode(CompiledFunction function, bool[] entries, CompiledLease lease)
 {
-    // Collected with this.
-    private readonly CompiledLease? _lease = lease;
+    // Collected with what holds it.
+    private readonly CompiledLease _lease = lease;
 
     /// <summary>The code.</summary>
     public CompiledFunction Function { get; } = function;
@@ -87,7 +87,7 @@ internal sealed class CompiledCode(CompiledFunction function, bool[] entries, Co
     public bool[] Entries { get; } = entries;
 }
 
-/// <summary>Room taken for one function's code. When it is collected, <paramref name="room"/> gets it back.</summary>
+/// <summary>Room taken for the code of a function or a script. When it is collected, <paramref name="room"/> gets it back.</summary>
 /// <param name="room">Where <paramref name="size"/> bytes were taken.</param>
 /// <param name="size">The estimated size of the code.</param>
 internal sealed class CompiledLease(CompiledRoom room, long size)

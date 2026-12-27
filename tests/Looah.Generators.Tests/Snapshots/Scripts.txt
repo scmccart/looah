@@ -8,11 +8,11 @@ namespace Game
     {
         partial class Scripts
         {
-            /// <summary>The scripts of the folder <c>scripts</c>, by module name.</summary>
+            /// <summary>The scripts of the folder <c>"scripts"</c>, by module name.</summary>
             public static global::Looah.LuaScriptSet All { get; } = new global::Looah.LuaScriptSet(new global::Looah.LuaScript[]
             {
-                new global::Looah.LuaScript("everything", "@everything.lua", new Script_everything()),
-                new global::Looah.LuaScript("ui", "@ui/init.lua", new Script_ui()),
+                new global::Looah.LuaScript("everything", "@everything.lua", new __Script_everything()),
+                new global::Looah.LuaScript("ui", "@ui/init.lua", new __Script_ui()),
             });
         }
     }
@@ -34,7 +34,7 @@ namespace Game
     {
         partial class Scripts
         {
-            private sealed class Script_everything : global::Looah.CompilerServices.CompiledScript
+            private sealed class __Script_everything : global::Looah.CompilerServices.CompiledScript
             {
                 public override global::System.ReadOnlySpan<byte> Source => "\nlocal up, t = 1, { 1, 2, x = \"y\", [3] = 0.1 }\nfunction t:method(...)\n  local a, b = ..., select(\"#\", ...)\n  up = up + 1\n  for i = 10, 1, -1 do\n    if i % 2 == 0 and not (a == nil) then t[i] = -i else a = i ^ 2 / 3 end\n  end\n  for k, v in pairs(self) do\n    if k == \"x\" or v ~= 0 then break end\n  end\n  while a and a < 5 do\n    a = a * 2 - #t\n    local captured = a\n    t.f = function() captured = captured .. \",\" return captured, 1/0, -0 end\n  end\n  local n = a & 1 | b ~ 3 << 2 >> 1\n  local yes = a <= b\n  g = ~n ~>> 1\n  if g then return self:method(n, yes) end\n  return a, b, ...\nend\nprint(g, \"é\\n\\0\\\"\")\nreturn t\n"u8;
 
@@ -47,8 +47,12 @@ namespace Game
                     functions.Add(2, new Code(functions, 2, 0).F2, new byte[] { 9, 0 });
                 }
 
-                private sealed class Code(global::Looah.CompilerServices.CompiledFunctions functions, int index, int sites) : global::Looah.CompilerServices.CompiledData(functions, index, sites)
+                private sealed class Code : global::Looah.CompilerServices.CompiledData
                 {
+                    public Code(global::Looah.CompilerServices.CompiledFunctions functions, int index, int sites) : base(functions, index, sites)
+                    {
+                    }
+
                     public __Result F0(__Thread t)
                     {
                         int b = __Ops.Base(t), x;
@@ -488,7 +492,7 @@ namespace Game
     {
         partial class Scripts
         {
-            private sealed class Script_ui : global::Looah.CompilerServices.CompiledScript
+            private sealed class __Script_ui : global::Looah.CompilerServices.CompiledScript
             {
                 public override global::System.ReadOnlySpan<byte> Source => ""u8;
 
@@ -499,8 +503,12 @@ namespace Game
                     functions.Add(0, new Code(functions, 0, 0).F0, new byte[] { 1 });
                 }
 
-                private sealed class Code(global::Looah.CompilerServices.CompiledFunctions functions, int index, int sites) : global::Looah.CompilerServices.CompiledData(functions, index, sites)
+                private sealed class Code : global::Looah.CompilerServices.CompiledData
                 {
+                    public Code(global::Looah.CompilerServices.CompiledFunctions functions, int index, int sites) : base(functions, index, sites)
+                    {
+                    }
+
                     public __Result F0(__Thread t)
                     {
                         int b = __Ops.Base(t);

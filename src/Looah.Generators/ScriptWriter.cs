@@ -28,7 +28,8 @@ internal sealed class ScriptWriter : CodeWriter
 
     private void All(ScriptSet set)
     {
-        Line($"/// <summary>The scripts of the folder <c>{set.Model.Folder.Replace("&", "&amp;").Replace("<", "&lt;")}</c>, by module name.</summary>");
+        // As a literal, which has escapes for what would end the comment's line.
+        Line($"/// <summary>The scripts of the folder <c>{Literal(set.Model.Folder).Replace("&", "&amp;").Replace("<", "&lt;")}</c>, by module name.</summary>");
         Line($"public static {RuntimeNames.ScriptSet} {RuntimeNames.AllScripts} {{ get; }} = new {RuntimeNames.ScriptSet}(new {RuntimeNames.Script}[]");
         Open();
         foreach (var script in set.Scripts)
@@ -61,15 +62,13 @@ internal sealed class ScriptWriter : CodeWriter
 
         Close();
         Line();
-        Open($"private sealed class Code({RuntimeNames.CompiledFunctions} functions, int index, int sites) : {RuntimeNames.CompiledData}(functions, index, sites)");
-        for (var i = 0; i < script.Functions.Count; i++)
+        Open($"private sealed class Code : {RuntimeNames.CompiledData}");
+        Open($"public Code({RuntimeNames.CompiledFunctions} functions, int index, int sites) : base(functions, index, sites)");
+        Close();
+        foreach (var function in script.Functions)
         {
-            if (i > 0)
-            {
-                Line();
-            }
-
-            Lines(script.Functions[i].Code);
+            Line();
+            Lines(function.Code);
         }
     }
 }

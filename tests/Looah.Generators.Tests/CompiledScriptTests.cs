@@ -175,6 +175,50 @@ public sealed class CompiledScriptTests
         public override void Bind(CompiledFunctions functions) => throw new InvalidOperationException("bound");
     }
 
+#if !DEBUG
+    // What binds a load's functions to their code isn't script memory, so it has a limit of its own.
+    [Fact]
+    public void Scripts_loaded_too_often_are_interpreted_until_loads_are_dropped()
+    {
+        var lua = WithScripts();
+        var think = lua.Engine.CreateString("think");
+        var kept = new List<LuaFunction>();
+        bool LoadsCompiled()
+        {
+            lua.Engine.Call(lua.Engine.Call(Loaded(lua.Engine.Load(GameScripts.All["ai"]))).AsTable()[think], 1);
+            return _frames[^1] == 1;
+        }
+
+        while (LoadsCompiled())
+        {
+            Assert.InRange(kept.Count, 0, 100_000);
+            for (var i = 0; i < 500; i++)
+            {
+                kept.Add(Loaded(lua.Engine.Load(GameScripts.All["ai"])));
+            }
+        }
+
+        Assert.InRange(kept.Count, 2_000, 100_000);
+        kept = [];
+        var compiled = false;
+        for (var i = 0; i < 100 && !compiled; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            compiled = LoadsCompiled();
+        }
+
+        Assert.True(compiled);
+    }
+#endif
+
+    [Fact]
+    public void A_script_with_an_empty_chunk_name_can_be_required()
+    {
+        var lua = WithScripts(new LuaScriptSet([new LuaScript("ai", "", GameScripts.All["ai"].Code)]));
+        lua.AssertGives("ai", "require('ai').name");
+    }
+
     [Fact]
     public void A_script_that_does_not_fit_in_memory_is_rejected()
     {

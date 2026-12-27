@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.CompilerServices;
 
 namespace Looah.CompilerServices;
 
@@ -29,7 +30,12 @@ public abstract class CompiledScript
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class CompiledFunctions
 {
+    // For each function its CompiledData, its delegate and its CompiledCode, with the headers of their arrays.
+    private const int SizePerFunction = 240;
+
     private readonly List<LuaProto> _protos = [];
+    private readonly List<(LuaProto Proto, CompiledFunction Code, bool[] Entries)> _bound = [];
+    private long _size;
 
     internal CompiledFunctions(LuaProto main) => AddWithChildren(main);
 
@@ -58,6 +64,27 @@ public sealed class CompiledFunctions
             pcs[pc] = (entries[pc >> 3] & (1 << (pc & 7))) != 0;
         }
 
-        proto.Compiled = new CompiledCode(code, pcs);
+        _bound.Add((proto, code, pcs));
+        _size += SizePerFunction + pcs.Length + ((code.Target as CompiledData)?.Sites.Length ?? 0) * Unsafe.SizeOf<FieldSite>();
+    }
+
+    /// <summary>
+    /// Lets the functions run their code, if what was made for them fits in <paramref name="room"/>. It has it back when
+    /// all of them are collected.
+    /// </summary>
+    internal bool TryBind(CompiledRoom room)
+    {
+        if (!room.TryTake(_size))
+        {
+            return false;
+        }
+
+        var lease = new CompiledLease(room, _size);
+        foreach (var (proto, code, entries) in _bound)
+        {
+            proto.Compiled = new CompiledCode(code, entries, lease);
+        }
+
+        return true;
     }
 }

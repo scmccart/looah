@@ -22,9 +22,14 @@ internal static class ScriptReader
         var attribute = context.Attributes[0];
         var place = SourcePlace.Of(attribute.ApplicationSyntaxReference!.GetSyntax(cancel).GetLocation());
         if (Symbols.IsSecondMark(type, RuntimeNames.ScriptsAttribute, attribute)
-            || attribute.ConstructorArguments.FirstOrDefault().Value is not string folder)
+            || attribute.ConstructorArguments.FirstOrDefault().Kind == TypedConstantKind.Error)
         {
             return new ScriptSetResult(null, null);   // the compiler has said so
+        }
+
+        if (attribute.ConstructorArguments[0].Value is not string folder)
+        {
+            return new ScriptSetResult(null, new Problem(Diagnostics.Scripts, place, "The folder is null. The project's own folder is \".\"."));
         }
 
         var problem = Symbols.WhyNotNest(type, type.Name, "scripts", "a set of scripts", cancel)
@@ -46,7 +51,7 @@ internal static class ScriptReader
     {
         path = path.Replace('\\', '/');
         var isAbsolute = path.StartsWith("/", StringComparison.Ordinal) || (path.Length > 1 && path[1] == ':');
-        var full = isAbsolute ? path : projectFolder.Replace('\\', '/') + "/" + path;
+        var full = isAbsolute ? path : projectFolder.Replace('\\', '/').TrimEnd('/') + "/" + path;
         var names = new List<string>();
         foreach (var name in full.Split('/'))
         {
@@ -110,10 +115,13 @@ internal static class ScriptReader
         }
 
         var (script, tooLong) = WriteFunctions(file.Path, literal, main, cancel);
+
+        // After a line directive, a function's line isn't the file's.
+        var mayHaveDirectives = content.StartsWith("#", StringComparison.Ordinal) || content.Contains("\n#") || content.Contains("\r#");
         return script with
         {
             Problems = tooLong.Select(proto => new Problem(
-                Diagnostics.LongFunction, LineOf(file.Path, text, Math.Max(1, proto.LineDefined)),
+                Diagnostics.LongFunction, mayHaveDirectives ? StartOf(file.Path) : LineOf(file.Path, text, Math.Max(1, proto.LineDefined)),
                 (proto.IsMain ? "The script's main chunk" : "The function") + " is too long for .NET to optimize, so it stays interpreted.")).ToEquatable(),
         };
     }
@@ -214,8 +222,9 @@ internal static class ScriptReader
 
         if (modules.Count == 0)
         {
+            var pattern = set.Folder.Length == 0 ? "" : set.Folder.Replace('\\', '/').TrimEnd('/') + "/";
             Refuse($"There is no .lua file in the folder '{set.Folder}' among the project's AdditionalFiles. "
-                + $"Add <AdditionalFiles Include=\"{set.Folder.Replace('\\', '/').TrimEnd('/')}/**/*.lua\" /> to the project.");
+                + $"Add <AdditionalFiles Include=\"{pattern}**/*.lua\" /> to the project.");
         }
 
         return new ScriptSet(set, entries.OrderBy(e => e.Module, StringComparer.Ordinal).ToEquatable(), problems.ToEquatable());
@@ -228,9 +237,10 @@ internal static class ScriptReader
         return (name.EndsWith("/init", StringComparison.Ordinal) ? name.Substring(0, name.Length - "/init".Length) : name).Replace('/', '.');
     }
 
+    // With underscores before it, so that it isn't a member that the marked class has.
     private static string ClassFor(string module, HashSet<string> taken)
     {
-        var name = "Script_" + new string(module.Select(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') ? c : '_').ToArray());
+        var name = "__Script_" + new string(module.Select(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') ? c : '_').ToArray());
         var unique = name;
         for (var i = 2; !taken.Add(unique); i++)
         {

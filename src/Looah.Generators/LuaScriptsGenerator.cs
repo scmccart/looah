@@ -23,10 +23,17 @@ public sealed class LuaScriptsGenerator : IIncrementalGenerator
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var read = context.SyntaxProvider.ForAttributeWithMetadataName(
-            RuntimeNames.ScriptsAttribute, static (node, _) => node is ClassDeclarationSyntax, ScriptReader.ReadSet);
+            RuntimeNames.ScriptsAttribute, static (node, _) => node is TypeDeclarationSyntax, ScriptReader.ReadSet);
         var sets = read.Where(static r => r.Model is not null).Select(static (r, _) => r.Model!);
-        var projectFolder = context.AnalyzerConfigOptionsProvider.Select(static (options, _) =>
-            options.GlobalOptions.TryGetValue("build_property.ProjectDir", out var folder) && folder.Length > 0 ? folder : null);
+        var ambiguous = sets.Select(static (s, _) => s.Type).Collect().Select(static (types, _) => CodeWriter.Ambiguous(types));
+
+        // The compiler runs in the project's folder. The property is for hosts that don't say where they are: Roslyn reads
+        // it up to a # or ; in it, which a folder such as C# has.
+        var projectFolder = context.CompilationProvider
+            .Select(static (c, _) => (c.Options.SourceReferenceResolver as SourceFileResolver)?.BaseDirectory)
+            .Combine(context.AnalyzerConfigOptionsProvider.Select(static (options, _) =>
+                options.GlobalOptions.TryGetValue("build_property.ProjectDir", out var folder) && folder.Length > 0 ? folder : null))
+            .Select(static (pair, _) => pair.Left ?? pair.Right);
         var folders = sets.Select(static (s, _) => s.Folder).Collect().Combine(projectFolder).Select(static (pair, _) =>
             pair.Left.Select(f => ScriptReader.Normalize(pair.Right ?? "", f)).Distinct().ToEquatable());
 
@@ -49,11 +56,11 @@ public sealed class LuaScriptsGenerator : IIncrementalGenerator
 
         // Names only: the set's own part doesn't change when a script's text does.
         context.RegisterSourceOutput(
-            resolved.Select(static (s, _) => new ScriptSet(s.Model, s.Scripts.Select(WithoutContent).ToEquatable(), default)),
-            static (c, set) => c.AddSource(CodeWriter.FileName(set.Model.Type), ScriptWriter.Write(set)));
+            resolved.Select(static (s, _) => new ScriptSet(s.Model, s.Scripts.Select(WithoutContent).ToEquatable(), default)).Combine(ambiguous),
+            static (c, pair) => c.AddSource(CodeWriter.FileName(pair.Left.Model.Type, pair.Right), ScriptWriter.Write(pair.Left)));
         context.RegisterSourceOutput(
-            resolved.SelectMany(static (s, _) => s.Scripts).WithTrackingName(EntryStep),
-            static (c, entry) => c.AddSource(CodeWriter.FileName(entry.Set.Type, entry.Class + "."), ScriptWriter.Write(entry)));
+            resolved.SelectMany(static (s, _) => s.Scripts).WithTrackingName(EntryStep).Combine(ambiguous),
+            static (c, pair) => c.AddSource(CodeWriter.FileName(pair.Left.Set.Type, pair.Right, pair.Left.Class), ScriptWriter.Write(pair.Left)));
     }
 
     private static ScriptEntry WithoutContent(ScriptEntry entry) => entry with { Script = new ScriptModel("", "", 0, default, true, default) };

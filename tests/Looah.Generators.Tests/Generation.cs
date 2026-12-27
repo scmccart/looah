@@ -30,9 +30,11 @@ internal sealed class Generation
     /// and otherwise the one for interop.
     /// </param>
     /// <param name="optimize">Whether the host is built without debugging.</param>
+    /// <param name="compilerFolder">The folder the compiler runs in, if it says so.</param>
+    /// <param name="projectProperty">What MSBuild says the project's folder is.</param>
     public Generation(
         string[] sources, NullableContextOptions nullable = NullableContextOptions.Enable, string? library = null,
-        IEnumerable<AdditionalText>? scripts = null, bool optimize = true)
+        IEnumerable<AdditionalText>? scripts = null, bool optimize = true, string? compilerFolder = null, string projectProperty = ProjectFolder)
     {
         _scripts = [.. scripts ?? []];
         IIncrementalGenerator generator = scripts is null ? new LuaInteropGenerator() : new LuaScriptsGenerator();
@@ -40,11 +42,12 @@ internal sealed class Generation
             [generator.AsSourceGenerator()],
             _scripts,
             Parse,
-            new BuildOptions(),
+            new BuildOptions(projectProperty),
             new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
         var options = new CSharpCompilationOptions(
             OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: nullable, generalDiagnosticOption: ReportDiagnostic.Error, warningLevel: 9999,
-            allowUnsafe: true, optimizationLevel: optimize ? OptimizationLevel.Release : OptimizationLevel.Debug);
+            allowUnsafe: true, optimizationLevel: optimize ? OptimizationLevel.Release : OptimizationLevel.Debug,
+            sourceReferenceResolver: compilerFolder is null ? null : new SourceFileResolver([], compilerFolder));
         IEnumerable<MetadataReference> references = _references;
         if (library is not null)
         {
@@ -137,19 +140,19 @@ internal sealed class Generation
     }
 
     // What MSBuild tells a generator.
-    private sealed class BuildOptions : AnalyzerConfigOptionsProvider
+    private sealed class BuildOptions(string projectFolder) : AnalyzerConfigOptionsProvider
     {
-        public override AnalyzerConfigOptions GlobalOptions { get; } = new Global();
+        public override AnalyzerConfigOptions GlobalOptions { get; } = new Global(projectFolder);
 
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => GlobalOptions;
 
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
 
-        private sealed class Global : AnalyzerConfigOptions
+        private sealed class Global(string projectFolder) : AnalyzerConfigOptions
         {
             public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value)
             {
-                value = key == "build_property.ProjectDir" ? ProjectFolder : null;
+                value = key == "build_property.ProjectDir" ? projectFolder : null;
                 return value is not null;
             }
         }
@@ -157,14 +160,14 @@ internal sealed class Generation
 }
 
 /// <summary>A Lua file of a host's project.</summary>
-/// <param name="path">Its path in the project's folder.</param>
+/// <param name="path">Its path in the project's folder, or its full path.</param>
 /// <param name="text">Its text.</param>
 /// <param name="encoding">How it was read.</param>
 internal sealed class Script(string path, string text, Encoding? encoding = null) : AdditionalText
 {
     private readonly SourceText _text = SourceText.From(text, encoding ?? Encoding.UTF8);
 
-    public override string Path { get; } = Generation.ProjectFolder + path;
+    public override string Path { get; } = System.IO.Path.IsPathRooted(path) ? path : Generation.ProjectFolder + path;
 
     public override SourceText GetText(CancellationToken cancellationToken = default) => _text;
 }

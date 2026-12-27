@@ -34,15 +34,27 @@ internal abstract class CodeWriter
     private static EquatableArray<MethodGroup> WithoutPlaces(EquatableArray<MethodGroup> groups) =>
         groups.Select(g => g with { Overloads = g.Overloads.Select(m => m with { Place = SourcePlace.None }).ToEquatable() }).ToEquatable();
 
-    /// <summary>The name of a type's file, with a number if it is one of the <paramref name="ambiguous"/> types.</summary>
-    public static string FileName(TypeModel model, EquatableArray<string> ambiguous)
-    {
-        var index = ambiguous.ToList().IndexOf(model.Type);
-        return FileName(model.Type, index < 0 ? "" : Number(index) + ".");
-    }
+    /// <summary>
+    /// The types whose files need a number in their names. Almost always none. Roslyn ignores the case of file names, and
+    /// ends a generator that gives one twice.
+    /// </summary>
+    public static EquatableArray<string> Ambiguous(IEnumerable<string> types) => types
+        .GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
+        .Where(g => g.Count() > 1)
+        .SelectMany(g => g)
+        .OrderBy(t => t, StringComparer.Ordinal)
+        .ToEquatable();
 
-    /// <summary>The name of a file for <paramref name="type"/>, with a <paramref name="part"/> that ends with a dot or is empty.</summary>
-    public static string FileName(string type, string part = "") => type.Replace("global::", "").Replace("@", "") + "." + part + "Lua.g.cs";
+    /// <summary>
+    /// The name of a file for a type, with a number if it is one of the <paramref name="ambiguous"/> types, and then with
+    /// <paramref name="part"/>, if the type has several.
+    /// </summary>
+    public static string FileName(string type, EquatableArray<string> ambiguous, string part = "")
+    {
+        var name = type.Replace("global::", "").Replace("@", "") + ".";
+        var index = ambiguous.ToList().IndexOf(type);
+        return name + (index < 0 ? "" : Number(index) + ".") + (part.Length == 0 ? "" : part + ".") + "Lua.g.cs";
+    }
 
     public static string Write(TypeModel model)
     {

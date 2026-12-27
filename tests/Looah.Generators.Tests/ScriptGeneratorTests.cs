@@ -131,6 +131,45 @@ public sealed class ScriptGeneratorTests
         Assert.Equal(2, generation.Result.GeneratedSources.Length);
     }
 
+    // Roslyn reads a property up to a # or ; in it.
+    [Fact]
+    public void The_project_can_be_in_a_folder_with_any_name()
+    {
+        var folder = Path.GetFullPath("/src/C#;/Game");
+        var generation = new Generation(
+            [Set], scripts: [new Script(Path.Combine(folder, "scripts", "x.lua"), "")], compilerFolder: folder, projectProperty: "/src/C");
+        Assert.Empty(generation.Refused);
+        Assert.Empty(generation.CompilerDiagnostics);
+        Assert.Contains("(\"x\", \"@x.lua\", ", generation.Text, StringComparison.Ordinal);
+
+        generation = new Generation([Set], scripts: [new Script("/scripts/x.lua", "")], projectProperty: "/");
+        Assert.Empty(generation.Refused);
+        generation = new Generation([Set], scripts: [new Script("scripts/x.lua", "")], projectProperty: "");
+        Assert.Contains("ProjectDir", Assert.Single(generation.Refused), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("null", "The folder is null. The project's own folder is \".\".")]
+    [InlineData("\"\"", "There is no .lua file in the folder '' among the project's AdditionalFiles. Add <AdditionalFiles Include=\"**/*.lua\" /> to the project.")]
+    public void A_set_of_no_folder_is_refused(string folder, string message)
+    {
+        var generation = new Generation([$"#nullable disable\n[Looah.LuaScripts({folder})] static partial class A;"], scripts: []);
+        Assert.Equal([$"LUA014 at Looah.LuaScripts({folder}): {message}"], generation.Refused);
+        Assert.Empty(generation.CompilerDiagnostics);
+    }
+
+    [Fact]
+    public void Sets_whose_names_differ_only_in_case_records_and_odd_folders_compile()
+    {
+        var generation = Generate(
+            "[Looah.LuaScripts(\".\")] static partial class Mods; [Looah.LuaScripts(\".\")] static partial class mods { class Script_a; class Code; } "
+            + "[Looah.LuaScripts(\"a&<b>\\n\\u2028c\")] partial record R;",
+            new Script("a.lua", "return 1"), new Script("a&<b>\n\u2028c/x.lua", "return 2"));
+        Assert.Empty(generation.Refused);
+        Assert.Empty(generation.CompilerDiagnostics.Where(d => d.Id is not "CS8981"));
+        Assert.Equal(3 + 2 + 2 + 1, generation.Result.GeneratedSources.Length);
+    }
+
     [Fact]
     public void Scripts_with_similar_names_and_two_sets_of_a_folder_compile()
     {
@@ -215,10 +254,11 @@ public sealed class ScriptGeneratorTests
     [MemberData(nameof(Statements))]
     public void The_longest_functions_are_optimized(string statement)
     {
-        var script = BuiltScripts.Build([("a", Encoding.UTF8.GetBytes(Longest("", statement)))])["a"];
+        var source = Encoding.UTF8.GetBytes(Longest("", statement));
+        var script = BuiltScripts.Build([("a", source)])["a"];
         var method = script.Code.GetType().GetNestedType("Code", BindingFlags.NonPublic)!.GetMethod("F1")!;
         var (size, instructions, blocks, locals) = Measure(method.GetMethodBody()!.GetILAsByteArray()!);
-        TestContext.Current.TestOutputHelper?.WriteLine($"{size} bytes, {instructions} instructions, {blocks} blocks, {locals} uses of locals");
+        TestContext.Current.TestOutputHelper?.WriteLine($"{BuiltScripts.Compile(source).Protos[0].Code.Length} of Lua's instructions: {size} bytes, {instructions} instructions, {blocks} blocks, {locals} uses of locals");
         Assert.InRange(size, 0, 60_000);
         Assert.InRange(instructions, 0, 20_000);
         Assert.InRange(blocks, 0, 2_000);
@@ -322,6 +362,12 @@ public sealed class ScriptGeneratorTests
         var all = (LuaScriptSet)generation.Load().GetType("A")!.GetProperty("All")!.GetValue(null)!;
         var engine = new LuaEngine();
         Assert.Equal(2003, engine.Call(((LuaLoadResult.Loaded)engine.Load(all["a"])).Function).AsNumber());
+
+        // Its line is known only if no directive says another.
+        generation = new Generation(["[Looah.LuaScripts(\".\")] public static partial class A;"], scripts: [new Script("a.lua", "\n" + source)]);
+        Assert.StartsWith("LUA017 at a.lua:2: ", Assert.Single(generation.Refused), StringComparison.Ordinal);
+        generation = new Generation(["[Looah.LuaScripts(\".\")] public static partial class A;"], scripts: [new Script("a.lua", "\n# 9000 \"b\"\n" + source)]);
+        Assert.StartsWith("LUA017 at a.lua:1: ", Assert.Single(generation.Refused), StringComparison.Ordinal);
     }
 
     // With more than the fast paths there may be.
@@ -349,6 +395,7 @@ public sealed class ScriptGeneratorTests
     [InlineData("0.1 + 0.2")]
     [InlineData("123456789012345678 + 0")]
     [InlineData("-0.1 - 1e-320")]
+    [InlineData("(function() do local x, y, z = 1, 2, 3 end local p, q, r return tostring(p) .. tostring(q) .. tostring(r) end)()")]
     public void Constant_expressions_give_the_same_bits(string expression)
     {
         var source = string.Format(CultureInfo.InvariantCulture, "return tostring({0}), {0}", expression);

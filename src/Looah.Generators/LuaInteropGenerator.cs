@@ -35,17 +35,11 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
             .Collect()
             .Select(static (all, _) => all.OrderBy(b => b.Type, StringComparer.Ordinal).ThenBy(b => b.Binding, StringComparer.Ordinal).ToEquatable());
 
-        // Almost always empty. Roslyn ignores the case of file names, and ends a generator that gives one twice.
         var all = new[] { objects, bindings, modules, shapes, views, enums, contracts };
         var ambiguous = all
             .Select(static kind => kind.Where(static r => r.Model is not null).Select(static (r, _) => r.Model!.Type).Collect())
             .Aggregate(static (some, others) => some.Combine(others).Select(static (pair, _) => pair.Left.AddRange(pair.Right)))
-            .Select(static (types, _) => types
-                .GroupBy(t => t, StringComparer.OrdinalIgnoreCase)
-                .Where(g => g.Count() > 1)
-                .SelectMany(g => g)
-                .OrderBy(t => t, StringComparer.Ordinal)
-                .ToEquatable());
+            .Select(static (types, _) => CodeWriter.Ambiguous(types));
         foreach (var kind in all)
         {
             Register(context, kind, bound, ambiguous);
@@ -90,6 +84,6 @@ public sealed class LuaInteropGenerator : IIncrementalGenerator
             .WithTrackingName(ModelStep);
         context.RegisterSourceOutput(
             models.Combine(ambiguous),
-            static (c, pair) => c.AddSource(CodeWriter.FileName(pair.Left, pair.Right), CodeWriter.Write(pair.Left)));
+            static (c, pair) => c.AddSource(CodeWriter.FileName(pair.Left.Type, pair.Right), CodeWriter.Write(pair.Left)));
     }
 }
