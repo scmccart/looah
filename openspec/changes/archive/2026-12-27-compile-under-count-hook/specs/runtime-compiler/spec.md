@@ -18,3 +18,7 @@ The system SHALL run a thread that has a hook so that every event comes as it do
 #### Scenario: Hook set while compiled code runs
 - **WHEN** a .NET function that compiled code calls sets a hook
 - **THEN** the hook is in effect when that function returns
+
+#### Scenario: Other events added while compiled code runs
+- **WHEN** a function that runs compiled under a count hook calls one that sets a hook with line events
+- **THEN** the line events come from the next line on, as without a compiler

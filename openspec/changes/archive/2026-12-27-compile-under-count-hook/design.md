@@ -35,11 +35,11 @@ Within a segment the countdown is ahead of what has run. So whatever can call, t
 Tests take the JMP after them, which isn't an instruction then. The places that save where a test leads save the jump's target.
 
 ### D5. The hooked loop enters compiled code
-`HooksOn` counts what is hot and enters code that counts, if the thread's hook has count events and no others at that moment: a hook can change it. There is no new form of the loop, which would add its size to every NativeAOT program. After `Due`, the loop doesn't try to enter at the same place again.
+`HooksOn` counts what is hot and enters code that counts, if the thread's hook has count events and no others at that moment. A hook can change it, and compiled code that is running doesn't look, so `SetHook` makes the running loops leave when count events stop being the only ones, or become so. There is no new form of the loop, which would add its size to every NativeAOT program. After `Due`, the loop doesn't try to enter at the same place again.
 
 ## Risks / Trade-offs
 
-- **An event at the wrong instruction** → a test runs the conformance corpus with a hook every few instructions, in both tiers, and compares the traceback at each event.
+- **An event at the wrong instruction** → a test runs the conformance corpus with a hook every few instructions, in both tiers, and compares the innermost frames at each event.
 - **Twice the compiled code** for functions that run with and without a hook → both count against the limit.
 - **More blocks in the .NET method,** so the longest functions that compile are shorter with a hook.
-- **A hook every few instructions** leaves compiled code at once each time → no slower than the interpreter by much, which a benchmark shows.
+- **A hook every few instructions** leaves compiled code at once each time → up to 1.2 times the interpreter's time below about 20 instructions (D-101), which the docs tell hosts.
