@@ -18,3 +18,7 @@ LUA010 | Looah.Interop | Error | Type can't be a view of a Lua table
 LUA011 | Looah.Interop | Error | Enum can't be given to Lua
 LUA012 | Looah.Interop | Error | Class can't be a Lua module
 LUA013 | Looah.Interop | Error | Interface can't be a Lua contract
+LUA014 | Looah.Interop | Error | Class can't be a set of Lua scripts
+LUA015 | Looah.Interop | Error | Lua script has a syntax error
+LUA016 | Looah.Interop | Error | Lua script isn't UTF-8 text
+LUA017 | Looah.Interop | Info | Lua function is too long to compile

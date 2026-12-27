@@ -3,13 +3,16 @@ using System.Text.RegularExpressions;
 
 namespace Looah.Conformance.Tests;
 
-/// <summary>The official Lua 5.1 test suite, on every tier (testing R2, R3), and its runner.</summary>
+/// <summary>
+/// The official Lua 5.1 test suite, on every tier (testing R2, R3), and its runner. The build-time tier has none of its
+/// files here, as some aren't UTF-8: Looah.Generators.Tests runs them compiled.
+/// </summary>
 public sealed class OfficialSuiteTests
 {
     public static TheoryData<string, string> Cases()
     {
         var data = new TheoryData<string, string>();
-        foreach (var tier in Tier.All)
+        foreach (var tier in Tier.All.Where(tier => tier.Compiled.Count == 0))
         {
             foreach (var file in OfficialSuite.Files)
             {

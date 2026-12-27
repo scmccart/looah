@@ -30,7 +30,8 @@ internal sealed class Emitter
     private static readonly int ValueSize = Unsafe.SizeOf<LuaValue>();
 
     private static readonly Dictionary<string, MethodInfo> Ops =
-        typeof(CompiledOps).GetMethods(BindingFlags.Public | BindingFlags.Static).ToDictionary(m => m.Name);
+        typeof(CompiledOps).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+            .Where(m => !m.IsPrivate).ToDictionary(m => m.Name);
 
     private readonly LuaProto _proto;
     private readonly DynamicMethod _method;
@@ -67,11 +68,6 @@ internal sealed class Emitter
     // The slow paths, put after the function's code so that the fast paths follow each other.
     private readonly List<(Label Start, int Pc)> _slow = [];
 
-    // How many instructions of a function have the fast path for a field or a global. The JIT keeps the first 1,024 locals
-    // in registers, its own among them, and every fast path adds some. With all 700 globals that fit in a function, its
-    // frame took 13 KB, which it clears at each call.
-    private const int MaxInlineSites = 128;
-
     // The index of the FieldSite of each instruction that has one, by pc.
     private readonly Dictionary<int, int> _sites = [];
 
@@ -88,7 +84,7 @@ internal sealed class Emitter
         _il = new CountingIL(_method.GetILGenerator((proto.Code.Length * 48) + 128));
         _base = _il.DeclareLocal(typeof(int));
         _registers = _il.DeclareLocal(typeof(LuaValue).MakeByRefType());
-        _closure = _il.DeclareLocal(typeof(LuaClosure));
+        _closure = _il.DeclareLocal(typeof(LuaFunction));
         _result = _il.DeclareLocal(typeof(int));
         _labels = Labels();
         if (counting)
@@ -652,7 +648,7 @@ internal sealed class Emitter
     // The jump of an instruction with an sBx. The interpreter enters at the target of one that goes back.
     private void Jump(System.Reflection.Emit.OpCode op, int pc, uint i)
     {
-        var target = pc + 1 + Instruction.GetSBx(i);
+        var target = Instruction.TargetOf(i, pc);
         _entries[target] |= target <= pc;
         _il.Emit(op, _labels[target]);
     }
@@ -760,7 +756,7 @@ internal sealed class Emitter
     private bool TakeSite(int pc)
     {
         _sites[pc] = _sites.Count;
-        if (_sites.Count <= MaxInlineSites)
+        if (_sites.Count <= CodeLimits.MaxInlineSites)
         {
             return true;
         }

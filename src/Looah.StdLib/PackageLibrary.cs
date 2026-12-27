@@ -6,7 +6,7 @@ namespace Looah;
 /// <summary>
 /// Lua 5.1's module system (§5.3): <c>require</c>, <c>module</c> and the <c>package</c> table, with PUC-Rio 5.1.5's
 /// results and messages (add-debug-and-package-libraries D1–D3), on the runtime's public API (host-ports R9). Modules
-/// come only from <c>package.preload</c>, the host's overrides, build-time compiled modules (M4) and the host's module
+/// come only from <c>package.preload</c>, the host's overrides, its scripts compiled at build time and its module
 /// source, in that order (host-ports R10, D-036); nothing reads a file or the environment on its own. Every call into
 /// Lua goes through <see cref="LuaCallContext.CallThen"/>, so a module's main chunk may yield (D-069).
 /// </summary>
@@ -19,11 +19,13 @@ internal sealed class PackageLibrary : LuaLibrary
 
     private readonly ILuaModuleSource? _source;
     private readonly Dictionary<string, ReadOnlyMemory<byte>> _overrides;
+    private readonly LuaScriptSet? _scripts;
 
     public PackageLibrary(ILuaModuleSource? source, LuaPackageOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         _source = source;
+        _scripts = options.Scripts;
         _overrides = new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal);
         if (options.Overrides is { } overrides)
         {
@@ -40,7 +42,7 @@ internal sealed class PackageLibrary : LuaLibrary
     public override void Install(LuaEngine engine)
     {
         var package = engine.CreateTable(0, 8);
-        var state = new PackageState(engine, package, _source, _overrides);
+        var state = new PackageState(engine, package, _source, _overrides, _scripts);
         void Set(LuaTable table, string name, LuaHostFunction body) => table[engine.CreateString(name)] = engine.CreateFunction(name, body);
 
         var loaders = engine.CreateTable(4, 0);
@@ -186,19 +188,23 @@ internal sealed class PackageLibrary : LuaLibrary
         return loader.IsNil ? c.Return(Message(state, "\n\tno field package.preload['", name, "']")) : c.Return(loader);
     }
 
-    // Loader 2, the Lua loader: the host's overrides by name, then build-time compiled modules, then the module source
-    // through package.path (D2). Returns the compiled chunk, or the lines naming the places tried.
+    // Loader 2, the Lua loader: the host's overrides by name, then its own scripts by name (add-build-time-lua), then the
+    // module source through package.path (D2). Returns the compiled chunk, or the lines naming the places tried.
     private static int LuaLoader(ref LuaCallContext c, PackageState state)
     {
         var name = c.CheckString(0);
-        if (state.Overrides.Count > 0 && state.Overrides.TryGetValue(Charged.ToText(c.Engine, name), out var text))
+        if (state.Overrides.Count > 0 || state.Scripts is not null)
         {
-            return Compiled(ref c, state, name, file: null, c.Engine.Load(Capped(ref c, text), "=" + name, c.ThreadEnvironment));
-        }
+            var key = Charged.ToText(c.Engine, name);
+            if (state.Overrides.TryGetValue(key, out var text))
+            {
+                return Compiled(ref c, state, name, file: null, c.Engine.Load(Capped(ref c, text), "=" + name, c.ThreadEnvironment));
+            }
 
-        if (TryCompiledModule(name, out var compiled))
-        {
-            return c.Return(compiled);
+            if (state.Scripts is not null && state.Scripts.TryGet(key, out var script))
+            {
+                return Compiled(ref c, state, name, script.ChunkName[1..], c.Engine.Load(script, c.ThreadEnvironment));
+            }
         }
 
         if (!SearchPath(ref c, state, state.PathKey, name.AsSpan(), state.Source, out var module, out var label, out var tried))
@@ -208,15 +214,6 @@ internal sealed class PackageLibrary : LuaLibrary
 
         // A module source is a file: luaL_loadfile's '#' line and binary check apply, as in PUC-Rio's loader.
         return Compiled(ref c, state, name, label, ChunkFiles.Load(ref c, Capped(ref c, module), "@" + label, fromFile: true));
-    }
-
-    // M4's seam (D-036, host-ports R10): modules compiled to C# at build time are found here, by name, between the
-    // overrides and the module source. None exist yet.
-    private static bool TryCompiledModule(LuaString name, out LuaFunction? function)
-    {
-        _ = name;
-        function = null;
-        return false;
     }
 
     private static ReadOnlyMemory<byte> Capped(ref LuaCallContext c, ReadOnlyMemory<byte> source)
@@ -533,8 +530,10 @@ internal sealed class PackageLibrary : LuaLibrary
 
     private sealed class PackageState : ILuaMemoryHolder
     {
-        public PackageState(LuaEngine engine, LuaTable package, ILuaModuleSource? source, Dictionary<string, ReadOnlyMemory<byte>> overrides)
+        public PackageState(
+            LuaEngine engine, LuaTable package, ILuaModuleSource? source, Dictionary<string, ReadOnlyMemory<byte>> overrides, LuaScriptSet? scripts)
         {
+            Scripts = scripts;
             Package = package;
             Loaded = engine.CreateTable();
             Source = source;
@@ -566,6 +565,8 @@ internal sealed class PackageLibrary : LuaLibrary
         public ILuaModuleSource? Source { get; }
 
         public Dictionary<string, ReadOnlyMemory<byte>> Overrides { get; }
+
+        public LuaScriptSet? Scripts { get; }
 
         /// <summary>This state as a value, pushed so static continuations find it.</summary>
         public LuaUserdata Self { get; }

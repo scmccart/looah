@@ -150,13 +150,14 @@ internal sealed class LuaProto
 
         return new LuaProto(p, constants, children, chunk.ShortNameOf(p.Source), chunk)   // after its children's names
         {
-            Heat = compiler?.HeatOf(p.Code.Length) ?? 0,
+            Heat = compiler?.HeatOf(p.Code.Length) ?? int.MaxValue,
         };
     }
 
     /// <summary>
     /// What is left of the calls and iterations this function may run before it is to be compiled (add-il-tier D4). Only
-    /// the loop of an engine with a compiler uses it.
+    /// the loop that runs compiled code uses it (<see cref="LuaEngine.RunsCompiled"/>). Without a compiler it starts at
+    /// the most there is.
     /// </summary>
     internal int Heat;
 
@@ -168,7 +169,8 @@ internal sealed class LuaProto
 
     /// <summary>
     /// The function's compiled code, once there is some. The thread that compiles writes it, once, with a volatile write;
-    /// a plain read then sees a whole object, as .NET orders reads through a reference after the read of it.
+    /// a plain read then sees a whole object, as .NET orders reads through a reference after the read of it. Code
+    /// generated at build time is here before the function can run, and no compiler is asked for it.
     /// </summary>
     internal CompiledCode? Compiled;
 

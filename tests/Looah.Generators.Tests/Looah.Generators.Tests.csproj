@@ -11,5 +11,15 @@
     <Compile Include="../Looah.StdLib.Tests/Lua.cs" Link="Shared/Lua.cs" />
     <Compile Include="../Looah.Runtime.Tests/TestTier.cs" Link="Shared/TestTier.cs" />
     <None Include="Snapshots/**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- For GameScripts, compiled in the build. -->
+    <AdditionalFiles Include="Scripts/**/*.lua" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The official Lua 5.1 suite and its runner, for C# generated from it (OfficialScriptTests). -->
+    <Compile Include="../Looah.Conformance.Tests/Conformance.cs" Link="Conformance/Conformance.cs" />
+    <Compile Include="../Looah.Conformance.Tests/OfficialSuite.cs" Link="Conformance/OfficialSuite.cs" />
+    <Compile Include="../Looah.Conformance.Tests/OfficialSkipList.cs" Link="Conformance/OfficialSkipList.cs" />
+    <None Include="../lua5.1-tests/**" Link="lua5.1-tests/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../Looah.Conformance.Tests/official-*.txt" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

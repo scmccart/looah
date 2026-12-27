@@ -4,16 +4,39 @@ using Looah.Tests;
 namespace Looah.Conformance.Tests;
 
 /// <summary>
-/// A way of running Lua. Every conformance script runs on each one (testing R2); M4 adds the build-time tier.
+/// A way of running Lua. Every conformance script runs on each one (testing R2).
 /// </summary>
 public sealed record Tier(string Name, Func<LuaEngineOptions, LuaEngine> Create)
 {
     public static IReadOnlyList<Tier> All { get; } = Find();
 
+    /// <summary>The scripts that were compiled with the tests, by their text. The other tiers have none.</summary>
+    public IReadOnlyDictionary<string, LuaScript> Compiled { get; init; } = new Dictionary<string, LuaScript>();
+
+    /// <summary>The tier of a set of scripts: C# generated from them, in an engine without a compiler.</summary>
+    public static Tier BuildTime(IEnumerable<LuaScript> scripts)
+    {
+        var byText = new Dictionary<string, LuaScript>();
+        foreach (var script in scripts)
+        {
+            byText.TryAdd(TextOf(script.Source), script);   // some files have the same text
+        }
+
+        return new Tier("build-time", options => new LuaEngine(options)) { Compiled = byText };
+    }
+
+    /// <summary>Loads a chunk: the script compiled from <paramref name="source"/>, if this tier has it.</summary>
+    public LuaLoadResult Load(LuaEngine engine, byte[] source, string chunkName) =>
+        Compiled.TryGetValue(TextOf(source), out var script)
+            ? engine.Load(new LuaScript(script.Name, chunkName, script.Code))
+            : engine.Load(source, chunkName);
+
+    private static string TextOf(ReadOnlySpan<byte> source) => Encoding.Latin1.GetString(source);
+
     // The interpreter, and the compiler where there is dynamic code (TestTier).
     private static List<Tier> Find()
     {
-        List<Tier> tiers = [new("interpreter", options => new LuaEngine(options))];
+        List<Tier> tiers = [new("interpreter", options => new LuaEngine(options)), BuildTime(CorpusScripts.All)];
         foreach (var name in new[] { "compiled", "warming" })
         {
             if (TestTier.Create(name) is { } compiler)
@@ -168,7 +191,7 @@ public static class Conformance
         prepare?.Invoke(engine);
         try
         {
-            switch (engine.Load(File.ReadAllBytes(script.Path), "@" + Path.GetFileName(script.Path)))
+            switch (tier.Load(engine, File.ReadAllBytes(script.Path), "@" + Path.GetFileName(script.Path)))
             {
                 case LuaLoadResult.Loaded loaded:
                     engine.Call(loaded.Function);

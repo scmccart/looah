@@ -1,23 +1,48 @@
-namespace Looah;
+using System.ComponentModel;
+
+namespace Looah.CompilerServices;
 
 /// <summary>
-/// A compiled function (add-il-tier D1): runs the frame on top of <paramref name="thread"/>, from its saved pc, with its
-/// registers in the thread's stack.
+/// A compiled function (add-il-tier D1), for looah's compilers only: runs the frame on top of <paramref name="thread"/>,
+/// from its saved pc, with its registers in the thread's stack.
 /// </summary>
-internal delegate CompiledResult CompiledFunction(LuaThread thread);
+[EditorBrowsable(EditorBrowsableState.Never)]
+public delegate CompiledResult CompiledFunction(LuaThread thread);
 
-/// <summary>What the code of a function is bound to.</summary>
-internal sealed class CompiledData(LuaValue[] constants, int sites)
+/// <summary>
+/// What the code of a function is bound to, for looah's compilers only. The classes that have the code generated at build
+/// time derive from it.
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public class CompiledData
 {
     /// <summary>The function's constants.</summary>
-    public readonly LuaValue[] Constants = constants;
+    internal readonly LuaValue[] Constants;
 
     /// <summary>One for each instruction with a string constant for its key.</summary>
-    public readonly FieldSite[] Sites = new FieldSite[sites];
+    internal readonly FieldSite[] Sites;
+
+    /// <summary>Makes what the code of a function in a script is bound to.</summary>
+    /// <param name="functions">The script's functions.</param>
+    /// <param name="index">The function.</param>
+    /// <param name="sites">How many of its instructions have a <see cref="FieldSite"/>.</param>
+    protected CompiledData(CompiledFunctions functions, int index, int sites)
+        : this((functions ?? throw new ArgumentNullException(nameof(functions))).ConstantsOf(index), sites)
+    {
+    }
+
+    internal CompiledData(LuaValue[] constants, int sites)
+    {
+        Constants = constants;
+        Sites = new FieldSite[sites];
+    }
 }
 
-/// <summary>How a compiled function ended. Compiled code tests for <see cref="Returned"/>, which is 0.</summary>
-internal enum CompiledResult
+/// <summary>
+/// How a compiled function ended, for looah's compilers only. Compiled code tests for <see cref="Returned"/>, which is 0.
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public enum CompiledResult
 {
     /// <summary>The frame, a call's (<see cref="FrameKind.Call"/>), returned: it is popped and its results are in place.</summary>
     Returned,
@@ -47,8 +72,16 @@ internal enum CompiledResult
 /// </summary>
 internal sealed class CompiledCode
 {
-    private readonly CompiledRoom _room;
+    private readonly CompiledRoom? _room;
     private readonly long _size;
+
+    /// <summary>Code generated at build time, which takes no room: it is part of the host's assembly.</summary>
+    public CompiledCode(CompiledFunction function, bool[] entries)
+    {
+        Function = function;
+        Entries = entries;
+        GC.SuppressFinalize(this);
+    }
 
     /// <param name="function">The code.</param>
     /// <param name="entries">For each pc, whether the code can be entered there.</param>
@@ -62,7 +95,7 @@ internal sealed class CompiledCode
         _size = size;
     }
 
-    ~CompiledCode() => _room.Release(_size);
+    ~CompiledCode() => _room?.Release(_size);
 
     /// <summary>The code.</summary>
     public CompiledFunction Function { get; }

@@ -55,6 +55,11 @@ internal static class Diagnostics
     public static readonly DiagnosticDescriptor Module = Rule("LUA012", "Class can't be a Lua module");
     public static readonly DiagnosticDescriptor Contract = Rule("LUA013", "Interface can't be a Lua contract");
 
+    public static readonly DiagnosticDescriptor Scripts = Rule("LUA014", "Class can't be a set of Lua scripts");
+    public static readonly DiagnosticDescriptor ScriptSyntax = Rule("LUA015", "Lua script has a syntax error");
+    public static readonly DiagnosticDescriptor ScriptText = Rule("LUA016", "Lua script isn't UTF-8 text");
+    public static readonly DiagnosticDescriptor LongFunction = Rule("LUA017", "Lua function is too long to compile", DiagnosticSeverity.Info);
+
     private static DiagnosticDescriptor Rule(string id, string title, DiagnosticSeverity severity = DiagnosticSeverity.Error) =>
         new(id, title, "{0}", "Looah.Interop", severity, isEnabledByDefault: true);
 }

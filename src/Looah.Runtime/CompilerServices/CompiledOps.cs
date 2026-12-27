@@ -1,14 +1,15 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Looah.Frontend;
 using Looah.Frontend.Ir;
 
-namespace Looah;
+namespace Looah.CompilerServices;
 
 /// <summary>
-/// What compiled code calls (add-il-tier D7). An instruction has a fast path here that the JIT inlines, with constant
-/// operands, and a slow one that isn't inlined and does what the interpreter's loop does in the same case, through the
-/// same helpers (engine R2).
+/// What compiled code calls (add-il-tier D7). For looah's compilers only: a call with other arguments than theirs can
+/// corrupt memory. An instruction has a fast path here that the JIT inlines, with constant operands, and a slow one that
+/// isn't inlined and does what the interpreter's loop does in the same case, through the same helpers (engine R2).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,8 +26,13 @@ namespace Looah;
 /// Slow paths are <see cref="MethodImplOptions.AggressiveOptimization"/>, as compiled code is optimized at once: unoptimized
 /// helpers held it back for its first calls (D-032).
 /// </para>
+/// <para>
+/// What is public here is what code generated at build time calls, from the host's assembly. When the meaning of one
+/// changes, so does the contract's version in <see cref="ProtoFingerprint"/>.
+/// </para>
 /// </remarks>
-internal static class CompiledOps
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class CompiledOps
 {
     /// <summary>
     /// How far from <see cref="LuaEngine.StackStart"/> compiled code still starts, in bytes of .NET stack, over all of
@@ -35,7 +41,7 @@ internal static class CompiledOps
     /// half of the 128 KB, or 64 KB in a 32-bit process, that .NET makes sure of when a loop is nested
     /// (<see cref="LuaEngine.EnterNested"/>).
     /// </summary>
-    public static nuint MaxStack
+    internal static nuint MaxStack
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => (nuint)nuint.Size * 8 * 1024;
@@ -43,12 +49,12 @@ internal static class CompiledOps
 
     /// <summary>Whether compiled code may start here on the .NET stack.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool HasStack(LuaEngine engine) =>
+    internal static bool HasStack(LuaEngine engine) =>
         engine.StackStart - StackPointer() < MaxStack;   // unsigned, so false on another .NET thread's stack too
 
     /// <summary>An address in the caller's part of the .NET stack, or close below it.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static unsafe nuint StackPointer()
+    internal static unsafe nuint StackPointer()
     {
         byte here = 0;
         return (nuint)(&here);
@@ -68,7 +74,10 @@ internal static class CompiledOps
 
     /// <summary>The running function.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static LuaClosure Closure(LuaThread th) => Unsafe.As<LuaClosure>(th.Frames[th.Depth].Function);
+    public static LuaFunction Closure(LuaThread th) => Running(th);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static LuaClosure Running(LuaThread th) => Unsafe.As<LuaClosure>(th.Frames[th.Depth].Function);
 
     /// <summary>Register 0. The stack can move, so this is taken again after each slow path.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -116,29 +125,39 @@ internal static class CompiledOps
 
     // ---- Loads and variables ----
 
+    /// <summary>MOVE, and LOADK of a constant that isn't a number.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Move(ref LuaValue to, ref LuaValue from) => to = from;
 
+    /// <summary>LOADBOOL, without its jump.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LoadBool(ref LuaValue to, bool value) => to = value;
 
+    /// <summary>LOADK of a number, and the result of an operation on numbers.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LoadNumber(ref LuaValue to, double value) => LuaValue.StoreNumber(ref to, value);
 
+    /// <summary>LOADNIL of <paramref name="count"/> registers.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void LoadNil(ref LuaValue from, int count) => MemoryMarshal.CreateSpan(ref from, count).Clear();
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void GetUpvalue(ref LuaValue to, LuaClosure closure, int index) => to = closure.Upvalues[index].Value;
+    // The running function, which is always a Lua function (engine R12).
 
+    /// <summary>GETUPVAL.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void SetUpvalue(ref LuaValue from, LuaClosure closure, int index) => closure.Upvalues[index].Value = from;
+    public static void GetUpvalue(ref LuaValue to, LuaFunction closure, int index) =>
+        to = Unsafe.As<LuaClosure>(closure).Upvalues[index].Value;
+
+    /// <summary>SETUPVAL.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void SetUpvalue(ref LuaValue from, LuaFunction closure, int index) =>
+        Unsafe.As<LuaClosure>(closure).Upvalues[index].Value = from;
 
     /// <summary>GETGLOBAL of a name that is where it was, in an environment with nodes: more than a few names, as most have.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool GetGlobal(ref LuaValue to, LuaClosure closure, ref LuaValue name, ref FieldSite site)
+    public static bool GetGlobal(ref LuaValue to, LuaFunction closure, ref LuaValue name, ref FieldSite site)
     {
-        var env = closure.Env;
+        var env = Unsafe.As<LuaClosure>(closure).Env;
         if (!env.HasNodeAt(name.StringUnchecked, ref site))
         {
             return false;
@@ -154,6 +173,7 @@ internal static class CompiledOps
         return true;
     }
 
+    /// <summary>The rest of <see cref="GetGlobal"/>.</summary>
     [MethodImpl(Slow)]
     public static CompiledResult GetGlobalSlow(LuaThread th, uint i, int pc, CompiledData data, int index)
     {
@@ -179,9 +199,9 @@ internal static class CompiledOps
 
     /// <summary>SETGLOBAL of a name that is where it was, as <see cref="GetGlobal"/>, unless a metamethod may have a say.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool SetGlobal(LuaThread th, ref LuaValue from, LuaClosure closure, ref LuaValue name, ref FieldSite site)
+    public static bool SetGlobal(LuaThread th, ref LuaValue from, LuaFunction closure, ref LuaValue name, ref FieldSite site)
     {
-        var env = closure.Env;
+        var env = Unsafe.As<LuaClosure>(closure).Env;
         return env.HasNodeAt(name.StringUnchecked, ref site) && SetInPlace(th, env, ref env.NodeAt(ref site), ref from);
     }
 
@@ -228,6 +248,7 @@ internal static class CompiledOps
         return true;
     }
 
+    /// <summary>The rest of <see cref="SetGlobal"/>.</summary>
     [MethodImpl(Slow)]
     public static CompiledResult SetGlobalSlow(LuaThread th, uint i, int pc, CompiledData data, int index)
     {
@@ -347,9 +368,10 @@ internal static class CompiledOps
     /// countdown (compile-under-count-hook D3). That is a slot of the array part.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool SetItem(ref LuaValue t, ref LuaValue key, ref LuaValue value) =>
+    internal static bool SetItem(ref LuaValue t, ref LuaValue key, ref LuaValue value) =>
         key.IsNumber && t.TryGetTable(out var table) && table.Metatable is null && table.TrySetItem(key.NumberUnchecked, in value);
 
+    /// <summary>The rest of <see cref="SetTable"/>.</summary>
     [MethodImpl(Slow)]
     public static CompiledResult SetTableSlow(LuaThread th, uint i, int pc)
     {
@@ -364,7 +386,7 @@ internal static class CompiledOps
 
     /// <summary><see cref="SetTableSlow"/> after <see cref="SetItem"/>, which leaves more to it than <see cref="SetTable"/> does.</summary>
     [MethodImpl(Slow)]
-    public static CompiledResult SetTableSlowCounting(LuaThread th, uint i, int pc)
+    internal static CompiledResult SetTableSlowCounting(LuaThread th, uint i, int pc)
     {
         ref var ci = ref th.Frames[th.Depth];
         ci.Pc = pc;
@@ -379,8 +401,9 @@ internal static class CompiledOps
     /// <summary>SETTABLE with a string constant for the key, as <see cref="GetField"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool SetField(LuaThread th, ref LuaValue t, ref FieldSite site, ref LuaValue value) =>
-        t.TryGetTable(out var table) && table.HasFieldAt(ref site) && SetInPlace(th, table,ref table.FieldAt(ref site), ref value);
+        t.TryGetTable(out var table) && table.HasFieldAt(ref site) && SetInPlace(th, table, ref table.FieldAt(ref site), ref value);
 
+    /// <summary>The rest of <see cref="SetField"/>.</summary>
     [MethodImpl(Slow)]
     public static CompiledResult SetFieldSlow(LuaThread th, uint i, int pc, CompiledData data, int index)
     {
@@ -401,6 +424,7 @@ internal static class CompiledOps
         return LuaOps.NewIndexField(th, t, name, value, a, frames: true, ref site) ? After(th, pc) : CompiledResult.Switched;
     }
 
+    /// <summary>SETLIST.</summary>
     [MethodImpl(Slow)]
     public static void SetList(LuaThread th, int a, int b, int batch)
     {
@@ -410,6 +434,7 @@ internal static class CompiledOps
 
     // ---- Arithmetic ----
 
+    /// <summary>Whether an operand is a number, as the fast path needs.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsNumber(ref LuaValue value) => value.IsNumber;
 
@@ -417,12 +442,15 @@ internal static class CompiledOps
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Number(ref LuaValue value) => value.NumberUnchecked;
 
+    /// <summary>MOD of two numbers.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Mod(double x, double y) => LuaOps.Mod(x, y);
 
+    /// <summary>POW of two numbers.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Pow(double x, double y) => Math.Pow(x, y);
 
+    /// <summary>An arithmetic instruction on what aren't both numbers.</summary>
     [MethodImpl(Slow)]
     public static CompiledResult ArithSlow(LuaThread th, uint i, int pc)
     {
@@ -442,24 +470,31 @@ internal static class CompiledOps
         return After(th, pc);
     }
 
+    /// <summary>BAND of two numbers.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double BAnd(double x, double y) => LuaArithmetic.BAnd(x, y);
 
+    /// <summary>BOR of two numbers.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double BOr(double x, double y) => LuaArithmetic.BOr(x, y);
 
+    /// <summary>BXOR of two numbers.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double BXor(double x, double y) => LuaArithmetic.BXor(x, y);
 
+    /// <summary>SHL of two numbers.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Shl(double x, double y) => LuaArithmetic.Shl(x, y);
 
+    /// <summary>SHR of two numbers.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Shr(double x, double y) => LuaArithmetic.Shr(x, y);
 
+    /// <summary>SAR of two numbers.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double Sar(double x, double y) => LuaArithmetic.Sar(x, y);
 
+    /// <summary>BNOT of a number.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static double BNot(double x) => LuaArithmetic.BNot(x);
 
@@ -473,6 +508,7 @@ internal static class CompiledOps
         return CompiledResult.Returned;
     }
 
+    /// <summary>NOT.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Not(ref LuaValue to, ref LuaValue value) => to = !value.IsTruthy;
 
@@ -489,6 +525,7 @@ internal static class CompiledOps
         return true;
     }
 
+    /// <summary>LEN of what isn't a table.</summary>
     [MethodImpl(Slow)]
     public static CompiledResult LengthSlow(LuaThread th, uint i, int pc)
     {
@@ -505,6 +542,7 @@ internal static class CompiledOps
         return After(th, pc);
     }
 
+    /// <summary>CONCAT.</summary>
     [MethodImpl(Slow)]
     public static CompiledResult Concat(LuaThread th, uint i, int pc)
     {
@@ -523,6 +561,7 @@ internal static class CompiledOps
 
     // ---- Tests ----
 
+    /// <summary>TEST and TESTSET, without what follows from it.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool IsTruthy(ref LuaValue value) => value.IsTruthy;
 
@@ -576,7 +615,7 @@ internal static class CompiledOps
         }
 
         var next = result != (Instruction.GetA(i) != 0) ? pc + 1
-            : counting ? Interpreter.TakeJump(Closure(th).Proto.Code, pc)
+            : counting ? Interpreter.TakeJump(Running(th).Proto.Code, pc)
             : pc;
         var stopped = After(th, next);
         return stopped == CompiledResult.Returned ? (result ? 1 : 0) : (int)stopped;
@@ -671,7 +710,7 @@ internal static class CompiledOps
 
     /// <summary><see cref="Call(LuaThread, int, int, int, int)"/> in code that counts, for a function in the same form.</summary>
     [MethodImpl(Slow)]
-    public static CompiledResult CallCounting(LuaThread th, int a, int b, int c, int pc) => Call(th, a, b, c, pc, counting: true);
+    internal static CompiledResult CallCounting(LuaThread th, int a, int b, int c, int pc) => Call(th, a, b, c, pc, counting: true);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static CompiledResult Call(LuaThread th, int a, int b, int c, int pc, bool counting)
@@ -698,7 +737,7 @@ internal static class CompiledOps
     /// (compile-under-count-hook D2).
     /// </summary>
     [MethodImpl(Slow)]
-    public static CompiledResult Due(LuaThread th, int pc)
+    internal static CompiledResult Due(LuaThread th, int pc)
     {
         th.Frames[th.Depth].Pc = pc;
         return CompiledResult.Due;
@@ -709,7 +748,7 @@ internal static class CompiledOps
     /// countdown, after a slow path in its middle gave them back. <see cref="CompiledResult.Returned"/> if no event comes in them.
     /// </summary>
     [MethodImpl(Slow)]
-    public static CompiledResult PayRest(LuaThread th, int pc, int count)
+    internal static CompiledResult PayRest(LuaThread th, int pc, int count)
     {
         if (th.HookCountdown <= count)
         {
@@ -738,7 +777,7 @@ internal static class CompiledOps
     [MethodImpl(Slow)]
     private static CompiledResult RunTailCalls(LuaThread th, bool counting)
     {
-        while (Closure(th).Proto.CompiledFor(counting) is { } code)
+        while (Running(th).Proto.CompiledFor(counting) is { } code)
         {
             var result = code.Function(th);
             if (result != CompiledResult.TailCall)
@@ -768,7 +807,7 @@ internal static class CompiledOps
         {
             // pcall's function, one with __call, or one that a .NET function asked for. If it is this call's, it returns
             // here as from Call; otherwise its return goes on in the loop (FinishReturn). An error in it does so too.
-            return th.Engine.Interrupted ? CompiledResult.Stopped : Run(th, Closure(th), counting);
+            return th.Engine.Interrupted ? CompiledResult.Stopped : Run(th, Running(th), counting);
         }
 
         if (!th.Engine.Interrupted)
@@ -846,15 +885,18 @@ internal static class CompiledOps
         }
     }
 
+    /// <summary>CLOSE, and a JMP that closes, from the stack slot <paramref name="level"/> up.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Close(LuaThread th, int level) => th.CloseUpvalues(level);
 
+    /// <summary>NEWTABLE.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void NewTable(LuaThread th, ref LuaValue to, uint i) => Interpreter.NewTable(th, ref to, i);
 
+    /// <summary>CLOSURE.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static void NewClosure(LuaThread th, LuaClosure closure, int @base, ref LuaValue to, int index) =>
-        Interpreter.NewClosure(th, closure, @base, ref to, index);
+    public static void NewClosure(LuaThread th, LuaFunction closure, int @base, ref LuaValue to, int index) =>
+        Interpreter.NewClosure(th, Unsafe.As<LuaClosure>(closure), @base, ref to, index);
 
     /// <summary>VARARG. Can move the stack.</summary>
     [MethodImpl(Slow)]

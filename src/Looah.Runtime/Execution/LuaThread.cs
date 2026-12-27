@@ -237,11 +237,7 @@ public sealed class LuaThread : LuaObject
         // that re-arms itself doesn't force a re-entry.
         if (wasOn != (mask != LuaHookMask.None) || wasCounting != (mask == LuaHookMask.Count))
         {
-            Engine.HookEpoch++;
-            if (Engine.Interpreting > 0)
-            {
-                Engine.Interrupted = true;
-            }
+            Engine.LoopChanged();
         }
     }
 

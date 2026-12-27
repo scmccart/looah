@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime;
 using System.Text;
+using Looah.CompilerServices;
 using Looah.Frontend.Ir;
 
 namespace Looah.Runtime.Tests.Interpreter;

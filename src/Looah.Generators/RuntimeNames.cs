@@ -26,6 +26,7 @@ internal static class RuntimeNames
     public const string GenericAttribute = "Looah.LuaGenericAttribute";
     public const string IgnoreAttribute = "Looah.LuaIgnoreAttribute";
     public const string ExtraAttribute = "Looah.LuaExtraAttribute";
+    public const string ScriptsAttribute = "Looah.LuaScriptsAttribute";
     public const string MarshalerInterface = "ILuaMarshaler";
     public const string CallContextType = "LuaCallContext";
     public const string TableType = "LuaTable";
@@ -69,6 +70,9 @@ internal static class RuntimeNames
     /// <summary>The field generated for a view of a table.</summary>
     public const string ViewField = "_luaTable";
 
+    /// <summary>The property generated for a class marked with <see cref="ScriptsAttribute"/>.</summary>
+    public const string AllScripts = "All";
+
     // Types in the output.
     public const string Engine = "global::Looah.LuaEngine";
     public const string Value = "global::Looah.LuaValue";
@@ -98,6 +102,15 @@ internal static class RuntimeNames
     public const string Contract = "global::Looah.LuaContract";
     public const string ContractInterface = "global::Looah.ILuaContract";
     public const string ContractMarshaler = "global::Looah.LuaContractMarshaler";
+    public const string Thread = "global::Looah.LuaThread";
+    public const string Function = "global::Looah.LuaFunction";
+    public const string Script = "global::Looah.LuaScript";
+    public const string ScriptSet = "global::Looah.LuaScriptSet";
+    public const string CompiledScript = "global::Looah.CompilerServices.CompiledScript";
+    public const string CompiledFunctions = "global::Looah.CompilerServices.CompiledFunctions";
+    public const string CompiledData = "global::Looah.CompilerServices.CompiledData";
+    public const string CompiledResult = "global::Looah.CompilerServices.CompiledResult";
+    public const string CompiledOps = "global::Looah.CompilerServices.CompiledOps";
 
     /// <summary>The marshaler of an array, written <c>T[]</c>, or of a type of <c>System.Collections.Generic</c>, or null.</summary>
     public static string? CollectionMarshaler(string metadataName) => metadataName switch
