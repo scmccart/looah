@@ -102,8 +102,9 @@ internal sealed class Emitter
         Label[] Labels() => [.. proto.Code.Select(_ => _il.DefineLabel())];
     }
 
-    // Divides a function into segments (compile-under-count-hook D2).
-    private static (bool[] Heads, int[] Lengths) Segments(uint[] code)
+    // Divides a function into segments (compile-under-count-hook D2). What remains of its segment is 0 for a word that needs no
+    // code: a batch number after SETLIST, and a JMP after a test, which goes on past it, that nothing else jumps to.
+    private static (bool[] Heads, int[] Remaining) Segments(uint[] code)
     {
         // One more, for what "follows" the last instruction.
         var heads = new bool[code.Length + 1];
@@ -114,12 +115,13 @@ internal sealed class Emitter
             switch (Instruction.GetOp(i))
             {
                 case OpCode.Jmp or OpCode.ForPrep or OpCode.ForLoop:
-                    heads[pc + 1 + Instruction.GetSBx(i)] = true;
+                    heads[Interpreter.TakeJump(code, pc)] = true;
                     break;
 
-                case OpCode.Eq or OpCode.Lt or OpCode.Le or OpCode.Test or OpCode.TestSet or OpCode.TForLoop:
+                case var op when Instruction.IsTest(op):
                     heads[pc + 2] = heads[Interpreter.TakeJump(code, pc + 1)] = true;
-                    break;
+                    pc++;   // the JMP
+                    continue;
 
                 case OpCode.LoadBool when Instruction.GetC(i) != 0:
                     heads[pc + 2] = true;
@@ -137,29 +139,30 @@ internal sealed class Emitter
             heads[Next(pc)] = true;
         }
 
-        // From each head on, to the next: the first of n instructions has n, the last 1. A batch number after SETLIST, which is
-        // no instruction, keeps 0.
-        var rest = new int[code.Length];
+        // From each head on, to a test or the next head: the first of n instructions has n, the last 1.
+        var remaining = new int[code.Length];
         for (var head = 0; head < code.Length;)
         {
             var length = 0;
             var end = head;
+            bool test;
             do
             {
                 length++;
+                test = Instruction.IsTest(Instruction.GetOp(code[end]));
                 end = Next(end);
             }
-            while (!heads[end]);
+            while (!test && !heads[end]);
 
             for (var pc = head; pc < end; pc = Next(pc))
             {
-                rest[pc] = length--;
+                remaining[pc] = length--;
             }
 
-            head = end;
+            head = heads[end] ? end : end + 1;
         }
 
-        return (heads, rest);
+        return (heads, remaining);
 
         int Next(int pc) => Instruction.HasDataWord(code[pc]) ? pc + 2 : pc + 1;
     }
@@ -208,30 +211,29 @@ internal sealed class Emitter
         _entries[0] = true;
         for (var pc = 0; pc < code.Length; pc++)
         {
-            if (_rest is null)
+            if (_rest is not null && _rest[pc] == 0)
             {
-                _il.MarkLabel(_labels[pc]);
+                continue;
             }
-            else if (_heads[pc])
+
+            var head = _rest is null || _heads[pc];
+            _il.MarkLabel(head ? _labels[pc] : _paid[pc]);
+            if (_rest is not null && head)
             {
-                _il.MarkLabel(_labels[pc]);
                 Pay(pc);
-            }
-            else
-            {
-                _il.MarkLabel(_paid[pc]);
             }
 
             EmitInstruction(pc, code[pc]);
             if (_rest is not null && IsTest(code[pc]))
             {
-                _il.Emit(IL.Br, AfterTest(pc));
+                var next = PcAfterTest(pc);
+                _entries[next] |= next <= pc + 1;   // as in Jump
+                _il.Emit(IL.Br, _labels[next]);
             }
 
             if (Instruction.HasDataWord(code[pc]))
             {
                 pc++;   // the batch number: not an instruction, and nothing jumps to it
-                _il.MarkLabel(_labels[pc]);
             }
         }
 
@@ -303,13 +305,11 @@ internal sealed class Emitter
         _il.Emit(IL.Stfld, Countdown);
     }
 
-    private static bool IsTest(uint i) =>
-        Instruction.GetOp(i) is OpCode.Eq or OpCode.Lt or OpCode.Le or OpCode.Test or OpCode.TestSet;
+    // A test but for TFORLOOP, whose helper takes the JMP in any code.
+    private static bool IsTest(uint i) => Instruction.GetOp(i) is var op && op != OpCode.TForLoop && Instruction.IsTest(op);
 
     // Where a test that didn't skip the JMP after it goes on. In the hooked loop it takes the JMP, which then isn't an
     // instruction to count (compile-under-count-hook D4).
-    private Label AfterTest(int pc) => _labels[PcAfterTest(pc)];
-
     private int PcAfterTest(int pc) => _rest is null ? pc + 1 : Interpreter.TakeJump(_proto.Code, pc + 1);
 
     private void EmitInstruction(int pc, uint i)
@@ -594,7 +594,7 @@ internal sealed class Emitter
             CallWithThread(nameof(CompiledOps.CompareSlow), (int)i, pc + 1, _rest is null ? 0 : 1);
             LeaveIfLarger(PcAfterTest(pc), pc + 2);
             _il.Emit(Instruction.GetA(i) != 0 ? IL.Brfalse : IL.Brtrue, _labels[pc + 2]);
-            _il.Emit(IL.Br, AfterTest(pc));
+            _il.Emit(IL.Br, _labels[PcAfterTest(pc)]);
             return;
         }
 
@@ -616,7 +616,9 @@ internal sealed class Emitter
             OpCode.GetGlobal => nameof(CompiledOps.GetGlobalSlow),
             OpCode.SetGlobal => nameof(CompiledOps.SetGlobalSlow),
             OpCode.GetTable or OpCode.Self => hasSite ? nameof(CompiledOps.GetFieldSlow) : nameof(CompiledOps.IndexSlow),
-            OpCode.SetTable => hasSite ? nameof(CompiledOps.SetFieldSlow) : nameof(CompiledOps.SetTableSlow),
+            OpCode.SetTable => hasSite ? nameof(CompiledOps.SetFieldSlow)
+                : _rest is null ? nameof(CompiledOps.SetTableSlow)
+                : nameof(CompiledOps.SetTableSlowCounting),
             OpCode.Len => nameof(CompiledOps.LengthSlow),
             OpCode.BAnd or OpCode.BOr or OpCode.BXor or OpCode.Shl or OpCode.Shr or OpCode.Sar or OpCode.BNot =>
                 nameof(CompiledOps.BitsSlow),

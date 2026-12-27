@@ -1461,8 +1461,10 @@ internal static class Interpreter
         return end;
     }
 
-    // A Lua metamethod frame returned: its first result, now at func, completes the caller's instruction.
-    internal static void CompleteMeta(LuaThread thread, int func, int aux)
+    // A Lua metamethod frame returned: its first result, now at func, completes the caller's instruction. For the hooked
+    // loop, a comparison whose test passed also takes the JMP after it, as PUC-Rio's OP_EQ, OP_LT and OP_LE do, so that the
+    // JMP isn't counted or traced (D-075).
+    internal static void CompleteMeta(LuaThread thread, int func, int aux, bool takeJump)
     {
         ref var ci = ref thread.Frames[thread.Depth];
         var closure = Unsafe.As<LuaClosure>(ci.Function);
@@ -1496,6 +1498,10 @@ internal static class Interpreter
                 if (result != (a != 0))
                 {
                     ci.Pc++;
+                }
+                else if (takeJump)
+                {
+                    ci.Pc = TakeJump(closure.Proto.Code, ci.Pc);
                 }
 
                 break;
@@ -2391,15 +2397,7 @@ internal static class Interpreter
                         case FrameKind.Boundary:
                             return;
                         case FrameKind.Meta:
-                            if (THooks.Enabled)
-                            {
-                                LuaHooks.CompleteMeta(th, func, aux);
-                            }
-                            else
-                            {
-                                CompleteMeta(th, func, aux);
-                            }
-
+                            CompleteMeta(th, func, aux, takeJump: THooks.Enabled);
                             goto Enter;
                         case FrameKind.ForIn:
                             if (THooks.Enabled)
@@ -2566,7 +2564,7 @@ internal static class Interpreter
             {
                 var from = pc;
                 pc = TakeJump(code, pc);
-                if (THooks.Tiered && pc <= from && WarmLoop(th, cl.Proto, pc, THooks.Enabled))
+                if (pc <= from && WarmLoop(th, cl.Proto, pc, counting: true))
                 {
                     goto Enter;
                 }

@@ -430,20 +430,7 @@ public class CompilerTests
     }
 
     // For code that doesn't count its instructions and code that does.
-    public static TheoryData<string, bool> Statements
-    {
-        get
-        {
-            var data = new TheoryData<string, bool>();
-            foreach (var statement in LongStatements)
-            {
-                data.Add(statement, false);
-                data.Add(statement, true);
-            }
-
-            return data;
-        }
-    }
+    public static MatrixTheoryData<string, bool> Statements => new(LongStatements, [false, true]);
 
     private static readonly string[] LongStatements =
     [

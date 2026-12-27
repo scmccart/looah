@@ -10,18 +10,7 @@ namespace Looah.Conformance.Tests;
 public sealed class CountHookTests
 {
     /// <summary>Each script with each of three periods: within one segment of code, a few, and many.</summary>
-    public static TheoryData<string, int> Cases()
-    {
-        var data = new TheoryData<string, int>();
-        foreach (var script in Conformance.Scripts())
-        {
-            data.Add(script, 7);
-            data.Add(script, 61);
-            data.Add(script, 1009);
-        }
-
-        return data;
-    }
+    public static MatrixTheoryData<string, int> Cases() => new(Conformance.Scripts(), [7, 61, 1009]);
 
     [Theory]
     [MemberData(nameof(Cases))]

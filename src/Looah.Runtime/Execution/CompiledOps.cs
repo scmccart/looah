@@ -356,15 +356,24 @@ internal static class CompiledOps
         ref var ci = ref th.Frames[th.Depth];
         ci.Pc = pc;
         var a = Instruction.GetA(i);
-        var t = th.Stack[ci.Base + a];
+        return LuaOps.NewIndex(
+            th, th.Stack[ci.Base + a], RK(th, ref ci, Instruction.GetB(i)), RK(th, ref ci, Instruction.GetC(i)), a, frames: true)
+            ? After(th, pc)
+            : CompiledResult.Switched;
+    }
+
+    /// <summary><see cref="SetTableSlow"/> after <see cref="SetItem"/>, which leaves more to it than <see cref="SetTable"/> does.</summary>
+    [MethodImpl(Slow)]
+    public static CompiledResult SetTableSlowCounting(LuaThread th, uint i, int pc)
+    {
+        ref var ci = ref th.Frames[th.Depth];
+        ci.Pc = pc;
+        var t = th.Stack[ci.Base + Instruction.GetA(i)];
         var key = RK(th, ref ci, Instruction.GetB(i));
         var value = RK(th, ref ci, Instruction.GetC(i));
-        if (SetTable(ref t, ref key, ref value))
-        {
-            return CompiledResult.Returned;   // without a look at whether to leave, as in TryGetRaw
-        }
-
-        return LuaOps.NewIndex(th, t, key, value, a, frames: true) ? After(th, pc) : CompiledResult.Switched;
+        return SetTable(ref t, ref key, ref value)
+            ? CompiledResult.Returned   // without a look at whether to leave, as in TryGetRaw
+            : SetTableSlow(th, i, pc);
     }
 
     /// <summary>SETTABLE with a string constant for the key, as <see cref="GetField"/>.</summary>
@@ -673,7 +682,7 @@ internal static class CompiledOps
         var nargs = b != 0 ? b - 1 : th.Top - func - 1;
         if (th.Stack[func].AsObject() is not LuaClosure callee)
         {
-            return CallOther(th, func, nargs, c - 1, a, counting);
+            return counting ? CallOtherCounting(th, func, nargs, c - 1, a) : CallOther(th, func, nargs, c - 1, a);
         }
 
         if (b == 0 || !Interpreter.TryPushLuaFrame(th, callee, func, nargs, c - 1))
@@ -741,8 +750,17 @@ internal static class CompiledOps
         return CompiledResult.Switched;
     }
 
-    // Calls what isn't a Lua function, for all or a number of results.
+    // Calls what isn't a Lua function, for all or a number of results. Two methods, so that neither has to keep which it is
+    // over the call.
     [MethodImpl(Slow)]
+    private static CompiledResult CallOther(LuaThread th, int func, int nargs, int results, int register) =>
+        CallOther(th, func, nargs, results, register, counting: false);
+
+    [MethodImpl(Slow)]
+    private static CompiledResult CallOtherCounting(LuaThread th, int func, int nargs, int results, int register) =>
+        CallOther(th, func, nargs, results, register, counting: true);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static CompiledResult CallOther(LuaThread th, int func, int nargs, int results, int register, bool counting)
     {
         var depth = th.Depth;
@@ -784,7 +802,7 @@ internal static class CompiledOps
             return CompiledResult.TailCall;
         }
 
-        return CallOther(th, func, nargs, -1, a, counting);
+        return counting ? CallOtherCounting(th, func, nargs, -1, a) : CallOther(th, func, nargs, -1, a);
     }
 
     /// <summary>RETURN.</summary>
@@ -816,15 +834,7 @@ internal static class CompiledOps
                 return CompiledResult.Stopped;
             case FrameKind.Meta:
                 // Code that counts runs under a hook and no other does, as a change of the hook makes both leave.
-                if (th.HookMask != LuaHookMask.None)
-                {
-                    LuaHooks.CompleteMeta(th, func, aux);
-                }
-                else
-                {
-                    Interpreter.CompleteMeta(th, func, aux);
-                }
-
+                Interpreter.CompleteMeta(th, func, aux, takeJump: th.HookMask != LuaHookMask.None);
                 return CompiledResult.Switched;
             case FrameKind.ForIn:
                 Interpreter.CompleteForIn(th);

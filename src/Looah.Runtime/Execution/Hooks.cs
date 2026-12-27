@@ -164,30 +164,6 @@ internal static class LuaHooks
     }
 
     /// <summary>
-    /// <see cref="Interpreter.CompleteMeta"/> for the hooked loop: a comparison whose test passed also takes the JMP
-    /// after it, as PUC-Rio's OP_EQ, OP_LT and OP_LE do, so the JMP isn't counted or traced (D-075).
-    /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void CompleteMeta(LuaThread thread, int func, int aux)
-    {
-        var depth = thread.Depth;
-        Interpreter.CompleteMeta(thread, func, aux);
-        if (thread.Depth != depth)
-        {
-            return; // a CONCAT pushed its next metamethod frame: not a comparison
-        }
-
-        ref var ci = ref thread.Frames[depth];
-        var code = Unsafe.As<LuaClosure>(ci.Function).Proto.Code;
-
-        // A failed test skipped the JMP, so the instruction before the next is the JMP; a passed one left it next.
-        if (Instruction.GetOp(code[ci.Pc - 1]) is OpCode.Eq or OpCode.Lt or OpCode.Le)
-        {
-            ci.Pc = Interpreter.TakeJump(code, ci.Pc);
-        }
-    }
-
-    /// <summary>
     /// <see cref="Interpreter.CompleteForIn"/>, keeping for the next <see cref="Trace"/> the pc PUC-Rio's
     /// <c>savedpc</c> holds there, TFORLOOP's own: the step stores the loop's next pc in the frame, past the jump back,
     /// which would hide the jump from the line test (D-075).

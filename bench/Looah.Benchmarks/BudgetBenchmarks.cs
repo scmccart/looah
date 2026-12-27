@@ -24,9 +24,8 @@ public class BudgetBenchmarks
     public void Setup()
     {
         var source = ScriptBenchmarks.Read(Script);
-        (_interpreted, _interpretedBench) = ScriptBenchmarks.LoadLooah(new LuaEngine(), source);
-        var compiler = new LuaIlCompiler(new LuaIlCompilerOptions { Background = false });
-        (_compiled, _compiledBench) = ScriptBenchmarks.LoadLooah(new LuaEngine(new LuaEngineOptions { Compiler = compiler }), source);
+        (_interpreted, _interpretedBench) = ScriptBenchmarks.LoadLooah(source);
+        (_compiled, _compiledBench) = ScriptBenchmarks.LoadCompiled(source);
         SetBudget(_interpreted);
         SetBudget(_compiled);
     }
