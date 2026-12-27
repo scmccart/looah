@@ -1459,3 +1459,23 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Growth:** twice the source takes twice the time for chains of `and`, `&&`, `||`, `?.`, `elseif` and `break` of 10,000 to 60,000 parts.
   - **NativeAOT:** the harness prints what the JIT prints, with no publish warnings. It is 5,126,888 B, from 5,098,056 (+0.6%).
 - **Revisit if:** LuaJIT changes the syntax before 3.0 (the pinned build decides until then), the slower compiling shows in a host's load times, or a tier that compiles can put the bit operators inline.
+
+### D-099 The runtime compiler returns to the loop, and is bounded in stack, size and memory
+- **Decided:** `Looah.IlTier` compiles hot functions as D-032 and D-033 chose, with these differences (`add-il-tier` has the full design):
+  - **Compiled code never nests an interpreter loop and has no `try`.** For whatever it can't do directly it saves its frame and returns to the loop, which enters it again at the saved `pc`. Yields, raised errors, collections, metamethod frames and `pcall` then need nothing of their own, a running loop can go on compiled, and `MaxNesting` counts the same in each tier.
+  - **Its use of the .NET stack is measured, not counted in frames:** it starts only within 64 KB of the engine's outermost loop (32 KB in a 32-bit process), which is half of what .NET makes sure of before a nested loop.
+  - **Functions that the .NET JIT wouldn't optimize stay interpreted.** The JIT gives up past fixed counts of IL bytes, instructions, basic blocks and uses of locals, and the emitter counts the same. That is from about 400 Lua instructions on, depending on what they do.
+  - **The JIT runs on the compiling thread,** through `RuntimeHelpers.PrepareDelegate`. `CreateDelegate` alone leaves it to the first call, on the engine's thread.
+  - **Compiled code has a limit of its own,** 32 MB for each engine as looah estimates it. Under `MaxMemory`, a script could run out of memory in one tier and not in the other.
+  - **A thread with a hook is interpreted,** so a host that always sets an instruction budget gains nothing yet.
+- **Alternatives:**
+  - The spike's nested loops: each reason to leave a loop would need handling twice, and nesting errors would differ between tiers.
+  - A limit of 128 compiled frames: a test with the largest functions overflowed a 256 KB stack with 18.
+  - Saving the `pc` before each instruction that can run out of memory: a store on the hot path, for one line of a traceback. So that line isn't exact in either tier, and can differ between them.
+- **New public API:** `LuaRuntimeCompiler`, `LuaIlCompiler`, `LuaIlCompilerOptions`, `LuaEngineOptions.Compiler`.
+- **Evidence** (AMD Ryzen 7 8745HS, .NET 10.0.16, Linux; `ScriptBenchmarks` with 3 launches of 6 iterations a round, medians; before is b470f1b; other work ran on the machine during the first rounds):
+  - **Behaviour:** the conformance corpus, the official suite and the tests of the runtime, the library and the generators pass with every function compiled at its first call, and soon after.
+  - **The interpreter is unchanged** (2 rounds): each script takes 0.95 to 1.01 of the time before, with the same allocations. `frame_ui` isn't comparable, since its runs before were disturbed.
+  - **Compiled against interpreted** (1 round): loops 8.1 against 21.2 ms, tailcalls 62 against 88, nbody 44.7 against 59.2, frame_particles 0.095 against 0.123, fib 13.7 against 17.3, frame_events 0.0104 against 0.0130, spectral 20.0 against 24.3, closures 8.4 against 10.2, frame_ui 0.034 against 0.040, strings 2.49 against 2.77, frame_ai 0.0140 against 0.0154, coroutines 2.40 against 2.58. pcall_error (1.11 against 1.05) and pcall_ok (4.74 against 4.22) are slower: each `pcall` leaves the compiled code and enters it again. Allocations are equal.
+  - **NativeAOT:** the harness prints what the JIT prints, with no publish warnings and nothing of the compiler in the binary. It is 5,143,304 B.
+- **Revisit if:** table access and calls stay the bottleneck (inline caches are the next change), hosts want compiled code under an instruction budget, or a new .NET version moves the JIT's limits.
