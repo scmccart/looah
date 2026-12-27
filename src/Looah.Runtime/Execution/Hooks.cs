@@ -4,25 +4,45 @@ using Looah.Frontend.Ir;
 namespace Looah;
 
 /// <summary>
-/// Which form of the interpreter's loop runs (design D6): <see cref="HooksOff"/>, whose hook tests are constants the
-/// JIT and the AOT compiler fold away, or <see cref="HooksOn"/>, which tests the thread's mask. The instantiations are
-/// over value types known at compile time, so neither needs dynamic code (engine R6).
+/// Which form of the interpreter's loop runs (design D6): <see cref="HooksOff"/>, whose tests are constants the JIT and
+/// the AOT compiler fold away; <see cref="HooksOn"/>, which tests the thread's mask; or <see cref="Tiered"/>, which counts
+/// what is hot and enters compiled code (add-il-tier D3). The instantiations are over value types known at compile time,
+/// so none needs dynamic code (engine R6).
 /// </summary>
 internal interface IHookMode
 {
+    /// <summary>Whether the loop tests the thread's hook mask.</summary>
     static abstract bool Enabled { get; }
+
+    /// <summary>Whether the loop runs compiled code, and asks for it. Never with <see cref="Enabled"/>.</summary>
+    static abstract bool Tiered { get; }
 }
 
-/// <summary>The loop for a thread with no hook: no tests.</summary>
+/// <summary>The loop for a thread with no hook, in an engine without a compiler: no tests.</summary>
 internal readonly struct HooksOff : IHookMode
 {
     public static bool Enabled => false;
+
+    public static bool Tiered => false;
 }
 
-/// <summary>The loop for a thread with a hook: tests its mask before each instruction and at calls and returns.</summary>
+/// <summary>
+/// The loop for a thread with a hook: tests its mask before each instruction and at calls and returns. It interprets
+/// everything, as compiled code has no events.
+/// </summary>
 internal readonly struct HooksOn : IHookMode
 {
     public static bool Enabled => true;
+
+    public static bool Tiered => false;
+}
+
+/// <summary>The loop for a thread with no hook, in an engine with a compiler (<see cref="LuaEngineOptions.Compiler"/>).</summary>
+internal readonly struct Tiered : IHookMode
+{
+    public static bool Enabled => false;
+
+    static bool IHookMode.Tiered => true;
 }
 
 /// <summary>The hook events, in <see cref="LuaEngine.HookEventNames"/>'s order.</summary>

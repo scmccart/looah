@@ -3,11 +3,13 @@
        It has the front end compiled in, so its assembly gets an alias to keep those types apart from the runtime's. -->
   <ItemGroup>
     <ProjectReference Include="../../src/Looah.StdLib/Looah.StdLib.csproj" />
+    <ProjectReference Include="../../src/Looah.IlTier/Looah.IlTier.csproj" />
     <ProjectReference Include="../../src/Looah.Generators/Looah.Generators.csproj" OutputItemType="Analyzer" Aliases="generators" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Looah.StdLib.Tests/Lua.cs" Link="Shared/Lua.cs" />
+    <Compile Include="../Looah.Runtime.Tests/TestTier.cs" Link="Shared/TestTier.cs" />
     <None Include="Snapshots/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

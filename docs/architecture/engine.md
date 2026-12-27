@@ -16,9 +16,11 @@ This code is deliberately imperative and mutable. [pure-core](pure-core.md) does
 
 ```csharp
 // The contract a compiled function implements, whether emitted as IL or generated as C#.
-public delegate CompiledResult CompiledFunction(LuaEngine engine, LuaThread thread);
-public enum CompiledResult { Returned, Yielded, TailCall }
+internal delegate CompiledResult CompiledFunction(LuaThread thread);
+internal enum CompiledResult { Returned, TailCall, Switched, Stopped }
 ```
+
+Compiled code runs the frame on top of the thread, from its saved pc. It calls other compiled code directly. For anything else that needs a frame or the loop (an interpreted callee, a metamethod in Lua, a yield, a raised error, a collection), it saves its frame and returns `Switched`, or `Stopped` if the loop must be left as well. Each compiled caller passes that on, so one loop per entry into the engine goes on from the frame on top, and enters the compiled code again at the saved pc.
 
 ## How it applies here
 
@@ -43,14 +45,14 @@ public enum CompiledResult { Returned, Yielded, TailCall }
 | Lua objects as .NET interfaces | a generated class per interface, which finds each member through the table's metatable at each use; members with a body are optional | D-095 |
 | Jobs that wait | pooled coroutines that only a scheduler resumes, and only when the host pumps it. Time is what the host passes, and each pump looks at the tasks that jobs wait for | D-028, D-096 |
 | Calling Lua | rented stack slots, typed `Invoke` | D-027 |
-| IL tier | one `DynamicMethod` per function, tiered up by counters | D-032, D-033 |
+| IL tier | one `DynamicMethod` per function, compiled in the background when a counter of calls and iterations runs out, and entered in the middle of a running loop. A thread with a hook is interpreted | D-032, D-033, D-099 |
 | Tail calls | the frame is replaced; compiled code returns `TailCall` to a trampoline | D-042 |
 
 ## Rules
 
-- **R1. Every tier MUST run on the shared frame contract.** A function runs the `CallInfo` frame its caller pushed, keeps its registers in the thread's value stack, and reports `Returned`, `Yielded` or `TailCall`. A private frame or register model breaks mixed calls and yields (D-032, D-035, D-042).
+- **R1. Every tier MUST run on the shared frame contract.** A function runs the `CallInfo` frame its caller pushed, keeps its registers in the thread's value stack, and reports a `CompiledResult`. Compiled code starts no interpreter loop and catches nothing. A private frame or register model breaks mixed calls and yields (D-032, D-035, D-042, D-099).
 - **R2. An operation's semantics MUST be written once**, in a runtime helper every tier uses. A tier may specialise operands or skip a check it has proved unnecessary; it must not reimplement arithmetic, comparison, indexing, calling or error behaviour.
-- **R3. A Lua-to-Lua call MUST NOT recurse in .NET.** It pushes a frame and continues. Every .NET-level re-entry (host call, resume, metamethod called from .NET) counts against the nesting limit and checks `TryEnsureSufficientExecutionStack` (D-018, D-025).
+- **R3. A Lua-to-Lua call MUST NOT recurse in .NET without a bound.** It pushes a frame and continues. Only compiled code calls compiled code directly, while the engine has used less than 64 KB of .NET stack since it was entered (`CompiledOps.HasStack`); past that it returns to the loop, so depth has the same limit in every tier. Every .NET-level re-entry (host call, resume, metamethod called from .NET) counts against the nesting limit and checks `TryEnsureSufficientExecutionStack` (D-018, D-025).
 - **R4. A script MUST NOT be able to end the process.** Runaway recursion becomes a Lua error, and anything else a script can grow without limit has a cap or is owned by its engine, where the host can drop it. An uncatchable .NET failure (stack overflow, access violation) reachable from Lua is a security bug.
   - **Every allocation whose size or number a script chooses MUST be charged to the engine's `MemoryBudget` before it is made**, and before any state changes, so that a refusal leaves everything as it was. A library charges through `LuaEngine.ChargeMemory`.
   - **.NET state that holds Lua values or script-made buffers MUST report them** through `ILuaMemoryHolder` (libraries) or the engine's trace (`MemoryTrace`, runtime types). What isn't reported is forgotten at the next measurement.

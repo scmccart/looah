@@ -28,6 +28,27 @@ jobs:
       # Debug-only checks, such as the weak tables' handle count, and the dead-slot checks in a build whose locals live longer.
       - run: dotnet test --project tests/Looah.Runtime.Tests -c Debug -- --filter-class '*WeakTableTests' --filter-class '*DeadSlotTests'
 
+  # engine R1: the tests of the runtime, the library and the generators again, on the runtime compiler: with every function
+  # compiled at its first call, and soon after, so that functions change tiers while they run. The conformance tests run
+  # on every tier by themselves.
+  tiers:
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        tier: [compiled, warming]
+    env:
+      LOOAH_TIER: ${{ matrix.tier }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet build Looah.slnx -c Release
+      - run: dotnet test --project tests/Looah.Runtime.Tests -c Release --no-build
+      - run: dotnet test --project tests/Looah.StdLib.Tests -c Release --no-build
+      - run: dotnet test --project tests/Looah.Generators.Tests -c Release --no-build
+
   # The path policy, the folder adapter's links and junctions, and line endings must behave the same on Windows
   # (add-host-libraries 2.1, 2.3, 3.3).
   windows:

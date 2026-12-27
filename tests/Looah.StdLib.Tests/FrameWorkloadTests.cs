@@ -59,7 +59,11 @@ public sealed class FrameWorkloadTests
     {
         var lua = new Lua();
         var frame = lua.Engine.Call(lua.Compile("local t = 0 return function(dt) t = t + dt end")).AsFunction();
-        lua.Engine.Call(frame, 1.0 / 60);
+        for (var i = 0; i < 10; i++)
+        {
+            lua.Engine.Call(frame, 1.0 / 60);   // until a compiler has compiled it (TestTier)
+        }
+
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < 1000; i++)
         {

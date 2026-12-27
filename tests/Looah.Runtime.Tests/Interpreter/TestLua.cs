@@ -13,7 +13,7 @@ internal static partial class TestLua
     /// <summary>An engine with the test base functions, whose <c>print</c> writes to <paramref name="output"/>.</summary>
     public static LuaEngine Engine(System.Text.StringBuilder output, LuaEngineOptions? options = null)
     {
-        var engine = new LuaEngine(options);
+        var engine = new LuaEngine(Looah.Tests.TestTier.With(options));
         Install(engine);
         engine.Globals[engine.CreateString("print")] = engine.CreateFunction("print", (ref LuaCallContext c) =>
         {

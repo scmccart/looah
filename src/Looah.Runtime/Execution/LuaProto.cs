@@ -6,7 +6,8 @@ namespace Looah;
 
 /// <summary>
 /// A compiled function as the interpreter runs it: the front end's <see cref="Proto"/> with its constants turned into
-/// values once, at load time (design D1). Immutable, and shared by every closure of the function.
+/// values once, at load time (design D1). Shared by every closure of the function, and immutable but for what a compiler
+/// (<see cref="LuaRuntimeCompiler"/>) and a trace keep here, so that a compiler can read it on another thread (engine R8).
 /// </summary>
 /// <remarks>
 /// The interpreter reads registers without bounds checks on the invariants the front end's verifier states on
@@ -41,7 +42,7 @@ internal sealed class LuaProto
     {
         // This object, the front end's, and both copies of the code and the lines, with their arrays' headers. The front
         // end keeps its own copy of a string constant, however long.
-        var size = 448 + (16L * Code.Length) + (56L * Constants.Length) + (16L * Protos.Length) + (32L * Upvalues.Length) + (24L * Source.Locals.Length)
+        var size = 464 + (16L * Code.Length) + (56L * Constants.Length) + (16L * Protos.Length) + (32L * Upvalues.Length) + (24L * Source.Locals.Length)
             + ConstantStringBytes();
 
         // A chunk's names are interned, so one used by several functions is counted for each.
@@ -121,9 +122,11 @@ internal sealed class LuaProto
     /// <param name="main">The main function.</param>
     /// <param name="chunkName">The name it was compiled with. Line directives can give its functions others.</param>
     /// <param name="strings">The engine's strings.</param>
-    public static LuaProto Load(Proto main, string chunkName, StringCache strings) => Convert(main, strings, new LuaChunk(chunkName));
+    /// <param name="compiler">The engine's compiler, if it has one.</param>
+    public static LuaProto Load(Proto main, string chunkName, StringCache strings, LuaRuntimeCompiler? compiler) =>
+        Convert(main, strings, new LuaChunk(chunkName), compiler);
 
-    private static LuaProto Convert(Proto p, StringCache strings, LuaChunk chunk)
+    private static LuaProto Convert(Proto p, StringCache strings, LuaChunk chunk, LuaRuntimeCompiler? compiler)
     {
         var source = p.Constants;
         var constants = new LuaValue[source.Length];
@@ -142,11 +145,29 @@ internal sealed class LuaProto
         var children = new LuaProto[p.Protos.Length];
         for (var i = 0; i < children.Length; i++)
         {
-            children[i] = Convert(p.Protos[i], strings, chunk);
+            children[i] = Convert(p.Protos[i], strings, chunk, compiler);
         }
 
-        return new LuaProto(p, constants, children, chunk.ShortNameOf(p.Source), chunk);   // after its children's names
+        return new LuaProto(p, constants, children, chunk.ShortNameOf(p.Source), chunk)   // after its children's names
+        {
+            Heat = compiler?.HeatOf(p.Code.Length) ?? 0,
+        };
     }
+
+    /// <summary>
+    /// What is left of the calls and iterations this function may run before it is to be compiled (add-il-tier D4). Only
+    /// the loop of an engine with a compiler uses it.
+    /// </summary>
+    internal int Heat;
+
+    /// <summary>Whether the compiler has this function in its queue. Only the engine's thread sets it.</summary>
+    internal volatile bool Queued;
+
+    /// <summary>
+    /// The function's compiled code, once there is some. The thread that compiles writes it, once, with a volatile write;
+    /// a plain read then sees a whole object, as .NET orders reads through a reference after the read of it.
+    /// </summary>
+    internal CompiledCode? Compiled;
 
     /// <summary>The loaded chunk, which every function in it refers to.</summary>
     public LuaChunk Chunk { get; }

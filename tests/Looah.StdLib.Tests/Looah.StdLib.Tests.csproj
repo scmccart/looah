@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="../../src/Looah.StdLib/Looah.StdLib.csproj" />
+    <ProjectReference Include="../../src/Looah.IlTier/Looah.IlTier.csproj" />
+    <Compile Include="../Looah.Runtime.Tests/TestTier.cs" Link="TestTier.cs" />
     <!-- For the guide's samples. -->
     <ProjectReference Include="../../src/Looah.Generators/Looah.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>

@@ -183,7 +183,9 @@ public sealed class MemoryBudgetTests
             var f = engine.Compile(change);
             var before = GC.GetAllocatedBytesForCurrentThread();
             var charged = Charged(engine, () => engine.Call(f));
-            Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, charged / 3, charged + 1024);
+
+            // The margin is for the compiler, which a run on another tier has compile the call here (TestTier).
+            Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - before, charged / 3, charged + (64 * 1024));
         }
     }
 

@@ -4,11 +4,26 @@ using Looah.Tests;
 namespace Looah.Conformance.Tests;
 
 /// <summary>
-/// A way of running Lua. Every conformance script runs on each one (testing R2); M4 adds the IL and build-time tiers.
+/// A way of running Lua. Every conformance script runs on each one (testing R2); M4 adds the build-time tier.
 /// </summary>
 public sealed record Tier(string Name, Func<LuaEngineOptions, LuaEngine> Create)
 {
-    public static IReadOnlyList<Tier> All { get; } = [new("interpreter", options => new LuaEngine(options))];
+    public static IReadOnlyList<Tier> All { get; } = Find();
+
+    // The interpreter, and the compiler where there is dynamic code (TestTier).
+    private static List<Tier> Find()
+    {
+        List<Tier> tiers = [new("interpreter", options => new LuaEngine(options))];
+        foreach (var name in new[] { "compiled", "warming" })
+        {
+            if (TestTier.Create(name) is { } compiler)
+            {
+                tiers.Add(new(name, options => new LuaEngine(options with { Compiler = compiler })));
+            }
+        }
+
+        return tiers;
+    }
 
     public override string ToString() => Name;
 }

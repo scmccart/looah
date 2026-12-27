@@ -9,7 +9,7 @@ internal sealed class Lua
 
     public Lua(LuaEngineOptions? options = null)
     {
-        Engine = new LuaEngine((options ?? new LuaEngineOptions()) with { Output = new StreamOutput(_output) });
+        Engine = new LuaEngine(TestTier.With(options) with { Output = new StreamOutput(_output) });
         Engine.Open(LuaLibraries.Safe);
     }
 
@@ -35,8 +35,11 @@ internal sealed class Lua
     public void AssertWarmLoopAllocatesNothing(string source)
     {
         var loop = Engine.Call(Compile(source));
-        Engine.Call(loop);
-        Engine.Call(loop);
+        for (var i = 0; i < 4; i++)
+        {
+            Engine.Call(loop);   // until a compiler has compiled it (TestTier)
+        }
+
         var before = GC.GetAllocatedBytesForCurrentThread();
         Engine.Call(loop);
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);

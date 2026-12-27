@@ -207,18 +207,21 @@ These change how far the numbers in the results files can be trusted.
 - **Alternatives:** registers in IL locals with write-back at calls and returns (13–14% faster on call-free loops, 1.5–1.75× slower on `fib` and `spectral`, and a second register model); lowering yielding functions to state machines (not needed, since the frame already holds everything a resume needs); refusing to compile functions that call (gives up most of the gain).
 - **Evidence:** `spikes/mini-vm/RESULTS-iltier.md`. Tiered against the resumable interpreter (ShortRun): fib 17.9 against 36.0 ms, loops 18.1 against 45.2, closures 12.6 against 19.2, spectral 29.5 against 45.6, nbody 120 against 150. That is level with NLua on fib and ahead of it on loops, closures and strings. `ConformanceTests` gives identical output in four modes. `TierYieldTests`, `MixedCallTests` (including 100k-deep mutual recursion) and `TierAllocationTests` (0 B in steady state) pass for both register models.
 - **Revisit if:** table access stays the bottleneck (nbody and spectral trail NLua 2×; that needs inline caches or shape-specialized access, which the shared-stack model allows), or leaf loops dominate real mod workloads (then add liveness-based register caching).
+- **As built in M4 (D-099):** one method per function on the shared frame, as here. But compiled code never nests an interpreter loop: it returns to the one that is running, and is entered again at the saved `pc`.
 
 ### D-033 Tier up on call and back-edge counters, compiling in the background
 - **Decided:** each prototype counts calls (including host and coroutine entries) and `FORLOOP` back-edges. Reaching 1,000 calls or 10,000 back-edges requests a compile, which runs on the thread pool. The compiled entry is published with a volatile write, and the interpreter runs the function until then. Inline (synchronous) compilation stays an option for tests and benchmarks.
 - **Alternatives:** compile everything at the first call (fastest warm-up on small scripts, but it compiles every cold function of a large mod); inline compilation by default (stalls the frame that hits the threshold); on-stack replacement for long loops (the next call picks up the compiled code; OSR isn't worth its complexity at this stage).
 - **Evidence:** the warm-up curves in `RESULTS-iltier.md`: background and inline both reach compiled speed by call 2–3 of each script. Emit costs 1–5 µs and about 24 IL bytes per Lua instruction. `TierUpTests` checks the threshold and back-edge triggers and background publishing.
 - **Revisit if:** real mods show many short-lived functions just over the threshold (raise it, or weight counts by instruction count).
+- **As built in M4 (D-099):** the same thresholds, over all kinds of loop. A function of more than 100 instructions needs more, in proportion. A running loop does go on in compiled code, since entry points make that free.
 
 ### D-034 The tier is a separate assembly, installed under a dynamic-code guard and a feature switch
 - **Decided:** `IlCompiler` lives in its own `[RequiresDynamicCode]` assembly that the runtime never references. Hosts install it with `if (RuntimeFeature.IsDynamicCodeSupported && TierFeature.IsEnabled)`, where `TierFeature.IsEnabled` is `[FeatureSwitchDefinition("Looah.IlTier")]`, on by default. A NativeAOT publish removes the whole tier.
 - **Alternatives:** a single `[FeatureGuard]` property combining both checks (the analyzer rejects that body with IL4000); the tier inside the runtime assembly (it could still be trimmed, but keeping it out makes the boundary obvious and stops the runtime from depending on Reflection.Emit).
 - **Evidence:** `bench/MiniVm.AotHarness iltier`. NativeAOT: no warnings, tier not engaged, the `IlCompiler` type absent from the binary, checksum `542DC4C9C8C309DD`. The JIT build with the tier engaged gives the same checksum.
 - **Revisit if:** the M1 runtime gets a natural home for a combined guard that the analyzer accepts.
+- **As built in M4 (D-099):** the class is `LuaIlCompiler`, the switch's property is `LuaIlCompiler.IsEnabled`, and an engine gets it as `LuaEngineOptions.Compiler`.
 
 ### D-035 Build-time Lua→C#: go, as an opt-in third back end on the shared contract
 - **Decided:** M4 builds the build-time compiler. A Roslyn incremental generator lowers each `.lua` AdditionalFile to C#. Each function becomes a static `CompiledFunction` (the IL tier's contract, D-032) that calls the same `TierOps` helpers, with registers in the shared stack. Each chunk embeds its IR, so the interpreter can resume generated frames after a yield, and registers itself through `[ModuleInitializer]`. Compilation is opt-in per script set, ideally in a separate project.
@@ -270,7 +273,7 @@ These change how far the numbers in the results files can be trusted.
 ### D-042 Proper tail calls: frame replacement, and a third outcome for compiled functions
 - **Decided:**
   - `return f(args)` (a lone, unparenthesized call) compiles to `TAILCALL`. Before a Lua callee runs, the interpreter closes the frame's upvalues, moves the callee and its arguments down, and reuses the frame: its return slot, result count and `pcall` protection stay. Any other callee is an ordinary call for the frame's results.
-  - The compiled contract (D-032) returns `CompiledResult { Returned, Yielded, TailCall }`. On a tail call, compiled code replaces its frame and returns `TailCall`, and a trampoline in the caller runs the frame's new function, compiled or interpreted. The build-time compiler (D-035) uses the same contract.
+  - The compiled contract (D-032) returns `CompiledResult { Returned, Yielded, TailCall }` (since D-099: `Returned`, `TailCall`, `Switched`, `Stopped`). On a tail call, compiled code replaces its frame and returns `TailCall`, and a trampoline in the caller runs the frame's new function, compiled or interpreted. The build-time compiler (D-035) uses the same contract.
   - Each frame counts the tail calls that replaced it, and tracebacks print one `(tail call)` line per call, as PUC-Rio 5.1 does.
 - **Alternatives:**
   - Leaving functions with tail calls to the interpreter: 1.5× slower on tail-call-heavy code.
@@ -1456,3 +1459,23 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Growth:** twice the source takes twice the time for chains of `and`, `&&`, `||`, `?.`, `elseif` and `break` of 10,000 to 60,000 parts.
   - **NativeAOT:** the harness prints what the JIT prints, with no publish warnings. It is 5,126,888 B, from 5,098,056 (+0.6%).
 - **Revisit if:** LuaJIT changes the syntax before 3.0 (the pinned build decides until then), the slower compiling shows in a host's load times, or a tier that compiles can put the bit operators inline.
+
+### D-099 The runtime compiler returns to the loop, and is bounded in stack, size and memory
+- **Decided:** `Looah.IlTier` compiles hot functions as D-032 and D-033 chose, with these differences (`add-il-tier` has the full design):
+  - **Compiled code never nests an interpreter loop and has no `try`.** For whatever it can't do directly it saves its frame and returns to the loop, which enters it again at the saved `pc`. Yields, raised errors, collections, metamethod frames and `pcall` then need nothing of their own, a running loop can go on compiled, and `MaxNesting` counts the same in each tier.
+  - **Its use of the .NET stack is measured, not counted in frames:** it starts only within 64 KB of the engine's outermost loop (32 KB in a 32-bit process), which is half of what .NET makes sure of before a nested loop.
+  - **Functions that the .NET JIT wouldn't optimize stay interpreted.** The JIT gives up past fixed counts of IL bytes, instructions, basic blocks and uses of locals, and the emitter counts the same. That is from about 400 Lua instructions on, depending on what they do.
+  - **The JIT runs on the compiling thread,** through `RuntimeHelpers.PrepareDelegate`. `CreateDelegate` alone leaves it to the first call, on the engine's thread.
+  - **Compiled code has a limit of its own,** 32 MB for each engine as looah estimates it. Under `MaxMemory`, a script could run out of memory in one tier and not in the other.
+  - **A thread with a hook is interpreted,** so a host that always sets an instruction budget gains nothing yet.
+- **Alternatives:**
+  - The spike's nested loops: each reason to leave a loop would need handling twice, and nesting errors would differ between tiers.
+  - A limit of 128 compiled frames: a test with the largest functions overflowed a 256 KB stack with 18.
+  - Saving the `pc` before each instruction that can run out of memory: a store on the hot path, for one line of a traceback. So that line isn't exact in either tier, and can differ between them.
+- **New public API:** `LuaRuntimeCompiler`, `LuaIlCompiler`, `LuaIlCompilerOptions`, `LuaEngineOptions.Compiler`.
+- **Evidence** (AMD Ryzen 7 8745HS, .NET 10.0.16, Linux; `ScriptBenchmarks` with 3 launches of 6 iterations a round, medians; before is b470f1b; other work ran on the machine during the first rounds):
+  - **Behaviour:** the conformance corpus, the official suite and the tests of the runtime, the library and the generators pass with every function compiled at its first call, and soon after.
+  - **The interpreter is unchanged** (2 rounds): each script takes 0.95 to 1.01 of the time before, with the same allocations. `frame_ui` isn't comparable, since its runs before were disturbed.
+  - **Compiled against interpreted** (1 round): loops 8.1 against 21.2 ms, tailcalls 62 against 88, nbody 44.7 against 59.2, frame_particles 0.095 against 0.123, fib 13.7 against 17.3, frame_events 0.0104 against 0.0130, spectral 20.0 against 24.3, closures 8.4 against 10.2, frame_ui 0.034 against 0.040, strings 2.49 against 2.77, frame_ai 0.0140 against 0.0154, coroutines 2.40 against 2.58. pcall_error (1.11 against 1.05) and pcall_ok (4.74 against 4.22) are slower: each `pcall` leaves the compiled code and enters it again. Allocations are equal.
+  - **NativeAOT:** the harness prints what the JIT prints, with no publish warnings and nothing of the compiler in the binary. It is 5,143,304 B.
+- **Revisit if:** table access and calls stay the bottleneck (inline caches are the next change), hosts want compiled code under an instruction budget, or a new .NET version moves the JIT's limits.

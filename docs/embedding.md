@@ -1166,6 +1166,44 @@ The same goes for a host's own list of many short strings or small arrays.
 
 An engine is not thread-safe: use it from one thread at a time. `CheckedMode` detects violations in testing.
 
+## Compile hot functions
+
+Engines interpret Lua unless they are given a compiler. `LuaIlCompiler`, in the package `Looah.IlTier`, turns functions
+that run often into .NET code while the script runs:
+
+```csharp
+var options = new LuaEngineOptions();
+if (RuntimeFeature.IsDynamicCodeSupported && LuaIlCompiler.IsEnabled)
+{
+    options = options with { Compiler = new LuaIlCompiler() };
+}
+
+var engine = new LuaEngine(options);
+var sum = (LuaLoadResult.Loaded)engine.Load("local s = 0 for i = 1, 1e6 do s = s + i end return s", "=sum");
+Console.WriteLine(engine.Call(sum.Function).AsNumber()); // 500000500000
+```
+
+Keep the `if` as it is. Where .NET can't make code at run time or only interprets it, as on iOS or under NativeAOT, it is
+false and scripts run in the interpreter. NativeAOT then leaves the compiler out of the program. A trimmed app can do the same by setting the
+feature switch `Looah.IlTier` to false.
+
+- **Scripts behave the same.** Results, error messages, tracebacks and the limits above don't change. One line can: a
+  traceback of "not enough memory" shows the last line where that function called something, or none, and compiled code
+  can have a later one.
+- **What gets faster** is Lua's own work: loops, arithmetic and calls. Time spent in the library or in your functions
+  stays as it was.
+- **A function is compiled after 1,000 calls or 10,000 iterations** of its loops, and later if it is long. That happens on
+  the thread pool while the interpreter goes on. A loop that is already running continues in the compiled code.
+  `LuaIlCompilerOptions` has these numbers.
+- **Code while a hook is set is interpreted,** so that the hook sees every instruction. That includes a count hook that
+  limits a script's instructions: with one always set, a compiler gains nothing.
+- **Very long functions are interpreted,** from about 400 to 2,000 Lua instructions, depending on what they do. .NET
+  wouldn't optimize code that large. Move a hot loop out of a long function.
+- **`MaxMemory` doesn't count compiled code.** `LuaIlCompilerOptions.MaxCodeSize` limits it for each engine, to 32 MB by
+  default. Past that, further functions are interpreted.
+
+Engines can share one compiler.
+
 ## Give scripts files, a clock or the process
 
 `io` and `os` reach outside the engine, so they are not in `LuaLibraries.Safe`. Each is opened over a port: an
