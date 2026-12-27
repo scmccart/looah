@@ -1719,35 +1719,53 @@ internal static class Interpreter
     // The tiered loop enters a frame whose function isn't compiled: counts a call, or a return to it, which counts as a
     // loop's iteration does (add-il-tier D4). Returns the code if this made it.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static CompiledCode? WarmEntry(LuaThread th, LuaProto proto, int pc)
+    private static CompiledCode? WarmEntry(LuaThread th, LuaProto proto, int pc, bool counting)
     {
         proto.Heat -= pc == 0 ? th.Engine.CallHeat : 1;
-        return proto.Heat > 0 ? null : Compile(th, proto);
+        return proto.Heat > 0 ? null : Compile(th, proto, counting);
     }
 
     // The tiered loop jumps back to pc. Returns true, with pc saved, if the loop can go on in compiled code (D2).
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool WarmLoop(LuaThread th, LuaProto proto, int pc)
+    private static bool WarmLoop(LuaThread th, LuaProto proto, int pc, bool counting)
     {
-        if (proto.Compiled is null ? --proto.Heat > 0 || Compile(th, proto) is null : !CompiledOps.HasStack(th.Engine))
+        if (counting && !RunsCounting(th))
+        {
+            return false;
+        }
+
+        var compiled = proto.CompiledFor(counting);
+        if (compiled is null)
+        {
+            if (--proto.Heat > 0 || (compiled = Compile(th, proto, counting)) is null)
+            {
+                return false;
+            }
+        }
+        else if (!CompiledOps.HasStack(th.Engine))
         {
             return false;
         }
 
         th.Frames[th.Depth].Pc = pc;
-        return proto.Compiled!.Entries[pc];
+        return compiled.Entries[pc];
     }
 
+    // Whether the hooked loop may run code that counts: the engine has a compiler, and the thread's hook, which the hook
+    // itself can change, has count events and no others.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool RunsCounting(LuaThread th) => th.HookMask == LuaHookMask.Count && th.Engine.CallHeat != 0;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static CompiledCode? Compile(LuaThread th, LuaProto proto)
+    private static CompiledCode? Compile(LuaThread th, LuaProto proto, bool counting)
     {
         // Deep on the .NET stack the code couldn't start, and the JIT, which may run on this thread, needs room as well.
-        if (proto.Compiled is null && CompiledOps.HasStack(th.Engine))
+        if (proto.CompiledFor(counting) is null && CompiledOps.HasStack(th.Engine))
         {
-            th.Engine.Options.Compiler!.Request(th.Engine, proto);
+            th.Engine.Options.Compiler!.Request(th.Engine, proto, counting);
         }
 
-        return proto.Compiled;
+        return proto.CompiledFor(counting);
     }
 
     // The loop. Runs the frame at the thread's depth, and the frames it pushes, until the frame at stopDepth returns.
@@ -1771,18 +1789,28 @@ internal static class Interpreter
         ci = ref th.Frames[depth];
         cl = Unsafe.As<LuaClosure>(ci.Function);
         pc = ci.Pc;
-        if (THooks.Tiered)
+        if (THooks.Tiered && (!THooks.Enabled || RunsCounting(th)))
         {
-            var compiled = cl.Proto.Compiled ?? WarmEntry(th, cl.Proto, pc);
+            var compiled = cl.Proto.CompiledFor(THooks.Enabled) ?? WarmEntry(th, cl.Proto, pc, THooks.Enabled);
             if (compiled is not null && compiled.Entries[pc] && CompiledOps.HasStack(th.Engine))
             {
                 // The code's frame is on top and saved. Whatever it ends with, the frames say where to go on.
-                if (compiled.Function(th) == CompiledResult.Stopped)
+                var result = compiled.Function(th);
+                if (result == CompiledResult.Stopped)
                 {
                     return;
                 }
 
-                goto Enter;
+                if (!THooks.Enabled || result != CompiledResult.Due)
+                {
+                    goto Enter;
+                }
+
+                // An event may come in the next instructions of the frame on top. Interpret at least those.
+                depth = th.Depth;
+                ci = ref th.Frames[depth];
+                cl = Unsafe.As<LuaClosure>(ci.Function);
+                pc = ci.Pc;
             }
         }
 
@@ -2090,7 +2118,7 @@ internal static class Interpreter
                     }
 
                     pc += Instruction.GetSBx(i);
-                    if (THooks.Tiered && Instruction.GetSBx(i) < 0 && WarmLoop(th, cl.Proto, pc))
+                    if (THooks.Tiered && Instruction.GetSBx(i) < 0 && WarmLoop(th, cl.Proto, pc, THooks.Enabled))
                     {
                         goto Enter;
                     }
@@ -2140,7 +2168,7 @@ internal static class Interpreter
                     }
                     else if (THooks.Enabled)
                     {
-                        pc = TakeJump(code, pc);
+                        goto JumpAfterTest;
                     }
 
                     break;
@@ -2158,7 +2186,7 @@ internal static class Interpreter
                         }
                         else if (THooks.Enabled)
                         {
-                            pc = TakeJump(code, pc);
+                            goto JumpAfterTest;
                         }
 
                         break;
@@ -2194,7 +2222,7 @@ internal static class Interpreter
                         }
                         else if (THooks.Enabled)
                         {
-                            pc = TakeJump(code, pc);
+                            goto JumpAfterTest;
                         }
 
                         break;
@@ -2225,7 +2253,7 @@ internal static class Interpreter
                     }
                     else if (THooks.Enabled)
                     {
-                        pc = TakeJump(code, pc);
+                        goto JumpAfterTest;
                     }
 
                     break;
@@ -2238,7 +2266,7 @@ internal static class Interpreter
                         Unsafe.Add(ref regs, a) = rb;
                         if (THooks.Enabled)
                         {
-                            pc = TakeJump(code, pc);
+                            goto JumpAfterTest;
                         }
                     }
                     else
@@ -2304,6 +2332,12 @@ internal static class Interpreter
                     if (th.Stack[func].AsObject() is LuaClosure callee)
                     {
                         var newBase = ReplaceFrame(th, callee, func, nargs);
+                        if (THooks.Enabled)
+                        {
+                            // A "call" event, as 5.1 gives for a tail call; its return adds "tail return".
+                            CallHook(th);
+                        }
+
                         if (THooks.Tiered)
                         {
                             goto Enter;
@@ -2315,12 +2349,6 @@ internal static class Interpreter
                         code = callee.Proto.Code;
                         @base = newBase;
                         pc = 0;
-                        if (THooks.Enabled)
-                        {
-                            // A "call" event, as 5.1 gives for a tail call; its return adds "tail return".
-                            CallHook(th);
-                        }
-
                         goto Reload;
                     }
 
@@ -2414,7 +2442,7 @@ internal static class Interpreter
                         pc += Instruction.GetSBx(i);
                         LuaValue.StoreNumber(ref ra, index);
                         LuaValue.StoreNumber(ref Unsafe.Add(ref regs, a + 3), index);
-                        if (THooks.Tiered && WarmLoop(th, cl.Proto, pc))
+                        if (THooks.Tiered && WarmLoop(th, cl.Proto, pc, THooks.Enabled))
                         {
                             goto Enter;
                         }
@@ -2484,7 +2512,7 @@ internal static class Interpreter
                         return;
                     }
 
-                    if (THooks.Tiered && WarmLoop(th, cl.Proto, pc))
+                    if (THooks.Tiered && WarmLoop(th, cl.Proto, pc, THooks.Enabled))
                     {
                         goto Enter;
                     }
@@ -2532,6 +2560,19 @@ internal static class Interpreter
             }
 
             continue;
+
+        // The hooked loop: a test takes the JMP after it, as in TakeJump. One that goes back is a loop's.
+        JumpAfterTest:
+            {
+                var from = pc;
+                pc = TakeJump(code, pc);
+                if (THooks.Tiered && pc <= from && WarmLoop(th, cl.Proto, pc, THooks.Enabled))
+                {
+                    goto Enter;
+                }
+
+                continue;
+            }
 
         ArithSlow:
             {

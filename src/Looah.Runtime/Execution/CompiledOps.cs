@@ -342,16 +342,29 @@ internal static class CompiledOps
         return true;
     }
 
+    /// <summary>
+    /// <see cref="SetTable"/> in code that counts: only what can't charge memory, whose measurement comes out of the
+    /// countdown (compile-under-count-hook D3). That is a slot of the array part.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool SetItem(ref LuaValue t, ref LuaValue key, ref LuaValue value) =>
+        key.IsNumber && t.TryGetTable(out var table) && table.Metatable is null && table.TrySetItem(key.NumberUnchecked, in value);
+
     [MethodImpl(Slow)]
     public static CompiledResult SetTableSlow(LuaThread th, uint i, int pc)
     {
         ref var ci = ref th.Frames[th.Depth];
         ci.Pc = pc;
         var a = Instruction.GetA(i);
-        return LuaOps.NewIndex(
-            th, th.Stack[ci.Base + a], RK(th, ref ci, Instruction.GetB(i)), RK(th, ref ci, Instruction.GetC(i)), a, frames: true)
-            ? After(th, pc)
-            : CompiledResult.Switched;
+        var t = th.Stack[ci.Base + a];
+        var key = RK(th, ref ci, Instruction.GetB(i));
+        var value = RK(th, ref ci, Instruction.GetC(i));
+        if (SetTable(ref t, ref key, ref value))
+        {
+            return CompiledResult.Returned;   // without a look at whether to leave, as in TryGetRaw
+        }
+
+        return LuaOps.NewIndex(th, t, key, value, a, frames: true) ? After(th, pc) : CompiledResult.Switched;
     }
 
     /// <summary>SETTABLE with a string constant for the key, as <see cref="GetField"/>.</summary>
@@ -515,10 +528,10 @@ internal static class CompiledOps
     /// <summary>
     /// EQ, LT or LE of operands that aren't both numbers. Returns 0 or 1 for the comparison's result, or the
     /// <see cref="CompiledResult"/> to return with, which is larger: a comparison never makes a tail call. When it stops
-    /// after comparing, the saved pc is where the test leads.
+    /// after comparing, the saved pc is where the test leads: from code that counts, past the JMP, as in the hooked loop.
     /// </summary>
     [MethodImpl(Slow)]
-    public static int CompareSlow(LuaThread th, uint i, int pc)
+    public static int CompareSlow(LuaThread th, uint i, int pc, bool counting)
     {
         ref var ci = ref th.Frames[th.Depth];
         ref readonly var x = ref RK(th, ref ci, Instruction.GetB(i));
@@ -553,7 +566,10 @@ internal static class CompiledOps
             return (int)CompiledResult.Switched;
         }
 
-        var stopped = After(th, result != (Instruction.GetA(i) != 0) ? pc + 1 : pc);
+        var next = result != (Instruction.GetA(i) != 0) ? pc + 1
+            : counting ? Interpreter.TakeJump(Closure(th).Proto.Code, pc)
+            : pc;
+        var stopped = After(th, next);
         return stopped == CompiledResult.Returned ? (result ? 1 : 0) : (int)stopped;
     }
 
@@ -642,7 +658,14 @@ internal static class CompiledOps
 
     /// <summary>CALL. <paramref name="b"/> and <paramref name="c"/> are the instruction's, plus one of what they count.</summary>
     [MethodImpl(Slow)]
-    public static CompiledResult Call(LuaThread th, int a, int b, int c, int pc)
+    public static CompiledResult Call(LuaThread th, int a, int b, int c, int pc) => Call(th, a, b, c, pc, counting: false);
+
+    /// <summary><see cref="Call(LuaThread, int, int, int, int)"/> in code that counts, for a function in the same form.</summary>
+    [MethodImpl(Slow)]
+    public static CompiledResult CallCounting(LuaThread th, int a, int b, int c, int pc) => Call(th, a, b, c, pc, counting: true);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static CompiledResult Call(LuaThread th, int a, int b, int c, int pc, bool counting)
     {
         ref var ci = ref th.Frames[th.Depth];
         ci.Pc = pc;
@@ -650,7 +673,7 @@ internal static class CompiledOps
         var nargs = b != 0 ? b - 1 : th.Top - func - 1;
         if (th.Stack[func].AsObject() is not LuaClosure callee)
         {
-            return CallOther(th, func, nargs, c - 1, a);
+            return CallOther(th, func, nargs, c - 1, a, counting);
         }
 
         if (b == 0 || !Interpreter.TryPushLuaFrame(th, callee, func, nargs, c - 1))
@@ -658,28 +681,55 @@ internal static class CompiledOps
             Interpreter.PushLuaFrame(th, callee, func, nargs, c - 1, FrameKind.Call);
         }
 
-        return Run(th, callee);
+        return Run(th, callee, counting);
+    }
+
+    /// <summary>
+    /// Code that counts has found that an event may come in the segment at <paramref name="pc"/>
+    /// (compile-under-count-hook D2).
+    /// </summary>
+    [MethodImpl(Slow)]
+    public static CompiledResult Due(LuaThread th, int pc)
+    {
+        th.Frames[th.Depth].Pc = pc;
+        return CompiledResult.Due;
+    }
+
+    /// <summary>
+    /// Takes the <paramref name="count"/> instructions that a segment has from <paramref name="pc"/> on from the
+    /// countdown, after a slow path in its middle gave them back. <see cref="CompiledResult.Returned"/> if no event comes in them.
+    /// </summary>
+    [MethodImpl(Slow)]
+    public static CompiledResult PayRest(LuaThread th, int pc, int count)
+    {
+        if (th.HookCountdown <= count)
+        {
+            return Due(th, pc);
+        }
+
+        th.HookCountdown -= count;
+        return CompiledResult.Returned;
     }
 
     // Runs the frame just pushed for the function, from its start, if it is compiled. The loop does otherwise.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static CompiledResult Run(LuaThread th, LuaClosure callee)
+    private static CompiledResult Run(LuaThread th, LuaClosure callee, bool counting)
     {
-        if (callee.Proto.Compiled is not { } code || !HasStack(th.Engine))
+        if (callee.Proto.CompiledFor(counting) is not { } code || !HasStack(th.Engine))
         {
             return CompiledResult.Switched;
         }
 
         // Entries has pc 0 always.
         var result = code.Function(th);
-        return result == CompiledResult.TailCall ? RunTailCalls(th) : result;
+        return result == CompiledResult.TailCall ? RunTailCalls(th, counting) : result;
     }
 
     // Runs what tail calls put in the frame, while it is compiled (D-042).
     [MethodImpl(Slow)]
-    private static CompiledResult RunTailCalls(LuaThread th)
+    private static CompiledResult RunTailCalls(LuaThread th, bool counting)
     {
-        while (Closure(th).Proto.Compiled is { } code)
+        while (Closure(th).Proto.CompiledFor(counting) is { } code)
         {
             var result = code.Function(th);
             if (result != CompiledResult.TailCall)
@@ -693,14 +743,14 @@ internal static class CompiledOps
 
     // Calls what isn't a Lua function, for all or a number of results.
     [MethodImpl(Slow)]
-    private static CompiledResult CallOther(LuaThread th, int func, int nargs, int results, int register)
+    private static CompiledResult CallOther(LuaThread th, int func, int nargs, int results, int register, bool counting)
     {
         var depth = th.Depth;
         if (Interpreter.CallOther(th, func, nargs, results, register, FrameKind.Call))
         {
             // pcall's function, one with __call, or one that a .NET function asked for. If it is this call's, it returns
             // here as from Call; otherwise its return goes on in the loop (FinishReturn). An error in it does so too.
-            return th.Engine.Interrupted ? CompiledResult.Stopped : Run(th, Closure(th));
+            return th.Engine.Interrupted ? CompiledResult.Stopped : Run(th, Closure(th), counting);
         }
 
         if (!th.Engine.Interrupted)
@@ -717,7 +767,7 @@ internal static class CompiledOps
     /// returns.
     /// </summary>
     [MethodImpl(Slow)]
-    public static CompiledResult TailCall(LuaThread th, int a, int b, int pc)
+    public static CompiledResult TailCall(LuaThread th, int a, int b, int pc, bool counting)
     {
         ref var ci = ref th.Frames[th.Depth];
         ci.Pc = pc;
@@ -734,7 +784,7 @@ internal static class CompiledOps
             return CompiledResult.TailCall;
         }
 
-        return CallOther(th, func, nargs, -1, a);
+        return CallOther(th, func, nargs, -1, a, counting);
     }
 
     /// <summary>RETURN.</summary>
@@ -765,7 +815,16 @@ internal static class CompiledOps
             case FrameKind.Boundary:
                 return CompiledResult.Stopped;
             case FrameKind.Meta:
-                Interpreter.CompleteMeta(th, func, aux);
+                // Code that counts runs under a hook and no other does, as a change of the hook makes both leave.
+                if (th.HookMask != LuaHookMask.None)
+                {
+                    LuaHooks.CompleteMeta(th, func, aux);
+                }
+                else
+                {
+                    Interpreter.CompleteMeta(th, func, aux);
+                }
+
                 return CompiledResult.Switched;
             case FrameKind.ForIn:
                 Interpreter.CompleteForIn(th);

@@ -1195,10 +1195,11 @@ feature switch `Looah.IlTier` to false.
 - **A function is compiled after 1,000 calls or 10,000 iterations** of its loops, and later if it is long. That happens on
   the thread pool while the interpreter goes on. A loop that is already running continues in the compiled code.
   `LuaIlCompilerOptions` has these numbers.
-- **Code while a hook is set is interpreted,** so that the hook sees every instruction. That includes a count hook that
-  limits a script's instructions: with one always set, a compiler gains nothing.
-- **Very long functions are interpreted,** from about 400 to 2,000 Lua instructions, depending on what they do. .NET
-  wouldn't optimize code that large. Move a hot loop out of a long function.
+- **An instruction budget works with it.** Under a count hook, functions run in a compiled form that counts, and the hook
+  is called at the same instructions as without a compiler. Give it a count of thousands: with a few instructions
+  between calls, scripts are mostly interpreted. Under a hook with line, call or return events all code is interpreted.
+- **Very long functions are interpreted,** from about 400 to 2,000 Lua instructions, depending on what they do, or from
+  about 250 under a count hook. .NET wouldn't optimize code that large. Move a hot loop out of a long function.
 - **`MaxMemory` doesn't count compiled code.** `LuaIlCompilerOptions.MaxCodeSize` limits it for each engine, to 32 MB by
   default. Past that, further functions are interpreted.
 

@@ -33,6 +33,12 @@ internal enum CompiledResult
     /// off the .NET stack (<see cref="LuaEngine.Interrupted"/>).
     /// </summary>
     Stopped,
+
+    /// <summary>
+    /// From code that counts: the frame on top goes on in the interpreter, as a count event may come within its next
+    /// instructions (compile-under-count-hook D2). Entered again at the same place, the code would only say so again.
+    /// </summary>
+    Due,
 }
 
 /// <summary>
@@ -100,7 +106,7 @@ internal sealed class CompiledRoom(long limit)
     // dropped since; a function that doesn't fit asks again when it has run as often once more.
     private const int MaxWaiting = 32;
 
-    private readonly Queue<LuaProto> _waiting = new();
+    private readonly Queue<(LuaProto Proto, bool Counting)> _waiting = new();
     private bool _busy;
     private bool _closed;
 
@@ -115,11 +121,11 @@ internal sealed class CompiledRoom(long limit)
     }
 
     /// <summary>
-    /// Adds a function for another thread to compile. Returns false if the queue is full or closed. If
+    /// Adds a function for another thread to compile, in one of its two forms. Returns false if the queue is full or closed. If
     /// <paramref name="start"/>, no thread is at work, and the caller must start one that calls <see cref="TryNext"/> until
     /// it returns false.
     /// </summary>
-    public bool TryEnqueue(LuaProto proto, out bool start)
+    public bool TryEnqueue(LuaProto proto, bool counting, out bool start)
     {
         lock (_waiting)
         {
@@ -129,7 +135,7 @@ internal sealed class CompiledRoom(long limit)
                 return false;
             }
 
-            _waiting.Enqueue(proto);
+            _waiting.Enqueue((proto, counting));
             start = !_busy;
             _busy = true;
             return true;
@@ -137,11 +143,11 @@ internal sealed class CompiledRoom(long limit)
     }
 
     /// <summary>The next function to compile, or false when there is none and the thread is done.</summary>
-    public bool TryNext([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out LuaProto? proto)
+    public bool TryNext(out (LuaProto Proto, bool Counting) next)
     {
         lock (_waiting)
         {
-            _busy = _waiting.TryDequeue(out proto);
+            _busy = _waiting.TryDequeue(out next);
             return _busy;
         }
     }

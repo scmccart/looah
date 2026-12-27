@@ -25,8 +25,9 @@ public abstract class LuaRuntimeCompiler
 
     /// <summary>
     /// Asks for <paramref name="proto"/>, whose heat is used up, to be compiled. The result goes to
-    /// <see cref="LuaProto.Compiled"/>, before this returns or later, from another thread. Sets the heat again: if there
-    /// is no result by the time it is used up, this is called again.
+    /// <see cref="LuaProto.Compiled"/>, or to <see cref="LuaProto.CompiledCounting"/> if <paramref name="counting"/>,
+    /// before this returns or later, from another thread. Sets the heat again: if there is no result by the time it is
+    /// used up, this is called again.
     /// </summary>
-    internal abstract void Request(LuaEngine engine, LuaProto proto);
+    internal abstract void Request(LuaEngine engine, LuaProto proto, bool counting);
 }

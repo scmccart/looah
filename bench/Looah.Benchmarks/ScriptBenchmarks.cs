@@ -45,7 +45,7 @@ public class ScriptBenchmarks
     public static (LuaEngine Engine, LuaValue Bench) LoadLooah(string source, params LuaLibrary[] others) =>
         LoadLooah(new LuaEngine(), source, others);
 
-    private static (LuaEngine Engine, LuaValue Bench) LoadLooah(LuaEngine engine, string source, params LuaLibrary[] others)
+    public static (LuaEngine Engine, LuaValue Bench) LoadLooah(LuaEngine engine, string source, params LuaLibrary[] others)
     {
         engine.Open(LuaLibraries.Safe);
         engine.Open(others);

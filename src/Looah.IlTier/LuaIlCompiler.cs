@@ -72,7 +72,7 @@ public sealed class LuaIlCompiler : LuaRuntimeCompiler
     internal override int HeatOf(int length) =>
         (int)Math.Min(int.MaxValue / 2, (long)_options.LoopThreshold * Math.Max(length, UsualLength) / UsualLength);
 
-    internal override void Request(LuaEngine engine, LuaProto proto)
+    internal override void Request(LuaEngine engine, LuaProto proto, bool counting)
     {
         var length = proto.Code.Length;
         if (length > MaxLength)
@@ -84,21 +84,22 @@ public sealed class LuaIlCompiler : LuaRuntimeCompiler
         proto.Heat = Math.Max(HeatOf(length), 1_000);
         var room = engine.CompiledRoom!;
         var size = SizeOf(length);
-        if (proto.Queued || !room.TryTake(size))
+        ref var queued = ref counting ? ref proto.QueuedCounting : ref proto.Queued;
+        if (queued || !room.TryTake(size))
         {
             return;
         }
 
-        proto.Queued = true;
+        queued = true;
         if (!_options.Background)
         {
-            Compile(proto, room);
+            Compile(proto, counting, room);
             return;
         }
 
-        if (!room.TryEnqueue(proto, out var start))
+        if (!room.TryEnqueue(proto, counting, out var start))
         {
-            proto.Queued = false;
+            queued = false;
             room.Release(size);
             return;
         }
@@ -112,22 +113,23 @@ public sealed class LuaIlCompiler : LuaRuntimeCompiler
     // Compiles what an engine has asked for. One function at a time: a mod that warms up takes one core, not all.
     private void Drain(CompiledRoom room)
     {
-        while (room.TryNext(out var proto))
+        while (room.TryNext(out var next))
         {
-            Compile(proto, room);
+            Compile(next.Proto, next.Counting, room);
         }
     }
 
-    // Queued stays set, so a function is compiled once, or never if it failed or is too large.
+    // Queued stays set, so each form of a function is compiled once, or never if it failed or is too large.
     [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "The constructor requires dynamic code, so there is no instance without it.")]
-    private void Compile(LuaProto proto, CompiledRoom room)
+    private void Compile(LuaProto proto, bool counting, CompiledRoom room)
     {
         var size = SizeOf(proto.Code.Length);
         try
         {
-            if (Emitter.Compile(proto, out var entries) is { } function)
+            if (Emitter.Compile(proto, counting, out var entries) is { } function)
             {
-                Volatile.Write(ref proto.Compiled, new CompiledCode(function, entries, room, size));
+                ref var compiled = ref counting ? ref proto.CompiledCounting : ref proto.Compiled;
+                Volatile.Write(ref compiled, new CompiledCode(function, entries, room, size));
                 Interlocked.Increment(ref _compiled);
                 return;
             }

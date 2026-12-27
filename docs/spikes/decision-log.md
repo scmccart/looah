@@ -1479,7 +1479,8 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Compiled against interpreted** (1 round): loops 8.1 against 21.2 ms, tailcalls 62 against 88, nbody 44.7 against 59.2, frame_particles 0.095 against 0.123, fib 13.7 against 17.3, frame_events 0.0104 against 0.0130, spectral 20.0 against 24.3, closures 8.4 against 10.2, frame_ui 0.034 against 0.040, strings 2.49 against 2.77, frame_ai 0.0140 against 0.0154, coroutines 2.40 against 2.58. pcall_error (1.11 against 1.05) and pcall_ok (4.74 against 4.22) are slower: each `pcall` leaves the compiled code and enters it again. Allocations are equal.
   - **NativeAOT:** the harness prints what the JIT prints, with no publish warnings and nothing of the compiler in the binary. It is 5,143,304 B.
 - **Since D-100:** fields, globals, calls and `pcall` are faster in compiled code, and `pcall` doesn't leave it any more.
-- **Revisit if:** hosts want compiled code under an instruction budget, or a new .NET version moves the JIT's limits.
+- **Since D-101:** a thread whose hook has only count events runs compiled code too.
+- **Revisit if:** a new .NET version moves the JIT's limits.
 
 ### D-100 Compiled code remembers where each field was, by number, and has short paths for calls
 - **Decided** (`speed-up-compiled-code` has the full design):

@@ -45,7 +45,7 @@ Compiled code runs the frame on top of the thread, from its saved pc. It calls o
 | Lua objects as .NET interfaces | a generated class per interface, which finds each member through the table's metatable at each use; members with a body are optional | D-095 |
 | Jobs that wait | pooled coroutines that only a scheduler resumes, and only when the host pumps it. Time is what the host passes, and each pump looks at the tasks that jobs wait for | D-028, D-096 |
 | Calling Lua | rented stack slots, typed `Invoke` | D-027 |
-| IL tier | one `DynamicMethod` per function, compiled in the background when a counter of calls and iterations runs out, and entered in the middle of a running loop. Each access by a constant name remembers where the name was, by a layout's number or a node's index, never by a reference. A thread with a hook is interpreted | D-032, D-033, D-099, D-100 |
+| IL tier | one `DynamicMethod` per function, compiled in the background when a counter of calls and iterations runs out, and entered in the middle of a running loop. Each access by a constant name remembers where the name was, by a layout's number or a node's index, never by a reference. Under a count hook a function runs in a second compiled form that counts its instructions and returns to the loop before an event is due; under any other hook it is interpreted | D-032, D-033, D-099, D-100, D-101 |
 | Tail calls | the frame is replaced; compiled code returns `TailCall` to a trampoline | D-042 |
 
 ## Rules
