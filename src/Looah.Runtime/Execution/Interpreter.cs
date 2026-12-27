@@ -1396,9 +1396,9 @@ internal static class Interpreter
     }
 
     /// <summary>
-    /// <see cref="Return"/> from the running frame, <paramref name="ci"/>, for the usual case: at most one result (<paramref name="hasResult"/>, at
-    /// <paramref name="first"/>), of which at most one is wanted, from an ordinary call. Returns false, having done nothing,
-    /// in any other.
+    /// <see cref="Return"/> from the running frame, <paramref name="ci"/>, for the usual case: at most one result
+    /// (<paramref name="hasResult"/>, at <paramref name="first"/>), of which at most one is wanted, from an ordinary call.
+    /// Returns false, having done nothing, in any other.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryReturnOne(LuaThread thread, ref CallInfo ci, int depth, int first, bool hasResult)

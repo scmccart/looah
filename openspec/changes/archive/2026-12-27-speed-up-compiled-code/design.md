@@ -28,7 +28,7 @@ Only a function's first 128 sites get the inline form. The JIT stops keeping loc
 ### D3. One `Index`, two ways to look
 `LuaOps.Index` and `NewIndex` stay the only place that knows `__index` and `__newindex` (engine R2). They are generic over how a table is asked for the key: by the key, or by a site.
 
-A get or set that no metamethod can have a say in returns without looking at whether the loop must be left, as in the interpreter. Otherwise `__gc` handlers would run at other points than there.
+A get or set that no metamethod can have a say in returns without looking at whether the loop must be left, as in the interpreter. Otherwise `__gc` handlers would run at other points than there. For the same reason, a store to a table with a metatable does look, even if the key is there: the interpreter does.
 
 ### D4. Calls
 - **Call:** with a number of arguments in the instruction, no varargs, and room in both arrays, the frame is filled in directly. It still clears all of the new frame's registers. The slots above the caller's registers are *not* always clear, since a small frame can lie below old temporaries of a larger one further down. A version that relied on it failed the official suite in a Debug build that checked.
