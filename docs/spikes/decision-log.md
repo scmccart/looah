@@ -227,6 +227,7 @@ These change how far the numbers in the results files can be trusted.
 - **Decided:** M4 builds the build-time compiler. A Roslyn incremental generator lowers each `.lua` AdditionalFile to C#. Each function becomes a static `CompiledFunction` (the IL tier's contract, D-032) that calls the same `TierOps` helpers, with registers in the shared stack. Each chunk embeds its IR, so the interpreter can resume generated frames after a yield, and registers itself through `[ModuleInitializer]`. Compilation is opt-in per script set, ideally in a separate project.
 - **Alternatives:** no build-time tier (AOT hosts stay interpreter-only); lowering to idiomatic C# with locals (faster leaf code, but a second frame model that breaks yields and mixed calls); compiling every script by default (generated code is about 20× the Lua source and costs seconds of build and IDE time).
 - **Evidence:** `spikes/mini-vm/RESULTS-buildtime.md`. Under NativeAOT, compiled against interpreted: fib 2.28×, loops 2.41×, closures 1.63×, nbody 1.50×, spectral 1.43×, strings 1.18×, with identical results and allocations. Under the JIT it is level with the IL tier. The generator takes 36 ms for 50 files and under 1 ms per incremental edit, with caching asserted. The 122 KB of Lua becomes 2.4 MB of C#, which takes 3.4 s to compile. Each Lua instruction costs about 200 B of native code. `ConformanceTests`, `ResolverTests`, `BuildTimeYieldTests` and `AllocationTests` pass.
+- **Since D-102:** an assembly has the source and a fingerprint instead of the IR, and scripts are in explicit sets.
 - **Revisit if:** generated-code size or IDE cost blocks real script sets (lower straight-line runs to tighter code, or emit IL with a Roslyn-free emitter at build time).
 
 ### D-036 Module resolution: overrides, then compiled chunks, then loaders
@@ -1517,3 +1518,26 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **With a hook every few instructions** (a stopwatch, five scripts), compiled is no gain below about 20: 1.00 to 1.08 of the interpreter's time at 1, and 1.03 to 1.21 at 5. At 100 it is 0.49 to 0.81.
   - **Behaviour:** `CountHookTests` compares each event over the conformance corpus at three counts; with the give-back off by one, 267 of its 366 cases fail. A fuzzer compared events, frames, registers and output on generated programs whose hooks change, stop or raise. It found one difference, a hook that gets line events while compiled code runs, which is fixed and tested; 10,000 more programs then showed none.
 - **Revisit if:** hosts want line or call events from compiled code.
+
+### D-102 Scripts compiled at build time come as explicit sets with their source, and are checked by a fingerprint
+- **Decided** (`add-build-time-lua` has the full design). D-035's third back end and D-036's lookup order stand, with these differences:
+  - **An assembly has each script's source, not its IR.** The engine compiles the source as any other, and uses the generated methods only if they were made from the same instructions, which a fingerprint tells. So there is no second format of a chunk to verify, and a library built with another version of looah is interpreted, not wrong.
+  - **A set is a class marked `[LuaScripts("folder")]`,** which the host gives to `engine.Load` or to the `package` library. The spike registered scripts in a static list from a module initializer: every engine would see every library's scripts, and R9 forbids it.
+  - **The generated code calls the IL tier's helpers,** which become public in `Looah.CompilerServices`, hidden from code completion. An engine without a compiler runs the tiered loop once it has loaded such a script.
+  - **A Debug build has only the sources.** .NET wouldn't optimize the methods, so they would be slower than the interpreter, and compiling them is most of the build's cost.
+  - **A function that .NET wouldn't optimize is interpreted,** from about 500 to 3,000 Lua instructions on, and the build says so.
+  - **What each load binds to the generated code** (a delegate, field sites and entry points per function) isn't script memory, so that a script runs out of that in every tier alike. An engine holds 32 MB of it at most, by estimate. Scripts loaded past that are interpreted until earlier loads are collected.
+  - **A script that isn't UTF-8 is an error.** Roslyn has decoded the file before the generator sees it, so its bytes are lost. As a warning, the missing script would show only when something requires it.
+- **Alternatives:**
+  - The IR as a blob: loading would be faster, but the runtime can't check it against anything.
+  - Private helpers with `UnsafeAccessor` in the generated code: the same access with more steps, and names that nothing checks.
+  - A counting form of the generated code (D-101): twice the size. Under a count hook these scripts are interpreted, or compiled by the IL tier where there is dynamic code.
+- **New public API:** `LuaScriptsAttribute`, `LuaScript`, `LuaScriptSet`, `LuaEngine.Load(LuaScript, …)`, `LuaPackageOptions.Scripts`, and the namespace `Looah.CompilerServices`.
+- **Evidence** (AMD Ryzen 7 8745HS, .NET 10.0.16, Linux; `ScriptBenchmarks`, medians of 3 launches of 6 iterations, 2 rounds for what is compared with 5ad95cc):
+  - **Build-time code against the interpreter, under the JIT:** loops 0.39, closures 0.67, tailcalls 0.67, fib 0.69, frame_events 0.69, nbody 0.71, spectral 0.72, frame_particles 0.78, frame_ui 0.80, coroutines 0.86, pcall_ok 0.88, frame_ai 0.88, strings 0.91, pcall_error 0.95 of its time. That is the IL tier's speed, within 5% for all but nbody (0.63 there). Allocations are the same.
+  - **Under NativeAOT** (`Looah.AotHarness bench`, a stopwatch, one run): loops 0.42, bitops 0.51, fib 0.60, nbody 0.60, closures 0.65, tailcalls 0.65, frame_particles 0.67, frame_events 0.69, spectral 0.71, frame_ui 0.76, frame_ai 0.89, strings 0.91. Scripts that spend their time in the string library gain nothing.
+  - **The interpreter and the IL tier** take 0.97 to 1.02 and 0.96 to 1.03 of the time before.
+  - **Loading** costs 8% more than from source: nbody 50.1 against 46.4 µs, and 113 against 108 KB.
+  - **Size:** the corpus and the bench scripts, 281 KB of Lua, add 3.5 MB to a NativeAOT binary. The corpus alone, 267 KB, becomes 8.1 MB of C# and 1.45 MB more of IL, and adds about 2 to 3 s to its project's build.
+  - **Behaviour:** the corpus and the official suite pass on generated code, and the harness prints the same under NativeAOT and the JIT.
+- **Revisit if:** hosts can't ship their scripts' text, load time shows, or size keeps real script sets from being compiled.

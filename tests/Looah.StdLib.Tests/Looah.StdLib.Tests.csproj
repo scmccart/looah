@@ -5,6 +5,7 @@
     <Compile Include="../Looah.Runtime.Tests/TestTier.cs" Link="TestTier.cs" />
     <!-- For the guide's samples. -->
     <ProjectReference Include="../../src/Looah.Generators/Looah.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <AdditionalFiles Include="scripts/**/*.lua" />
   </ItemGroup>
   <ItemGroup>
     <!-- The flyweights spike's frame workloads, with their PUC-Rio checksums after 300 frames (D-041). -->

@@ -11,6 +11,9 @@
     <ProjectReference Include="../Looah.Runtime/Looah.Runtime.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Using Include="Looah.CompilerServices" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- For LuaIlCompilerOptions.ThrowOnFailure. -->
     <InternalsVisibleTo Include="Looah.Runtime.Tests" />
     <InternalsVisibleTo Include="Looah.StdLib.Tests" />

@@ -1,23 +1,48 @@
-namespace Looah;
+using System.ComponentModel;
+
+namespace Looah.CompilerServices;
 
 /// <summary>
-/// A compiled function (add-il-tier D1): runs the frame on top of <paramref name="thread"/>, from its saved pc, with its
-/// registers in the thread's stack.
+/// A compiled function (add-il-tier D1), for looah's compilers only: runs the frame on top of <paramref name="thread"/>,
+/// from its saved pc, with its registers in the thread's stack.
 /// </summary>
-internal delegate CompiledResult CompiledFunction(LuaThread thread);
+[EditorBrowsable(EditorBrowsableState.Never)]
+public delegate CompiledResult CompiledFunction(LuaThread thread);
 
-/// <summary>What the code of a function is bound to.</summary>
-internal sealed class CompiledData(LuaValue[] constants, int sites)
+/// <summary>
+/// What the code of a function is bound to, for looah's compilers only. The classes that have the code generated at build
+/// time derive from it.
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public class CompiledData
 {
     /// <summary>The function's constants.</summary>
-    public readonly LuaValue[] Constants = constants;
+    internal readonly LuaValue[] Constants;
 
     /// <summary>One for each instruction with a string constant for its key.</summary>
-    public readonly FieldSite[] Sites = new FieldSite[sites];
+    internal readonly FieldSite[] Sites;
+
+    /// <summary>Makes what the code of a function in a script is bound to.</summary>
+    /// <param name="functions">The script's functions.</param>
+    /// <param name="index">The function.</param>
+    /// <param name="sites">How many of its instructions have a <see cref="FieldSite"/>.</param>
+    protected CompiledData(CompiledFunctions functions, int index, int sites)
+        : this((functions ?? throw new ArgumentNullException(nameof(functions))).ConstantsOf(index), sites)
+    {
+    }
+
+    internal CompiledData(LuaValue[] constants, int sites)
+    {
+        Constants = constants;
+        Sites = new FieldSite[sites];
+    }
 }
 
-/// <summary>How a compiled function ended. Compiled code tests for <see cref="Returned"/>, which is 0.</summary>
-internal enum CompiledResult
+/// <summary>
+/// How a compiled function ended, for looah's compilers only. Compiled code tests for <see cref="Returned"/>, which is 0.
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public enum CompiledResult
 {
     /// <summary>The frame, a call's (<see cref="FrameKind.Call"/>), returned: it is popped and its results are in place.</summary>
     Returned,
@@ -42,41 +67,37 @@ internal enum CompiledResult
 }
 
 /// <summary>
-/// The compiled form of a function, which the function holds. When it is collected, its room in the engine's
-/// <see cref="CompiledRoom"/> is given back.
+/// The compiled form of a function, which the function holds.
 /// </summary>
-internal sealed class CompiledCode
+/// <param name="function">The code.</param>
+/// <param name="entries">For each pc, whether the code can be entered there.</param>
+/// <param name="lease">The room it takes, alone or with the other functions of a script generated at build time.</param>
+internal sealed class CompiledCode(CompiledFunction function, bool[] entries, CompiledLease lease)
 {
-    private readonly CompiledRoom _room;
-    private readonly long _size;
-
-    /// <param name="function">The code.</param>
-    /// <param name="entries">For each pc, whether the code can be entered there.</param>
-    /// <param name="room">Where <paramref name="size"/> bytes were taken for it.</param>
-    /// <param name="size">The estimated size.</param>
-    public CompiledCode(CompiledFunction function, bool[] entries, CompiledRoom room, long size)
-    {
-        Function = function;
-        Entries = entries;
-        _room = room;
-        _size = size;
-    }
-
-    ~CompiledCode() => _room.Release(_size);
+    // Collected with what holds it.
+    private readonly CompiledLease _lease = lease;
 
     /// <summary>The code.</summary>
-    public CompiledFunction Function { get; }
+    public CompiledFunction Function { get; } = function;
 
     /// <summary>
     /// For each pc, whether <see cref="Function"/> can be entered there: the start, every jump target, and after every
     /// instruction that can leave (add-il-tier D2). A frame saved elsewhere goes on in the interpreter to the next one.
     /// </summary>
-    public bool[] Entries { get; }
+    public bool[] Entries { get; } = entries;
+}
+
+/// <summary>Room taken for the code of a function or a script. When it is collected, <paramref name="room"/> gets it back.</summary>
+/// <param name="room">Where <paramref name="size"/> bytes were taken.</param>
+/// <param name="size">The estimated size of the code.</param>
+internal sealed class CompiledLease(CompiledRoom room, long size)
+{
+    ~CompiledLease() => room.Release(size);
 }
 
 /// <summary>
 /// How much compiled code an engine may still hold. An object of its own, without a reference to the engine, since the
-/// finalizers of <see cref="CompiledCode"/> and the thread that compiles use it. Script memory
+/// finalizers of <see cref="CompiledLease"/> and the thread that compiles use it. Script memory
 /// (<see cref="LuaEngineOptions.MaxMemory"/>) doesn't count compiled code: a script would then run out of it in one tier
 /// and not in the other (D5).
 /// </summary>

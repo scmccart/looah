@@ -7,6 +7,9 @@ namespace Looah.Generators;
 /// <summary>A place in the source, without the syntax tree a <see cref="Location"/> would hold.</summary>
 internal sealed record SourcePlace(string Path, TextSpan Span, LinePositionSpan Lines)
 {
+    /// <summary>For models that are only printed, so that a move in the source prints nothing again.</summary>
+    public static readonly SourcePlace None = new("", default, default);
+
     public static SourcePlace Of(ISymbol symbol, SourcePlace fallback)
     {
         var location = symbol.Locations.FirstOrDefault(l => l.IsInSource);
@@ -30,7 +33,16 @@ internal sealed record Problem(DiagnosticDescriptor Rule, SourcePlace Place, str
     /// <summary>Whether a host can suppress it at its place, so that it has to be located in the code itself.</summary>
     public bool IsWarning => Rule.DefaultSeverity == DiagnosticSeverity.Warning;
 
-    public Diagnostic ToDiagnostic() => Diagnostic.Create(Rule, Place.ToLocation(), Message);
+    /// <summary>Reports a problem, if there is one: what a generator registers for its problems.</summary>
+    public static void Report(SourceProductionContext context, Problem? problem)
+    {
+        if (problem is not null)
+        {
+            context.ReportDiagnostic(problem.ToDiagnostic());
+        }
+    }
+
+    public Diagnostic ToDiagnostic() =>Diagnostic.Create(Rule, Place.ToLocation(), Message);
 
     public Diagnostic ToDiagnostic(ILookup<string, SyntaxTree> trees) => Diagnostic.Create(Rule, Place.ToLocation(trees), Message);
 }
@@ -54,6 +66,11 @@ internal static class Diagnostics
     public static readonly DiagnosticDescriptor Enum = Rule("LUA011", "Enum can't be given to Lua");
     public static readonly DiagnosticDescriptor Module = Rule("LUA012", "Class can't be a Lua module");
     public static readonly DiagnosticDescriptor Contract = Rule("LUA013", "Interface can't be a Lua contract");
+
+    public static readonly DiagnosticDescriptor Scripts = Rule("LUA014", "Class can't be a set of Lua scripts");
+    public static readonly DiagnosticDescriptor ScriptSyntax = Rule("LUA015", "Lua script has a syntax error");
+    public static readonly DiagnosticDescriptor ScriptText = Rule("LUA016", "Lua script isn't UTF-8 text");
+    public static readonly DiagnosticDescriptor LongFunction = Rule("LUA017", "Lua function is too long to compile", DiagnosticSeverity.Info);
 
     private static DiagnosticDescriptor Rule(string id, string title, DiagnosticSeverity severity = DiagnosticSeverity.Error) =>
         new(id, title, "{0}", "Looah.Interop", severity, isEnabledByDefault: true);

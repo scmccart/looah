@@ -132,8 +132,8 @@ public static class OfficialSuite
             var output = new StreamOutput(printed);
             using var engine = tier.Create(new LuaEngineOptions { Output = output });
             Open(engine, directory, output);
-            engine.Call(Compile(engine, Encoding.UTF8.GetBytes(Setup), "=setup"));
-            return file.Drive(engine, Compile(engine, source, "@" + file.Name)) is { } problem
+            engine.Call(Compile(tier, engine, Encoding.UTF8.GetBytes(Setup), "=setup"));
+            return file.Drive(engine, Compile(tier, engine, source, "@" + file.Name)) is { } problem
                 ? Fail(problem, null)
                 : new OfficialResult.Passed(Text());
         }
@@ -163,8 +163,8 @@ public static class OfficialSuite
         engine.Open(Conformance.HostLibraries(files, io, TimeZoneInfo.Utc, new NoEnvironment(), new NoProcess()));
     }
 
-    private static LuaFunction Compile(LuaEngine engine, byte[] source, string chunkName) =>
-        engine.Load(source, chunkName) switch
+    private static LuaFunction Compile(Tier tier, LuaEngine engine, byte[] source, string chunkName) =>
+        tier.Load(engine, source, chunkName) switch
         {
             LuaLoadResult.Loaded loaded => loaded.Function,
             LuaLoadResult.Rejected rejected => throw new LuaException(

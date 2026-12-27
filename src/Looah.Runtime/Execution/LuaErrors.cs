@@ -412,7 +412,7 @@ internal static class LuaErrors
                     break;
                 case OpCode.Jmp:
                 {
-                    var dest = pc + 1 + Instruction.GetSBx(i);
+                    var dest = Instruction.TargetOf(i, pc);
                     if (pc < dest && dest <= end)
                     {
                         // The register was just tested for nil (FuncState.JumpOnNil): this may be a ?? b or a?.b

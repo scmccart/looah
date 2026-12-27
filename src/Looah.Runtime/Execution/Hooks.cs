@@ -21,7 +21,7 @@ internal interface IHookMode
     static abstract bool Tiered { get; }
 }
 
-/// <summary>The loop for a thread with no hook, in an engine without a compiler: no tests.</summary>
+/// <summary>The loop for a thread with no hook, in an engine without compiled code: no tests.</summary>
 internal readonly struct HooksOff : IHookMode
 {
     public static bool Enabled => false;
@@ -40,7 +40,7 @@ internal readonly struct HooksOn : IHookMode
     public static bool Tiered => true;
 }
 
-/// <summary>The loop for a thread with no hook, in an engine with a compiler (<see cref="LuaEngineOptions.Compiler"/>).</summary>
+/// <summary>The loop for a thread with no hook, in an engine that can have compiled code (<see cref="LuaEngine.RunsCompiled"/>).</summary>
 internal readonly struct Tiered : IHookMode
 {
     public static bool Enabled => false;

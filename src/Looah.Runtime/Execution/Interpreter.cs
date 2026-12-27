@@ -146,7 +146,7 @@ internal static class Interpreter
                     {
                         Execute<HooksOn>(thread, stopDepth);
                     }
-                    else if (engine.Options.Compiler is null)
+                    else if (!engine.RunsCompiled)
                     {
                         Execute<HooksOff>(thread, stopDepth);
                     }
@@ -1580,7 +1580,7 @@ internal static class Interpreter
     /// loop runs the JMP, which is the same jump.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int TakeJump(uint[] code, int pc) => pc + 1 + Instruction.GetSBx(code[pc]);
+    internal static int TakeJump(uint[] code, int pc) => Instruction.TargetOf(code[pc], pc);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ref LuaValue RK(ref LuaValue regs, LuaValue[] k, int x) =>
@@ -1765,10 +1765,14 @@ internal static class Interpreter
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static CompiledCode? Compile(LuaThread th, LuaProto proto, bool counting)
     {
-        // Deep on the .NET stack the code couldn't start, and the JIT, which may run on this thread, needs room as well.
-        if (proto.CompiledFor(counting) is null && CompiledOps.HasStack(th.Engine))
+        if (th.Engine.Options.Compiler is not { } compiler)
         {
-            th.Engine.Options.Compiler!.Request(th.Engine, proto, counting);
+            proto.Heat = int.MaxValue;   // the loop is here for code generated at build time, which this function hasn't
+        }
+        else if (proto.CompiledFor(counting) is null && CompiledOps.HasStack(th.Engine))
+        {
+            // Deep on the .NET stack the code couldn't start, and the JIT, which may run on this thread, needs room as well.
+            compiler.Request(th.Engine, proto, counting);
         }
 
         return proto.CompiledFor(counting);

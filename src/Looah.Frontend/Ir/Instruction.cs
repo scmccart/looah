@@ -90,6 +90,13 @@ internal static class Instruction
     public static bool IsTest(OpCode op) =>
         op is OpCode.Eq or OpCode.Lt or OpCode.Le or OpCode.Test or OpCode.TestSet or OpCode.TForLoop;
 
+    /// <summary>Whether <paramref name="op"/> needs the running function itself: its upvalues, its environment or its functions.</summary>
+    public static bool UsesClosure(OpCode op) =>
+        op is OpCode.GetGlobal or OpCode.SetGlobal or OpCode.GetUpval or OpCode.SetUpval or OpCode.Closure;
+
+    /// <summary>Where the jump <paramref name="i"/> at <paramref name="pc"/> goes: an instruction with an sBx.</summary>
+    public static int TargetOf(uint i, int pc) => pc + 1 + GetSBx(i);
+
     /// <summary>Gets the opcode. A word that is not an instruction (after a <see cref="OpCode.SetList"/> with C = 0) may give any value.</summary>
     public static OpCode GetOp(uint i) => (OpCode)(i & 0x3F);
 

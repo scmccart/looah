@@ -13,16 +13,24 @@ internal static class ScriptTimer
     private static readonly TimeSpan _warmup = TimeSpan.FromMilliseconds(700);
     private static readonly TimeSpan _sample = TimeSpan.FromMilliseconds(50);
 
-    /// <summary>Prints each script's median time per call in microseconds, and the bytes it allocates per call.</summary>
+    /// <summary>
+    /// Prints each script's median time per call in microseconds, and the bytes it allocates per call, interpreted and as
+    /// the C# generated from it.
+    /// </summary>
     public static void Run()
     {
-        var scripts = Path.Combine(AppContext.BaseDirectory, "Scripts");
-        foreach (var path in Directory.EnumerateFiles(scripts, "*.lua").Order(StringComparer.Ordinal))
+        foreach (var script in BenchScripts.All.OrderBy(script => script.Name, StringComparer.Ordinal))
+        {
+            Time(script.Name, engine => engine.Load(script.Source.ToArray(), script.ChunkName));
+            Time(script.Name + " build-time", engine => engine.Load(script));
+        }
+
+        static void Time(string name, Func<LuaEngine, LuaLoadResult> load)
         {
             var engine = new LuaEngine();
             engine.Open(LuaLibraries.Safe);
             engine.Open(LuaLibraries.Package(LuaModuleSources.FromFileSystem(new LuaMemoryFileSystem())));
-            engine.Call(((LuaLoadResult.Loaded)engine.Load(File.ReadAllBytes(path), "=bench")).Function);
+            engine.Call(((LuaLoadResult.Loaded)load(engine)).Function);
             var bench = engine.Globals[engine.CreateString("bench")];
 
             var (calls, elapsed) = CallFor(engine, bench, _warmup);
@@ -43,7 +51,7 @@ internal static class ScriptTimer
             var bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / (Samples * perSample);
             Array.Sort(times);
             Console.WriteLine(string.Create(
-                CultureInfo.InvariantCulture, $"{Path.GetFileNameWithoutExtension(path),-16} {times[Samples / 2],12:F1} us {bytes,12} B"));
+                CultureInfo.InvariantCulture, $"{name,-27} {times[Samples / 2],12:F1} us {bytes,12} B"));
         }
     }
 

@@ -60,7 +60,8 @@ foreach (var name in Conformance.Scripts())
 
 // The official Lua 5.1 suite (add-official-test-suite 5.1), with the counts the milestone reports give. What the files
 // print isn't shown: it holds timings and addresses.
-foreach (var tier in Tier.All)
+// It isn't compiled here: Looah.Generators.Tests does that.
+foreach (var tier in Tier.All.Where(tier => tier.Compiled.Count == 0))
 {
     var (passed, whole) = (0, 0);
     foreach (var file in OfficialSuite.Files)
@@ -94,15 +95,20 @@ foreach (var category in OfficialSuite.Skips.Where(skip => !skip.IsWholeFile).Gr
 
 foreach (var name in new[] { "fib", "loops", "closures", "strings", "nbody", "spectral", "tailcalls" })
 {
+    var script = Looah.AotHarness.BenchScripts.All[name];
+    Console.WriteLine($"{name,-11} {Bench(engine => engine.Load(script.Source.ToArray(), script.ChunkName)):R}");
+    Console.WriteLine($"{name,-11} {Bench(engine => engine.Load(script)):R} build-time");
+}
+
+static double Bench(Func<LuaEngine, LuaLoadResult> load)
+{
     var engine = new LuaEngine();
     var math = engine.CreateTable();
     math[engine.CreateString("sqrt")] = engine.CreateFunction("sqrt", static (ref LuaCallContext c) => c.Return(Math.Sqrt(c.CheckNumber(0))));
     math[engine.CreateString("pi")] = Math.PI;
     engine.Globals[engine.CreateString("math")] = math;
-    var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Scripts", name + ".lua"));
-    engine.Call(((LuaLoadResult.Loaded)engine.Load(source, "=" + name)).Function);
-    var result = engine.Call(engine.Globals[engine.CreateString("bench")]);
-    Console.WriteLine($"{name,-11} {result.AsNumber():R}");
+    engine.Call(((LuaLoadResult.Loaded)load(engine)).Function);
+    return engine.Call(engine.Globals[engine.CreateString("bench")]).AsNumber();
 }
 
 // Typed calls and conversions (add-coroutines-and-host-calls 4.1, 4.2): the typeof folds, enums through Unsafe.As, the
