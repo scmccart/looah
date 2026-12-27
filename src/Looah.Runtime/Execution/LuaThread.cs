@@ -840,4 +840,20 @@ internal struct CallInfo
     /// function's continuation has that function's own frame instead.
     /// </summary>
     public readonly bool HasProtectedCallLevel => Protected && Kind != FrameKind.Continue;
+
+    /// <summary>Makes this the frame of a call that is about to start. <see cref="Continuation"/> is not a Lua frame's.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Start(LuaClosure closure, int func, int @base, int top, int results, FrameKind kind)
+    {
+        Function = closure;
+        Func = func;
+        Base = @base;
+        Top = top;
+        Pc = 0;
+        Results = results;
+        TailCalls = 0;
+        Aux = 0;
+        Kind = kind;
+        Protected = false;
+    }
 }

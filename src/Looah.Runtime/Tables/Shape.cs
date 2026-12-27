@@ -23,13 +23,14 @@ internal sealed class ShapeTree
 
     private int _count = 1;   // the root
     private int _recountedAt = -1;
+    private int _lastId;
 
     /// <summary>Creates a tree with an empty root.</summary>
     public ShapeTree(int maxShapes = DefaultMaxShapes)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxShapes, 1);
         MaxShapes = maxShapes;
-        Root = new Shape(this, null, []);
+        Root = new Shape(this, null, [], ++_lastId);
     }
 
     /// <summary>The engine's budget, which tables made with this tree charge; null in tests of the tree alone.</summary>
@@ -52,7 +53,8 @@ internal sealed class ShapeTree
             return existing;
         }
 
-        if (from.Count >= MaxKeys || !from.HasRoomForTransition(key))
+        // Out of ids only after two billion layouts: a script can't get one used twice (Shape.Id).
+        if (from.Count >= MaxKeys || _lastId == int.MaxValue || !from.HasRoomForTransition(key))
         {
             return null;
         }
@@ -77,7 +79,7 @@ internal sealed class ShapeTree
 
         // Not charged: whether a dropped shape is made again depends on .NET's collector, and a refusal must not. The
         // tree is capped, and a trace counts the shapes that tables use.
-        var next = new Shape(this, from, [.. from.Keys, key]);
+        var next = new Shape(this, from, [.. from.Keys, key], ++_lastId);
         from.AddTransition(key, next);
         _count++;
         return next;
@@ -97,12 +99,19 @@ internal sealed class Shape
     /// <summary>The last trace that visited this shape (<see cref="MemoryTrace"/>).</summary>
     internal int MemoryMark;
 
-    internal Shape(ShapeTree tree, Shape? parent, LuaString[] keys)
+    internal Shape(ShapeTree tree, Shape? parent, LuaString[] keys, int id)
     {
         Tree = tree;
         Parent = parent;
         Keys = keys;
+        Id = id;
     }
+
+    /// <summary>
+    /// A number from 1 that no other shape of the tree has or had, even once this one is collected. Compiled code
+    /// remembers it in place of the shape (<see cref="FieldSite"/>).
+    /// </summary>
+    public int Id { get; }
 
     /// <summary>The tree this shape belongs to.</summary>
     public ShapeTree Tree { get; }

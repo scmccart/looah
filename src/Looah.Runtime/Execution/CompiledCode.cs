@@ -6,6 +6,16 @@ namespace Looah;
 /// </summary>
 internal delegate CompiledResult CompiledFunction(LuaThread thread);
 
+/// <summary>What the code of a function is bound to.</summary>
+internal sealed class CompiledData(LuaValue[] constants, int sites)
+{
+    /// <summary>The function's constants.</summary>
+    public readonly LuaValue[] Constants = constants;
+
+    /// <summary>One for each instruction with a string constant for its key.</summary>
+    public readonly FieldSite[] Sites = new FieldSite[sites];
+}
+
 /// <summary>How a compiled function ended. Compiled code tests for <see cref="Returned"/>, which is 0.</summary>
 internal enum CompiledResult
 {

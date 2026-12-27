@@ -616,18 +616,34 @@ internal static class Interpreter
     {
         var @base = PrepareFrame(thread, closure, func, nargs);
         var depth = thread.PushFrame();
-        ref var ci = ref thread.Frames[depth];
-        ci.Function = closure;
-        ci.Func = func;
-        ci.Base = @base;
-        ci.Top = @base + closure.Proto.MaxStack;
-        ci.Pc = 0;
-        ci.Results = results;
-        ci.TailCalls = 0;
-        ci.Aux = 0;
-        ci.Kind = kind;
-        ci.Protected = false;
+        thread.Frames[depth].Start(closure, func, @base, @base + closure.Proto.MaxStack, results, kind);
         return depth;
+    }
+
+    /// <summary>
+    /// <see cref="PushLuaFrame"/> of a call instruction with <paramref name="nargs"/> written in it, in the usual case: no
+    /// varargs, and room in both arrays. Returns false, having done nothing, in any other.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool TryPushLuaFrame(LuaThread thread, LuaClosure closure, int func, int nargs, int results)
+    {
+        var p = closure.Proto;
+        var depth = thread.Depth + 1;
+        var frames = thread.Frames;
+        var @base = func + 1;
+        var top = @base + p.MaxStack;
+        if (p.Varargs != VarargKind.None || (uint)depth >= (uint)frames.Length || top > thread.Stack.Length)
+        {
+            return false;
+        }
+
+        // As in PrepareFrame. Arguments past the parameters are among the caller's registers, so in the stack too.
+        var from = @base + Math.Min(nargs, p.NumParams);
+        LuaThread.Clear(MemoryMarshal.CreateSpan(
+            ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(thread.Stack), from), Math.Max(top, @base + nargs) - from));
+        thread.Depth = depth;
+        frames[depth].Start(closure, func, @base, top, results, FrameKind.Call);
+        return true;
     }
 
     /// <summary>Pushes a frame for a Lua metamethod, placed above the running frame's registers (design D2).</summary>
@@ -1662,10 +1678,26 @@ internal static class Interpreter
             moving[destination + j] = moving[func + j];
         }
 
-        var newBase = PrepareFrame(th, callee, destination, nargs);
+        // What the replaced frame used, including open arguments past its top, is cleared with the new one's registers.
+        var used = Math.Max(oldTop, func + 1 + nargs);
+        var p = callee.Proto;
+        int newBase;
+        if (p.Varargs == VarargKind.None)
+        {
+            newBase = destination + 1;
+            var newTop = newBase + p.MaxStack;
+            th.EnsureStack(newTop);
+            th.ClearSlots(newBase + Math.Min(nargs, p.NumParams), Math.Max(newTop, used));
+        }
+        else
+        {
+            newBase = PrepareVarargFrame(th, callee, destination, nargs);
+            th.ClearSlots(newBase + p.MaxStack, used);
+        }
+
         ci.Function = callee;
         ci.Base = newBase;
-        ci.Top = newBase + callee.Proto.MaxStack;
+        ci.Top = newBase + p.MaxStack;
         ci.Pc = 0;
 
         // Saturates, so a very long chain of tail calls can't wrap the count (it only feeds tracebacks).
@@ -1674,8 +1706,6 @@ internal static class Interpreter
             ci.TailCalls++;
         }
 
-        // What the replaced frame used above the new one, including open arguments past its top.
-        th.ClearSlots(ci.Top, Math.Max(oldTop, func + 1 + nargs));
         return newBase;
     }
 
