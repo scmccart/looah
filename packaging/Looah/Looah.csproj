@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The package Looah. The references only make sure that what Looah.nuspec lists is built. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Looah.StdLib/Looah.StdLib.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../src/Looah.Generators/Looah.Generators.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

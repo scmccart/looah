@@ -1541,3 +1541,18 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **Size:** the corpus and the bench scripts, 281 KB of Lua, add 3.5 MB to a NativeAOT binary. The corpus alone, 267 KB, becomes 8.1 MB of C# and 1.45 MB more of IL, and adds about 2 to 3 s to its project's build.
   - **Behaviour:** the corpus and the official suite pass on generated code, and the harness prints the same under NativeAOT and the JIT.
 - **Revisit if:** hosts can't ship their scripts' text, load time shows, or size keeps real script sets from being compiled.
+
+## Releases
+
+### D-103 Two packages: Looah, and the optional Looah.IlTier
+- **Decided** (`add-packages`):
+  - **`Looah` has the front end, the runtime, the standard library and the generators.** The runtime uses the front end's internals, and generated code calls the runtime's helpers, so they must be of one version. In one package they always are. Opening the standard library stays the host's choice, whatever is in the package.
+  - **`Looah.IlTier` is a package of its own,** as it is an assembly of its own (D-034), and depends on exactly its version of `Looah`, whose internals it uses.
+  - **Symbols are in the assemblies.** GitHub Packages takes no symbol packages.
+  - **The contents are a hand-written `.nuspec`** in `packaging/`, since a project file can't express the exact dependency without relying on NuGet's internal targets.
+  - **Pushes to `main` publish previews to GitHub Packages.** Only releases go to nuget.org, where a version can't be deleted. It is reached by trusted publishing, without a stored key.
+- **Alternatives:**
+  - One package per assembly: `Looah.Frontend` would have no public type, and NuGet would accept versions that don't fit together.
+  - Everything in one package: hosts that can't use dynamic code would ship the compiler too, unless they trim.
+- **Evidence:** `tools/pack.sh` installs both in a project outside the repository, which runs under the JIT and as a NativeAOT binary, using each generator. `Looah` is 0.8 MB and `Looah.IlTier` 30 KB.
+- **Revisit if:** hosts want the runtime without the standard library.

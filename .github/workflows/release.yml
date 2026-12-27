@@ -10,12 +10,34 @@
 # Contents and Pull requests read/write on this repo): pull requests opened
 # with GITHUB_TOKEN trigger no workflows, and the release pull request needs
 # CI and the title check.
+#
+# Each push then publishes the packages (packaging/):
+#
+# - a push that made a release: its version, from its tag, to GitHub Packages
+#   and then to nuget.org;
+# - any other: a preview, such as 0.1.1-preview.42, to GitHub Packages only.
+#   Pushes in quick succession may share the last one's.
+#
+# If publishing a release fails, use "Re-run failed jobs". Re-running all jobs
+# wouldn't find the release, as it exists by then: run the workflow by hand
+# with its tag instead. What was already published is skipped.
+#
+# nuget.org is skipped until the repository variable NUGET_USER has the name
+# of the nuget.org profile that publishes. It takes no stored key: nuget.org
+# must have a trusted publishing policy for this repository, `release.yml` and
+# the environment `nuget.org`. Restrict that environment to main in the
+# repository's settings, so that no other branch's workflow can publish.
 
 name: Release
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The tag of a release whose packages are to be published, such as v0.1.0'
+        required: true
 
 permissions:
   contents: read
@@ -27,9 +49,9 @@ concurrency:
 
 jobs:
   release-please:
+    if: github.event_name == 'push'
     runs-on: ubuntu-26.04
     outputs:
-      created: ${{ steps.release.outputs.release_created }}
       tag: ${{ steps.release.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@v5
@@ -38,3 +60,79 @@ jobs:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+  github-packages:
+    needs: release-please
+    # Skipped is what release-please is when the workflow is run by hand.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && contains(fromJSON('["success", "skipped"]'), needs.release-please.result) }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ inputs.tag || needs.release-please.outputs.tag }}   # empty for a preview
+    outputs:
+      tag: ${{ env.TAG }}
+    steps:
+      # A release is built from its tag, as main may have moved on.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG && format('refs/tags/{0}', env.TAG) || github.sha }}
+          fetch-depth: 0
+      # Before anything of the tag's runs: a tag can be on any commit.
+      - name: Check that the commit is on main
+        run: git merge-base --is-ancestor HEAD origin/main
+      - name: Choose the version
+        run: |
+          if [[ -z "$TAG" ]]; then
+            version="$(tools/package-version.sh preview "$GITHUB_RUN_NUMBER")"
+          else
+            version="$(tools/package-version.sh release)"
+            if [[ "$TAG" != "v$version" ]]; then
+              echo "::error::The tag's sources have version $version"
+              exit 1
+            fi
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet test --solution Looah.slnx -c Release
+      - name: Make and check the packages
+        run: tools/pack.sh "$VERSION"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: artifacts/packages/*.nupkg
+          if-no-files-found: error
+          overwrite: true
+      - name: Push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
+        run: dotnet nuget push 'artifacts/packages/*.nupkg' --source "$SOURCE" --api-key "$TOKEN" --skip-duplicate
+
+  nuget-org:
+    needs: github-packages
+    # !cancelled() because release-please, further up, may have been skipped.
+    if: ${{ !cancelled() && needs.github-packages.result == 'success' && needs.github-packages.outputs.tag != '' && vars.NUGET_USER != '' }}
+    runs-on: ubuntu-26.04
+    environment: nuget.org
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Push
+        env:
+          KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push 'packages/*.nupkg' --source https://api.nuget.org/v3/index.json --api-key "$KEY" --skip-duplicate
