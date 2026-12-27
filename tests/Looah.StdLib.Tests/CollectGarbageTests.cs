@@ -97,6 +97,7 @@ public sealed class CollectGarbageTests
     public void Gcinfo_falls_when_the_garbage_of_a_loop_is_collected()
     {
         var lua = new Lua();
+        GC.Collect(); // waits for a background collection that an earlier test started: its end lowers gcinfo without counting
         var before = GC.CollectionCount(0);
         var turns = lua.Engine.Call(lua.Compile("""
             local bytes, turns = gcinfo(), 0
