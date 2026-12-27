@@ -178,10 +178,10 @@ internal static class CompiledOps
 
     /// <summary>SETGLOBAL of a name that is where it was, as <see cref="GetGlobal"/>, unless a metamethod may have a say.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool SetGlobal(ref LuaValue from, LuaClosure closure, ref LuaValue name, ref FieldSite site)
+    public static bool SetGlobal(LuaThread th, ref LuaValue from, LuaClosure closure, ref LuaValue name, ref FieldSite site)
     {
         var env = closure.Env;
-        return env.HasNodeAt(name.StringUnchecked, ref site) && SetInPlace(env, ref env.NodeAt(ref site), ref from);
+        return env.HasNodeAt(name.StringUnchecked, ref site) && SetInPlace(th, env, ref env.NodeAt(ref site), ref from);
     }
 
     // Gets the field when no metamethod can have a say. The instruction is then done, without a look at whether the loop is
@@ -213,11 +213,12 @@ internal static class CompiledOps
     }
 
     // Writes to a slot that has the key, unless the value is absent and __newindex may be asked, or the table's cached
-    // metamethods must be dropped.
+    // metamethods must be dropped. With a metatable, the interpreter looks at whether the loop is to be left even if no
+    // metamethod ran, so the slow path does it here.
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool SetInPlace(LuaTable table, ref LuaValue slot, ref LuaValue value)
+    private static bool SetInPlace(LuaThread th, LuaTable table, ref LuaValue slot, ref LuaValue value)
     {
-        if (table.HasMetaCache || (slot.IsNil && table.Metatable is not null))
+        if (table.HasMetaCache || (table.Metatable is not null && (slot.IsNil || th.Engine.Interrupted)))
         {
             return false;
         }
@@ -354,8 +355,8 @@ internal static class CompiledOps
 
     /// <summary>SETTABLE with a string constant for the key, as <see cref="GetField"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static bool SetField(ref LuaValue t, ref FieldSite site, ref LuaValue value) =>
-        t.TryGetTable(out var table) && table.HasFieldAt(ref site) && SetInPlace(table, ref table.FieldAt(ref site), ref value);
+    public static bool SetField(LuaThread th, ref LuaValue t, ref FieldSite site, ref LuaValue value) =>
+        t.TryGetTable(out var table) && table.HasFieldAt(ref site) && SetInPlace(th, table,ref table.FieldAt(ref site), ref value);
 
     [MethodImpl(Slow)]
     public static CompiledResult SetFieldSlow(LuaThread th, uint i, int pc, CompiledData data, int index)

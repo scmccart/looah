@@ -398,6 +398,27 @@ public sealed class FinalizerTests
         Assert.InRange(Number(lua, "n"), 30, 200);
     }
 
+    // The memory of the loop's tables is measured, which asks for the handlers. A store to a table with a metatable is where
+    // they can run, in every tier, though the key is there and no metamethod is called.
+    [Theory]
+    [InlineData("object.x = i")]
+    [InlineData("x = i")]
+    public void A_store_to_a_table_with_a_metatable_lets_handlers_run(string store)
+    {
+        var lua = New(new LuaEngineOptions { MaxMemory = 16_000_000 });
+        Run(lua, "x = 0 object = setmetatable({ x = 0 }, {}) setmetatable(_G, {}) for i = 1, 2 do proxy(function() n = n + 1 end) end");
+        Collect();
+        Run(lua, $$"""
+            local i = 0
+            while n == 0 and i < 3e6 do
+              local t = { i, i, i, i, i, i, i, i }
+              {{store}}
+              i = i + 1
+            end
+            """);
+        Assert.Equal(2, Number(lua, "n"));
+    }
+
     // All wait, and their weak keys still give them. Each gets 256 KB, and the limit is 8 MB, for what a handler adds before
     // the first measurement and again after it. While no handler runs, the measurement has them run, so none keeps its table.
     [Theory]

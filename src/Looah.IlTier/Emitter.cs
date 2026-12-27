@@ -200,11 +200,11 @@ internal sealed class Emitter
                 break;
 
             case OpCode.GetGlobal:
-                Global(pc, a, Instruction.GetBx(i), nameof(CompiledOps.GetGlobal));
+                Global(pc, a, Instruction.GetBx(i), store: false);
                 break;
 
             case OpCode.SetGlobal:
-                Global(pc, a, Instruction.GetBx(i), nameof(CompiledOps.SetGlobal));
+                Global(pc, a, Instruction.GetBx(i), store: true);
                 break;
 
             case OpCode.GetTable:
@@ -517,17 +517,24 @@ internal sealed class Emitter
         Call(helper);
     }
 
-    private void Global(int pc, int a, int name, string helper)
+    private void Global(int pc, int a, int name, bool store)
     {
-        if (TakeSite(pc))
+        if (!TakeSite(pc))
         {
-            Register(a);
-            _il.Emit(IL.Ldloc, _closure);
-            Constant(name);
-            Site(pc);
-            Call(helper);
-            _il.Emit(IL.Brfalse, Slow(pc));
+            return;
         }
+
+        if (store)
+        {
+            _il.Emit(IL.Ldarg_1);
+        }
+
+        Register(a);
+        _il.Emit(IL.Ldloc, _closure);
+        Constant(name);
+        Site(pc);
+        Call(store ? nameof(CompiledOps.SetGlobal) : nameof(CompiledOps.GetGlobal));
+        _il.Emit(IL.Brfalse, Slow(pc));
     }
 
     private void Index(int pc, int a, int b, int c)
@@ -551,6 +558,11 @@ internal sealed class Emitter
         if (named && !TakeSite(pc))
         {
             return;
+        }
+
+        if (named)
+        {
+            _il.Emit(IL.Ldarg_1);
         }
 
         Register(a);
