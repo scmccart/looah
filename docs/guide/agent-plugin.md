@@ -6,7 +6,7 @@ repository.
 | Skill | What the agent learns |
 | --- | --- |
 | `looah-embedding` | Install the packages, load and call scripts, connect your classes to Lua, run jobs, compile scripts, fix build errors |
-| `looah-sandboxing` | Run mods and other scripts you don't trust: a setup with an instruction budget, a checklist, what your own objects give away |
+| `looah-sandboxing` | Run mods and other scripts you don't trust: a setup with a time limit, a checklist, what your own objects give away |
 | `looah-scripting` | Write Lua for looah: the dialect, how bound .NET objects look to a script, errors and speed |
 
 An agent loads a skill by itself when your request fits it.

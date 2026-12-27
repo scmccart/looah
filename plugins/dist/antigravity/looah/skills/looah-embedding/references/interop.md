@@ -73,6 +73,9 @@ public sealed partial class VersionBinding
 }
 ```
 
+Here the class itself is the binding: `engine.Binding<VersionBinding>().ToLua(version)`, and for calls
+`engine.RegisterBinding<Version, VersionBinding>()`.
+
 ## Class objects, enums and generic methods
 
 ```csharp
@@ -382,4 +385,6 @@ of these, and delegates as parameters. For anything else, write an `ILuaMarshale
 Conversions are strict: a number becomes an `int` only if it is whole and fits, nil only something nullable, and `"10"` is no number.
 
 Types used with `Invoke` or `c.Argument<T>` must be registered with the engine: `RegisterBinding<X, X.LuaBinding>()`,
-`RegisterMarshaler<X, X.LuaShape>()` or `RegisterContract<IX, IXLua>()`. Types of bound members don't.
+`RegisterMarshaler<X, X.LuaShape>()` for a `[LuaTable]`, `RegisterMarshaler<X, X.LuaView>()` for a `[LuaTableView]`, or `RegisterContract<IX, IXLua>()`.
+For an array of numbers it is `RegisterMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>()`; a list as a member of a `[LuaTable]` type is
+simpler. Types of bound members need none.

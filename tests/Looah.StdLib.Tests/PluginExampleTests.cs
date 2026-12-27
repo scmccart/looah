@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -42,7 +41,8 @@ public sealed partial class PluginExampleTests
         }
 
         engine.Call(((LuaLoadResult.Loaded)loaded).Function);
-        var expected = Expected().Matches(source).Select(m => m.Groups[1].Value);
+        var expected = Expected().Matches(source).Select(m => m.Groups[1].Value).ToList();
+        Assert.NotEmpty(expected);
         Assert.Equal(expected, Encoding.UTF8.GetString(printed.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries));
     }
 
@@ -55,17 +55,29 @@ public sealed partial class PluginExampleTests
         }
     }
 
+    [Fact]
+    public void The_build_errors_are_the_guides()
+    {
+        var guide = GuideLink().Replace(Read("docs/guide/build-errors.md"), "](https://github.com/scmccart/looah/blob/main/docs/guide/$1");
+        Assert.Equal(Rows(guide), Rows(Read("plugins/src/plugins/looah/skills/looah-embedding/references/build-errors.md")));
+
+        static List<string> Rows(string page) => page.Split('\n').Where(l => l.StartsWith("| `LUA", StringComparison.Ordinal)).ToList();
+    }
+
     /// <summary>The plugin's pages, as paths from the repository's root.</summary>
     internal static IEnumerable<string> PluginPages() =>
-        Directory.GetFiles(Path.Combine(Root(), "plugins", "src"), "*.md", SearchOption.AllDirectories)
-            .Select(p => Path.GetRelativePath(Root(), p).Replace('\\', '/'))
+        Directory.GetFiles(Path.Combine(Root, "plugins", "src"), "*.md", SearchOption.AllDirectories)
+            .Select(p => Path.GetRelativePath(Root, p).Replace('\\', '/'))
             .Order(StringComparer.Ordinal);
 
     private static MatchCollection Blocks(string page) => Block().Matches(Read(page));
 
-    private static string Read(string page) => File.ReadAllText(Path.Combine(Root(), page)).ReplaceLineEndings("\n");
+    private static string Read(string page) => File.ReadAllText(Path.Combine(Root, page)).ReplaceLineEndings("\n");
 
-    private static string Root([CallerFilePath] string path = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, "..", ".."));
+    private static string Root => EmbeddingSampleTests.RepositoryRoot();
+
+    [GeneratedRegex(@"\]\(([a-z-]+\.md)")]
+    private static partial Regex GuideLink();
 
     [GeneratedRegex("```lua(?: (?<kind>syntax))?\n(?<source>.*?)```", RegexOptions.Singleline)]
     private static partial Regex Block();

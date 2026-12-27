@@ -25,7 +25,7 @@ The packages and the marketplace file SHALL be generated from `plugins/src/`, an
 
 #### Scenario: A script that never ends
 - **WHEN** an agent adds mods to a game with the sandboxing skill
-- **THEN** the skill shows a budget that a script's `pcall` can't catch, set again before each call
+- **THEN** the skill shows a time limit that a script's `pcall` can't catch, and lists where the host has to renew it
 
 #### Scenario: A build error
 - **WHEN** the build reports one of `LUA001` to `LUA017`

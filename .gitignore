@@ -5,6 +5,7 @@ artifacts/
 TestResults/
 BenchmarkDotNet.Artifacts/
 *.binlog
+__pycache__/
 
 # IDEs
 .vs/

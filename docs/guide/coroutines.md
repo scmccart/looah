@@ -104,5 +104,5 @@ Console.WriteLine(intro.Result); // 3
 - **By hand,** a function returns `c.Await(task)`.
 - **A job counts against `MaxMemory`** until it ends, and one whose task never completes doesn't end. Stop those that you no
   longer need, or dispose the scheduler or the engine, which stops all.
-- **Set an [instruction budget](untrusted-scripts.md#an-instruction-budget) before you start jobs.** A job has the hook that the main thread had
-  when it started. To renew the budget, set the same function and count again on the main thread: all jobs share it.
+- **Set the hook of a [time limit](untrusted-scripts.md#a-time-limit) or a budget before you start jobs.** A job has the hook that the main
+  thread had when it started. To renew a budget, set the same function and count again on the main thread: all jobs share it.

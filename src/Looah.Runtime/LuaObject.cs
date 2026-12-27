@@ -40,8 +40,8 @@ public abstract class LuaFunction : LuaObject
 
     /// <summary>
     /// The name the function's chunk was loaded with, as given (<c>=name</c>, <c>@file</c>, or the source text for a
-    /// string loaded without a name); <c>=[C]</c> for a .NET function. Whatever the script says, this is the name its
-    /// loader chose, so it tells which script a function is from.
+    /// string loaded without a name); <c>=[C]</c> for a .NET function. No line directive changes it, but a
+    /// script chooses the name of what it loads itself with <c>load</c>.
     /// </summary>
     public string ChunkName => this is LuaClosure closure ? closure.Proto.Chunk.Name : HostSource;
 

@@ -40,9 +40,9 @@ Console.WriteLine(intro.Result); // 3
 - **`Start(function)`** is for a job without a result. Its errors go to `HandlerError`. **`RunAsync<T>`** gives a task.
 - **Don't block on that task** with `Result` or `Wait()` on the thread that ticks: it would wait for ever.
 - **After `await scheduler.RunAsync(…)`,** code may run on the thread pool, where it must not use the engine.
-- **Only jobs can wait.** Elsewhere a method whose task isn't done raises "can only wait in a scheduled coroutine".
+- **Only jobs can wait.** Elsewhere, also in a coroutine that a script made, a method whose task isn't done raises "can only wait in a scheduled coroutine".
 - **`LuaJob.Stop()`** ends a job. Disposing the scheduler or the engine stops all.
-- **With an instruction budget,** set the hook before starting jobs, and again before each `Tick`: all jobs share its count.
+- **Set the hook of a time limit before starting jobs,** which inherit it, and renew the limit before each `Tick`. See the `looah-sandboxing` skill.
 
 ## Coroutines by hand
 

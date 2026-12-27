@@ -61,7 +61,7 @@ print(clock and "timed" or "no clock")       --> no clock
 - **`print` goes where the host sends it,** often a log, and nowhere if it set no output.
 - **`require("a.b")` finds `a/b.lua` or `a/b/init.lua`** in the host's module source. C modules and `package.loadlib` never work.
 - **Paths are relative to a root the host chose.** Absolute paths, `..` out of the root and Windows device names give
-  `nil, "path not allowed", 13`.
+  `nil`, `"<path>: path not allowed"` and 13.
 - **No precompiled code:** `string.dump` isn't there and `load` refuses bytecode.
 
 ## .NET objects
@@ -90,7 +90,8 @@ local first, count = camp.notes[1], #camp.notes
 - **Conversions are strict.** `"10"` isn't a number to a .NET method, nor `1.5` an `int`.
 - **A list property may be a copy.** If `player.items[1] = x` has no effect, change the table and assign it back:
   `local items = player.items; items[1] = x; player.items = items`.
-- **.NET exceptions are Lua errors:** `pcall` catches them.
+- **.NET exceptions are Lua errors,** and `pcall` catches them. The error value is then a userdata without a readable text, so check
+  `type(message) == "string"` before using it as one.
 
 ## Scripts that wait
 
@@ -102,8 +103,8 @@ wait(2)                                      -- two seconds of game time
 boss:taunt()
 ```
 
-This works only in a job, which the host starts. Elsewhere it is the error "can only wait in a scheduled coroutine". Nor can a script wait in a
-callback, in `table.sort`'s comparison function or in `string.gsub`'s. For the host's own update loop use `coroutine.yield`, and only as the
+This works only in a job, which the host starts. Elsewhere, also in a coroutine that the script made itself, it is the error "can only wait in a
+scheduled coroutine". Nor can a script wait in a callback, in `table.sort`'s comparison function or in `string.gsub`'s. For the host's own update loop use `coroutine.yield`, and only as the
 host documents it.
 
 ## Errors and limits
@@ -133,7 +134,7 @@ Don't wrap a main loop in `pcall` and ignore the result: the error message is th
 - **Reuse tables between frames** (`table.clear` from `require("table.clear")`, if `require` is there) and don't make closures in a loop.
 - **Join many strings with `table.concat`,** not `..` in a loop.
 - **Give objects all their fields at once,** in one constructor and one order.
-- **Keep hot loops in functions of their own,** below a few hundred lines. Very long functions can't be compiled.
+- **Keep hot loops in functions of their own,** below about 50 lines. Longer functions may not be compiled.
 
 ## More depth
 

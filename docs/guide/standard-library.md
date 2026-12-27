@@ -100,8 +100,8 @@ Console.Write(Encoding.UTF8.GetString(files.GetFile("log.txt")!)); // loaded spe
 ### Paths
 
 Every path a script passes is checked by `LuaPath.TryNormalize` before a port sees it, the same on every platform. The
-port gets a relative path with `/` separators and no `.`, `..` or empty segments. Refused, with `nil, "path not
-allowed", 13`:
+port gets a relative path with `/` separators and no `.`, `..` or empty segments. Refused, with `nil`,
+`"<path>: path not allowed"` and 13:
 
 - absolute paths, and anything starting with `/` or `\`: UNC, `\\?\` and `\\.\` paths;
 - any `:`, which covers drives and alternate data streams;

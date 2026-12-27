@@ -1,6 +1,6 @@
 ---
 name: looah-embedding
-description: 'Invoke when embedding Lua in a .NET 10 or C# application or game with looah (the Looah and Looah.IlTier NuGet packages): creating a LuaEngine, opening libraries, loading and calling scripts, exposing .NET objects, functions, events, enums and collections with [LuaObject], [LuaMember], [LuaModule], [LuaTable], [LuaTableView] or [LuaContract], running coroutines and jobs with LuaScheduler, compiling scripts with LuaIlCompiler or [LuaScripts], or handling LuaException. Also for build errors LUA001 to LUA017, for adding modding or scripting to a game, and for moving from MoonSharp, NLua or Lua-CSharp. Skip for limiting scripts you don''t trust (looah-sandboxing) and for writing the Lua itself (looah-scripting).'
+description: 'Invoke when embedding Lua in a .NET 10 or C# application or game with looah (the Looah and Looah.IlTier NuGet packages): creating a LuaEngine, opening libraries, loading and calling scripts, exposing .NET objects, functions, events, enums and collections with [LuaObject], [LuaMember], [LuaModule], [LuaTable], [LuaTableView] or [LuaContract], running coroutines and jobs with LuaScheduler, compiling scripts with LuaIlCompiler or [LuaScripts], or handling LuaException. Also for build errors LUA001 to LUA017, for adding scripting to a game or application, and for moving from MoonSharp, NLua or Lua-CSharp. For mods and other scripts you don''t trust, use looah-sandboxing as well. Skip for writing the Lua itself (looah-scripting).'
 ---
 
 # Embedding looah in a .NET host
@@ -9,7 +9,7 @@ looah is a Lua 5.1 engine with LuaJIT's extensions, written in C#. It uses sourc
 trimming. It needs **.NET 10**.
 
 It has no release yet. This skill describes the previews of 0.1.0, whose API may still change. If a name here doesn't compile, look it up in
-https://github.com/scmccart/looah/blob/main/docs/api.md.
+the installed version's own documentation, `Looah.Runtime.xml` and `Looah.StdLib.xml` in `~/.nuget/packages/looah/<version>/lib/net10.0/`.
 
 ## Install
 
@@ -66,13 +66,37 @@ Console.WriteLine(engine.Invoke<int, string>(onWave, 4)); // wave 4
 Console.WriteLine(engine.Invoke<int, string>(onWave, 5)); // range is now 7
 ```
 
-- **A new engine has no libraries,** not even `print`. `LuaLibraries.Safe` has those that reach nothing outside. Open others one by one:
-  `Io`, `OsTime`, `OsFiles`, `OsEnvironment`, `OsProcess`, `FileLoading`, `Debug`, `Environments`, and `Package` last.
+- **A new engine has no libraries,** not even `print`. `LuaLibraries.Safe` has those that reach nothing outside.
 - **`print` writes nowhere** until you set `LuaEngineOptions.Output`, for example to `new StreamOutput(Console.OpenStandardOutput())`.
 - **`Load` compiles and never throws for bad source.** The cast to `Loaded` is for scripts known to be right.
 - **Chunk names:** `"@mod.lua"` for a file, `"=name"` for anything else. Without a prefix it is taken as source text.
 - **Scripts see `snake_case` names** and only marked members.
 - **`Invoke<T1, …, TResult>`** takes the parameters' types first and the result's last. For several results it returns a tuple.
+
+## Values and tables
+
+| To | Write |
+| --- | --- |
+| Make a value | Numbers, `bool` and looah's objects convert to `LuaValue` by themselves. For text, `engine.CreateString("…")` |
+| Read a value | `IsNil`, `Type`, `AsNumber()`, `AsString()`, `AsTable()`, `AsFunction()` |
+| Get an optional function of a script | `LuaValue f = engine.Globals[engine.CreateString("on_tick")]; if (!f.IsNil) …` |
+| Use it where a `LuaFunction` is asked for, as by `CreateThread` and a scheduler | `f.AsFunction()` |
+| Make a table, and set and get entries | `engine.CreateTable()`, `table[1]`, `table[engine.CreateString("name")]`, `Length`, `foreach`. No metamethods run |
+| Load a script with globals of its own | `engine.Load(source, "@mod.lua", environmentTable)` |
+
+`Invoke` takes up to eight arguments and three results. `string`, numbers, `bool`, enums and looah's types need no registration; other types do, see
+`references/interop.md`.
+
+## Open more libraries
+
+| Scripts get | Call |
+| --- | --- |
+| `require` | `engine.Open(LuaLibraries.Package(LuaModuleSources.FromFileSystem(new LuaFolder(root))))`, after all others. `FromDictionary` takes the sources from memory |
+| `io` | `engine.Open(LuaLibraries.Io(new LuaFolder(root), new LuaIoOptions { … }))` |
+| `os.time`, `os.clock`, `os.date` | `engine.Open(LuaLibraries.OsTime(TimeProvider.System))` |
+| `os.remove`, `os.rename`; `dofile`, `loadfile` | `LuaLibraries.OsFiles(files)`; `LuaLibraries.FileLoading(files)` |
+| `os.getenv`; `os.execute`, `os.exit` | `LuaLibraries.OsEnvironment(new SystemEnvironment())`; `LuaLibraries.OsProcess(new SystemProcess())` |
+| `getfenv`, `setfenv`; `debug` | `LuaLibraries.Environments`; `LuaLibraries.Debug`. Not for scripts you don't trust |
 
 ## Handle both kinds of error
 
@@ -98,6 +122,10 @@ foreach (var source in new[] { "return 1 +", "return missing.field" })
 // mod.lua:1: unexpected symbol near '<eof>'
 // mod.lua:1: attempt to index global 'missing' (a nil value)
 ```
+
+- **Log `result.Exception?.Message` rather than `Error`,** which is the raw Lua value, and not always text.
+- **For an error that scripts should read,** throw `new LuaException("not enough gold")` or use `c.Raise`. Of any other .NET exception, a script gets
+  only a userdata.
 
 `Call` and `Invoke` throw a `LuaException` instead: `Message`, `Value` (the error object, any Lua value) and `LuaTraceback`. An exception thrown by
 a host function becomes a Lua error, and is the `InnerException` if it reaches the host.
@@ -128,7 +156,8 @@ a host function becomes a Lua error, and is the `InnerException` if it reaches t
 2. **Look things up once.** Keep the `LuaValue` of functions you call, and strings from `engine.CreateString`, in fields.
 3. **Don't keep Lua values in statics,** or in objects that several engines share.
 4. **`using` or `Dispose` each engine.** That closes scripts' files and takes their handlers off .NET events.
-5. **Set `HandlerError`** if scripts can subscribe to events or pass callbacks. Otherwise their errors are thrown into the code that raises the event.
+5. **Set `HandlerError`** if scripts can subscribe to events, or run as jobs. Otherwise their errors are thrown into the code that raises the event or
+   ticks the scheduler.
 6. **For scripts that aren't yours, read the `looah-sandboxing` skill.** By default nothing stops an endless loop.
 
 ## Scripts that take time
@@ -152,10 +181,25 @@ var sum = (LuaLoadResult.Loaded)engine.Load("local s = 0 for i = 1, 1e6 do s = s
 Console.WriteLine(engine.Call(sum.Function).AsNumber()); // 500000500000
 ```
 
-- **`LuaIlCompiler`,** above, compiles hot functions of any script while the program runs. Keep the `if`: without dynamic code, as under
+- **`LuaIlCompiler`,** above, needs the package `Looah.IlTier` and `using System.Runtime.CompilerServices;`. It compiles hot functions of any script while the program runs. Keep the `if`: without dynamic code, as under
   NativeAOT, scripts stay interpreted.
-- **`[LuaScripts("scripts")]`** on a static partial class compiles the project's own `.lua` files with it, also for NativeAOT. List them as
-  `<AdditionalFiles Include="scripts/**/*.lua" />`, and load one with `engine.Load(GameScripts.All["main"])`. Debug builds interpret them.
+- **`[LuaScripts]`** compiles the project's own `.lua` files into the program at build time, also for NativeAOT. List them as
+  `<AdditionalFiles Include="scripts/**/*.lua" />`, and mark a class:
+
+```csharp
+[LuaScripts("scripts")]
+internal static partial class GameScripts;
+```
+
+```csharp
+var engine = new LuaEngine();
+engine.Open(LuaLibraries.Safe);
+engine.Open(LuaLibraries.Package(options: new LuaPackageOptions { Scripts = GameScripts.All }));
+var main = (LuaLoadResult.Loaded)engine.Load(GameScripts.All["main"]);
+Console.WriteLine(engine.Call(main.Function).AsString()); // [start]
+```
+
+Debug builds interpret these scripts, and so does an engine with a time limit or budget, unless it has the `LuaIlCompiler` too.
 
 Measure in Release. Scripts that mostly call the standard library gain little.
 
