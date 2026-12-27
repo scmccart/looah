@@ -19,8 +19,8 @@ collectgarbage()
 flush()
 
 -- The newest first.
-do
-  for i = 1, 5 do proxy(function() log[#log + 1] = i end) end
+do local held = {}   -- until all are made, or .NET might find the first ones by itself
+  for i = 1, 5 do held[i] = proxy(function() log[#log + 1] = i end) end
 end
 collectgarbage()
 flush()
@@ -59,8 +59,8 @@ collectgarbage()
 flush()
 
 -- Errors come out of collectgarbage. The others run later.
-do
-  for i = 1, 3 do proxy(function() log[#log + 1] = i if i == 2 then error("oops", 0) end end) end
+do local held = {}
+  for i = 1, 3 do held[i] = proxy(function() log[#log + 1] = i if i == 2 then error("oops", 0) end end) end
 end
 print(pcall(collectgarbage))
 flush()
