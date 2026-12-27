@@ -24,7 +24,9 @@
 #
 # nuget.org is skipped until the repository variable NUGET_USER has the name
 # of the nuget.org profile that publishes. It takes no stored key: nuget.org
-# must have a trusted publishing policy for this repository and `release.yml`.
+# must have a trusted publishing policy for this repository, `release.yml` and
+# the environment `nuget.org`. Restrict that environment to main in the
+# repository's settings, so that no other branch's workflow can publish.
 
 name: Release
 
@@ -62,7 +64,7 @@ jobs:
   github-packages:
     needs: release-please
     # Skipped is what release-please is when the workflow is run by hand.
-    if: ${{ !cancelled() && contains(fromJSON('["success", "skipped"]'), needs.release-please.result) }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && contains(fromJSON('["success", "skipped"]'), needs.release-please.result) }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -76,6 +78,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG && format('refs/tags/{0}', env.TAG) || github.sha }}
+          fetch-depth: 0
+      # Before anything of the tag's runs: a tag can be on any commit.
+      - name: Check that the commit is on main
+        run: git merge-base --is-ancestor HEAD origin/main
       - name: Choose the version
         run: |
           if [[ -z "$TAG" ]]; then
@@ -111,6 +117,7 @@ jobs:
     # !cancelled() because release-please, further up, may have been skipped.
     if: ${{ !cancelled() && needs.github-packages.result == 'success' && needs.github-packages.outputs.tag != '' && vars.NUGET_USER != '' }}
     runs-on: ubuntu-26.04
+    environment: nuget.org
     permissions:
       id-token: write
     steps:
