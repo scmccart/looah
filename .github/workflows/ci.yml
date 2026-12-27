@@ -85,3 +85,11 @@ jobs:
         with:
           global-json-file: global.json
       - run: tools/pack.sh "$(tools/package-version.sh preview "$GITHUB_RUN_NUMBER")"
+
+  # The agent plugin's committed packages are what its sources build (D-104). The build job runs the skills' samples.
+  plugin:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: python3 tools/plugins/build_plugins.py check
+      - run: python3 -m unittest discover -s tools/plugins -v

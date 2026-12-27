@@ -1,0 +1,10 @@
+{
+  "name": "looah-plugins",
+  "owner": {
+    "name": "Sean McCarthy"
+  },
+  "description": "Agent plugins for looah, the Lua 5.1 engine for .NET: embedding it, running untrusted scripts, and writing Lua for it.",
+  "plugins": [
+    "looah"
+  ]
+}

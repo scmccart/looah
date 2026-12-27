@@ -1,0 +1,14 @@
+{
+  "name": "looah-plugins",
+  "owner": {
+    "name": "Sean McCarthy"
+  },
+  "description": "Agent plugins for looah, the Lua 5.1 engine for .NET: embedding it, running untrusted scripts, and writing Lua for it.",
+  "plugins": [
+    {
+      "name": "looah",
+      "source": "./plugins/dist/claude/looah",
+      "description": "Embed looah, the Lua 5.1 engine for .NET, in a C# application or game, run mods and other untrusted scripts safely, and write Lua for its dialect."
+    }
+  ]
+}

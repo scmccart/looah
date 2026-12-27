@@ -1556,3 +1556,17 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - Everything in one package: hosts that can't use dynamic code would ship the compiler too, unless they trim.
 - **Evidence:** `tools/pack.sh` installs both in a project outside the repository, which runs under the JIT and as a NativeAOT binary, using each generator. `Looah` is 0.8 MB and `Looah.IlTier` 30 KB.
 - **Revisit if:** hosts want the runtime without the standard library.
+
+### D-104 The agent plugin lives here, and its samples are tested
+- **Decided** (`add-agent-plugin`):
+  - **One plugin, `looah`, with three skills:** embedding, sandboxing and scripting. The person who writes a mod isn't the one who writes its host.
+  - **In this repository,** so that a change to looah and to what agents are told about it is one pull request.
+  - **Built the way of the maintainer's `agent-plugins` repository,** with its tool copied unchanged: canonical sources, and committed packages for Claude Code and Antigravity, which both install from the repository as it is.
+  - **Its C# samples are the guide's,** checked by the same test. **Its Lua samples run on looah,** and their output was recorded from LuaJIT.
+  - **No release of looah for it.** The plugin has a version of its own, raised by hand.
+- **Alternatives:**
+  - In `agent-plugins`: nothing there would notice a sample that a change here breaks.
+  - One skill for everything: an agent would read about bindings to write ten lines of Lua.
+  - Samples of its own: a second set to test, for no gain.
+- **Evidence:** `claude plugin validate` and `agy plugin validate` accept both packages.
+- **Revisit if:** `agent-plugins` changes its tool or its layout, or another agent needs a package.

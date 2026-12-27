@@ -22,7 +22,7 @@ using World = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.World;
 namespace Looah.StdLib.Tests;
 
 /// <summary>
-/// The C# samples of <c>README.md</c> and <c>docs/guide/</c>, each copied verbatim into a test here and run, with its printed
+/// The C# samples of <c>README.md</c>, <c>docs/guide/</c> and the agent plugin's skills, each copied verbatim into a test here and run, with its printed
 /// lines checked. <see cref="Every_sample_is_tested"/> fails if a page and these copies drift apart.
 /// </summary>
 public sealed partial class EmbeddingSampleTests
@@ -31,6 +31,7 @@ public sealed partial class EmbeddingSampleTests
     [
         "README.md",
         .. Directory.GetFiles(Path.Combine(RepositoryRoot(), "docs", "guide"), "*.md").Select(p => "docs/guide/" + Path.GetFileName(p)).Order(StringComparer.Ordinal),
+        .. PluginExampleTests.PluginPages(),
     ];
 
     [Theory]

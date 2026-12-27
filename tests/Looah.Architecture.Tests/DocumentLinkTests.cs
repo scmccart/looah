@@ -4,8 +4,8 @@ using System.Text.RegularExpressions;
 namespace Looah.Architecture.Tests;
 
 /// <summary>
-/// Links from <c>README.md</c> and the pages under <c>docs/</c> to files and headings of this repository lead somewhere.
-/// The readme's are absolute, since the packages show it too. Links to other sites aren't checked: that needs a network.
+/// Links from <c>README.md</c>, the pages under <c>docs/</c> and the agent plugin's to files and headings of this repository
+/// lead somewhere. The readme's and the plugin's are absolute, since both are read outside the repository too. Links to other sites aren't checked: that needs a network.
 /// </summary>
 public sealed partial class DocumentLinkTests
 {
@@ -17,15 +17,15 @@ public sealed partial class DocumentLinkTests
     [Fact]
     public void Links_lead_to_files_and_headings_that_exist()
     {
-        var pages = Directory.GetFiles(Path.Combine(Root, "docs"), "*.md", SearchOption.AllDirectories).Append(Path.Combine(Root, "README.md"));
+        var pages = Pages("docs").Concat(PagesUsedElsewhere());
         var broken = pages.SelectMany(BrokenLinks).ToList();
         Assert.True(broken.Count == 0, string.Join("\n", broken));
     }
 
     [Fact]
-    public void The_readmes_links_are_absolute()
+    public void Links_of_pages_used_elsewhere_are_absolute()
     {
-        var links = Link().Matches(Prose(Path.Combine(Root, "README.md"))).Select(m => m.Groups["to"].Value).ToList();
+        var links = PagesUsedElsewhere().SelectMany(p => Link().Matches(Prose(p))).Select(m => m.Groups["to"].Value).ToList();
         Assert.NotEmpty(links);
         Assert.All(links, l => Assert.StartsWith("https://", l, StringComparison.Ordinal));
     }
@@ -43,6 +43,10 @@ public sealed partial class DocumentLinkTests
     [InlineData("3. .NET functions and errors", "3-net-functions-and-errors")]
     [InlineData("Modules and `require`", "modules-and-require")]
     public void An_anchor_is_made_as_GitHub_does(string heading, string anchor) => Assert.Equal(anchor, Anchor(heading));
+
+    private static IEnumerable<string> PagesUsedElsewhere() => Pages("plugins/src").Append(Path.Combine(Root, "README.md"));
+
+    private static string[] Pages(string folder) => Directory.GetFiles(Path.Combine(Root, folder), "*.md", SearchOption.AllDirectories);
 
     private static IEnumerable<string> BrokenLinks(string page)
     {

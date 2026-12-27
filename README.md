@@ -81,6 +81,18 @@ Console.WriteLine(engine.Invoke<int, string>(onWave, 5)); // range is now 7
 - [The dialect](https://github.com/scmccart/looah/blob/main/docs/guide/dialect.md): what differs from plain Lua 5.1.
 - [Everything else](https://github.com/scmccart/looah/blob/main/docs/README.md): all topics, the public API and how looah is built.
 
+## For coding agents
+
+The repository has a plugin that teaches Claude Code and Antigravity to embed looah, to run untrusted scripts and to write Lua for it.
+In Claude Code:
+
+```sh
+claude plugin marketplace add scmccart/looah
+claude plugin install looah@looah-plugins
+```
+
+[The agent plugin](https://github.com/scmccart/looah/blob/main/docs/guide/agent-plugin.md) has the steps for Antigravity.
+
 ## What it doesn't do
 
 - Lua 5.2 to 5.4: no integer type, `_ENV` or `<close>`.
