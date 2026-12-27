@@ -85,7 +85,8 @@ public sealed record LuaEngineOptions
     /// <summary>
     /// Compiles hot functions while they run, or null, the default, to interpret everything. The package
     /// <c>Looah.IlTier</c> has one, which needs dynamic code (docs/embedding.md). It changes how fast scripts run and
-    /// nothing else: while a thread has a hook, such as an instruction budget, the interpreter runs it.
+    /// nothing else. It works under an instruction budget too, but a thread whose hook has line, call or return events is
+    /// interpreted.
     /// </summary>
     public LuaRuntimeCompiler? Compiler { get; init; }
 
