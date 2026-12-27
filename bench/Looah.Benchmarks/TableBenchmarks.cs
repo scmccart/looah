@@ -2,14 +2,12 @@ using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Configs;
 using Moon = MoonSharp.Interpreter;
 using LuaCs = Lua;
-using Spike = MiniVm;
 
 namespace Looah.Benchmarks;
 
 /// <summary>
-/// add-tables task 5.1: raw table workloads through each implementation's .NET table API. There is no looah
-/// interpreter yet, so this measures the tables alone. Script-level runs against all competitors come with
-/// add-interpreter. NLua isn't here: its tables live in native Lua behind P/Invoke, so it has no comparable .NET API.
+/// Raw table workloads through each implementation's .NET table API: the tables alone, without an interpreter. NLua isn't
+/// here: its tables live in native Lua behind P/Invoke, so it has no comparable .NET API.
 /// </summary>
 /// <remarks>
 /// <list type="bullet">
@@ -20,7 +18,7 @@ namespace Looah.Benchmarks;
 /// <item><c>method</c>: 100,000 method lookups through a two-level <c>__index</c> chain.</item>
 /// <item><c>churn</c>: add and remove string keys in a 300-key window, 100,000 times.</item>
 /// </list>
-/// looah's <c>method</c> uses the metatable's metamethod cache, which is how its interpreter will look methods up;
+/// looah's <c>method</c> uses the metatable's metamethod cache, which is how its interpreter looks methods up;
 /// the others look <c>__index</c> up in the metatable each time, as their raw APIs do.
 /// </remarks>
 [MemoryDiagnoser]
@@ -30,7 +28,7 @@ public class TableBenchmarks
 {
     private Impl _impl = null!;
 
-    [Params("Looah", "LooahNoShapes", "SpikeNode", "SpikeShaped", "MoonSharp", "LuaCSharp")]
+    [Params("Looah", "LooahNoShapes", "MoonSharp", "LuaCSharp")]
     public string Table { get; set; } = "";
 
     [GlobalSetup]
@@ -38,8 +36,6 @@ public class TableBenchmarks
     {
         "Looah" => new LooahImpl(shapes: true),
         "LooahNoShapes" => new LooahImpl(shapes: false),
-        "SpikeNode" => new SpikeImpl(Spike.TableLayout.Node),
-        "SpikeShaped" => new SpikeImpl(Spike.TableLayout.Shaped),
         "MoonSharp" => new MoonImpl(),
         "LuaCSharp" => new LuaCsImpl(),
         _ => throw new ArgumentOutOfRangeException(nameof(Table)),
@@ -213,140 +209,6 @@ public class TableBenchmarks
                 }
 
                 sum += t.RawGet(_names[i % 1000]).AsNumber();
-            }
-
-            return sum;
-        }
-    }
-
-    private sealed class SpikeImpl(Spike.TableLayout layout) : Impl
-    {
-        private readonly Spike.LuaTable _instance = BuildChain(layout);
-
-        private static Spike.LuaTable BuildChain(Spike.TableLayout layout)
-        {
-            var baseClass = Spike.LuaTable.Create(layout);
-            baseClass.Set("method", 1.5);
-            var baseMeta = Spike.LuaTable.Create(layout);
-            baseMeta.Set("__index", baseClass);
-            var cls = Spike.LuaTable.Create(layout);
-            cls.Metatable = baseMeta;
-            cls.Set("other", 1);
-            var clsMeta = Spike.LuaTable.Create(layout);
-            clsMeta.Set("__index", cls);
-            var instance = Spike.LuaTable.Create(layout);
-            instance.Metatable = clsMeta;
-            instance.Set("x", 1);
-            return instance;
-        }
-
-        public override double Array()
-        {
-            double sum = 0;
-            for (var round = 0; round < 100; round++)
-            {
-                var t = Spike.LuaTable.Create(layout);
-                for (var i = 1; i <= 1000; i++)
-                {
-                    t.Set(i, i);
-                }
-
-                for (var i = 1; i <= 1000; i++)
-                {
-                    sum += t.Get(i).Number;
-                }
-            }
-
-            return sum;
-        }
-
-        public override double Record()
-        {
-            double sum = 0;
-            for (var i = 0; i < 10_000; i++)
-            {
-                var t = Spike.LuaTable.Create(layout, 0, 3);
-                t.Set("x", i);
-                t.Set("y", i);
-                t.Set("z", i);
-                sum += t.Get("x").Number + t.Get("y").Number + t.Get("z").Number;
-            }
-
-            return sum;
-        }
-
-        public override double HashStr()
-        {
-            var t = Spike.LuaTable.Create(layout);
-            for (var i = 0; i < Names.Length; i++)
-            {
-                t.Set(Names[i], i);
-            }
-
-            double sum = 0;
-            for (var round = 0; round < 10; round++)
-            {
-                foreach (var name in Names)
-                {
-                    sum += t.Get(name).Number;
-                }
-            }
-
-            return sum;
-        }
-
-        public override double HashNum()
-        {
-            var t = Spike.LuaTable.Create(layout);
-            foreach (var f in Fractions)
-            {
-                t.Set(f, f);
-            }
-
-            double sum = 0;
-            for (var round = 0; round < 10; round++)
-            {
-                foreach (var f in Fractions)
-                {
-                    sum += t.Get(f).Number;
-                }
-            }
-
-            return sum;
-        }
-
-        public override double Method()
-        {
-            double sum = 0;
-            for (var i = 0; i < 100_000; i++)
-            {
-                var t = _instance;
-                var v = t.Get("method");
-                while (v.IsNil && t.Metatable is { } mt && mt.Get("__index").Ref is Spike.LuaTable next)
-                {
-                    t = next;
-                    v = t.Get("method");
-                }
-
-                sum += v.Number;
-            }
-
-            return sum;
-        }
-
-        public override double Churn()
-        {
-            var t = Spike.LuaTable.Create(layout);
-            double sum = 0;
-            for (var i = 0; i < 100_000; i++)
-            {
-                t.Set(Names[i % 1000], i);
-                if (i >= 300)
-                {
-                    t.Set(Names[(i - 300) % 1000], Spike.Value.Nil);
-                }
-
-                sum += t.Get(Names[i % 1000]).Number;
             }
 
             return sum;

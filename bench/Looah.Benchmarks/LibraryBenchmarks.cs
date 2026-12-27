@@ -3,8 +3,8 @@ using BenchmarkDotNet.Attributes;
 namespace Looah.Benchmarks;
 
 /// <summary>
-/// The standard library's workloads, which the spike can't run, so looah is the baseline, against MoonSharp, NLua and
-/// Lua-CSharp. An op is one call of the script's <c>bench()</c>.
+/// The standard library's workloads, for the same engines and tiers as <see cref="ScriptBenchmarks"/>. An op is one call of
+/// the script's <c>bench()</c>.
 /// <list type="bullet">
 /// <item><c>str_*</c> (add-string-library 5.3): <c>gsub</c> over 64 KB, a <c>gmatch</c> tokenizer, <c>format</c> of
 /// numbers, and method calls against calls through the string table.</item>
@@ -22,6 +22,10 @@ public class LibraryBenchmarks
 
     private LuaEngine _looah = null!;
     private LuaValue _looahBench;
+    private LuaEngine _compiled = null!;
+    private LuaValue _compiledBench;
+    private LuaEngine _buildTime = null!;
+    private LuaValue _buildTimeBench;
     private global::MoonSharp.Interpreter.Script _moon = null!;
     private global::MoonSharp.Interpreter.DynValue _moonBench = null!;
     private global::NLua.Lua _nlua = null!;
@@ -37,8 +41,10 @@ public class LibraryBenchmarks
     {
         var source = ScriptBenchmarks.Read(Script);
         // lib_require needs package and require, which neither safe set has.
-        (_looah, _looahBench) = ScriptBenchmarks.LoadLooah(
-            source, LuaLibraries.Package(LuaModuleSources.FromFileSystem(new LuaMemoryFileSystem())));
+        static LuaLibrary Package() => LuaLibraries.Package(LuaModuleSources.FromFileSystem(new LuaMemoryFileSystem()));
+        (_looah, _looahBench) = ScriptBenchmarks.LoadLooah(source, Package());
+        (_compiled, _compiledBench) = ScriptBenchmarks.LoadCompiled(source, Package());
+        (_buildTime, _buildTimeBench) = ScriptBenchmarks.LoadBuildTime(Script, Package());
 
         _moon = new global::MoonSharp.Interpreter.Script(
             global::MoonSharp.Interpreter.CoreModules.Preset_SoftSandbox | global::MoonSharp.Interpreter.CoreModules.LoadMethods);
@@ -62,6 +68,12 @@ public class LibraryBenchmarks
     public double Looah() => _looah.Call(_looahBench).AsNumber();
 
     [Benchmark]
+    public double LooahCompiled() => _compiled.Call(_compiledBench).AsNumber();
+
+    [Benchmark]
+    public double LooahBuildTime() => _buildTime.Call(_buildTimeBench).AsNumber();
+
+    [Benchmark]
     public double MoonSharp() => _moon.Call(_moonBench).Number;
 
     [Benchmark]
@@ -78,7 +90,7 @@ public class LibraryBenchmarks
         {
             var b = new LibraryBenchmarks { Script = name };
             b.Setup();
-            Console.WriteLine($"{name,-10} looah={b.Looah():R} moon={b.MoonSharp():R} nlua={b.NLua():R} luacs={b.LuaCSharp():R}");
+            Console.WriteLine($"{name,-10} looah={b.Looah():R} compiled={b.LooahCompiled():R} buildtime={b.LooahBuildTime():R} moon={b.MoonSharp():R} nlua={b.NLua():R} luacs={b.LuaCSharp():R}");
             b.Cleanup();
         }
     }
