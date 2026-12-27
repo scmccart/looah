@@ -28,7 +28,7 @@ public class TableBenchmarks
 {
     private Impl _impl = null!;
 
-    [Params("Looah", "LooahNoShapes","MoonSharp", "LuaCSharp")]
+    [Params("Looah", "LooahNoShapes", "MoonSharp", "LuaCSharp")]
     public string Table { get; set; } = "";
 
     [GlobalSetup]
