@@ -3,11 +3,11 @@
   <metadata>
     <id>Looah.IlTier</id>
     <version>$version$</version>
-    <authors>The looah contributors</authors>
+    <authors>Sean McCarthy</authors>
     <description>The optional runtime compiler of Looah: turns Lua functions that run often into .NET code while they run. Where .NET can't make code at run time, as under NativeAOT, scripts stay interpreted.</description>
     <license type="expression">MIT</license>
     <readme>README.md</readme>
-    <copyright>Copyright (c) 2026 The looah contributors</copyright>
+    <copyright>Copyright (c) 2026 Sean McCarthy</copyright>
     <projectUrl>https://github.com/scmccart/looah</projectUrl>
     <repository type="git" url="https://github.com/scmccart/looah" commit="$commit$" />
     <tags>lua luajit scripting jit compiler game</tags>
