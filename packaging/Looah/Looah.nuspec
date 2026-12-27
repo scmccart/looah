@@ -6,6 +6,7 @@
     <authors>The looah contributors</authors>
     <description>Lua 5.1 with LuaJIT's extensions for .NET: a fast interpreter, a sandboxed standard library, and source generators that expose .NET objects to scripts and compile scripts with your program. For game engines, modding and plugin hosts. Works under NativeAOT and trimming.</description>
     <license type="expression">MIT</license>
+    <readme>README.md</readme>
     <copyright>Copyright (c) 2026 The looah contributors</copyright>
     <projectUrl>https://github.com/scmccart/looah</projectUrl>
     <repository type="git" url="https://github.com/scmccart/looah" commit="$commit$" />
@@ -22,5 +23,6 @@
     <file src="src/Looah.StdLib/bin/$configuration$/net10.0/Looah.StdLib.xml" target="lib/net10.0" />
     <file src="src/Looah.Generators/bin/$configuration$/netstandard2.0/Looah.Generators.dll" target="analyzers/dotnet/cs" />
     <file src="LICENSE" target="LICENSE" />
+    <file src="README.md" target="README.md" />
   </files>
 </package>

@@ -6,7 +6,7 @@ namespace Looah.Architecture.Tests;
 /// <summary>
 /// The adapters that reach the real system are the host's to choose (host-ports R1, R5, add-host-libraries D3): no
 /// product source outside <c>src/Looah.StdLib/Host/</c> names them, so no library can pick one for itself. Tests and
-/// <c>docs/embedding.md</c>'s samples may.
+/// the samples in <c>docs/guide/</c> may.
 /// </summary>
 public sealed partial class HostAdapterTests
 {

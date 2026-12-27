@@ -29,7 +29,7 @@ public sealed record LuaEngineOptions
     /// <remarks>
     /// Only what scripts can still reach counts, so they may allocate and drop any amount. The engine can hold up to an
     /// eighth more before it notices, and what was dropped stays in the process until .NET collects it, on top of this:
-    /// a host that needs a bound on the process sets the collector's heap limit as well (docs/embedding.md). What a weak
+    /// a host that needs a bound on the process sets the collector's heap limit as well. What a weak
     /// table holds for a dead key counts until .NET has collected the key, and what scripts gave to the host's objects until
     /// it has collected that. So the engine makes it collect before a refusal that this could prevent, if
     /// <see cref="AllowCollect"/> is on.
@@ -84,7 +84,7 @@ public sealed record LuaEngineOptions
 
     /// <summary>
     /// Compiles hot functions while they run, or null, the default, to interpret everything. The package
-    /// <c>Looah.IlTier</c> has one, which needs dynamic code (docs/embedding.md). It changes how fast scripts run and
+    /// <c>Looah.IlTier</c> has one, which needs dynamic code. It changes how fast scripts run and
     /// nothing else. It works under an instruction budget too, but a thread whose hook has line, call or return events is
     /// interpreted.
     /// </summary>
