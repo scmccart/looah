@@ -1,0 +1,8 @@
+<Project>
+  <!-- In a target, because the commit is known only then. -->
+  <Target Name="SetNuspecProperties" BeforeTargets="GenerateNuspec" DependsOnTargets="InitializeSourceControlInformation">
+    <PropertyGroup>
+      <NuspecProperties>version=$(PackageVersion);commit=$(SourceRevisionId);configuration=$(Configuration)</NuspecProperties>
+    </PropertyGroup>
+  </Target>
+</Project>

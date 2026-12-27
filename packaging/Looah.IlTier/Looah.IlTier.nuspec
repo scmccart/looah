@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>Looah.IlTier</id>
+    <version>$version$</version>
+    <authors>The looah contributors</authors>
+    <description>The optional runtime compiler of Looah: turns Lua functions that run often into .NET code while they run. Where .NET can't make code at run time, as under NativeAOT, scripts stay interpreted.</description>
+    <license type="expression">MIT</license>
+    <copyright>Copyright (c) 2026 The looah contributors</copyright>
+    <projectUrl>https://github.com/scmccart/looah</projectUrl>
+    <repository type="git" url="https://github.com/scmccart/looah" commit="$commit$" />
+    <tags>lua luajit scripting jit compiler game</tags>
+    <dependencies>
+      <group targetFramework="net10.0">
+        <!-- Exactly this version: the compiler uses the runtime's internals. -->
+        <dependency id="Looah" version="[$version$]" />
+      </group>
+    </dependencies>
+  </metadata>
+  <files>
+    <file src="src/Looah.IlTier/bin/$configuration$/net10.0/Looah.IlTier.dll" target="lib/net10.0" />
+    <file src="src/Looah.IlTier/bin/$configuration$/net10.0/Looah.IlTier.xml" target="lib/net10.0" />
+    <file src="LICENSE" target="LICENSE" />
+  </files>
+</package>

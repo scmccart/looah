@@ -73,3 +73,13 @@ jobs:
       - run: artifacts/aot/Looah.AotHarness > aot.txt
       - run: diff jit.txt aot.txt
       - run: cat aot.txt
+
+  # The NuGet packages, used by a project outside the repository, under the JIT and as a NativeAOT binary (D-103).
+  packages:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: tools/pack.sh "$(tools/package-version.sh preview "$GITHUB_RUN_NUMBER")"

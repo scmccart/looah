@@ -3,6 +3,9 @@
   <PropertyGroup>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- packaging/ makes the packages. The symbols are in the assemblies, as GitHub Packages takes no symbol packages (D-103). -->
+    <IsPackable>false</IsPackable>
+    <DebugType>embedded</DebugType>
   </PropertyGroup>
   <!-- docs/architecture/enforcement.md says which rule each check covers. -->
   <ItemGroup>

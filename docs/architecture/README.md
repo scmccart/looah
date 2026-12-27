@@ -22,6 +22,8 @@ References point only along the arrows. `Looah.StdLib` and `Looah.IlTier` don't 
 - **Looah.IlTier** (`net10.0`): the optional `DynamicMethod` tier. The only place allowed to generate code at run time.
 - **Looah.Generators** (`netstandard2.0`): Roslyn generators and analyzers for interop bindings and build-time Lua. Its *output* uses `Looah.Runtime`; the generator itself never references it.
 
+They ship as two NuGet packages, which `packaging/` lists (D-103): `Looah.IlTier`, and `Looah` with all the others.
+
 ## Read by layer
 
 | Touching | Read first |

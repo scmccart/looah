@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The package Looah.IlTier. The reference only makes sure that what Looah.IlTier.nuspec lists is built. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Looah.IlTier/Looah.IlTier.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

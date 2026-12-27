@@ -10,6 +10,16 @@
 # Contents and Pull requests read/write on this repo): pull requests opened
 # with GITHUB_TOKEN trigger no workflows, and the release pull request needs
 # CI and the title check.
+#
+# Each push then publishes the packages (packaging/):
+#
+# - a push that made a release: its version, from its tag, to GitHub Packages
+#   and then to nuget.org;
+# - any other: a preview, such as 0.1.1-preview.42, to GitHub Packages only.
+#
+# nuget.org is skipped until the repository variable NUGET_USER has the name
+# of the nuget.org profile that publishes. It takes no stored key: nuget.org
+# must have a trusted publishing policy for this repository and `release.yml`.
 
 name: Release
 
@@ -38,3 +48,57 @@ jobs:
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
+
+  github-packages:
+    needs: release-please
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # A release is built from its tag, as main may have moved on.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-please.outputs.tag || github.sha }}
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - run: dotnet test --solution Looah.slnx -c Release
+      - name: Make and check the packages
+        env:
+          KIND: ${{ needs.release-please.outputs.created == 'true' && 'release' || 'preview' }}
+        run: tools/pack.sh "$(tools/package-version.sh "$KIND" "$GITHUB_RUN_NUMBER")"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: artifacts/packages/*.nupkg
+          if-no-files-found: error
+          overwrite: true
+      - name: Push
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
+        run: dotnet nuget push 'artifacts/packages/*.nupkg' --source "$SOURCE" --api-key "$TOKEN" --skip-duplicate
+
+  nuget-org:
+    needs: [release-please, github-packages]
+    if: needs.release-please.outputs.created == 'true' && vars.NUGET_USER != ''
+    runs-on: ubuntu-26.04
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+      - uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Push
+        env:
+          KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push 'packages/*.nupkg' --source https://api.nuget.org/v3/index.json --api-key "$KEY" --skip-duplicate

@@ -1,0 +1,13 @@
+<Project>
+  <!-- Projects that only pack: each has a .nuspec beside it, which says what is in the package (D-103). -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>true</IsPackable>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <NuspecFile>$(MSBuildProjectDirectory)/$(MSBuildProjectName).nuspec</NuspecFile>
+    <NuspecBasePath>$(MSBuildThisFileDirectory)..</NuspecBasePath>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    A program that uses looah as its users do: from the packages. It isn't in Looah.slnx, because they must be made
+    first: tools/pack.sh does, copies this folder out of the repository and runs it.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Looah" Version="[$(LooahVersion)]" />
+    <PackageReference Include="Looah.IlTier" Version="[$(LooahVersion)]" />
+  </ItemGroup>
+  <ItemGroup>
+    <AdditionalFiles Include="scripts/**/*.lua" />
+  </ItemGroup>
+</Project>
