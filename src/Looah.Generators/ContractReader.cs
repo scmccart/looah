@@ -49,7 +49,8 @@ internal static class ContractReader
 
             var found = new List<Problem>();
             var mark = Mark(member, all, RuntimeNames.MemberAttribute);
-            if (mark is not null && Named(mark, RuntimeNames.ReadOnly) is true)
+            var isHosts = mark?.ApplicationSyntaxReference is { } written && compilation.ContainsSyntaxTree(written.SyntaxTree); // else another assembly's
+            if (isHosts && Named(mark!, RuntimeNames.ReadOnly) is true)
             {
                 found.Add(new(Diagnostics.Member, memberPlace, $"'{Display(member)}': ReadOnly is for what scripts use, and a contract is for the host. Leave it out."));
             }

@@ -696,11 +696,7 @@ internal sealed class BindingConverter<T, TBinding> : LuaConverter<T>
     where T : class
     where TBinding : LuaObjectBinding<T>, ILuaBinding<TBinding>
 {
-    private readonly LuaEngine _engine;
-
-    public BindingConverter(LuaEngine engine) => _engine = engine;
-
-    public override string Expected => _engine.Binding<TBinding>().Expected;
+    public override string Expected(LuaEngine engine) => engine.Binding<TBinding>().Expected;
 
     public override LuaValue ToLua(LuaEngine engine, T value) => engine.Binding<TBinding>().ToLua(value);
 

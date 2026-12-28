@@ -20,7 +20,7 @@ internal abstract class LuaConverter<T>
     /// <summary>
     /// What a value must be, for messages: "result #1 of 'f' is a table where <i>this</i> was expected".
     /// </summary>
-    public abstract string Expected { get; }
+    public abstract string Expected(LuaEngine engine);
 
     /// <summary>Why a value that didn't convert didn't, or null.</summary>
     internal virtual ReadingFailure? Explain(LuaEngine engine, LuaValue value) => null;
@@ -207,7 +207,7 @@ public static class LuaConvert<T>
             : Registered(reading.Engine).TryFromLua(ref reading, value, out result);
 
     /// <summary>What a value must be to convert, for messages: "a number", "a whole number that fits int", "a string or nil".</summary>
-    internal static string Expected(LuaEngine engine) => BuiltIn ? ExpectedText : Registered(engine).Expected;
+    internal static string Expected(LuaEngine engine) => BuiltIn ? ExpectedText : Registered(engine).Expected(engine);
 
     /// <summary>Whether <typeparamref name="T"/> is built in (not counting enums).</summary>
     private static bool IsBuiltInType() =>

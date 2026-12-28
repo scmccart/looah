@@ -1,4 +1,5 @@
 using Looah.Runtime.Tests.Interpreter;
+using Point = Looah.Runtime.Tests.ConversionTests.Point;
 
 namespace Looah.Runtime.Tests;
 
@@ -6,8 +7,6 @@ namespace Looah.Runtime.Tests;
 public sealed class InvokeTests
 {
     private readonly LuaEngine _engine = TestLua.Engine();
-
-    public readonly record struct Point(double X, double Y);
 
     private LuaValue Global(string name) => _engine.Globals[_engine.CreateString(name)];
 
@@ -170,7 +169,7 @@ public sealed class InvokeTests
     [Fact]
     public void A_registered_type_passes_both_ways()
     {
-        _engine.RegisterMarshaler<Point, PointMarshaler>();
+        _engine.RegisterMarshaler<Point, ConversionTests.PointMarshaler>();
         Define("function mirror(p) return { x = -p.x, y = -p.y } end");
         Assert.Equal(new Point(-1, 2), _engine.Invoke<Point, Point>(Global("mirror"), new Point(1, -2)));
     }
@@ -288,33 +287,5 @@ public sealed class InvokeTests
         coroutine.Resume([], results);
         Assert.Equal(40.0, results[0].AsNumber());
         Assert.Equal(LuaThreadStatus.Dead, coroutine.Status);
-    }
-
-    private readonly struct PointMarshaler : ILuaMarshaler<Point>
-    {
-        public static string Expected => "a point table";
-
-        public static LuaValue ToLua(LuaEngine engine, Point value)
-        {
-            var t = engine.CreateTable(0, 2);
-            t[engine.CreateString("x")] = value.X;
-            t[engine.CreateString("y")] = value.Y;
-            return t;
-        }
-
-        public static bool TryFromLua(ref LuaReading reading, LuaValue value, out Point result)
-        {
-            var engine = reading.Engine;
-            result = default;
-            if (!value.TryGetTable(out var t)
-                || !t[engine.CreateString("x")].TryGetNumber(out var x)
-                || !t[engine.CreateString("y")].TryGetNumber(out var y))
-            {
-                return false;
-            }
-
-            result = new Point(x, y);
-            return true;
-        }
     }
 }

@@ -605,7 +605,7 @@ public interface ILuaTableKeys
 internal sealed class MarshalerConverter<T, TMarshaler> : LuaConverter<T>
     where TMarshaler : ILuaMarshaler<T>
 {
-    public override string Expected => TMarshaler.Expected;
+    public override string Expected(LuaEngine engine) => TMarshaler.Expected;
 
     public override LuaValue ToLua(LuaEngine engine, T value) => TMarshaler.ToLua(engine, value);
 

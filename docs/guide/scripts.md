@@ -62,7 +62,7 @@ Conversions are strict: a number converts to `int` only if it is whole and in ra
 (or `LuaValue`), and nothing converts between Lua types. A result that doesn't convert raises a `LuaException` such
 as `result #1 of 'add' is a table where a number was expected`. A type of your own must be
 registered with the engine: `RegisterBinding` for one with a [binding](objects.md), or else
-`engine.RegisterMarshaler<T, TMarshaler>()` with an `ILuaMarshaler<T>`, which is a struct with static methods that convert it.
+`engine.RegisterMarshaler<T, TMarshaler>()` with a struct that implements `ILuaMarshaler<T>`, whose static methods convert it.
 A call that uses a type without one throws before any Lua runs.
 
 ## Handle errors

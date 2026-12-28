@@ -62,7 +62,7 @@ namespace Game
 
                 if (given == 3)
                 {
-                    if (global::Looah.Interop.LuaCallSupport.IsTypeArgument(c, 1,"int"u8) && global::Looah.Interop.LuaCallSupport.TryArgument<string>(c, 2, out var a2))
+                    if (global::Looah.Interop.LuaCallSupport.IsTypeArgument(c, 1, "int"u8) && global::Looah.Interop.LuaCallSupport.TryArgument<string>(c, 2, out var a2))
                     {
                         return c.Return(global::Looah.LuaConvert<int>.ToLua(base.Engine, self.Find<int>(a2)));
                     }
@@ -98,7 +98,7 @@ namespace Game
             private int LuaStaticMethod2(ref global::Looah.LuaCallContext c)
             {
                 base.TypeArgument(ref c, 0);
-                global::Looah.Interop.LuaCallSupport.TypeArgument(c, 1,"List<string>"u8);
+                global::Looah.Interop.LuaCallSupport.TypeArgument(c, 1, "List<string>"u8);
                 global::Game.Roster a2 = base.Argument(ref c, 2);
                 return c.Return(global::Looah.LuaConvert<int>.ToLua(base.Engine, global::Game.Roster.Count<global::Game.Roster, global::System.Collections.Generic.List<string>>(a2)));
             }

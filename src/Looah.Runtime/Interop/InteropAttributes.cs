@@ -84,7 +84,8 @@ public sealed class LuaMemberAttribute(string? name = null) : Attribute
     public string? Name { get; } = name;
 
     /// <summary>
-    /// Keeps scripts from assigning to a property or field that has a setter they could use. It is an error on anything else.
+    /// Keeps scripts from assigning to a property or field that has a setter they could use. It is an error on a method or
+    /// an event, and in a contract.
     /// </summary>
     public bool ReadOnly { get; set; }
 

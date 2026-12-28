@@ -339,7 +339,7 @@ internal abstract class MemberWriter(BindingModel model, string ownEngine) : Cod
     // Whether argument n names the type, with the verb "Is", or an error if it doesn't.
     private string TypeArgument(ParameterModel argument, string n, string verb) => argument.Conversion.Kind == ConversionKind.Binding
         ? $"{Binding(argument.Conversion)}.{verb}TypeArgument(ref c, {n})"
-        : $"{RuntimeNames.CallSupport}.{verb}TypeArgument(c, {n},{Literal(argument.Conversion.Display)}u8)";
+        : $"{RuntimeNames.CallSupport}.{verb}TypeArgument(c, {n}, {Literal(argument.Conversion.Display)}u8)";
 
     /// <summary>A value converted for scripts. Where the engine is in a variable, as in a handler, its name is given.</summary>
     protected string ToLua(Conversion conversion, string expression, string? engine = null) =>

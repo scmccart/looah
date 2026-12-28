@@ -38,7 +38,7 @@ public sealed partial class LuaEngine
     public void RegisterBinding<T, TBinding>()
         where T : class
         where TBinding : LuaObjectBinding<T>, ILuaBinding<TBinding> =>
-        Register(new BindingConverter<T, TBinding>(this));
+        Register(new BindingConverter<T, TBinding>());
 
     // Keys by LuaBindingSlot<TKeys>.Index, made when first used. The host's types bound how many there are.
     private LuaString[]?[] _tableKeys = [];

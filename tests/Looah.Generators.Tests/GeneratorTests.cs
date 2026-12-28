@@ -806,6 +806,7 @@ public sealed class GeneratorTests
     [InlineData("void C() { } protected internal void B() { }", null)]
     [InlineData("void C() { } internal int B { get => 1; set { } }", null)]
     [InlineData("void C() { } int B { get => 1; protected internal set { } }", null)]
+    [InlineData("[Looah.LuaMember(ReadOnly = true)] int B { get; }", null)] // the host couldn't take it out
     [InlineData("void C() { } protected internal void B();", "P.B()")]
     [InlineData("int B { get; internal set; }", "P.B")]
     public void Another_assemblys_members_are_used_if_the_host_can(string members, string? refused)

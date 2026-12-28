@@ -49,26 +49,29 @@ internal static class PublicApi
     /// <summary>Each public type's name, such as <c>LuaTable.Enumerator</c>, and its declaration.</summary>
     public static SortedDictionary<string, string> Types()
     {
-        var references = _shipped.Select(a => MetadataReference.CreateFromFile(a.Location)).ToList();
-        var compilation = CSharpCompilation.Create("api", references: [.. references, .. Generation.LoadedReferences()]);
         var types = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        foreach (var reference in references)
+        foreach (var (_, symbol) in Shipped())
         {
-            AddPublic(((IAssemblySymbol)compilation.GetAssemblyOrModuleSymbol(reference)!).GlobalNamespace, types);
+            AddPublic(symbol.GlobalNamespace, types);
         }
 
         return types;
     }
 
-    /// <summary>What the XML documentation of each public type and member says, by its documentation ID.</summary>
-    public static IEnumerable<KeyValuePair<string, string>> Documentation()
+    private static IEnumerable<(Assembly Assembly, IAssemblySymbol Symbol)> Shipped()
     {
         var references = _shipped.Select(a => MetadataReference.CreateFromFile(a.Location)).ToList();
         var compilation = CSharpCompilation.Create("api", references: [.. references, .. Generation.LoadedReferences()]);
-        foreach (var (assembly, reference) in _shipped.Zip(references))
+        return _shipped.Zip(references, (a, r) => (a, (IAssemblySymbol)compilation.GetAssemblyOrModuleSymbol(r)!));
+    }
+
+    /// <summary>What the XML documentation of each public type and member says, by its documentation ID.</summary>
+    public static IEnumerable<KeyValuePair<string, string>> Documentation()
+    {
+        foreach (var (assembly, symbol) in Shipped())
         {
             var visible = new HashSet<string>();
-            AddIds(((IAssemblySymbol)compilation.GetAssemblyOrModuleSymbol(reference)!).GlobalNamespace, visible);
+            AddIds(symbol.GlobalNamespace, visible);
             foreach (var member in XDocument.Load(Path.ChangeExtension(assembly.Location, ".xml")).Descendants("member"))
             {
                 if (visible.Contains(member.Attribute("name")!.Value))
@@ -94,7 +97,7 @@ internal static class PublicApi
         }
     }
 
-    private static void AddPublic(INamespaceOrTypeSymbol container,SortedDictionary<string, string> types)
+    private static void AddPublic(INamespaceOrTypeSymbol container, SortedDictionary<string, string> types)
     {
         foreach (var member in container.GetMembers())
         {

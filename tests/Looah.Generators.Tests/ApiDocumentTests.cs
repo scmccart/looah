@@ -37,7 +37,9 @@ public sealed partial class ApiDocumentTests
     [Fact]
     public void Public_documentation_has_no_references_to_looahs_own_records()
     {
-        var found = PublicApi.Documentation().Where(d => Reference().IsMatch(d.Value))
+        var documentation = PublicApi.Documentation().ToList();
+        Assert.Contains(documentation, d => d.Key == "T:Looah.LuaEngine");
+        var found = documentation.Where(d => Reference().IsMatch(d.Value))
             .Select(d => $"{d.Key}: {string.Join(", ", Reference().Matches(d.Value).Select(m => m.Value).Distinct())}").ToList();
         Assert.True(found.Count == 0, "Put these in an ordinary comment instead:\n" + string.Join('\n', found));
     }

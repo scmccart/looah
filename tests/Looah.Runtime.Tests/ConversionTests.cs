@@ -34,7 +34,7 @@ public sealed class ConversionTests
     }
 
     // A point as a table { x, y }.
-    private readonly struct PointMarshaler : ILuaMarshaler<Point>
+    internal readonly struct PointMarshaler: ILuaMarshaler<Point>
     {
         public static string Expected => "a point table";
 
