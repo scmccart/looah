@@ -39,7 +39,7 @@ public sealed class UnwindingTests
     {
         var engine = WithHostCall();
         engine.Globals[engine.CreateString("liar")] = engine.CreateFunction("liar", static (ref LuaCallContext c) => 1000);
-        Assert.Throws<InvalidOperationException>(() => engine.Run("return pcall(hostcall, liar)"));
+        Assert.Throws<InvalidOperationException>(() => engine.RunAll("return pcall(hostcall, liar)"));
         Assert.Equal("ok", engine.Eval("return 'ok'"));
 
         // A host's own exception still becomes a Lua error there.
@@ -51,7 +51,7 @@ public sealed class UnwindingTests
     public void A_traceback_after_millions_of_tail_calls_costs_only_its_printed_lines()
     {
         var engine = TestLua.Engine();
-        var f = engine.Run("local function f(n) if n == 0 then error('x') end return f(n - 1) end return f")[0];
+        var f = engine.RunAll("local function f(n) if n == 0 then error('x') end return f(n - 1) end return f")[0];
         var before = GC.GetAllocatedBytesForCurrentThread();
         var e = Assert.Throws<LuaException>(() => engine.Call(f, 5_000_000));
         Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 64 * 1024);
@@ -67,7 +67,7 @@ public sealed class UnwindingTests
     {
         var engine = TestLua.Engine();
         var before = GC.GetAllocatedBytesForCurrentThread();
-        var e = Assert.Throws<LuaException>(() => engine.Run("local function f() return 1 + f() end f()"));
+        var e = Assert.Throws<LuaException>(() => engine.RunAll("local function f() return 1 + f() end f()"));
         // The 200,000 frames themselves are on the engine's stack; the traceback adds only its 21 lines.
         Assert.Equal(23, e.LuaTraceback!.Split('\n').Length);
         Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 32 * 1024 * 1024);
@@ -92,8 +92,8 @@ public sealed class UnwindingTests
     public void An_error_caught_in_Lua_builds_no_traceback_even_through_a_host_function()
     {
         var engine = WithHostCall();
-        var direct = engine.Run("return function() for i = 1, 1000 do pcall(error, 'x') end end")[0];
-        var through = engine.Run("return function() for i = 1, 1000 do pcall(hostcall, error, 'x') end end")[0];
+        var direct = engine.RunAll("return function() for i = 1, 1000 do pcall(error, 'x') end end")[0];
+        var through = engine.RunAll("return function() for i = 1, 1000 do pcall(hostcall, error, 'x') end end")[0];
         engine.Call(direct);
         engine.Call(through);
 

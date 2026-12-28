@@ -6,24 +6,21 @@ A host function gets a `LuaCallContext`: its arguments, checks worded as Lua's o
 
 ```csharp
 var engine = new LuaEngine();
-engine.Globals[engine.CreateString("spawn")] = engine.CreateFunction("spawn", static (ref LuaCallContext c) =>
+engine.SetGlobal("spawn", engine.CreateFunction("spawn", static (ref LuaCallContext c) =>
 {
     double x = c.CheckNumber(0);
     double y = c.OptionalNumber(1, 0);
     return c.Return(x + y); // the number of results
-});
+}));
 
-var good = (LuaLoadResult.Loaded)engine.Load("return spawn(1, 2)", "=sample");
-Console.WriteLine(engine.Call(good.Function).AsNumber()); // 3
-
-var bad = (LuaLoadResult.Loaded)engine.Load("spawn('x')", "=sample");
+Console.WriteLine(engine.Run("return spawn(1, 2)").AsNumber()); // 3
 try
 {
-    engine.Call(bad.Function);
+    engine.Run("spawn('x')");
 }
 catch (LuaException e)
 {
-    Console.WriteLine(e.Message); // sample:1: bad argument #1 to 'spawn' (number expected, got string)
+    Console.WriteLine(e.Message); // script:1: bad argument #1 to 'spawn' (number expected, got string)
 }
 ```
 
@@ -40,10 +37,10 @@ catches it without a .NET exception, which is many times faster and allocates no
 ```csharp
 var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
-engine.Globals[engine.CreateString("take")] = engine.CreateFunction("take", static (ref LuaCallContext c) =>
-    c.CheckNumber(0) > 10 ? c.Raise(c.Engine.CreateString("not enough gold"), level: 1) : c.Return(true));
-var chunk = (LuaLoadResult.Loaded)engine.Load("local ok, message = pcall(function() take(50) end) return message", "=sample");
-Console.WriteLine(engine.Call(chunk.Function).AsString()); // sample:1: not enough gold
+engine.SetGlobal("take", engine.CreateFunction("take", static (ref LuaCallContext c) =>
+    c.CheckNumber(0) > 10 ? c.Raise(c.Engine.CreateString("not enough gold"), level: 1) : c.Return(true)));
+LuaValue error = engine.Run("local ok, message = pcall(function() take(50) end) return message");
+Console.WriteLine(error.AsString()); // script:1: not enough gold
 ```
 
 `c.Call` runs the callee in a nested interpreter loop, which counts against `MaxNesting`. A function that calls Lua
@@ -53,11 +50,10 @@ does the same as a protected call. Neither nests, and neither allocates.
 
 ```csharp
 var engine = new LuaEngine();
-engine.Globals[engine.CreateString("twice")] = engine.CreateFunction("twice", static (ref LuaCallContext c) =>
+engine.SetGlobal("twice", engine.CreateFunction("twice", static (ref LuaCallContext c) =>
     c.CallThen(c[0], [c[1]], static (ref LuaCallContext c, bool succeeded, int count) =>
-        c.Return(count > 0 ? c.Pushed(count)[0].AsNumber() * 2 : 0)));
-var chunk = (LuaLoadResult.Loaded)engine.Load("return twice(function(x) return x + 1 end, 20)", "=sample");
-Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 42
+        c.Return(count > 0 ? c.Pushed(count)[0].AsNumber() * 2 : 0))));
+Console.WriteLine(engine.Run("return twice(function(x) return x + 1 end, 20)").AsNumber()); // 42
 ```
 
 The `Check` and `Optional` methods convert between numbers and strings as Lua's own functions do. `c.Argument<T>(i)`
@@ -96,13 +92,12 @@ public partial class FloatFunctions;
 var spawned = new List<string>();
 var engine = new LuaEngine();
 engine.Open(new GameApi(spawned), new FloatFunctions());
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+LuaValue result = engine.Run(
     """
     for i = 1, game.max_players / 4 do game.spawn("orc", i) end
     return game.distance(3, 4) + float.cbrt(8)
-    """,
-    "=sample");
-Console.WriteLine(engine.Call(chunk.Function)); // 7
+    """);
+Console.WriteLine(result); // 7
 Console.WriteLine(string.Join(", ", spawned)); // 1 orc, 2 orc
 ```
 

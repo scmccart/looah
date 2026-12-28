@@ -6,7 +6,7 @@ Scripts run in an interpreter unless you ask for more. There are two ways to com
 | --- | --- | --- |
 | For | any script, mods included | scripts that you ship |
 | Works under NativeAOT, on iOS and on consoles | no, scripts are interpreted there | yes |
-| Under an instruction budget | compiled | interpreted, unless the runtime compiler is there too |
+| Under a time limit or an instruction budget | compiled | interpreted, unless the runtime compiler is there too |
 | Costs | compiling while the game runs, on the thread pool | a larger program and a longer build |
 
 In [our benchmarks](../benchmarks/m4.md) the two are about equally fast. Scripts that compute take 40 to 75% of the interpreter's time,
@@ -14,7 +14,7 @@ and a game's frame scripts 70 to 88%. Scripts that mostly call the standard libr
 
 ## Habits that help
 
-- **Keep what you use each frame in fields:** the `LuaValue` of a function you call, and strings from `engine.CreateString`.
+- **Keep what you use each frame in fields:** the `LuaFunction` you call, and strings from `engine.CreateString`.
 - **Reuse the buffers** for arguments and results. `Call` with spans allocates nothing itself, nor does `Invoke` with numbers, booleans,
   enums and looah's own types. A .NET `string` is made anew each time.
 - **Share a collection as a [view](tables.md#let-scripts-change-a-collection),** and not as a copy, if scripts read it often.
@@ -35,8 +35,8 @@ if (RuntimeFeature.IsDynamicCodeSupported && LuaIlCompiler.IsEnabled)
 }
 
 var engine = new LuaEngine(options);
-var sum = (LuaLoadResult.Loaded)engine.Load("local s = 0 for i = 1, 1e6 do s = s + i end return s", "=sum");
-Console.WriteLine(engine.Call(sum.Function).AsNumber()); // 500000500000
+LuaValue sum = engine.Run("local s = 0 for i = 1, 1e6 do s = s + i end return s");
+Console.WriteLine(sum.AsNumber()); // 500000500000
 ```
 
 Keep the `if` as it is. Where .NET can't make code at run time or only interprets it, as on iOS or under NativeAOT, it is
@@ -51,8 +51,8 @@ feature switch `Looah.IlTier` to false.
 - **A function is compiled after 1,000 calls or 10,000 iterations** of its loops, and later if it is long. That happens on
   the thread pool while the interpreter goes on. A loop that is already running continues in the compiled code.
   `LuaIlCompilerOptions` has these numbers.
-- **An instruction budget works with it.** Under a count hook, functions run in a compiled form that counts, and the hook
-  is called at the same instructions as without a compiler. Give it a count of thousands: with a few instructions
+- **A time limit and an instruction budget work with it.** Both are count hooks. Under one, functions run in a compiled form that counts, and the hook
+  is called at the same instructions as without a compiler. Give a hook of your own a count of thousands: with a few instructions
   between calls, scripts are mostly interpreted. Under a hook with line, call or return events all code is interpreted.
 - **Very long functions are interpreted,** from about 400 to 2,000 Lua instructions, depending on what they do, or from
   about 250 under a count hook. .NET wouldn't optimize code that large. Move a hot loop out of a long function.
@@ -79,14 +79,13 @@ Mark a class, which gets a property `All` with the scripts of a folder:
 internal static partial class GameScripts;
 ```
 
-Then load a script by its module name, and let `require` find the others:
+Then run a script by its module name, and let `require` find the others:
 
 ```csharp
 var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
 engine.Open(LuaLibraries.Package(options: new LuaPackageOptions { Scripts = GameScripts.All }));
-var main = (LuaLoadResult.Loaded)engine.Load(GameScripts.All["main"]);
-Console.WriteLine(engine.Call(main.Function).AsString()); // [start]
+Console.WriteLine(engine.Run(GameScripts.All["main"]).AsString()); // [start]
 ```
 
 Here `scripts/main.lua` is `return require("ui.button").label("start")`, and `scripts/ui/button.lua` returns a table with
@@ -106,6 +105,6 @@ source also takes `ui/button` for the same file.
   scripts that take time each frame, and leave data and one-time setup to a module source.
 - **Very long functions are interpreted,** from about 500 to 3,000 Lua instructions, depending on what they do. The build
   says so with LUA017, which is a message and not a warning.
-- **With an instruction budget, scripts are interpreted.** To run them compiled under a count hook too, add the compiler
+- **With a time limit or an instruction budget, scripts are interpreted.** To run them compiled then too, add the compiler
   [described above](#compile-hot-functions), where the platform allows it.
 - **Files must be UTF-8.** Write other bytes in strings as escapes, such as `"\255"`.

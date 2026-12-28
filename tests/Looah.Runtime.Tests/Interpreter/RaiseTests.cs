@@ -93,7 +93,7 @@ public class RaiseTests
     public void A_raised_error_caught_in_Lua_makes_no_exception_and_allocates_nothing(string source)
     {
         var engine = Engine(raise: true);
-        var run = engine.Run(source)[0];
+        var run = engine.RunAll(source)[0];
         engine.Call(run);
         engine.Call(run);
 
@@ -133,8 +133,8 @@ public class RaiseTests
     public void An_uncaught_raised_error_reaches_the_host_with_the_same_traceback()
     {
         const string Source = "local function inner() fail('out') end\nlocal function outer() inner() end\nouter()";
-        var thrown = Assert.Throws<LuaException>(() => Engine(raise: false).Run(Source));
-        var raised = Assert.Throws<LuaException>(() => Engine(raise: true).Run(Source));
+        var thrown = Assert.Throws<LuaException>(() => Engine(raise: false).RunAll(Source));
+        var raised = Assert.Throws<LuaException>(() => Engine(raise: true).RunAll(Source));
         Assert.Equal("out", raised.Message);
         Assert.Contains("'fail'", raised.LuaTraceback);
         Assert.Equal(thrown.LuaTraceback, raised.LuaTraceback);
@@ -186,8 +186,8 @@ public class RaiseTests
             c.Raise(c[0]);
             return c.Raise(c[0]);
         });
-        Assert.Throws<InvalidOperationException>(() => engine.Run("pcall(forgot, 1)"));
-        Assert.IsType<InvalidOperationException>(Assert.Throws<LuaException>(() => engine.Run("twice(1)")).InnerException);
+        Assert.Throws<InvalidOperationException>(() => engine.RunAll("pcall(forgot, 1)"));
+        Assert.IsType<InvalidOperationException>(Assert.Throws<LuaException>(() => engine.RunAll("twice(1)")).InnerException);
         Assert.Equal("false\tx", engine.Eval("return pcall(fail, 'x')"));
     }
 }

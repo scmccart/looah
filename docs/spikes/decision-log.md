@@ -1587,3 +1587,18 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - An interface on the call context too: it is a `ref struct`, which can't be cast to one.
 - **Evidence:** not benchmarked: the methods moved with their bodies unchanged.
 - **Revisit if:** hosts need a conversion that holds state.
+
+### D-106 The short ways into the engine, and a time limit
+- **Decided** (`add-host-conveniences`), the rest of the review of `docs/api.md`:
+  - **`Run` runs a script and returns its first result; `LoadOrThrow` gives the function.** Both throw a syntax error as a `LuaException`. `Load` keeps its closed result, for hosts that treat a syntax error apart. `Run` takes a file's plain name; the others keep Lua's `@` and `=`.
+  - **`SetGlobal` and `GetGlobal` convert as typed calls do,** and are raw, as the host's other access to tables is.
+  - **A `[LuaObject]` class needs no registration.** Each object gives its own binding. From Lua, a userdata converts only if that binding made it or one that extends it, so that a round trip through the host uncovers nothing. A registration still decides for the type it names, and only for that.
+  - **`LuaEngineOptions.TimeLimit`, off by default, bounds time rather than instructions.** It is a count hook of the engine's own, every 1,000 instructions, over a `TimeProvider`. Each entry from the host starts the time anew, and an entry inside another doesn't. So a tick's jobs share one limit, and each handler of an event has its own, as .NET raises the event and the engine doesn't see it. Nothing else can set a hook then.
+  - **Its exception derives from `LuaExitException`,** which no script can catch, so that hosts have one type to let through.
+  - **A disposed engine throws** when asked to load, call or resume. A running script goes on to its end; delegates of its functions do nothing, as before (D-093).
+- **Alternatives:**
+  - `MaxInstructions`, as the review first proposed: it doesn't bound time (D-104), and a count hook gives it already.
+  - A default limit: a tool that runs a script of its own for a minute would fail, and only on slow machines.
+  - Generating the registration: the engine would have to be told of each assembly.
+- **Evidence:** not benchmarked, as the user asked: without a limit an entry still tests one flag. The figures for a hand-written limit of the same form are in D-104.
+- **Revisit if:** hosts want a time limit and a hook of their own at once.

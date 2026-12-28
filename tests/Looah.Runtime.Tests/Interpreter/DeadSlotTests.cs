@@ -35,7 +35,7 @@ public sealed class DeadSlotTests
             "host call" => "hostcall(make)",
             _ => throw new ArgumentOutOfRangeException(nameof(exit)),
         };
-        engine.Run($$"""
+        engine.RunAll($$"""
             cache = setmetatable({}, {__mode = "v"})
             function make()
               local a, b, c = {}, {}, {}
@@ -68,7 +68,7 @@ public sealed class DeadSlotTests
             Collect();
             return 0;
         });
-        engine.Run($$"""
+        engine.RunAll($$"""
             cache = setmetatable({}, {__mode = "v"})
             local function f() end
             local function mk() local t = {} cache[1] = t return t end
@@ -85,7 +85,7 @@ public sealed class DeadSlotTests
     {
         // The control: the same values left in live registers stay.
         var engine = TestLua.Engine();
-        engine.Run("""
+        engine.RunAll("""
             cache = setmetatable({}, {__mode = "v"})
             function hold() local a = {} cache[1] = a hold_ref = function() return a end end
             """);

@@ -42,13 +42,30 @@ public sealed partial class LuaEngine
     public void RegisterMarshaler<T, TMarshaler>()
         where TMarshaler : ILuaMarshaler<T> => Register(new MarshalerConverter<T, TMarshaler>());
 
-    /// <summary>The converter registered for <typeparamref name="T"/>, or null.</summary>
+    /// <summary>
+    /// The converter registered for <typeparamref name="T"/>, or that of a class whose objects know their binding, or null.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal LuaConverter<T>? Converter<T>()
     {
         var index = LuaConverterSlot<T>.Index;
         var converters = _converters;
-        return (uint)index < (uint)converters.Length ? Unsafe.As<LuaConverter<T>?>(converters[index]) : null;
+        return (uint)index < (uint)converters.Length && converters[index] is { } converter
+            ? Unsafe.As<LuaConverter<T>>(converter)
+            : OwnBinding<T>();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private LuaConverter<T>? OwnBinding<T>()
+    {
+        if (typeof(T).IsValueType || !typeof(ILuaObject).IsAssignableFrom(typeof(T)))
+        {
+            return null;
+        }
+
+        var converter = new OwnBindingConverter<T>();
+        SetSlot(ref _converters, LuaConverterSlot<T>.Index, converter);
+        return converter;
     }
 
     /// <summary>Calls a Lua value for its side effects, discarding its results.</summary>
@@ -387,9 +404,13 @@ public sealed partial class LuaEngine
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static LuaException ResultError(string function, int index, LuaValue value, ReadingFailure? failure, string expected) =>
+        ConversionError($"result #{index + 1} of {function}", value, failure, expected);
+
+    // What a script made, a result or a global, doesn't convert to what the host asked for.
+    private static LuaException ConversionError(string subject, LuaValue value, ReadingFailure? failure, string expected) =>
         failure is { IsInside: true }
-            ? new($"result #{index + 1} of {function}: {failure.Describe("")}")
-            : new($"result #{index + 1} of {function} is {LuaConversion.Describe(value)} where {failure?.Expected ?? expected} was expected");
+            ? new($"{subject}: {failure.Describe("")}")
+            : new($"{subject} is {LuaConversion.Describe(value)} where {failure?.Expected ?? expected} was expected");
 
     /// <summary>
     /// How a message names a function called from .NET, which no call instruction names: a global that holds it, as

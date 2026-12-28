@@ -49,27 +49,30 @@ public partial class Tower
 ```csharp
 using var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe); // string, table, math and the like: nothing that reaches outside the engine
-engine.Globals[engine.CreateString("tower")] = engine.Binding<Tower.LuaBinding>().ToLua(new Tower());
+engine.SetGlobal("tower", new Tower());
 
-var mod = (LuaLoadResult.Loaded)engine.Load(
+engine.Run(
     """
     function on_wave(number)
       if number % 5 == 0 then return tower:upgrade(1) end
       return "wave " .. number
     end
     """,
-    "@mod.lua");
-engine.Call(mod.Function);
+    "mod.lua");
 
-LuaValue onWave = engine.Globals[engine.CreateString("on_wave")];
+LuaFunction onWave = engine.GetGlobal<LuaFunction>("on_wave");
 Console.WriteLine(engine.Invoke<int, string>(onWave, 4)); // wave 4
 Console.WriteLine(engine.Invoke<int, string>(onWave, 5)); // range is now 7
 ```
 
 - **A new engine has no libraries,** not even `print`. `LuaLibraries.Safe` has those that reach nothing outside.
 - **`print` writes nowhere** until you set `LuaEngineOptions.Output`, for example to `new LuaStreamOutput(Console.OpenStandardOutput())`.
-- **`Load` compiles and never throws for bad source.** The cast to `Loaded` is for scripts known to be right.
-- **Chunk names:** `"@mod.lua"` for a file, `"=name"` for anything else. Without a prefix it is taken as source text.
+- **`Run` runs a script and returns its first result.** It throws a `LuaException` for a syntax error and for an error the script raises.
+- **`LoadOrThrow` only compiles,** and returns the `LuaFunction`. Use it to run a script more than once, and for `TryCall`, `CreateThread` and a
+  scheduler. `Load` returns a syntax error instead of throwing it; see below.
+- **`Run` takes a plain file name,** `"mod.lua"`. `LoadOrThrow` and `Load` take a chunk name: `"@mod.lua"` for a file, `"=name"` for anything else.
+  Without a prefix a chunk name is taken as source text.
+- **A `[LuaObject]` class needs no registration** for `SetGlobal`, `GetGlobal`, `Invoke` and `c.Argument<T>`.
 - **Scripts see `snake_case` names** and only marked members.
 - **`Invoke<T1, …, TResult>`** takes the parameters' types first and the result's last. For several results it returns a tuple.
 
@@ -79,12 +82,13 @@ Console.WriteLine(engine.Invoke<int, string>(onWave, 5)); // range is now 7
 | --- | --- |
 | Make a value | Numbers, `bool` and looah's objects convert to `LuaValue` by themselves. For text, `engine.CreateString("…")` |
 | Read a value | `IsNil`, `Type`, `AsNumber()`, `AsString()`, `AsTable()`, `AsFunction()` |
-| Get an optional function of a script | `LuaValue f = engine.Globals[engine.CreateString("on_tick")]; if (!f.IsNil) …` |
+| Set and get a global | `engine.SetGlobal("lives", 3)`, `engine.GetGlobal<int>("lives")`, which throws a `LuaException` if it is no `int` |
+| Get an optional function of a script | `LuaValue f = engine.GetGlobal<LuaValue>("on_tick"); if (!f.IsNil) …` |
 | Use it where a `LuaFunction` is asked for, as by `CreateThread` and a scheduler | `f.AsFunction()` |
 | Make a table, and set and get entries | `engine.CreateTable()`, `table[1]`, `table[engine.CreateString("name")]`, `Length`, `foreach`. No metamethods run |
-| Load a script with globals of its own | `engine.Load(source, "@mod.lua", environmentTable)` |
+| Load a script with globals of its own | `engine.LoadOrThrow(source, "@mod.lua", environmentTable)` |
 
-`Invoke` takes up to eight arguments and three results. `string`, numbers, `bool`, enums and looah's types need no registration; other types do, see
+`Invoke` takes up to eight arguments and three results. `string`, numbers, `bool`, enums, looah's types and `[LuaObject]` classes need no registration; other types do, see
 `references/interop.md`.
 
 ## Open more libraries
@@ -100,7 +104,7 @@ Console.WriteLine(engine.Invoke<int, string>(onWave, 5)); // range is now 7
 
 ## Handle both kinds of error
 
-A script from outside can fail to compile and can fail while it runs:
+A script from outside can fail to compile and can fail while it runs. `Run` throws a `LuaException` for both. To handle them separately, use `Load`:
 
 ```csharp
 using var engine = new LuaEngine();
@@ -109,8 +113,8 @@ foreach (var source in new[] { "return 1 +", "return missing.field" })
 {
     switch (engine.Load(source, "@mod.lua"))
     {
-        case LuaLoadResult.Loaded loaded:
-            LuaCallResult result = engine.TryCall(loaded.Function, [], []);
+        case LuaLoadResult.Loaded { Function: var main }:
+            LuaCallResult result = engine.TryCall(main, [], []);
             Console.WriteLine(result.Succeeded ? "fine" : result.Error);
             break;
         case LuaLoadResult.Rejected rejected:
@@ -127,7 +131,7 @@ foreach (var source in new[] { "return 1 +", "return missing.field" })
 - **For an error that scripts should read,** throw `new LuaException("not enough gold")` or use `c.Raise`. Of any other .NET exception, a script gets
   only a userdata.
 
-`Call` and `Invoke` throw a `LuaException` instead: `Message`, `Value` (the error object, any Lua value) and `LuaTraceback`. An exception thrown by
+`Run`, `Call` and `Invoke` throw a `LuaException` instead: `Message`, `Value` (the error object, any Lua value) and `LuaTraceback`. An exception thrown by
 a host function becomes a Lua error, and is the `InnerException` if it reaches the host.
 
 ## Choose how to expose things
@@ -136,14 +140,14 @@ a host function becomes a Lua error, and is the `InnerException` if it reaches t
 | --- | --- |
 | An object with state | `[LuaObject]` on a partial class, `[LuaMember]` on members |
 | A set of functions, such as `game.spawn(…)` | `[LuaModule("game")]`, opened with `engine.Open(new GameApi(…))` |
-| A class that isn't yours | A partial class with `[LuaBinding(typeof(X))]` and `[LuaInclude("Member")]` |
+| A class that isn't yours | A partial class with `[LuaBinding(typeof(X))]` and `[LuaInclude("Member")]`, then `engine.RegisterBinding<X, XBinding>()` |
 | Data, copied to and from a table | `[LuaTable]`, then `engine.RegisterMarshaler<X, X.LuaShape>()` |
 | A list or dictionary that scripts change | A member of type `IList<T>` or `IDictionary<K, V>`, or `[LuaCollectionView]` |
 | One small function | `engine.CreateFunction` |
 
 | To use what scripts have | Use |
 | --- | --- |
-| A function | Keep its `LuaValue`, and `Invoke` it |
+| A function | Keep the `LuaFunction`, and `Invoke` it |
 | An object with methods, such as an enemy's behaviour | An interface marked `[LuaContract]` |
 | A large table, read or changed in place | A partial struct marked `[LuaTableView]` |
 
@@ -153,12 +157,13 @@ a host function becomes a Lua error, and is the `InnerException` if it reaches t
 
 1. **One thread at a time for each engine.** Set `CheckedMode = true` in tests to find violations. After an `await`, code may be on another
    thread: don't touch the engine from there.
-2. **Look things up once.** Keep the `LuaValue` of functions you call, and strings from `engine.CreateString`, in fields.
+2. **Look things up once.** Keep the functions you call, and strings from `engine.CreateString`, in fields.
 3. **Don't keep Lua values in statics,** or in objects that several engines share.
-4. **`using` or `Dispose` each engine.** That closes scripts' files and takes their handlers off .NET events.
+4. **`using` or `Dispose` each engine.** That closes scripts' files and takes their handlers off .NET events. After it, loading or calling anything
+   throws an `ObjectDisposedException`.
 5. **Set `HandlerError`** if scripts can subscribe to events, or run as jobs. Otherwise their errors are thrown into the code that raises the event or
    ticks the scheduler.
-6. **For scripts that aren't yours, read the `looah-sandboxing` skill.** By default nothing stops an endless loop.
+6. **For scripts that aren't yours, read the `looah-sandboxing` skill.** By default nothing stops an endless loop: `LuaEngineOptions.TimeLimit` does.
 
 ## Scripts that take time
 
@@ -177,8 +182,8 @@ if (RuntimeFeature.IsDynamicCodeSupported && LuaIlCompiler.IsEnabled)
 }
 
 var engine = new LuaEngine(options);
-var sum = (LuaLoadResult.Loaded)engine.Load("local s = 0 for i = 1, 1e6 do s = s + i end return s", "=sum");
-Console.WriteLine(engine.Call(sum.Function).AsNumber()); // 500000500000
+LuaValue sum = engine.Run("local s = 0 for i = 1, 1e6 do s = s + i end return s");
+Console.WriteLine(sum.AsNumber()); // 500000500000
 ```
 
 - **`LuaIlCompiler`,** above, needs the package `Looah.IlTier` and `using System.Runtime.CompilerServices;`. It compiles hot functions of any script while the program runs. Keep the `if`: without dynamic code, as under
@@ -195,8 +200,7 @@ internal static partial class GameScripts;
 var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
 engine.Open(LuaLibraries.Package(options: new LuaPackageOptions { Scripts = GameScripts.All }));
-var main = (LuaLoadResult.Loaded)engine.Load(GameScripts.All["main"]);
-Console.WriteLine(engine.Call(main.Function).AsString()); // [start]
+Console.WriteLine(engine.Run(GameScripts.All["main"]).AsString()); // [start]
 ```
 
 Debug builds interpret these scripts, and so does an engine with a time limit or budget, unless it has the `LuaIlCompiler` too.
@@ -208,8 +212,8 @@ Measure in Release. Scripts that mostly call the standard library gain little.
 | Habit | In looah |
 | --- | --- |
 | MoonSharp's `UserData.RegisterType<T>()`, or NLua giving scripts any object | Nothing is found by reflection. Mark the class `[LuaObject]`, or bind it with `[LuaBinding]` |
-| `script.Globals["x"] = value` | `engine.Globals[engine.CreateString("x")] = …`, with a `LuaValue` |
-| `DoString` | `Load`, then `Call` |
+| `script.Globals["x"] = value` | `engine.SetGlobal("x", value)` |
+| `DoString` | `engine.Run(source, "name.lua")` |
 | A new state that has the standard library | `engine.Open(LuaLibraries.Safe)` |
 | `x.MethodName()` in scripts | `x:method_name()`. For the declared names, put `[assembly: LuaNaming(LuaNaming.AsDeclared)]` in the project |
 | Native C modules, `luanet`, `import` | Not supported |

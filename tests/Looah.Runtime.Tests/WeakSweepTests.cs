@@ -113,7 +113,7 @@ public sealed class WeakSweepTests
     public void Filling_tables_costs_work_in_proportion_to_the_writes()
     {
         var engine = TestLua.Engine();
-        engine.Run("""
+        engine.RunAll("""
             local h = setmetatable({}, { __mode = 'k' })
             H, R = h, {}
             local k = R

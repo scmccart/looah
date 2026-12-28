@@ -92,8 +92,44 @@ public sealed record LuaEngineOptions
     /// </summary>
     public LuaRuntimeCompiler? Compiler { get; init; }
 
+    /// <summary>
+    /// How long scripts may run each time the host calls into the engine, or null, the default, for ever. A script that
+    /// runs longer is stopped with a <see cref="LuaTimeLimitException"/>, which goes to the host: no <c>pcall</c> and no
+    /// <see cref="LuaEngine.TryCall"/> catches it. The engine stays usable.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Each call from the host's own code has all of the time: <see cref="LuaEngine.Call(LuaValue, ReadOnlySpan{LuaValue})"/>,
+    /// <see cref="LuaThread.Resume"/>, a scheduler's <see cref="LuaScheduler.Tick"/>, each handler that an event calls. A call
+    /// that a function makes while a script waits for it is part of the script's time. The jobs of a tick share its time, and
+    /// the one that is running when it is up is stopped, whichever used it.
+    /// </para>
+    /// <para>
+    /// The clock is looked at every 1,000 Lua instructions, so the limit is passed by what those take. Compiling a script can't
+    /// be interrupted, nor can one call of a library, and with the other options' defaults it can take many seconds: lower <see cref="MaxStringLength"/>,
+    /// <see cref="MaxPatternSteps"/> and <see cref="MaxConvertedEntries"/> too, and turn off <see cref="AllowCollect"/>.
+    /// </para>
+    /// <para>
+    /// The exception also passes a <c>pcall</c> of another engine, whose function called this one. A host that connects engines
+    /// catches it in that function.
+    /// </para>
+    /// <para>
+    /// It uses the threads' hook, so with a limit <see cref="LuaThread.SetHook"/> throws and <c>debug.sethook</c> is an error.
+    /// </para>
+    /// </remarks>
+    public TimeSpan? TimeLimit { get; init; }
+
+    /// <summary>What <see cref="TimeLimit"/> is measured with: the system's clock, unless a test or a game has its own.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
     internal void Validate()
     {
+        ArgumentNullException.ThrowIfNull(Clock);
+        if (TimeLimit is { } limit)
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(limit, TimeSpan.Zero, nameof(TimeLimit));
+        }
+
         if (!double.IsFinite(RandomSeed))
         {
             throw new ArgumentOutOfRangeException(nameof(RandomSeed), RandomSeed, "The random seed must be a finite number.");

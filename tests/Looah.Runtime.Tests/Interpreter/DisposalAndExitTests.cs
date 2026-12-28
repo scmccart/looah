@@ -54,7 +54,7 @@ public sealed class DisposalAndExitTests
     public void An_exit_reaches_the_host_through_protected_calls(string source)
     {
         var engine = WithExit();
-        var e = Assert.Throws<LuaExitException>(() => engine.Run(source));
+        var e = Assert.Throws<LuaExitException>(() => engine.RunAll(source));
         Assert.Equal(3, e.Code);
         Assert.Equal("1", engine.Eval("return 1")); // the engine stays usable
     }
@@ -63,7 +63,7 @@ public sealed class DisposalAndExitTests
     public void An_exit_inside_a_coroutine_reaches_the_host()
     {
         var engine = WithExit();
-        var body = engine.Run("return function() pcall(exit, 7) end")[0];
+        var body = engine.RunAll("return function() pcall(exit, 7) end")[0];
         var thread = engine.CreateThread(body.AsFunction());
         var e = Assert.Throws<LuaExitException>(() => thread.Resume([], []));
         Assert.Equal(7, e.Code);
@@ -74,7 +74,7 @@ public sealed class DisposalAndExitTests
     public void TryCall_does_not_catch_an_exit()
     {
         var engine = WithExit();
-        var f = engine.Run("return function() exit(5) end")[0];
+        var f = engine.RunAll("return function() exit(5) end")[0];
         Assert.Equal(5, Assert.Throws<LuaExitException>(() => engine.TryCall(f, [], [])).Code);
     }
 

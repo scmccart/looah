@@ -144,7 +144,7 @@ public class CompilerTests
         var engine = Engine(compiler);
         engine.Define("select_count", static (ref LuaCallContext c) => c.Return(c.ArgumentCount));
         var chunk = engine.Compile(Source);
-        Assert.Equal("[18, 1, 19, 3, 1, 2, 3]", "[" + string.Join(", ", engine.Run(Source)) + "]");
+        Assert.Equal("[18, 1, 19, 3, 1, 2, 3]", "[" + string.Join(", ", engine.RunAll(Source)) + "]");
 
         var used = new HashSet<OpCode>();
         AddOpCodes(Proto(chunk), used);
@@ -188,7 +188,7 @@ public class CompilerTests
     {
         var engine = Engine(Compiler());
         engine.Define("yield", static (ref LuaCallContext c) => c.Yield(c.Arguments, static (ref LuaCallContext c, bool _, int count) => count));
-        var body = engine.Run("""
+        var body = engine.RunAll("""
             local function deep(n)
               if n == 0 then return yield(1) end
               local v = deep(n - 1)
@@ -212,7 +212,7 @@ public class CompilerTests
     public void Compiled_functions_go_on_compiled_after_a_metamethod_and_a_caught_error()
     {
         var engine = Engine(Compiler());
-        engine.Run("""
+        engine.RunAll("""
             seen = {}
             local v = setmetatable({}, { __add = function() return 1 end, __lt = function() return true end, __index = function() return 2 end })
             local n = v + 1            seen[1] = compiled()
@@ -245,7 +245,7 @@ public class CompilerTests
             c.SetHook(default, LuaHookMask.None);
             return 0;
         });
-        var seen = engine.Run("""
+        var seen = engine.RunAll("""
             local before = compiled()
             watch()
             local during = compiled()
@@ -267,7 +267,7 @@ public class CompilerTests
         static double Run(LuaIlCompiler? compiler, string loop)
         {
             var engine = Engine(compiler);
-            engine.Run("function warm() for i = 1, 100 do end end warm() n = 0");
+            engine.RunAll("function warm() for i = 1, 100 do end end warm() n = 0");
             var stop = engine.CreateFunction("stop", static (ref LuaCallContext _) => throw new LuaException("budget"));
             var f = engine.Compile(loop);
             for (var i = 0; i < 2; i++)
@@ -324,7 +324,7 @@ public class CompilerTests
             events++;
             return 0;
         });
-        var f = (LuaFunction)engine.Run("""
+        var f = (LuaFunction)engine.RunAll("""
             local t = { x = 1, 2, 3 }
             local meta = setmetatable({}, { __index = function(_, k) return k end })
             local function add(a, b) return a + b end
@@ -359,7 +359,7 @@ public class CompilerTests
         var engine = Engine(compiler);
         var hook = engine.CreateFunction("hook", static (ref LuaCallContext _) => 0);
         engine.MainThread.SetHook(hook, mask, 1_000_000);
-        Assert.False(engine.Run("for i = 1, 100 do end return compiled()")[0].AsBoolean());
+        Assert.False(engine.RunAll("for i = 1, 100 do end return compiled()")[0].AsBoolean());
         Assert.Equal(0, compiler.CompiledFunctions);
     }
 
@@ -454,7 +454,7 @@ public class CompilerTests
                 return 0;
             });
             engine.MainThread.SetHook(hook, LuaHookMask.Count, 100);
-            return [.. engine.Run("local a, b = 0, 1 for i = 1, 1000 do a = a + b if a > 10 then b = -b end end return a, b").Select(v => v.AsNumber())];
+            return [.. engine.RunAll("local a, b = 0, 1 for i = 1, 1000 do a = a + b if a > 10 then b = -b end end return a, b").Select(v => v.AsNumber())];
         }
 
         Assert.Equal(Run(null), Run(Compiler()));
@@ -465,7 +465,7 @@ public class CompilerTests
     {
         const string Source = "local function f() depth = depth + 1 return 1 + f() end depth = 0 local ok, e = pcall(f) return depth, e";
         var options = new LuaEngineOptions { MaxCallDepth = 5_000 };
-        Assert.Equal(Engine(null, options).Run(Source).Select(v => v.ToString()), Engine(Compiler(), options).Run(Source).Select(v => v.ToString()));
+        Assert.Equal(Engine(null, options).RunAll(Source).Select(v => v.ToString()), Engine(Compiler(), options).RunAll(Source).Select(v => v.ToString()));
     }
 
     // For code that doesn't count its instructions and code that does.
@@ -581,7 +581,7 @@ public class CompilerTests
         // Room for a few functions.
         var compiler = Compiler(code: 10_000);
         var engine = Engine(compiler);
-        engine.Run("""
+        engine.RunAll("""
             kept, count = {}, 0
             for i = 1, 50 do
               kept[i] = loadstring("return compiled()")
@@ -592,13 +592,13 @@ public class CompilerTests
         Assert.InRange(engine.CompiledRoom!.Used, 1, 10_000);
 
         // What is dropped makes room when .NET has collected it.
-        engine.Run("kept = nil");
+        engine.RunAll("kept = nil");
         var compiled = false;
         for (var i = 0; i < 100 && !compiled; i++)
         {
             GC.Collect();
             GC.WaitForPendingFinalizers();
-            compiled = engine.Run("return loadstring('return compiled()')()")[0].AsBoolean();
+            compiled = engine.RunAll("return loadstring('return compiled()')()")[0].AsBoolean();
         }
 
         Assert.True(compiled);
@@ -631,7 +631,7 @@ public class CompilerTests
         // More functions than the queue holds, so that some ask again.
         var compiler = new LuaIlCompiler(new LuaIlCompilerOptions { CallThreshold = 2, LoopThreshold = 20 });
         var engine = Engine(compiler);
-        engine.Run("fs = {} for i = 1, 200 do fs[i] = loadstring('local n = ... return n + ' .. i) end");
+        engine.RunAll("fs = {} for i = 1, 200 do fs[i] = loadstring('local n = ... return n + ' .. i) end");
         var round = engine.Compile("for i = 1, 200 do if fs[i](1) ~= i + 1 then error('wrong') end end");
 
         // Without a limit: the test host has one for a test that hangs.
@@ -656,7 +656,7 @@ public class CompilerTests
             frames.Add(new StackTrace().GetFrames().Count(f => f.GetMethod()?.Name.StartsWith("lua:", StringComparison.Ordinal) ?? false));
             return 0;
         });
-        engine.Run("""
+        engine.RunAll("""
             local callable = setmetatable({}, { __call = function() frames() return 1 end })
             local function f() frames() return 1 end
             local function g() local ok, v = pcall(f) frames() return v end
@@ -685,8 +685,8 @@ public class CompilerTests
     {
         var compiler = Compiler();
         var (a, b) = (Engine(compiler), Engine(compiler));
-        a.Run("x = 'a'");
-        b.Run("x = 'b'");
+        a.RunAll("x = 'a'");
+        b.RunAll("x = 'b'");
         Assert.Equal("a", a.Eval("return x"));
         Assert.Equal("b", b.Eval("return x"));
         Assert.True(a.CompiledRoom!.Used > 0 && a.CompiledRoom != b.CompiledRoom);

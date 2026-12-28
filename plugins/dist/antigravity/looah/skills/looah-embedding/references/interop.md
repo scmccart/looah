@@ -39,18 +39,18 @@ public partial class Shop
 
 ```csharp
 var engine = new LuaEngine();
-engine.Globals[engine.CreateString("shop")] = engine.Binding<Shop.LuaBinding>().ToLua(new Shop());
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+engine.SetGlobal("shop", new Shop());
+LuaValue answers = engine.Run(
     """
     local found, price = shop:try_get_price("rope")
     local prices = { 3, 1, 2 }
     shop:sort(prices)
     return shop:find(2) .. ", " .. shop:find("rope") .. ", " .. price .. ", " .. shop:pack("box", "a", "b") .. ", " .. prices[1]
-    """,
-    "=sample");
-Console.WriteLine(engine.Call(chunk.Function).AsString()); // shelf 2, 1 rope, 1.5, box: a+b, 1
+    """);
+Console.WriteLine(answers.AsString()); // shelf 2, 1 rope, 1.5, box: a+b, 1
 ```
 
+- For a `LuaValue` of an object, to put in a table for example: `engine.Binding<Shop.LuaBinding>().ToLua(shop)`.
 - `out` and `ref` parameters are further results. A `Span<T>` is written back to the script's table.
 - Two overloads that a call can't tell apart, such as `Give(float)` and `Give(double)`, are a build error.
 - A C# operator or a static method can be a metamethod: `[LuaMetamethod(LuaMetamethod.Add)]`.
@@ -73,8 +73,8 @@ public sealed partial class VersionBinding
 }
 ```
 
-Here the class itself is the binding: `engine.Binding<VersionBinding>().ToLua(version)`, and for calls
-`engine.RegisterBinding<Version, VersionBinding>()`.
+Here the class itself is the binding. Register it once, `engine.RegisterBinding<Version, VersionBinding>()`, and then `SetGlobal`, `GetGlobal`,
+`Invoke` and `c.Argument<Version>(i)` take and give a `Version`. Without it they throw an `InvalidOperationException`.
 
 ## Class objects, enums and generic methods
 
@@ -119,17 +119,16 @@ public partial class Caster
 
 ```csharp
 var engine = new LuaEngine();
-engine.Globals[engine.CreateString("Spell")] = engine.Binding<Spell.LuaBinding>().ClassObject;
-engine.Globals[engine.CreateString("Element")] = ElementLua.CreateTable(engine);
-engine.Globals[engine.CreateString("caster")] = engine.Binding<Caster.LuaBinding>().ToLua(new Caster());
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+engine.SetGlobal("Spell", engine.Binding<Spell.LuaBinding>().ClassObject);
+engine.SetGlobal("Element", ElementLua.CreateTable(engine));
+engine.SetGlobal("caster", new Caster());
+LuaValue result = engine.Run(
     """
     local dark = Spell.new(Element.dark_matter, 3)
     local both = Spell.combine(dark, caster:get(Spell))
     return both.power .. " of " .. Spell.max_power .. ", " .. caster:get("string")
-    """,
-    "=sample");
-Console.WriteLine(engine.Call(chunk.Function).AsString()); // 7 of 9, a wand
+    """);
+Console.WriteLine(result.AsString()); // 7 of 9, a wand
 ```
 
 Scripts reach constructors and static members only if you give them the `ClassObject`.
@@ -162,8 +161,8 @@ public partial class Boss
 var engine = new LuaEngine(new LuaEngineOptions { HandlerError = e => Console.WriteLine("script: " + e.Message) });
 engine.Open(LuaLibraries.Safe);
 var boss = new Boss();
-engine.Globals[engine.CreateString("boss")] = engine.Binding<Boss.LuaBinding>().ToLua(boss);
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+engine.SetGlobal("boss", boss);
+LuaValue log = engine.Run(
     """
     local log = "hit for"
     local function on_damaged(amount) log = log .. " " .. amount end
@@ -172,16 +171,15 @@ var chunk = (LuaLoadResult.Loaded)engine.Load(
     boss:remove_damaged(on_damaged)
     boss:add_damaged(function() error("no more", 0) end)
     return boss:check(function(health) return health == 7 end) and log
-    """,
-    "=sample");
-Console.WriteLine(engine.Call(chunk.Function).AsString()); // hit for 3
+    """);
+Console.WriteLine(log.AsString()); // hit for 3
 boss.Hit(1); // script: no more
 engine.Dispose();
 boss.Hit(1); // the script's handler is gone
 ```
 
 - Raise events on the engine's thread. A handler can't yield.
-- Disposing the engine takes its handlers off.
+- Disposing the engine takes its handlers off. A delegate of a script's function that you kept does nothing then.
 
 ## Modules, and single functions
 
@@ -213,13 +211,12 @@ public partial class FloatFunctions;
 var spawned = new List<string>();
 var engine = new LuaEngine();
 engine.Open(new GameApi(spawned), new FloatFunctions());
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+LuaValue result = engine.Run(
     """
     for i = 1, game.max_players / 4 do game.spawn("orc", i) end
     return game.distance(3, 4) + float.cbrt(8)
-    """,
-    "=sample");
-Console.WriteLine(engine.Call(chunk.Function)); // 7
+    """);
+Console.WriteLine(result); // 7
 Console.WriteLine(string.Join(", ", spawned)); // 1 orc, 2 orc
 ```
 
@@ -230,10 +227,10 @@ A function written by hand reads its arguments from a `LuaCallContext`:
 ```csharp
 var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
-engine.Globals[engine.CreateString("take")] = engine.CreateFunction("take", static (ref LuaCallContext c) =>
-    c.CheckNumber(0) > 10 ? c.Raise(c.Engine.CreateString("not enough gold"), level: 1) : c.Return(true));
-var chunk = (LuaLoadResult.Loaded)engine.Load("local ok, message = pcall(function() take(50) end) return message", "=sample");
-Console.WriteLine(engine.Call(chunk.Function).AsString()); // sample:1: not enough gold
+engine.SetGlobal("take", engine.CreateFunction("take", static (ref LuaCallContext c) =>
+    c.CheckNumber(0) > 10 ? c.Raise(c.Engine.CreateString("not enough gold"), level: 1) : c.Return(true)));
+LuaValue error = engine.Run("local ok, message = pcall(function() take(50) end) return message");
+Console.WriteLine(error.AsString()); // script:1: not enough gold
 ```
 
 - `CheckNumber(0)` and its like raise Lua's usual messages. The first argument is number 0.
@@ -261,17 +258,17 @@ public readonly partial record struct Spawn(string Kind, double X, double Y, int
 ```csharp
 var engine = new LuaEngine();
 engine.RegisterMarshaler<Level, Level.LuaShape>();
-var file = (LuaLoadResult.Loaded)engine.Load("return { name = 'Cave', spawns = { { kind = 'bat', x = 1, y = 2 } } }", "=cave");
-Level level = engine.Invoke<Level>(file.Function);
+LuaFunction file = engine.LoadOrThrow("return { name = 'Cave', spawns = { { kind = 'bat', x = 1, y = 2 } } }", "@cave.lua");
+Level level = engine.Invoke<Level>(file);
 Console.WriteLine($"{level.Name} {level.Width} {level.Spawns[0].Kind}"); // Cave 80 bat
-var wrong = (LuaLoadResult.Loaded)engine.Load("return { name = 'Cave', spawns = { { kind = 'bat', x = 1 } } }", "=wrong");
+LuaFunction wrong = engine.LoadOrThrow("return { name = 'Cave', spawns = { { kind = 'bat', x = 1 } } }", "@mine.lua");
 try
 {
-    engine.Invoke<Level>(wrong.Function);
+    engine.Invoke<Level>(wrong);
 }
 catch (LuaException e)
 {
-    Console.WriteLine(e.Message); // result #1 of main chunk wrong: 'spawns[1].y' is nil: a number was expected
+    Console.WriteLine(e.Message); // result #1 of main chunk mine.lua: 'spawns[1].y' is nil: a number was expected
 }
 ```
 
@@ -291,15 +288,15 @@ public interface IEnemy
 var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
 engine.RegisterContract<IEnemy, IEnemyLua>();
-var script = (LuaLoadResult.Loaded)engine.Load(
+LuaFunction script = engine.LoadOrThrow(
     """
     local Goblin = {}
     Goblin.__index = Goblin
     function Goblin:score(distance, target) return self.greed / distance + #target end
     return setmetatable({ name = "Grub", greed = 10 }, Goblin)
     """,
-    "=goblin");
-IEnemy enemy = engine.Invoke<IEnemy>(script.Function);
+    "@goblin.lua");
+IEnemy enemy = engine.Invoke<IEnemy>(script);
 enemy.OnTick(0.1);
 Console.WriteLine($"{enemy.Name} {enemy.Score(5, "you")}"); // Grub 5
 ```
@@ -326,12 +323,12 @@ public sealed partial class Position
 
 ```csharp
 var engine = new LuaEngine();
-var script = (LuaLoadResult.Loaded)engine.Load("unit = { name = 'Ada', level = 7, at = { x = 1, y = 2 } } return unit", "=unit");
-var unit = new UnitView(engine, engine.Invoke<LuaTable>(script.Function));
+engine.Run("unit = { name = 'Ada', level = 7, at = { x = 1, y = 2 } }");
+var unit = new UnitView(engine, engine.GetGlobal<LuaTable>("unit"));
 unit.Level++;
 unit.At.X = 5;
-var check = (LuaLoadResult.Loaded)engine.Load("return unit.level + unit.at.x", "=check");
-Console.WriteLine($"{unit.Name} {unit.Title ?? "no title"} {engine.Invoke<double>(check.Function)}"); // Ada no title 13
+LuaValue sum = engine.Run("return unit.level + unit.at.x");
+Console.WriteLine($"{unit.Name} {unit.Title ?? "no title"} {sum}"); // Ada no title 13
 ```
 
 - Names are `snake_case` in the table too: `MaxHealth` is `max_health`.
@@ -358,17 +355,15 @@ public partial class Camp
 ```csharp
 var engine = new LuaEngine();
 var camp = new Camp();
-engine.Globals[engine.CreateString("camp")] = engine.Binding<Camp.LuaBinding>().ToLua(camp);
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+engine.SetGlobal("camp", camp);
+engine.Run(
     """
     local notes, stock = camp.notes, camp.stock
     notes[#notes + 1] = "rained"            -- or notes:insert("rained")
     stock.rope = stock.rope + 1
     stock.lamp = nil                        -- removes the entry
     for i, note in notes:iter() do stock[note] = i end
-    """,
-    "=sample");
-engine.Call(chunk.Function);
+    """);
 Console.WriteLine($"{string.Join(", ", camp.Notes)}; {string.Join(", ", camp.Stock)}"); // arrived, rained; [rope, 3], [arrived, 1], [rained, 2]
 ```
 
@@ -384,7 +379,8 @@ of these, and delegates as parameters. For anything else, write an `ILuaMarshale
 
 Conversions are strict: a number becomes an `int` only if it is whole and fits, nil only something nullable, and `"10"` is no number.
 
-Types used with `Invoke` or `c.Argument<T>` must be registered with the engine: `RegisterBinding<X, X.LuaBinding>()`,
+`SetGlobal`, `GetGlobal`, `Invoke` and `c.Argument<T>` take a `[LuaObject]` class as it is. These types must be registered with the engine first:
+`RegisterBinding<X, XBinding>()` for a class bound with `[LuaBinding(typeof(X))]` or by hand,
 `RegisterMarshaler<X, X.LuaShape>()` for a `[LuaTable]`, `RegisterMarshaler<X, X.LuaView>()` for a `[LuaTableView]`, or `RegisterContract<IX, IXLua>()`.
 For an array of numbers it is `RegisterMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>()`, with `using Looah.Interop;`; a list as a member of a `[LuaTable]` type is
 simpler. Types of bound members need none.

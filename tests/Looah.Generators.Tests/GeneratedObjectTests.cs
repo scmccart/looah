@@ -141,6 +141,47 @@ public sealed class GeneratedObjectTests
     }
 
     [Fact]
+    public void Objects_convert_without_registering_their_class()
+    {
+        var engine = _lua.Engine;
+        var player = new Player();
+        engine.SetGlobal("p", player);
+        engine.SetGlobal<Player>("m", new Mage { Name = "mia" }); // its own binding, whatever the host declares
+        engine.SetGlobal("r", new Rogue { Name = "rob" });
+        engine.SetGlobal<Player?>("none", null);
+        AssertPrints("Player\t7\tMage\tPlayer\tnil", "print(getmetatable(p), m.mana, getmetatable(m), getmetatable(r), none)");
+        Assert.True(LuaValue.RawEquals(engine.Binding<Player.LuaBinding>().ToLua(player), engine.GetGlobal<LuaValue>("p")));
+
+        Assert.Same(player, engine.GetGlobal<Player>("p"));
+        Assert.IsType<Mage>(engine.GetGlobal<Player>("m"));
+        Assert.IsType<Mage>(engine.GetGlobal<Mage>("m"));
+        Assert.Equal("rob", engine.GetGlobal<Rogue>("r").Name);
+        Assert.Equal("ann", engine.Invoke<Player, Player>(engine.LoadOrThrow("return ...", "=f"), player).Name);
+
+        Assert.Equal("global 'p' is a userdata where a Mage was expected", Assert.Throws<LuaException>(() => engine.GetGlobal<Mage>("p")).Message);
+        Assert.Equal("global 'none' is nil where a Player was expected", Assert.Throws<LuaException>(() => engine.GetGlobal<Player>("none")).Message);
+    }
+
+    [Fact]
+    public void An_unregistered_class_takes_only_objects_its_binding_shows()
+    {
+        // This userdata offers scripts nothing, so it must not become one that offers the object's members.
+        var player = new Player();
+        _lua.Engine.SetGlobal("opaque", _lua.Engine.CreateUserdata(player));
+        Assert.Throws<LuaException>(() => _lua.Engine.GetGlobal<Player>("opaque"));
+        _lua.Engine.SetGlobal("p", player);
+        Assert.Same(player, _lua.Engine.GetGlobal<Player>("p"));
+    }
+
+    [Fact]
+    public void A_registration_replaces_the_binding_of_the_class()
+    {
+        _lua.Engine.SetGlobal("p", new Player());
+        _lua.Engine.RegisterBinding<Player, Player.LuaBinding>();
+        Assert.Equal("ann", _lua.Engine.GetGlobal<Player>("p").Name);
+    }
+
+    [Fact]
     public void A_nested_record_can_be_marked()
     {
         Set("n", _lua.Engine.Binding<Outer.Inner.LuaBinding>().ToLua(new Outer.Inner(4)));

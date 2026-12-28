@@ -32,8 +32,11 @@ is not, as in PUC-Rio. A coroutine that inherited the host's count hook shares i
 its budget by starting coroutines.
 
 Call `SetHook` on the thread that runs the engine: before or between calls, or from a .NET function or hook the script
-calls. It is not a watchdog for another OS thread, which it doesn't synchronise with. For a time limit, set a count
-hook and check your clock inside it.
+calls. It is not a watchdog for another OS thread, which it doesn't synchronise with.
+
+To stop scripts that run too long, set a [time limit](untrusted-scripts.md#a-time-limit) in the options rather than a hook.
+The limit uses the hook itself: in an engine that has one, `SetHook` throws an `InvalidOperationException`, and
+`debug.sethook` raises an error.
 
 The hook runs with hooks off, and an error it raises comes out of the hooked instruction. It still runs when the script
 is at its call depth, nesting or stack limit: a hook gets a small reserve beyond them, given back when it returns. That

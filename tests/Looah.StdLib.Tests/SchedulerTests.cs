@@ -8,8 +8,6 @@ file static class Short
 
     public static LuaFunction Compile(this LuaEngine engine, string source) => ((LuaLoadResult.Loaded)engine.Load(source, "=test")).Function;
 
-    public static void Run(this LuaEngine engine, string source) => engine.Call(engine.Compile(source));
-
     public static string Eval(this LuaEngine engine, string source) => Show(engine.Call(engine.Compile(source)));
 
     public static string Show(LuaValue value) => value.ToString() ?? "";

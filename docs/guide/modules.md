@@ -15,8 +15,7 @@ var modules = LuaModuleSources.FromDictionary(new Dictionary<string, string>
 var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
 engine.Open(LuaLibraries.Package(modules)); // last: package.loaded lists the libraries already open
-var chunk = (LuaLoadResult.Loaded)engine.Load("return require('util').double(21)", "=sample");
-Console.WriteLine(engine.Call(chunk.Function)); // 42
+Console.WriteLine(engine.Run("return require('util').double(21)")); // 42
 ```
 
 `require` tries `package.loaders` in Lua 5.1's order, so a script that inserts a loader at a position keeps working:

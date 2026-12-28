@@ -68,7 +68,7 @@ public sealed class ContractTests
         Assert.Equal(10, enemy.Score(5));
         enemy.Hit(3);
         Assert.Equal(13, enemy.Score(5));
-        _engine.Run("function Goblin:score() return -1 end");
+        _engine.RunAll("function Goblin:score() return -1 end");
         Assert.Equal(-1, enemy.Score(5));
     }
 
@@ -155,7 +155,7 @@ public sealed class ContractTests
             thread.Join();
             return 0;
         });
-        engine.Run("other()");
+        engine.RunAll("other()");
         Assert.IsType<InvalidOperationException>(read);
         Assert.IsType<InvalidOperationException>(write);
         Assert.Equal(1, enemy.Mood);
@@ -192,7 +192,7 @@ public sealed class ContractTests
             return 0;
         });
         _engine.MainThread.SetHook(_engine.CreateFunction("hook", (ref _) => ++hooks * 0), LuaHookMask.Count, 100);
-        _engine.Run("many() for i = 1, 1000 do end"); // the loop pays off what is owed
+        _engine.RunAll("many() for i = 1, 1000 do end"); // the loop pays off what is owed
         Assert.InRange(hooks, 20, 22);
     }
 

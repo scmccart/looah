@@ -118,9 +118,14 @@ public sealed class IoLibraryTests
     [Fact]
     public void A_disposed_engine_opens_nothing_more()
     {
+        // The script that disposed it still runs to its end.
         var (lua, _) = Open();
-        lua.Engine.Dispose();
-        Assert.Equal("nil\tx: Bad file descriptor\t9\nnil\n", lua.Run("print(io.open('x', 'w')) print((io.tmpfile()))"));
+        lua.Set("dispose", lua.Engine.CreateFunction("dispose", static (ref LuaCallContext c) =>
+        {
+            c.Engine.Dispose();
+            return 0;
+        }));
+        Assert.Equal("nil\tx: Bad file descriptor\t9\nnil\n", lua.Run("dispose() print(io.open('x', 'w')) print((io.tmpfile()))"));
     }
 
     [Fact]

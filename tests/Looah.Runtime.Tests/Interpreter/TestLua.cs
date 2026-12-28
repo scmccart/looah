@@ -79,7 +79,7 @@ internal static partial class TestLua
     }
 
     /// <summary>Runs a chunk and returns all its results.</summary>
-    public static LuaValue[] Run(this LuaEngine engine, string source, string chunkName = "=test")
+    public static LuaValue[] RunAll(this LuaEngine engine, string source, string chunkName = "=test")
     {
         var function = engine.Compile(source, chunkName);
         var buffer = new LuaValue[64];
@@ -90,7 +90,7 @@ internal static partial class TestLua
     /// <summary>Runs a chunk and returns its first result as text, as <c>tostring</c> would show it.</summary>
     public static string Eval(this LuaEngine engine, string source, string chunkName = "=test")
     {
-        var results = engine.Run(source, chunkName);
+        var results = engine.RunAll(source, chunkName);
         return results.Length == 0 ? "" : string.Join("\t", results.Select(Show));
     }
 

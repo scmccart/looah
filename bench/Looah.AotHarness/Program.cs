@@ -162,10 +162,10 @@ static double Bench(Func<LuaEngine, LuaLoadResult> load)
 {
     var engine = TestLua.Engine();
     var player = new HarnessPlayer { Health = 5 };
-    engine.RegisterBinding<HarnessPlayer, HarnessPlayer.LuaBinding>();
     var binding = engine.Binding<HarnessPlayer.LuaBinding>();
-    engine.Globals[engine.CreateString("p")] = binding.ToLua(player);
+    engine.SetGlobal("p", player); // not registered: the object knows its binding (add-host-conveniences)
     engine.Globals[engine.CreateString("q")] = binding.ToLua(player);
+    Console.WriteLine("bound global " + ReferenceEquals(engine.GetGlobal<HarnessPlayer>("p"), player));
     Console.WriteLine("bound " + engine.Eval("p.health = p.health + 1 p:heal(2) return p.health, p == q, p.other, pcall(p.heal, p, 'x')"));
     Console.WriteLine($"bound typed {engine.Invoke<HarnessPlayer, double>(engine.Compile("return (...).health"), player):R}");
     engine.Globals[engine.CreateString("m")] = binding.ToLua(new HarnessMage { Health = 1, Friend = player });

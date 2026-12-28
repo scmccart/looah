@@ -34,8 +34,7 @@ Open `Package` last, because `package.loaded` lists the libraries already open.
 var log = new MemoryStream(); // or Console.OpenStandardOutput()
 var engine = new LuaEngine(new LuaEngineOptions { Output = new LuaStreamOutput(log) });
 engine.Open(LuaLibraries.Safe);
-var chunk = (LuaLoadResult.Loaded)engine.Load("print('hello', 6 * 7, nil)", "=sample");
-engine.Call(chunk.Function);
+engine.Run("print('hello', 6 * 7, nil)");
 Console.Write(Encoding.UTF8.GetString(log.ToArray())); // hello	42	nil
 ```
 
@@ -84,7 +83,7 @@ files.AddFile("config.txt", "speed=3\n"u8);
 using var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
 engine.Open(LuaLibraries.Io(files, new LuaIoOptions { MaxBytesWritten = 1 << 20 }));
-var chunk = (LuaLoadResult.Loaded)engine.Load("""
+LuaValue refusal = engine.Run("""
     local f = assert(io.open("config.txt"))
     local speed = f:read("*l")
     f:close()
@@ -92,8 +91,8 @@ var chunk = (LuaLoadResult.Loaded)engine.Load("""
     log:write("loaded ", speed, "\n")
     log:close()
     return select(2, io.open("../secret.txt"))
-    """, "=sample");
-Console.WriteLine(engine.Call(chunk.Function));            // ../secret.txt: path not allowed
+    """);
+Console.WriteLine(refusal); // ../secret.txt: path not allowed
 Console.Write(Encoding.UTF8.GetString(files.GetFile("log.txt")!)); // loaded speed=3
 ```
 
@@ -149,7 +148,8 @@ A file a script drops without closing it, such as one an unfinished `io.lines` l
 [finalizer](finalizers.md), or when the engine is disposed. At the open-file limit, a function that opens a file first has
 .NET collect, unless `AllowCollect` is false. Dispose the engine when the script is done. That flushes and closes all of them
 and drops any stream failure (a full disk, a file too large), as 5.1 drops `fclose`'s result when it collects a file, so a
-script can't make the host's `Dispose` throw. After `Dispose`, `io.open` gives "Bad file descriptor".
+script can't make the host's `Dispose` throw. After that [the engine runs nothing more](scripts.md#dispose-the-engine). If a
+script was running when one of your functions disposed the engine, `io.open` gives it "Bad file descriptor".
 
 ### os
 
@@ -171,8 +171,7 @@ script can't make the host's `Dispose` throw. After `Dispose`, `io.open` gives "
 ```csharp
 using var engine = new LuaEngine();
 engine.Open(LuaLibraries.OsTime(TimeProvider.System)); // or a clock that pauses with the game
-var chunk = (LuaLoadResult.Loaded)engine.Load("return os.date('!%Y-%m-%d %H:%M', 86400 + 90)", "=sample");
-Console.WriteLine(engine.Call(chunk.Function)); // 1970-01-02 00:01
+Console.WriteLine(engine.Run("return os.date('!%Y-%m-%d %H:%M', 86400 + 90)")); // 1970-01-02 00:01
 ```
 
 `LuaEngine.Own(resource)` ties a resource's lifetime to the engine's: `Dispose` disposes what the engine owns, in
@@ -191,12 +190,12 @@ A game that replays or runs in lockstep seeds the engine and saves the generator
 ```csharp
 var engine = new LuaEngine(new LuaEngineOptions { RandomSeed = 42 });
 engine.Open(LuaLibraries.Safe);
-var roll = (LuaLoadResult.Loaded)engine.Load("return math.random(6)", "=roll");
+LuaFunction roll = engine.LoadOrThrow("return math.random(6)", "@roll.lua");
 Span<byte> saved = stackalloc byte[LuaRandom.StateSize];
 engine.Random.SaveState(saved);         // 32 bytes, the same layout on every platform
-double first = engine.Call(roll.Function).AsNumber();
+double first = engine.Call(roll).AsNumber();
 engine.Random.RestoreState(saved);      // the next draws repeat
-double again = engine.Call(roll.Function).AsNumber();
+double again = engine.Call(roll).AsNumber();
 Console.WriteLine(first == again);      // True
 double r = engine.Random.NextDouble();  // the host can draw from the same stream
 ```
@@ -204,4 +203,4 @@ double r = engine.Random.NextDouble();  // the host can draw from the same strea
 `RestoreState` throws `ArgumentException` for a state of the wrong length or one no generator can be in.
 `math.random` and the arithmetic functions other than `sin`, `cos`, `tan`, their inverses, the hyperbolic functions,
 `exp`, `log`, `log10`, `pow` and the `^` operator give the same bits on every platform; those come from the platform's
-C library and can differ in the last bit between Windows, Linux and macOS (D-072).
+C library and can differ in the last bit between Windows, Linux and macOS.

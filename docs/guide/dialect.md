@@ -53,13 +53,12 @@ on LuaJIT gives the same output here.
 var log = new MemoryStream();
 var engine = new LuaEngine(new LuaEngineOptions { Output = new LuaStreamOutput(log) });
 engine.Open(LuaLibraries.Safe);
-var chunk = (LuaLoadResult.Loaded)engine.Load("""
+engine.Run("""
     const items = { { name = "sword" }, {}, { name = "shield" } }
     for i, item in ipairs(items) do
       if !item.name then continue end
       print(i, item.name, #item.name > 5 ? "long" : "short", item.owner?.name ?? "nobody", 0b110 & i)
     end
-    """, "=sample");
-engine.Call(chunk.Function);
+    """);
 Console.Write(Encoding.UTF8.GetString(log.ToArray())); // 1 sword short nobody 0, then 3 shield long nobody 2
 ```

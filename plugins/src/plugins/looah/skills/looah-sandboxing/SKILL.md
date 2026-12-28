@@ -15,27 +15,20 @@ Start from this, and add only what the mods need:
 ```csharp
 var engine = new LuaEngine(new LuaEngineOptions
 {
-    AllowCollect = false,
-    MaxMemory = 64 << 20,       // what the mod may keep
-    MaxStringLength = 1 << 20,  // these two bound a single library call, which no hook can interrupt
+    TimeLimit = TimeSpan.FromMilliseconds(50), // for each call from your code
+    MaxStringLength = 1 << 20,                 // these two bound a single library call, which can't be interrupted
     MaxPatternSteps = 100_000,
+    MaxMemory = 64 << 20,                      // what the mod may keep
+    AllowCollect = false,
 });
 engine.Open(LuaLibraries.Safe);
-
-var clock = TimeProvider.System;
-var limit = TimeSpan.FromMilliseconds(50);
-long start = 0;
-LuaValue watch = engine.CreateFunction("time limit", (ref LuaCallContext c) =>
-    clock.GetElapsedTime(start) < limit ? 0 : throw new LuaExitException(1));
-engine.MainThread.SetHook(watch, LuaHookMask.Count, count: 1_000); // once, before there are coroutines or jobs
-
-var mod = (LuaLoadResult.Loaded)engine.Load("while true do pcall(function() while true do end end) end", "=mod");
+LuaFunction mod = engine.LoadOrThrow("while true do pcall(function() while true do end end) end", "@mod.lua");
 try
 {
-    start = clock.GetTimestamp(); // each time you enter Lua
-    engine.TryCall(mod.Function, [], []);
+    LuaCallResult result = engine.TryCall(mod, [], []);
+    Console.WriteLine(result.Succeeded ? "fine" : result.Error);
 }
-catch (LuaExitException)
+catch (LuaTimeLimitException)
 {
     Console.WriteLine("stopped"); // the engine can still be used
 }
@@ -44,34 +37,41 @@ catch (LuaExitException)
 Every part of it matters:
 
 - **`LuaLibraries.Safe` and nothing else.** A new engine has no libraries. The safe ones reach no files, process or clock.
-- **The hook** looks at the clock every 1,000 Lua instructions. Set it **once, before creating threads or starting jobs**: they inherit it when
-  they are made, and have no limit otherwise.
-- **The start time, each time the host enters Lua.** See the next section.
-- **`LuaExitException`, not a Lua error.** A script can catch a Lua error with `pcall` and go on for ever. This one passes every `pcall`.
-- **`MaxStringLength` and `MaxPatternSteps`.** Nothing can interrupt a single library call. With their defaults (256 MB, 100 million steps) one
-  call can take seconds. With these values, the worst script tried passed the 50 ms by less than half a second.
+- **`TimeLimit`** is off by default. Each call from the host has all of the time again, coroutines and jobs included. The clock is looked at every
+  1,000 Lua instructions, so the limit is passed a little.
+- **`LuaTimeLimitException`** isn't a Lua error, so no `pcall` and no `TryCall` catches it. Catch it where the host calls Lua. See the next section.
+- **`MaxStringLength` and `MaxPatternSteps`.** Nothing can interrupt a single library call, not even the time limit. With their defaults (256 MB,
+  100 million steps) one call can pass the 50 ms by many seconds. With these values, the worst script tried passed it by less than half a second.
+- **`LoadOrThrow`** throws a `LuaException` for a syntax error. In a real host, catch that too, or use `Load`: see `looah-embedding`.
 - **`AllowCollect = false`.** `collectgarbage()` is a safe function that otherwise makes .NET do a full, blocking collection each time.
 
 An instruction budget, which counts instead of looking at a clock, stops a script at the same place in every run. It doesn't bound time: a script
-can spend a minute in the library within a million instructions. Use it only where runs must be reproducible.
+can spend a minute in the library within a million instructions. Use it only where runs must be reproducible. It is a count hook, and so is the
+time limit, so an engine can't have both: with `TimeLimit` set, `SetHook` throws and `debug.sethook` is an error.
 
 ## Where the host enters Lua
 
-At each of these, set the start time first and catch `LuaExitException`, which `TryCall` and `HandlerError` don't take:
+Each of these has the whole time limit. At each, catch `LuaTimeLimitException`, which `TryCall` and `HandlerError` don't take:
 
-- `Call`, `TryCall`, `Invoke`, and `Resume` of a thread
-- `Start`, `RunAsync`, `Tick` and `RunPending` of a `LuaScheduler`. The other jobs stay due after one was stopped
-- raising an event that scripts can handle, and calling a delegate that a script passed
+- `Run`, `Call`, `TryCall`, `Invoke`, and `Resume` of a thread
+- `Start`, `RunAsync`, `Tick` and `RunPending` of a `LuaScheduler`. The jobs that one `Tick` runs share one limit, and whichever is running when it
+  is up is stopped, though others used the time. The jobs that weren't reached stay due
+- raising an event that scripts can handle, and calling a delegate that a script passed. Each handler has a whole limit of its own, so ten
+  handlers can take ten limits
 - any method or property of a `[LuaContract]` interface that a script implements
 - `RunFinalizers`, if the engine has finalizers
 
-Wrap this in one helper of the host. **Don't set the start time in a function that a script called:** the script could renew its own limit.
+Wrap this in one helper of the host. A call that a host function makes while a script waits for it is part of that script's time, so a script can't
+renew its own limit.
+
+**If a function of one engine calls into another,** catch the exception in that function. It passes the `pcall` of the calling engine's scripts too, so
+otherwise one mod's endless loop also stops the mod that called it.
 
 ## Checklist for a host or a review
 
 | Check | Why |
 | --- | --- |
-| The time limit above, renewed at **every** entry into Lua | `while true do end` never returns otherwise |
+| `TimeLimit` set, and `LuaTimeLimitException` caught at **every** entry into Lua | `while true do end` never returns otherwise |
 | `MaxStringLength`, `MaxPatternSteps` and, if scripts pass tables to .NET, `MaxConvertedEntries` lowered | They bound what one call can take |
 | `MaxMemory` set to what one mod may use (default 256 MB) | It bounds what scripts keep, per engine |
 | .NET's heap limit (`System.GC.HeapHardLimit`), if the process needs a hard bound | Dropped objects stay in the process until .NET collects them, on top of `MaxMemory` |
@@ -82,7 +82,7 @@ Wrap this in one helper of the host. **Don't set the start time in a function th
 | `LuaIoOptions.MaxBytesWritten`, and a quota on the volume, if mods may write | It limits bytes, not the number of files |
 | `HandlerError` set, if objects with events are bound | Otherwise a script's error is thrown into the code that raises the event |
 | Messages and tracebacks treated as the script's text, and control characters escaped before logging | It can put anything in them, and `# 1 "other.lua"` makes them name another file. A script also chooses the `ChunkName` of what it loads with `load` |
-| Engine disposed when the mod is unloaded, and the functions kept from it dropped | That closes its files and takes its handlers off your events. It doesn't stop the functions from running |
+| Engine disposed when the mod is unloaded, and the functions kept from it dropped | That closes its files and takes its handlers off your events. Calling one of its functions then throws an `ObjectDisposedException`. A script that is running at that moment goes on to its end |
 
 `collectgarbage("count")` shows the size of the whole process's managed heap. Replace that global if this matters.
 
@@ -93,9 +93,10 @@ The sandbox ends where the host's code begins. For each `[LuaMember]`, and each 
 - **Does it take a path, URL, command or type name?** Validate it there. looah doesn't.
 - **Does it take a size or a count?** Limit it, and call `engine.ChargeMemory(bytes)` before allocating that much.
 - **Does it return an object with more members than the script should have?** Only marked members are reachable, but they are on every
-  object of the type, whoever hands it out. To hide some, use a second `[LuaBinding]` that extends nothing.
+  object of the type, whoever hands it out. To hide some, use a second `[LuaBinding]` that extends nothing, and give scripts
+  `engine.Binding<ThatBinding>().ToLua(value)`. `SetGlobal` with the object itself uses the class's own binding, and shows everything.
 - **Does it call a script's callback, or raise an event, inside a `catch`?** Let the time limit through:
-  `catch (Exception e) when (e is not LuaExitException)`. Otherwise the script goes on.
+  `catch (Exception e) when (e is not LuaExitException)`, of which `LuaTimeLimitException` is one. Otherwise the script goes on.
 - **Is it called from two mods?** Don't keep a `LuaTable` or another Lua value in an object that several engines share, or in a static:
   one mod would get into the other's engine.
 - **Is a script's number a dictionary key?** Give such a dictionary `LuaMarshal.KeyComparer<TKey>()`, from `Looah.Interop`. .NET hashes numbers to themselves, so a
@@ -109,7 +110,7 @@ files.AddFile("config.txt", "speed=3\n"u8);
 using var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
 engine.Open(LuaLibraries.Io(files, new LuaIoOptions { MaxBytesWritten = 1 << 20 }));
-var chunk = (LuaLoadResult.Loaded)engine.Load("""
+LuaValue refusal = engine.Run("""
     local f = assert(io.open("config.txt"))
     local speed = f:read("*l")
     f:close()
@@ -117,8 +118,8 @@ var chunk = (LuaLoadResult.Loaded)engine.Load("""
     log:write("loaded ", speed, "\n")
     log:close()
     return select(2, io.open("../secret.txt"))
-    """, "=sample");
-Console.WriteLine(engine.Call(chunk.Function));            // ../secret.txt: path not allowed
+    """);
+Console.WriteLine(refusal); // ../secret.txt: path not allowed
 Console.Write(Encoding.UTF8.GetString(files.GetFile("log.txt")!)); // loaded speed=3
 ```
 
@@ -127,9 +128,9 @@ program can write to.
 
 ## After a script was stopped
 
-The engine stays usable after a budget stop, "stack overflow" and "not enough memory". But the script may have stopped between two changes to its
+The engine stays usable after a time limit or budget stop, "stack overflow" and "not enough memory". But the script may have stopped between two changes to its
 own state, so the usual answer is to drop the engine and tell the user which mod it was. If the engine is kept, the memory is only free once
-nothing in it leads to the data: set the globals that hold it to `LuaValue.Nil`.
+nothing in it leads to the data: set the globals that hold it to nil, with `engine.SetGlobal("name", LuaValue.Nil)`.
 
 ## More depth
 

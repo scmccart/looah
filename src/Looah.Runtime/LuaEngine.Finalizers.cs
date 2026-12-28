@@ -49,6 +49,7 @@ public sealed partial class LuaEngine
             return;
         }
 
+        EnterChecked();
         _finalizing = true;
         try
         {
@@ -81,6 +82,7 @@ public sealed partial class LuaEngine
         finally
         {
             _finalizing = false;
+            ExitChecked();
         }
     }
 

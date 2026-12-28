@@ -231,6 +231,10 @@ public abstract class LuaObjectBinding
         return own.IsOrExtends(root);
     }
 
+    /// <summary>Whether this binding made the userdata, or one that extends it.</summary>
+    internal bool Accepts(LuaUserdata userdata) =>
+        ReferenceEquals(userdata.Metatable, Metatable) || AcceptsMetatable(userdata.Metatable);
+
     // Whether a metatable that isn't this binding's belongs to one that extends it. Such a binding hides nothing this one
     // offers, as it can't redefine a member (Define), and nothing the object's own offers (HidesInVain).
     private protected bool AcceptsMetatable(LuaTable? metatable)
@@ -702,6 +706,32 @@ internal sealed class BindingConverter<T, TBinding> : LuaConverter<T>
 
     public override bool TryFromLua(LuaEngine engine, LuaValue value, [MaybeNullWhen(false)] out T result) =>
         engine.Binding<TBinding>().TryFromLua(value, out result);
+}
+
+/// <summary>
+/// Converts a class whose objects know their binding (<see cref="ILuaObject"/>) and that wasn't registered. The type alone
+/// doesn't say which binding is its own, but each object does.
+/// </summary>
+internal sealed class OwnBindingConverter<T> : LuaConverter<T>
+{
+    public override string Expected(LuaEngine engine) => "a " + typeof(T).Name;
+
+    public override LuaValue ToLua(LuaEngine engine, T value) => ((ILuaObject)value!).GetLuaBinding(engine).ObjectToLua(value);
+
+    // As a registered binding does, refuses an object that another binding shows, which may hide members of this one.
+    public override bool TryFromLua(LuaEngine engine, LuaValue value, [MaybeNullWhen(false)] out T result)
+    {
+        if (value.TryGetUserdata(out var userdata)
+            && userdata.Value is T target and ILuaObject own
+            && own.GetLuaBinding(engine).Accepts(userdata))
+        {
+            result = target;
+            return true;
+        }
+
+        result = default;
+        return false;
+    }
 }
 
 /// <summary>

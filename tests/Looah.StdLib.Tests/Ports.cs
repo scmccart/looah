@@ -16,7 +16,17 @@ internal sealed class TestClock(DateTimeOffset now, TimeZoneInfo? zone = null) :
     public override TimeZoneInfo LocalTimeZone => zone ?? TimeZoneInfo.Utc;
 }
 
-/// <summary>An environment with one variable a script may see, <c>GAME_LANG=fr</c>, that records what was asked.</summary>
+/// <summary>A clock that moves a millisecond each time its timestamp is looked at.</summary>
+internal sealed class SteppingClock : TimeProvider
+{
+    private long _now;
+
+    public override long TimestampFrequency => 1_000;
+
+    public override long GetTimestamp() => ++_now;
+}
+
+/// <summary>An environment with one variable a script may see,<c>GAME_LANG=fr</c>, that records what was asked.</summary>
 internal sealed class AllowList : ILuaEnvironment
 {
     public List<string> Asked { get; } = [];
