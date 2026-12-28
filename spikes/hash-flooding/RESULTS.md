@@ -6,7 +6,7 @@
 
 **Status:** the growth rates, the counts and the tests below are final. The times are single runs on a busy machine (load average 6 to 31): read them as orders of magnitude. The full-job benchmarks haven't been run.
 
-Machine: AMD Ryzen 7 8745HS, Linux 7.0, .NET SDK 10.0.405. Base commit 6bcd705.
+Machine: AMD Ryzen 7 8745HS, Linux 7.0, .NET SDK 10.0.405. Base commit 6bcd705. The code was removed once the product had replaced it, and is in history at 1d086ba.
 
 ## The attack
 

@@ -24,17 +24,19 @@ Every C# sample in the guide is run as a test.
 
 ## Run them well
 
-- [Untrusted scripts](guide/untrusted-scripts.md): a checklist, limits, an instruction budget, memory.
+- [Untrusted scripts](guide/untrusted-scripts.md): a checklist, limits, a time limit, memory.
 - [Performance](guide/performance.md): compile scripts while they run or with your program.
 - [Debugging and hooks](guide/debugging.md): the `debug` library, stack levels, hooks.
 - [Finalizers](guide/finalizers.md): `__gc` and when it runs.
 
 ## Reference
 
-- [Public API](api.md): every public type, and the points still to decide before the first release.
+- [Public API](api.md): every public type and member.
 - [Benchmarks](benchmarks/m4.md): looah's tiers against each other and against MoonSharp, Lua-CSharp and NLua.
 
 ## Work on looah
 
+- [Contributing](../CONTRIBUTING.md): report a bug, or change something.
+- [Security](../SECURITY.md): report a way out of the sandbox.
 - [Architecture](architecture/README.md): the rules that the code follows.
 - [Decision log](spikes/decision-log.md): why, with the measurements (`D-nnn`).
