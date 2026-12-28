@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "looah",
   "displayName": "looah",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Embed looah, the Lua 5.1 engine for .NET, in a C# application or game, run mods and other untrusted scripts safely, and write Lua for its dialect.",
   "author": {
     "name": "Sean McCarthy"

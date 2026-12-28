@@ -53,7 +53,7 @@ internal static class CText
 
         var option = Charged.ToText(c.Engine, c.CheckString(index));
         Charged.ChargeText(c.Engine, option.Length);
-        c.ArgumentError(index, $"invalid option '{option}'");
+        c.ThrowArgumentError(index, $"invalid option '{option}'");
         return -1;
     }
 }

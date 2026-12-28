@@ -1,3 +1,5 @@
+using Looah.Interop;
+
 namespace Looah;
 
 /// <summary>
@@ -43,14 +45,14 @@ internal sealed partial class IoLibrary
                 {
                     if (!format.TryGetString(out var text))
                     {
-                        c.ArgumentError(number + i, "invalid option");
+                        c.ThrowArgumentError(number + i, "invalid option");
                     }
 
                     var at = text.Length > 0 && text[0] == (byte)'*' ? 1 : 0;
                     var kind = text.Length > at ? text[at] : 0;
                     if (kind is not ((byte)'n' or (byte)'l' or (byte)'L' or (byte)'a'))
                     {
-                        c.ArgumentError(number + i, "invalid format");
+                        c.ThrowArgumentError(number + i, "invalid format");
                     }
 
                     if (!file.Readable && kind != (byte)'n')
@@ -78,7 +80,7 @@ internal sealed partial class IoLibrary
         }
         catch (IOException e) when (raise)
         {
-            c.Error(LuaIoResult.FromException(e).Message!);
+            c.ThrowError(LuaIoResult.FromException(e).Message!);
             return 0;
         }
         catch (IOException e)
@@ -332,7 +334,7 @@ internal sealed partial class IoLibrary
             return count;
         }
 
-        public bool Convert(out double value) => LuaEngine.TryParseNumber(_taken.Written, out value);
+        public bool Convert(out double value) => ILuaLibrarySupport.TryParseNumber(_taken.Written, out value);
 
         public void Dispose() => _taken.Dispose();
     }

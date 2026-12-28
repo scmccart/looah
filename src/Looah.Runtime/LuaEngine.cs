@@ -5,14 +5,14 @@ using Looah.Frontend.Ir;
 namespace Looah;
 
 /// <summary>
-/// A Lua state: globals, metatables, strings and limits of its own, shared with no other engine (design D5). Not
+/// A Lua state: globals, metatables, strings and limits of its own, shared with no other engine. Not
 /// thread-safe: one .NET thread at a time may use it; <see cref="LuaEngineOptions.CheckedMode"/> detects misuse.
 /// </summary>
 /// <remarks>
 /// A new engine is empty: no standard library, and nothing that reaches outside it (safe by default). The base library
 /// and the other libraries are opted into by the host.
 /// </remarks>
-public sealed partial class LuaEngine : IDisposable
+public sealed partial class LuaEngine : IDisposable, ILuaLibrarySupport
 {
     /// <summary>Frames an error handler may use beyond <see cref="LuaEngineOptions.MaxCallDepth"/>, so it can run after a stack overflow.</summary>
     internal const int HandlerReserve = 256;
@@ -134,8 +134,8 @@ public sealed partial class LuaEngine : IDisposable
     }
 
     /// <summary>
-    /// Gives <paramref name="resource"/> to the engine, which disposes it in <see cref="Dispose"/> (add-host-libraries
-    /// D6). A library registers what outlives a call, such as the io library's open files, since disposing runs no
+    /// Gives <paramref name="resource"/> to the engine, which disposes it in <see cref="Dispose"/>.
+    /// A library registers what outlives a call, such as the io library's open files, since disposing runs no
     /// <c>__gc</c>.
     /// </summary>
     /// <exception cref="ObjectDisposedException">The engine is disposed.</exception>
@@ -193,7 +193,7 @@ public sealed partial class LuaEngine : IDisposable
 
     /// <summary>
     /// Makes a coroutine that runs <paramref name="function"/> when first resumed (<see cref="LuaThread.Resume"/>), as
-    /// <c>coroutine.create</c> does. A .NET function may be one too (design D2).
+    /// <c>coroutine.create</c> does. A .NET function may be one too.
     /// </summary>
     public LuaThread CreateThread(LuaFunction function)
     {
@@ -202,13 +202,7 @@ public sealed partial class LuaEngine : IDisposable
         return new LuaThread(this, function, Current);
     }
 
-    /// <summary>
-    /// Makes the function <c>coroutine.wrap</c> returns: each call resumes a coroutine running
-    /// <paramref name="function"/> with the call's arguments and returns what it yields or returns, and an error in the
-    /// coroutine is raised in the caller. The coroutine's thread is reused once it ends, unless the coroutine made it a
-    /// Lua value (design D4).
-    /// </summary>
-    public LuaFunction CreateCoroutineFunction(LuaFunction function)
+    LuaFunction ILuaLibrarySupport.CreateCoroutineFunction(LuaFunction function)
     {
         ArgumentNullException.ThrowIfNull(function);
         Memory.Charge(MemoryBudget.HostFunctionSize);
@@ -266,7 +260,7 @@ public sealed partial class LuaEngine : IDisposable
     /// <summary>The string "n", the count field of <c>arg</c> tables.</summary>
     internal LuaString NameN { get; }
 
-    /// <summary>Installs each library, in order (add-base-library D1).</summary>
+    /// <summary>Installs each library, in order.</summary>
     /// <exception cref="ArgumentNullException">A library is null.</exception>
     public void Open(params ReadOnlySpan<LuaLibrary> libraries)
     {
@@ -415,14 +409,6 @@ public sealed partial class LuaEngine : IDisposable
             ExitChecked();
         }
     }
-
-    /// <summary>
-    /// Whether the first line of <paramref name="source"/> is a line directive, such as <c># 12 "file.lua"</c>, which a
-    /// chunk may start with. A loader that skips a file's first line if it starts with <c>#</c>, as Lua does for
-    /// <c>#!</c> lines, should keep this one.
-    /// </summary>
-    /// <param name="source">The source, perhaps after a UTF-8 byte-order mark.</param>
-    public static bool StartsWithLineDirective(ReadOnlyMemory<byte> source) => LuaCompiler.StartsWithLineDirective(source);
 
     private static LuaLoadResult.Rejected RefuseBinary(string chunkName)
     {
@@ -584,7 +570,7 @@ public sealed partial class LuaEngine : IDisposable
 
     /// <summary>
     /// Calls a Lua value in protected mode, as <c>pcall</c> (or <c>xpcall</c>, with a handler) does: a Lua error is
-    /// returned, not thrown. Errors that aren't Lua errors, which are looah bugs, still throw (types-and-errors R6).
+    /// returned, not thrown. Errors that aren't Lua errors, which are looah bugs, still throw.
     /// </summary>
     /// <param name="function">The value to call.</param>
     /// <param name="arguments">Its arguments.</param>
@@ -592,6 +578,7 @@ public sealed partial class LuaEngine : IDisposable
     /// <param name="handler">
     /// Called with the error object, before the stack unwinds, if not nil; what it returns becomes the error.
     /// </param>
+    // types-and-errors R6.
     public LuaCallResult TryCall(LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results, LuaValue handler = default)
     {
         EnterChecked();
@@ -707,14 +694,8 @@ public sealed partial class LuaEngine : IDisposable
 
     internal void LeaveNested() => _nesting--;
 
-    /// <summary>
-    /// Makes Lua's <c>pcall</c>, or <c>xpcall</c> with <paramref name="withHandler"/>. A Lua call to it runs its
-    /// argument as a protected frame of the same loop, with no .NET call (D-057, D-064). From anywhere else (.NET, a
-    /// host metamethod, a continuation, <c>pcall(pcall, f)</c>) it runs as a host function with a nested loop of its
-    /// own, which counts against <see cref="LuaEngineOptions.MaxNesting"/>; a host wrapper that must not nest calls
-    /// <see cref="LuaCallContext.CallProtectedThen"/> instead.
-    /// </summary>
-    public LuaFunction CreateProtectedCall(bool withHandler) =>
+    // The interpreter knows these functions by their kind (D-057, D-064).
+    LuaFunction ILuaLibrarySupport.CreateProtectedCall(bool withHandler) =>
         withHandler
             ? new HostFunction("xpcall", static (ref c) => Interpreter.ProtectedCallBody(ref c, withHandler: true), HostFunctionKind.ProtectedCallWithHandler)
             : new HostFunction("pcall", static (ref c) => Interpreter.ProtectedCallBody(ref c, withHandler: false), HostFunctionKind.ProtectedCall);
@@ -724,27 +705,6 @@ public sealed partial class LuaEngine : IDisposable
     /// numbers and so on). Raw: <c>__metatable</c> isn't consulted.
     /// </summary>
     public LuaTable? GetMetatable(LuaValue value) => LuaOps.GetMetatable(this, value);
-
-    /// <summary>The most bytes <see cref="FormatNumber"/> writes.</summary>
-    public const int MaxNumberLength = NumberFormatter.MaxLength;
-
-    /// <summary>
-    /// Writes <paramref name="value"/> as <c>tostring</c> does (<c>%.14g</c>) into <paramref name="destination"/>,
-    /// without creating a string, and returns the byte count.
-    /// </summary>
-    /// <param name="value">The number.</param>
-    /// <param name="destination">At least <see cref="MaxNumberLength"/> bytes.</param>
-    public static int FormatNumber(double value, Span<byte> destination) => NumberFormatter.Format(value, destination);
-
-    /// <summary>
-    /// Reads <paramref name="text"/> as a number, as <c>tonumber</c> reads a string (<see cref="LuaString.TryParseNumber"/>),
-    /// without creating a string: a decimal or hexadecimal numeral, <c>inf</c> or <c>nan</c>, with an optional sign and
-    /// white space around it. The text ends at its first zero byte, as in PUC-Rio.
-    /// </summary>
-    /// <param name="text">The bytes to read.</param>
-    /// <param name="value">The number, or 0 if <paramref name="text"/> isn't one.</param>
-    /// <returns>Whether <paramref name="text"/> is a number.</returns>
-    public static bool TryParseNumber(ReadOnlySpan<byte> text, out double value) => Frontend.LuaNumber.TryParseText(text, out value);
 
     /// <summary>
     /// The text Lua's <c>tostring</c> gives <paramref name="value"/> without a <c>__tostring</c> metamethod: numbers as
@@ -838,9 +798,9 @@ public sealed partial class LuaEngine : IDisposable
     /// </summary>
     /// <remarks>
     /// Called from a .NET function a script called, the collection runs as that function returns, before the script's
-    /// next instruction: the interpreter's loop leaves the .NET stack first, so nothing it last touched survives in its
-    /// locals (D-065).
+    /// next instruction.
     /// </remarks>
+    // The interpreter's loop leaves the .NET stack first, so nothing it last touched survives in its locals (D-065).
     public void Collect()
     {
         if (Interpreting > 0)

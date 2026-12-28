@@ -8,24 +8,21 @@ namespace Looah;
 /// A Lua table: raw access, length and traversal (§2.5.5, §5.1 <c>next</c>), and a metatable slot. Every member here
 /// is raw: metamethods are the interpreter's, which reaches them through the cached lookup on the metatable.
 /// </summary>
-/// <remarks>
-/// <para>One class whose storage changes without callers noticing (design D1). An array part holds the keys 1 to n.
-/// The rest is one of:</para>
-/// <list type="bullet">
-/// <item><b>shaped</b>: up to 16 string keys, described by a <see cref="Shape"/> the engine shares between tables,
-/// with only the values here (D-038). A table starts this way when its engine has shapes;</item>
-/// <item><b>nodes</b>: Lua 5.1's chained node array (D-021), for any other key. Leaving "shaped" is one-way;</item>
-/// <item><b>keyed nodes</b>: the same array in insertion order, found through a hash no script can predict, once more
-/// than <see cref="KeyedHash.MaxChain"/> keys would share a chain (D-082);</item>
-/// <item><b>weak</b>: a <see cref="WeakStore"/>, once a metatable with <c>__mode</c> is set (D-024).</item>
-/// </list>
-/// <para>The array and node parts follow Lua 5.1's rules (design D3): the array part is resized at rehash to the
-/// largest n with more than half of 1..n in use, a removed key stays as a dead node until then so <c>next</c> still
-/// finds it, and the length is a binary search in the array part, then an unbounded search. One rule differs: once keys
-/// were removed, a rehash leaves some nodes free (<see cref="Rehash"/>, D-082). Written from the
-/// description of those rules and the M0 spike, not from PUC-Rio's source.</para>
-/// <para>Not thread-safe: a table belongs to one engine (engine R8).</para>
-/// </remarks>
+/// <remarks>Not thread-safe: a table belongs to one engine.</remarks>
+// One thread at a time: engine R8.
+//
+// One class whose storage changes without callers noticing. An array part holds the keys 1 to n. The rest is one of:
+// - shaped: up to 16 string keys, described by a Shape the engine shares between tables, with only the values here (D-038).
+//   A table starts this way when its engine has shapes;
+// - nodes: Lua 5.1's chained node array (D-021), for any other key. Leaving "shaped" is one-way;
+// - keyed nodes: the same array in insertion order, found through a hash no script can predict, once more than
+//   KeyedHash.MaxChain keys would share a chain (D-082);
+// - weak: a WeakStore, once a metatable with __mode is set (D-024).
+//
+// The array and node parts follow Lua 5.1's rules: the array part is resized at rehash to the largest n with more than half
+// of 1..n in use, a removed key stays as a dead node until then so next still finds it, and the length is a binary search in
+// the array part, then an unbounded search. One rule differs: once keys were removed, a rehash leaves some nodes free
+// (Rehash, D-082). Written from the description of those rules and the M0 spike, not from PUC-Rio's source.
 public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, LuaValue>>
 {
     private LuaValue[] _array = [];
@@ -111,9 +108,10 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     /// setting one without, or none, makes it strong again.
     /// </summary>
     /// <remarks>
-    /// The mode is read when the metatable is set (design D5, D-053). PUC-Rio rereads it at each collection, so a mode
+    /// The mode is read when the metatable is set. PUC-Rio rereads it at each collection, so a mode
     /// written into a metatable already in use takes effect there but not here.
     /// </remarks>
+    // D-053.
     public LuaTable? Metatable
     {
         get => _metatable;
@@ -515,16 +513,17 @@ public sealed class LuaTable : LuaObject, IEnumerable<KeyValuePair<LuaValue, Lua
     }
 
     /// <summary>
-    /// Removes every entry and keeps the storage, as LuaJIT's <c>table.clear</c> does: the array part, the shaped slots,
-    /// the nodes and a weak table's store keep their sizes, so refilling the table to the same size allocates nothing on
-    /// the heap. A weak table's entries still need new GC handles for the objects they hold. The metatable stays. A shaped table goes back to the empty shape (D-038), and the cached metamethods are dropped
-    /// as by any raw write (D-023).
+    /// Removes every entry and keeps the storage, as LuaJIT's <c>table.clear</c> does, so refilling the table to the same
+    /// size allocates nothing on the heap. A weak table's entries still need new GC handles for the objects they hold. The
+    /// metatable stays.
     /// </summary>
     /// <remarks>
-    /// A table that had left its shape for nodes keeps its nodes: leaving a shape is one-way. Clearing during a traversal
-    /// removes the keys themselves, not only their values, so continuing it from a key outside the array part raises
-    /// "invalid key to 'next'".
+    /// Clearing during a traversal removes the keys themselves, not only their values, so continuing it from a key outside
+    /// the array part raises "invalid key to 'next'".
     /// </remarks>
+    // The array part, the shaped slots, the nodes and a weak table's store keep their sizes. A shaped table goes back to the
+    // empty shape (D-038); one that had left its shape for nodes keeps its nodes, as leaving a shape is one-way. The cached
+    // metamethods are dropped as by any raw write (D-023).
     public void Clear()
     {
         if (_meta is { } meta)

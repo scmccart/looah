@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
-namespace Looah;
+namespace Looah.Interop;
 
 // The marshalers generated code composes (D-087). They are structs so that each combination is compiled for itself: a
 // type argument that is a class would share code, and look its static methods up at run time.
@@ -605,7 +605,7 @@ public interface ILuaTableKeys
 internal sealed class MarshalerConverter<T, TMarshaler> : LuaConverter<T>
     where TMarshaler : ILuaMarshaler<T>
 {
-    public override string Expected => TMarshaler.Expected;
+    public override string Expected(LuaEngine engine) => TMarshaler.Expected;
 
     public override LuaValue ToLua(LuaEngine engine, T value) => TMarshaler.ToLua(engine, value);
 

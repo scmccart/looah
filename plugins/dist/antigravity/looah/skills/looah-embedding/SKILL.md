@@ -67,7 +67,7 @@ Console.WriteLine(engine.Invoke<int, string>(onWave, 5)); // range is now 7
 ```
 
 - **A new engine has no libraries,** not even `print`. `LuaLibraries.Safe` has those that reach nothing outside.
-- **`print` writes nowhere** until you set `LuaEngineOptions.Output`, for example to `new StreamOutput(Console.OpenStandardOutput())`.
+- **`print` writes nowhere** until you set `LuaEngineOptions.Output`, for example to `new LuaStreamOutput(Console.OpenStandardOutput())`.
 - **`Load` compiles and never throws for bad source.** The cast to `Loaded` is for scripts known to be right.
 - **Chunk names:** `"@mod.lua"` for a file, `"=name"` for anything else. Without a prefix it is taken as source text.
 - **Scripts see `snake_case` names** and only marked members.
@@ -95,7 +95,7 @@ Console.WriteLine(engine.Invoke<int, string>(onWave, 5)); // range is now 7
 | `io` | `engine.Open(LuaLibraries.Io(new LuaFolder(root), new LuaIoOptions { … }))` |
 | `os.time`, `os.clock`, `os.date` | `engine.Open(LuaLibraries.OsTime(TimeProvider.System))` |
 | `os.remove`, `os.rename`; `dofile`, `loadfile` | `LuaLibraries.OsFiles(files)`; `LuaLibraries.FileLoading(files)` |
-| `os.getenv`; `os.execute`, `os.exit` | `LuaLibraries.OsEnvironment(new SystemEnvironment())`; `LuaLibraries.OsProcess(new SystemProcess())` |
+| `os.getenv`; `os.execute`, `os.exit` | `LuaLibraries.OsEnvironment(new LuaSystemEnvironment())`; `LuaLibraries.OsProcess(new LuaSystemProcess())` |
 | `getfenv`, `setfenv`; `debug` | `LuaLibraries.Environments`; `LuaLibraries.Debug`. Not for scripts you don't trust |
 
 ## Handle both kinds of error

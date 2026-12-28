@@ -629,7 +629,7 @@ internal ref struct PatternMatcher
     private readonly void Fail(string message)
     {
         _state.ShrinkChoices();
-        _c.Error(message);
+        _c.ThrowError(message);
     }
 
     [InlineArray(MaxCaptures)]

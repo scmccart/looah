@@ -9,7 +9,7 @@ internal sealed class Lua
 
     public Lua(LuaEngineOptions? options = null)
     {
-        Engine = new LuaEngine(TestTier.With(options) with { Output = new StreamOutput(_output) });
+        Engine = new LuaEngine(TestTier.With(options) with { Output = new LuaStreamOutput(_output) });
         Engine.Open(LuaLibraries.Safe);
     }
 

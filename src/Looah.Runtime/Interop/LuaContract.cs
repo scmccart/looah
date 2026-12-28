@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
-namespace Looah;
+namespace Looah.Interop;
 
 /// <summary>
 /// A Lua table that .NET uses through an interface. The class for each interface marked <see cref="LuaContractAttribute"/> is

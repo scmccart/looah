@@ -4,12 +4,13 @@ using System.Diagnostics;
 namespace Looah;
 
 /// <summary>
-/// The real process, for <c>os.execute</c> and <c>os.exit</c> (add-host-libraries D3, D7, host-ports R5): commands run
+/// The real process, for <c>os.execute</c> and <c>os.exit</c>: commands run
 /// through the platform's shell, <c>/bin/sh -c</c> or <c>cmd.exe /c</c>, as C's <c>system</c> runs them, and
 /// <see cref="Exit"/> ends the process. It decides nothing: any command runs, with the host's rights and its standard
 /// streams. A host that wants an allow-list, or a script's exit to end only the script, wraps it.
 /// </summary>
-public sealed class SystemProcess : ILuaProcess
+// host-ports R5.
+public sealed class LuaSystemProcess : ILuaProcess
 {
     /// <inheritdoc/>
     public int Execute(string? command)

@@ -48,6 +48,13 @@ internal static class ContractReader
             }
 
             var found = new List<Problem>();
+            var mark = Mark(member, all, RuntimeNames.MemberAttribute);
+            var isHosts = mark?.ApplicationSyntaxReference is { } written && compilation.ContainsSyntaxTree(written.SyntaxTree); // else another assembly's
+            if (isHosts && Named(mark!, RuntimeNames.ReadOnly) is true)
+            {
+                found.Add(new(Diagnostics.Member, memberPlace, $"'{Display(member)}': ReadOnly is for what scripts use, and a contract is for the host. Leave it out."));
+            }
+
             var why = WhyNot(member, type, compilation) ?? (forwards && Preferred(member) is { } preferred
                 ? $"a call of it is one of '{Display(preferred)}' to C#, which has a higher [OverloadResolutionPriority]."
                 : null);
@@ -58,7 +65,7 @@ internal static class ContractReader
 
             // The host can't mark another assembly's.
             var isLeftOutIfOdd = isOptional && !SymbolEqualityComparer.Default.Equals(member.ContainingAssembly, compilation.Assembly);
-            var model = why is null ? ReadMember(member, LuaName(Mark(member, all, RuntimeNames.MemberAttribute), 0, member.Name, naming), new ConversionReader(compilation, found), memberPlace) : null;
+            var model = why is null ? ReadMember(member, LuaName(mark, 0, member.Name, naming), new ConversionReader(compilation, found), memberPlace) : null;
             if (model is null && isLeftOutIfOdd)
             {
                 continue;

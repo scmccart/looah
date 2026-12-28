@@ -2,7 +2,7 @@ using System.Text;
 
 namespace Looah;
 
-/// <summary>Module sources built from what a host already has (add-debug-and-package-libraries D1).</summary>
+/// <summary>Module sources built from what a host already has.</summary>
 public static class LuaModuleSources
 {
     /// <summary>
@@ -13,9 +13,10 @@ public static class LuaModuleSources
     /// <remarks>
     /// It reads in chunks and stops one byte past the loader's limit, so an over-long file is refused without being read
     /// whole. A missing file, a directory or any other failure to open is a miss. A failure while reading the opened file
-    /// throws, and becomes a Lua error (D-061).
+    /// throws, and becomes a Lua error.
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="files"/> is null.</exception>
+    // D-061.
     public static ILuaModuleSource FromFileSystem(ILuaFileSystem files)
     {
         ArgumentNullException.ThrowIfNull(files);

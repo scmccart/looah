@@ -1,3 +1,4 @@
+using Looah.Interop;
 using Looah.Runtime.Tests.Interpreter;
 
 namespace Looah.Runtime.Tests;

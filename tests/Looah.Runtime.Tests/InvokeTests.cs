@@ -1,4 +1,5 @@
 using Looah.Runtime.Tests.Interpreter;
+using Point = Looah.Runtime.Tests.ConversionTests.Point;
 
 namespace Looah.Runtime.Tests;
 
@@ -6,8 +7,6 @@ namespace Looah.Runtime.Tests;
 public sealed class InvokeTests
 {
     private readonly LuaEngine _engine = TestLua.Engine();
-
-    public readonly record struct Point(double X, double Y);
 
     private LuaValue Global(string name) => _engine.Globals[_engine.CreateString(name)];
 
@@ -154,7 +153,7 @@ public sealed class InvokeTests
 
         var argument = Assert.Throws<InvalidOperationException>(() => _engine.Invoke<Point, double>(f, new Point(1, 2)));
         Assert.Contains(typeof(Point).FullName!, argument.Message);
-        Assert.Contains("RegisterConversion", argument.Message);
+        Assert.Contains("RegisterMarshaler", argument.Message);
         Assert.False(Global("ran").AsBoolean());
 
         var result = Assert.Throws<InvalidOperationException>(() => _engine.Invoke<double, Point>(f, 1));
@@ -170,7 +169,7 @@ public sealed class InvokeTests
     [Fact]
     public void A_registered_type_passes_both_ways()
     {
-        _engine.RegisterConversion(new PointConverter());
+        _engine.RegisterMarshaler<Point, ConversionTests.PointMarshaler>();
         Define("function mirror(p) return { x = -p.x, y = -p.y } end");
         Assert.Equal(new Point(-1, 2), _engine.Invoke<Point, Point>(Global("mirror"), new Point(1, -2)));
     }
@@ -288,30 +287,5 @@ public sealed class InvokeTests
         coroutine.Resume([], results);
         Assert.Equal(40.0, results[0].AsNumber());
         Assert.Equal(LuaThreadStatus.Dead, coroutine.Status);
-    }
-
-    private sealed class PointConverter : LuaConverter<Point>
-    {
-        public override LuaValue ToLua(LuaEngine engine, Point value)
-        {
-            var t = engine.CreateTable(0, 2);
-            t[engine.CreateString("x")] = value.X;
-            t[engine.CreateString("y")] = value.Y;
-            return t;
-        }
-
-        public override bool TryFromLua(LuaEngine engine, LuaValue value, out Point result)
-        {
-            result = default;
-            if (!value.TryGetTable(out var t)
-                || !t[engine.CreateString("x")].TryGetNumber(out var x)
-                || !t[engine.CreateString("y")].TryGetNumber(out var y))
-            {
-                return false;
-            }
-
-            result = new Point(x, y);
-            return true;
-        }
     }
 }

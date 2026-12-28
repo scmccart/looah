@@ -34,9 +34,11 @@ public sealed class ConversionTests
     }
 
     // A point as a table { x, y }.
-    private sealed class PointConverter : LuaConverter<Point>
+    internal readonly struct PointMarshaler: ILuaMarshaler<Point>
     {
-        public override LuaValue ToLua(LuaEngine engine, Point value)
+        public static string Expected => "a point table";
+
+        public static LuaValue ToLua(LuaEngine engine, Point value)
         {
             var t = engine.CreateTable(0, 2);
             t[engine.CreateString("x")] = value.X;
@@ -44,8 +46,9 @@ public sealed class ConversionTests
             return t;
         }
 
-        public override bool TryFromLua(LuaEngine engine, LuaValue value, out Point result)
+        public static bool TryFromLua(ref LuaReading reading, LuaValue value, out Point result)
         {
+            var engine = reading.Engine;
             result = default;
             if (!value.TryGetTable(out var t)
                 || !t[engine.CreateString("x")].TryGetNumber(out var x)
@@ -57,16 +60,16 @@ public sealed class ConversionTests
             result = new Point(x, y);
             return true;
         }
-
-        public override string Expected => "a point table";
     }
 
     // A handle as userdata.
-    private sealed class HandleConverter : LuaConverter<Handle>
+    private readonly struct HandleMarshaler : ILuaMarshaler<Handle>
     {
-        public override LuaValue ToLua(LuaEngine engine, Handle value) => new LuaUserdata(value);
+        public static string Expected => "a handle";
 
-        public override bool TryFromLua(LuaEngine engine, LuaValue value, out Handle result)
+        public static LuaValue ToLua(LuaEngine engine, Handle value) => engine.CreateUserdata(value);
+
+        public static bool TryFromLua(ref LuaReading reading, LuaValue value, out Handle result)
         {
             if (value.TryGetUserdata(out var u) && u.Value is Handle h)
             {
@@ -319,7 +322,7 @@ public sealed class ConversionTests
         Assert.False(LuaConvert<Point>.IsSupported(_engine));
         var e = Assert.Throws<InvalidOperationException>(() => LuaConvert<Point>.ToLua(_engine, new Point(1, 2)));
         Assert.Contains(typeof(Point).FullName!, e.Message);
-        Assert.Contains("RegisterConversion", e.Message);
+        Assert.Contains("RegisterMarshaler", e.Message);
         Assert.Throws<InvalidOperationException>(() => LuaConvert<Point>.TryFromLua(_engine, 1, out _));
         Assert.Throws<InvalidOperationException>(() => LuaConvert<Handle>.TryFromLua(_engine, 1, out _));
         Assert.Throws<InvalidOperationException>(() => LuaConvert<object>.ToLua(_engine, new object()));
@@ -329,8 +332,8 @@ public sealed class ConversionTests
     [Fact]
     public void A_registered_conversion_is_used_both_ways()
     {
-        _engine.RegisterConversion(new PointConverter());
-        _engine.RegisterConversion(new HandleConverter());
+        _engine.RegisterMarshaler<Point, PointMarshaler>();
+        _engine.RegisterMarshaler<Handle, HandleMarshaler>();
         Assert.True(LuaConvert<Point>.IsSupported(_engine));
         Assert.Equal(new Point(1, -2), RoundTrip(new Point(1, -2)));
         Assert.Equal(LuaType.Table, LuaConvert<Point>.ToLua(_engine, new Point(3, 4)).Type);
@@ -345,7 +348,7 @@ public sealed class ConversionTests
     [Fact]
     public void Registrations_belong_to_one_engine()
     {
-        _engine.RegisterConversion(new PointConverter());
+        _engine.RegisterMarshaler<Point, PointMarshaler>();
         var other = new LuaEngine();
         Assert.True(LuaConvert<Point>.IsSupported(_engine));
         Assert.False(LuaConvert<Point>.IsSupported(other));
@@ -353,11 +356,8 @@ public sealed class ConversionTests
     }
 
     [Fact]
-    public void Built_in_types_cannot_be_registered()
-    {
-        Assert.Throws<ArgumentException>(() => _engine.RegisterConversion(new IntConverter()));
-        Assert.Throws<ArgumentNullException>(() => _engine.RegisterConversion<Point>(null!));
-    }
+    public void Built_in_types_cannot_be_registered() =>
+        Assert.Throws<ArgumentException>(() => _engine.RegisterMarshaler<int, IntMarshaler>());
 
     [Fact]
     public void Conversions_allocate_nothing_for_values()
@@ -385,11 +385,13 @@ public sealed class ConversionTests
         }
     }
 
-    private sealed class IntConverter : LuaConverter<int>
+    private readonly struct IntMarshaler : ILuaMarshaler<int>
     {
-        public override LuaValue ToLua(LuaEngine engine, int value) => value;
+        public static string Expected => "an int";
 
-        public override bool TryFromLua(LuaEngine engine, LuaValue value, out int result)
+        public static LuaValue ToLua(LuaEngine engine, int value) => value;
+
+        public static bool TryFromLua(ref LuaReading reading, LuaValue value, out int result)
         {
             result = 0;
             return false;

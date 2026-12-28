@@ -5,11 +5,11 @@ using System.Text;
 namespace Looah;
 
 /// <summary>
-/// A host's conversion between its own type <typeparamref name="T"/> and Lua values, registered with
-/// <see cref="LuaEngine.RegisterConversion{T}"/> (add-coroutines-and-host-calls D5).
+/// What an engine keeps to convert a type registered with it: a marshaler (<see cref="LuaEngine.RegisterMarshaler"/>) or a
+/// binding (<see cref="LuaEngine.RegisterBinding"/>), behind a virtual call.
 /// </summary>
 /// <typeparam name="T">The host's type.</typeparam>
-public abstract class LuaConverter<T>
+internal abstract class LuaConverter<T>
 {
     /// <summary>The Lua value for <paramref name="value"/>. Not called for a null reference, which is always nil.</summary>
     public abstract LuaValue ToLua(LuaEngine engine, T value);
@@ -18,10 +18,9 @@ public abstract class LuaConverter<T>
     public abstract bool TryFromLua(LuaEngine engine, LuaValue value, [MaybeNullWhen(false)] out T result);
 
     /// <summary>
-    /// What a value must be, for messages: "result #1 of 'f' is a table where <i>this</i> was expected". By default,
-    /// "a" and the type's name.
+    /// What a value must be, for messages: "result #1 of 'f' is a table where <i>this</i> was expected".
     /// </summary>
-    public virtual string Expected => "a " + typeof(T).Name;
+    public abstract string Expected(LuaEngine engine);
 
     /// <summary>Why a value that didn't convert didn't, or null.</summary>
     internal virtual ReadingFailure? Explain(LuaEngine engine, LuaValue value) => null;
@@ -33,7 +32,7 @@ public abstract class LuaConverter<T>
 
 /// <summary>
 /// Converts <typeparamref name="T"/> to and from <see cref="LuaValue"/>, for typed calls (<see cref="LuaEngine.Invoke{TResult}(LuaValue)"/>)
-/// and hosts' own code (add-coroutines-and-host-calls D5, D-027).
+/// and hosts' own code.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -42,7 +41,8 @@ public abstract class LuaConverter<T>
 /// <see cref="string"/> as UTF-8 strings; enums, as numbers of their underlying type; <see cref="Nullable{T}"/> of
 /// each of these value types, with null as nil; and looah's own <see cref="LuaValue"/>, <see cref="LuaString"/>,
 /// <see cref="LuaTable"/>, <see cref="LuaFunction"/>, <see cref="LuaThread"/>, <see cref="LuaUserdata"/> and
-/// <see cref="LuaObject"/>. Other types use the engine's registered <see cref="LuaConverter{T}"/>.
+/// <see cref="LuaObject"/>. Other types convert as the engine was told to with <see cref="LuaEngine.RegisterMarshaler"/> or
+/// <see cref="LuaEngine.RegisterBinding"/>.
 /// </para>
 /// <para>
 /// From Lua, a value must already be of the type's kind: a number for a number, a string for a string. Nothing is
@@ -52,11 +52,10 @@ public abstract class LuaConverter<T>
 /// and a 64-bit integer or <see cref="decimal"/> beyond a double's precision becomes the nearest double, as Lua's
 /// <c>lua_pushinteger</c> does.
 /// </para>
-/// <para>
-/// The built-in checks are <c>typeof(T) ==</c> tests that the JIT and the NativeAOT compiler fold for value types, so
-/// a <see cref="double"/> conversion compiles to the conversion alone. No reflection or dynamic code is used.
-/// </para>
+/// <para>No reflection or dynamic code is used.</para>
 /// </remarks>
+// D-027. The built-in checks are typeof(T) == tests that the JIT and the NativeAOT compiler fold for value types, so a
+// double conversion compiles to the conversion alone.
 public static class LuaConvert<T>
 {
     // Enums and nullable enums, by underlying type: computed once, then read as a constant by optimised code.
@@ -208,7 +207,7 @@ public static class LuaConvert<T>
             : Registered(reading.Engine).TryFromLua(ref reading, value, out result);
 
     /// <summary>What a value must be to convert, for messages: "a number", "a whole number that fits int", "a string or nil".</summary>
-    internal static string Expected(LuaEngine engine) => BuiltIn ? ExpectedText : Registered(engine).Expected;
+    internal static string Expected(LuaEngine engine) => BuiltIn ? ExpectedText : Registered(engine).Expected(engine);
 
     /// <summary>Whether <typeparamref name="T"/> is built in (not counting enums).</summary>
     private static bool IsBuiltInType() =>
@@ -607,7 +606,7 @@ internal static class LuaConversion
     {
         var name = type.FullName ?? type.Name;
         throw new InvalidOperationException(
-            $"looah has no conversion between {name} and Lua values. Register one with " +
-            $"LuaEngine.RegisterConversion<{type.Name}>(converter), passing a LuaConverter<{type.Name}>, before using the type in a call.");
+            $"looah has no conversion between {name} and Lua values. Before using the type in a call, register its marshaler with " +
+            $"LuaEngine.RegisterMarshaler<{type.Name}, TMarshaler>(), or the binding of a class with RegisterBinding.");
     }
 }

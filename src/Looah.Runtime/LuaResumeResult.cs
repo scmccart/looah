@@ -36,7 +36,7 @@ public enum LuaResumeKind : byte
 }
 
 /// <summary>
-/// What a resume gives (<see cref="LuaThread.Resume"/>, design D6): whether the coroutine yielded, returned or failed,
+/// What a resume gives (<see cref="LuaThread.Resume"/>): whether the coroutine yielded, returned or failed,
 /// how many values it yielded or returned, and the error. A struct, so a resume allocates nothing.
 /// </summary>
 public readonly struct LuaResumeResult

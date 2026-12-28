@@ -1,16 +1,17 @@
 namespace Looah;
 
 /// <summary>
-/// The files a script may reach, for <c>io</c> and <c>os.remove</c>, <c>os.rename</c> and <c>os.tmpname</c>
-/// (add-host-libraries D1, host-ports R3, R4). The host passes one when it opens those libraries; without it a script
+/// The files a script may reach, for <c>io</c> and <c>os.remove</c>, <c>os.rename</c> and <c>os.tmpname</c>.
+/// The host passes one when it opens those libraries; without it a script
 /// reaches no file.
 /// </summary>
 /// <remarks>
 /// Every path given to these methods has passed <see cref="LuaPath.TryNormalize(ReadOnlySpan{byte}, out string?)"/>: relative, with <c>/</c> separators,
 /// no <c>.</c>, <c>..</c> or empty segments, and nothing a Windows or POSIX system would read as a drive, device or
-/// stream. An implementation maps it under its root. Expected failures are results, not exceptions (host-ports R7);
-/// any exception that escapes becomes a Lua error (D-061).
+/// stream. An implementation maps it under its root. Expected failures are results, not exceptions;
+/// any exception that escapes becomes a Lua error.
 /// </remarks>
+// D-061, host-ports R3, R4, R7.
 public interface ILuaFileSystem
 {
     /// <summary>Opens <paramref name="path"/> as <paramref name="mode"/> says; the caller owns the stream.</summary>
@@ -44,7 +45,7 @@ public interface ILuaFileSystem
     LuaIoResult CreateTemporary(out string path);
 }
 
-/// <summary>C's <c>fopen</c> modes, without <c>b</c>: files are bytes, with no line-ending translation (add-host-libraries D4).</summary>
+/// <summary>C's <c>fopen</c> modes, without <c>b</c>: files are bytes, with no line-ending translation.</summary>
 public enum LuaFileMode
 {
     /// <summary><c>r</c>: an existing file, for reading.</summary>
@@ -88,14 +89,14 @@ public static class LuaFileModes
     }
 }
 
-/// <summary>The environment variables a script may read with <c>os.getenv</c> (add-host-libraries D1).</summary>
+/// <summary>The environment variables a script may read with <c>os.getenv</c>.</summary>
 public interface ILuaEnvironment
 {
     /// <summary>The variable's value, or <see langword="null"/> if it isn't set or the script may not see it.</summary>
     string? Get(string name);
 }
 
-/// <summary>The process, for <c>os.execute</c> and <c>os.exit</c> (add-host-libraries D1, D7).</summary>
+/// <summary>The process, for <c>os.execute</c> and <c>os.exit</c>.</summary>
 public interface ILuaProcess
 {
     /// <summary>

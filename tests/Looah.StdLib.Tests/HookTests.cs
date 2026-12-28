@@ -81,7 +81,7 @@ public sealed class HookTests
         var lua = new Lua();
         var hook = lua.Engine.CreateFunction("budget", (ref c) =>
         {
-            c.Error("instruction budget exhausted");
+            c.ThrowError("instruction budget exhausted");
             return 0;
         });
         lua.Engine.MainThread.SetHook(hook, LuaHookMask.Count, 1000);
@@ -98,7 +98,7 @@ public sealed class HookTests
         var lua = new Lua();
         var hook = lua.Engine.CreateFunction("budget", (ref c) =>
         {
-            c.Error("instruction budget exhausted");
+            c.ThrowError("instruction budget exhausted");
             return 0;
         });
         lua.Engine.MainThread.SetHook(hook, LuaHookMask.Count, 1000);
@@ -131,7 +131,7 @@ public sealed class HookTests
         var hook = lua.Engine.CreateFunction("budget", (ref c) =>
         {
             fired++;
-            c.Error("instruction budget exhausted");
+            c.ThrowError("instruction budget exhausted");
             return 0;
         });
         lua.Engine.MainThread.SetHook(hook, LuaHookMask.Count, 100);
@@ -351,7 +351,7 @@ public sealed class HookTests
         var lua = new Lua();
         var budget = lua.Engine.CreateFunction("budget", (ref c) =>
         {
-            c.Error("instruction budget exhausted");
+            c.ThrowError("instruction budget exhausted");
             return 0;
         });
         lua.Engine.Globals[lua.Engine.CreateString("limited")] = lua.Engine.CreateFunction("limited", (ref c) =>
@@ -375,7 +375,7 @@ public sealed class HookTests
         var lua = new Lua();
         var budget = lua.Engine.CreateFunction("budget", (ref c) =>
         {
-            c.Error("instruction budget exhausted");
+            c.ThrowError("instruction budget exhausted");
             return 0;
         });
         lua.Engine.Globals[lua.Engine.CreateString("arm")] = lua.Engine.CreateFunction("arm", (ref c) =>

@@ -2,8 +2,9 @@ namespace Looah;
 
 /// <summary>
 /// What a port's file operation did: success, or a POSIX error number and its message, which a script sees as
-/// <c>nil, "path: message", code</c> (add-host-libraries D1, D8, host-ports R7).
+/// <c>nil, "path: message", code</c>.
 /// </summary>
+// host-ports R7.
 public readonly struct LuaIoResult
 {
     /// <summary>No such file or directory.</summary>

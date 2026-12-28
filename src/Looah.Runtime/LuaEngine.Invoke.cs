@@ -6,22 +6,15 @@ namespace Looah;
 // Typed calls (add-coroutines-and-host-calls D5, D7; D-027, D-068) and the registry of hosts' conversions.
 public sealed partial class LuaEngine
 {
-    // Converters by LuaConverterSlot<T>.Index. Only RegisterConversion<T> writes slot Index of T, with a
-    // LuaConverter<T>, so the Unsafe.As in Converter<T> is sound.
+    // Converters by LuaConverterSlot<T>.Index. Only Register<T> writes slot Index of T, with a LuaConverter<T>, so the
+    // Unsafe.As in Converter<T> is sound.
     private object?[] _converters = [];
 
-    /// <summary>
-    /// Registers how <typeparamref name="T"/>, a host's own type, converts to and from Lua values in this engine, for
-    /// typed calls and <see cref="LuaConvert{T}"/>. Replaces an earlier registration for the type.
-    /// </summary>
-    /// <remarks>A nullable struct is a type of its own: register <c>Point?</c> as well as <c>Point</c> to use both.</remarks>
-    /// <exception cref="ArgumentException"><typeparamref name="T"/> is built in (<see cref="LuaConvert{T}"/> lists them).</exception>
-    public void RegisterConversion<T>(LuaConverter<T> converter)
+    private void Register<T>(LuaConverter<T> converter)
     {
-        ArgumentNullException.ThrowIfNull(converter);
         if (LuaConvert<T>.IsBuiltIn)
         {
-            throw new ArgumentException($"{typeof(T).Name} converts without registration; its conversion can't be replaced.", nameof(converter));
+            throw new ArgumentException($"{typeof(T).Name} converts without registration; its conversion can't be replaced.");
         }
 
         SetSlot(ref _converters, LuaConverterSlot<T>.Index, converter);
@@ -41,11 +34,13 @@ public sealed partial class LuaEngine
     /// <summary>
     /// Makes <typeparamref name="T"/> convert with <typeparamref name="TMarshaler"/> in typed calls and
     /// <see cref="LuaConvert{T}"/>: the <c>LuaShape</c> generated for a type marked <see cref="LuaTableAttribute"/>, a
-    /// marshaler of a collection such as <see cref="LuaListMarshaler{T, TMarshaler}"/>, or a host's own.
+    /// marshaler of a collection such as <see cref="LuaListMarshaler{T, TMarshaler}"/>, or a host's own. Replaces an earlier
+    /// registration for the type.
     /// </summary>
+    /// <remarks>A nullable struct is a type of its own: register <c>Point?</c> as well as <c>Point</c> to use both.</remarks>
     /// <exception cref="ArgumentException"><typeparamref name="T"/> is built in (<see cref="LuaConvert{T}"/> lists them).</exception>
     public void RegisterMarshaler<T, TMarshaler>()
-        where TMarshaler : ILuaMarshaler<T> => RegisterConversion(new MarshalerConverter<T, TMarshaler>());
+        where TMarshaler : ILuaMarshaler<T> => Register(new MarshalerConverter<T, TMarshaler>());
 
     /// <summary>The converter registered for <typeparamref name="T"/>, or null.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -59,7 +54,7 @@ public sealed partial class LuaEngine
     /// <summary>Calls a Lua value for its side effects, discarding its results.</summary>
     /// <param name="function">The function, or a value with a <c>__call</c> metamethod.</param>
     /// <exception cref="InvalidOperationException">
-    /// An argument's type has no conversion (<see cref="RegisterConversion{T}"/>); thrown before any Lua code runs.
+    /// An argument's type has no conversion (<see cref="RegisterMarshaler"/>); thrown before any Lua code runs.
     /// </exception>
     /// <exception cref="LuaException">The call raised a Lua error.</exception>
     /// <remarks>
@@ -73,7 +68,7 @@ public sealed partial class LuaEngine
     /// <param name="function">The function, or a value with a <c>__call</c> metamethod.</param>
     /// <returns>The first result, converted; nil, converted, if there is none.</returns>
     /// <exception cref="InvalidOperationException">
-    /// A type has no conversion (<see cref="RegisterConversion{T}"/>); thrown before any Lua code runs.
+    /// A type has no conversion (<see cref="RegisterMarshaler"/>); thrown before any Lua code runs.
     /// </exception>
     /// <exception cref="LuaException">
     /// The call raised a Lua error, or a result doesn't convert: "result #1 of 'f' is a table where a number was

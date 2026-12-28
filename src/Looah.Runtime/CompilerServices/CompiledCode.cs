@@ -3,7 +3,7 @@ using System.ComponentModel;
 namespace Looah.CompilerServices;
 
 /// <summary>
-/// A compiled function (add-il-tier D1), for looah's compilers only: runs the frame on top of <paramref name="thread"/>,
+/// A compiled function, for looah's compilers only: runs the frame on top of <paramref name="thread"/>,
 /// from its saved pc, with its registers in the thread's stack.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
@@ -47,7 +47,8 @@ public enum CompiledResult
     /// <summary>The frame, a call's (<see cref="FrameKind.Call"/>), returned: it is popped and its results are in place.</summary>
     Returned,
 
-    /// <summary>A tail call put another function in the frame, which is to run now (D-042).</summary>
+    /// <summary>A tail call put another function in the frame, which is to run now.</summary>
+    // D-042.
     TailCall,
 
     /// <summary>The loop goes on with the frame on top, whichever that is. Every frame below it is saved.</summary>
@@ -61,7 +62,7 @@ public enum CompiledResult
 
     /// <summary>
     /// From code that counts: the frame on top goes on in the interpreter, as a count event may come within its next
-    /// instructions (compile-under-count-hook D2). Entered again at the same place, the code would only say so again.
+    /// instructions. Entered again at the same place, the code would only say so again.
     /// </summary>
     Due,
 }

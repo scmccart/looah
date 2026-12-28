@@ -152,7 +152,7 @@ internal static class BindingResolver
         }
 
         problems.Add(new(Diagnostics.NoConversion, place, bindings.Count == 0
-            ? $"'{conversion.Display}' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaMarshaler]{otherwise}."
+            ? $"'{conversion.Display}' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaDefaultMarshaler]{otherwise}."
             : $"'{conversion.Display}' has several bindings in this assembly. Pick one with [LuaMarshal]."));
         return null;
     }

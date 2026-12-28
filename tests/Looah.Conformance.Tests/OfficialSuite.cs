@@ -129,7 +129,7 @@ public static class OfficialSuite
         var printed = new MemoryStream();
         try
         {
-            var output = new StreamOutput(printed);
+            var output = new LuaStreamOutput(printed);
             using var engine = tier.Create(new LuaEngineOptions { Output = output });
             Open(engine, directory, output);
             engine.Call(Compile(tier, engine, Encoding.UTF8.GetBytes(Setup), "=setup"));

@@ -141,7 +141,7 @@ internal sealed partial class IoLibrary : LuaLibrary
         {
             var text = Charged.ToText(c.Engine, name);
             Charged.ChargeText(c.Engine, text.Length);
-            c.ArgumentError(index, $"{text}: {result.Message}");
+            c.ThrowArgumentError(index, $"{text}: {result.Message}");
         }
 
         return handle!;
@@ -158,7 +158,7 @@ internal sealed partial class IoLibrary : LuaLibrary
             // formats after it, which 5.1 has no form for, nil is the default input, as in LuaJIT.
             if (c.ArgumentCount == 1)
             {
-                c.TypeError(0, "FILE*");
+                c.ThrowTypeError(0, "FILE*");
             }
 
             EnsureOpen(ref c, state.DefaultInputFile);
@@ -186,7 +186,7 @@ internal sealed partial class IoLibrary : LuaLibrary
         var file = output ? state.DefaultOutputFile : state.DefaultInputFile;
         if (file.Closed)
         {
-            c.Error(output ? "standard output file is closed" : "standard input file is closed");
+            c.ThrowError(output ? "standard output file is closed" : "standard input file is closed");
         }
 
         return file;
@@ -198,7 +198,7 @@ internal sealed partial class IoLibrary : LuaLibrary
         var file = state.AsFile(c[index]);
         if (file is null)
         {
-            c.TypeError(index, "FILE*");
+            c.ThrowTypeError(index, "FILE*");
         }
 
         return file;
@@ -212,7 +212,7 @@ internal sealed partial class IoLibrary : LuaLibrary
     {
         if (file.Closed)
         {
-            c.Error("attempt to use a closed file");
+            c.ThrowError("attempt to use a closed file");
         }
 
         return file;

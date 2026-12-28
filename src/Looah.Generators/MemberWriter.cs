@@ -107,7 +107,7 @@ internal abstract class MemberWriter(BindingModel model, string ownEngine) : Cod
         {
             if (group.IsCounted)
             {
-                Line("var given = c.GivenCount;");
+                Line($"var given = {RuntimeNames.CallSupport}.GivenCount(c);");
             }
 
             foreach (var overload in group.Overloads)
@@ -127,7 +127,7 @@ internal abstract class MemberWriter(BindingModel model, string ownEngine) : Cod
                 Line();
             }
 
-            Line($"return c.NoOverload({Literal(method.Name)}, {Number(method.First)}, {Literal(Overloads.Describe(group.Overloads))});");
+            Line($"return {RuntimeNames.CallSupport}.NoOverload(c, {Literal(method.Name)}, {Number(method.First)}, {Literal(Overloads.Describe(group.Overloads))});");
         }
 
         Close();
@@ -141,18 +141,18 @@ internal abstract class MemberWriter(BindingModel model, string ownEngine) : Cod
         var n = Number(method.First);
         if (method.Event == EventForm.Remove)
         {
-            Line($"{method.Target} -= c.Unsubscribe{types}({n});");
+            Line($"{method.Target} -= {RuntimeNames.CallSupport}.Unsubscribe{types}(c, {n});");
         }
         else if (method.Self != SelfForm.Static)
         {
-            Open($"{method.Target} += c.Subscribe{types}({n}, self, static (source, handler) =>");
+            Open($"{method.Target} += {RuntimeNames.CallSupport}.Subscribe{types}(c, {n}, self, static (source, handler) =>");
             Line($"var self = ({Model.BoundType})source;");
             Line($"{method.Target} -= ({handler.Type})handler;");
             Close(");");
         }
         else
         {
-            Line($"{method.Target} += c.Subscribe{types}({n}, null, static (_, handler) => {method.Target} -= ({handler.Type})handler);");
+            Line($"{method.Target} += {RuntimeNames.CallSupport}.Subscribe{types}(c, {n}, null, static (_, handler) => {method.Target} -= ({handler.Type})handler);");
         }
 
         Line("return 0;");
@@ -314,17 +314,20 @@ internal abstract class MemberWriter(BindingModel model, string ownEngine) : Cod
         var (verb, result) = variable is null ? ("", "") : ("Try", ", out " + variable);
         return argument.Passing switch
         {
-            Passing.Rest => $"c.{verb}Rest{types}({n}{result})",
-            Passing.RestSpan => $"c.{verb}RestSpan{types}({n}{result})",
-            Passing.Span => $"c.{verb}SpanArgument{types}({n}, stored: true{result})",
-            Passing.ReadOnlySpan => $"c.{verb}SpanArgument{types}({n}, stored: false{result})",
+            Passing.Rest => $"{RuntimeNames.CallSupport}.{verb}Rest{types}(c, {n}{result})",
+            Passing.RestSpan => $"{RuntimeNames.CallSupport}.{verb}RestSpan{types}(c, {n}{result})",
+            Passing.Span => $"{RuntimeNames.CallSupport}.{verb}SpanArgument{types}(c, {n}, stored: true{result})",
+            Passing.ReadOnlySpan => $"{RuntimeNames.CallSupport}.{verb}SpanArgument{types}(c, {n}, stored: false{result})",
             _ => conversion.Kind switch
             {
-                ConversionKind.BuiltIn => $"c.{verb}Argument<{conversion.Type}>({n}{result})",
+                ConversionKind.BuiltIn => Plain($"<{conversion.Type}>"),
                 ConversionKind.Binding => $"{Binding(conversion)}.{verb}Argument(ref c, {n}{result})",
-                _ => $"c.{verb}Argument{types}({n}{result})",
+                _ => Plain(types),
             },
         };
+
+        string Plain(string of) =>
+            variable is null ? $"c.Argument{of}({n})" : $"{RuntimeNames.CallSupport}.TryArgument{of}(c, {n}{result})";
     }
 
     // Whether argument n converts. If the parameter says what nil is, its variable has that value already.
@@ -336,7 +339,7 @@ internal abstract class MemberWriter(BindingModel model, string ownEngine) : Cod
     // Whether argument n names the type, with the verb "Is", or an error if it doesn't.
     private string TypeArgument(ParameterModel argument, string n, string verb) => argument.Conversion.Kind == ConversionKind.Binding
         ? $"{Binding(argument.Conversion)}.{verb}TypeArgument(ref c, {n})"
-        : $"c.{verb}TypeArgument({n}, {Literal(argument.Conversion.Display)}u8)";
+        : $"{RuntimeNames.CallSupport}.{verb}TypeArgument(c, {n}, {Literal(argument.Conversion.Display)}u8)";
 
     /// <summary>A value converted for scripts. Where the engine is in a variable, as in a handler, its name is given.</summary>
     protected string ToLua(Conversion conversion, string expression, string? engine = null) =>

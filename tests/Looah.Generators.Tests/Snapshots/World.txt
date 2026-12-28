@@ -4,7 +4,7 @@
 
 namespace Game
 {
-    partial class ItemBinding : global::Looah.LuaObjectBinding<global::Game.Item>, global::Looah.ILuaBinding<ItemBinding>
+    partial class ItemBinding : global::Looah.Interop.LuaObjectBinding<global::Game.Item>, global::Looah.Interop.ILuaBinding<ItemBinding>
     {
         private ItemBinding(global::Looah.LuaEngine engine)
             : base(engine, "Item")
@@ -20,7 +20,7 @@ namespace Game
             _ => base.GetProperty(self, id),
         };
 
-        protected override void SetProperty(global::Game.Item self, int id, global::Looah.LuaAssignment value)
+        protected override void SetProperty(global::Game.Item self, int id, global::Looah.Interop.LuaAssignment value)
         {
             switch (id)
             {
@@ -74,7 +74,7 @@ namespace Game
         private int LuaFunction0(ref global::Looah.LuaCallContext c)
         {
             var self = this;
-            self.Dropped += c.Subscribe<global::System.EventHandler<global::Game.Item>, LuaHandler0>(0, self, static (source, handler) =>
+            self.Dropped += global::Looah.Interop.LuaCallSupport.Subscribe<global::System.EventHandler<global::Game.Item>, LuaHandler0>(c, 0, self, static (source, handler) =>
             {
                 var self = (global::Game.World)source;
                 self.Dropped -= (global::System.EventHandler<global::Game.Item>)handler;
@@ -85,19 +85,19 @@ namespace Game
         private int LuaFunction1(ref global::Looah.LuaCallContext c)
         {
             var self = this;
-            self.Dropped -= c.Unsubscribe<global::System.EventHandler<global::Game.Item>, LuaHandler0>(0);
+            self.Dropped -= global::Looah.Interop.LuaCallSupport.Unsubscribe<global::System.EventHandler<global::Game.Item>, LuaHandler0>(c, 0);
             return 0;
         }
 
         private int LuaFunction2(ref global::Looah.LuaCallContext c)
         {
-            global::Game.World.Reset += c.Subscribe<global::System.Action, LuaHandler1>(0, null, static (_, handler) => global::Game.World.Reset -= (global::System.Action)handler);
+            global::Game.World.Reset += global::Looah.Interop.LuaCallSupport.Subscribe<global::System.Action, LuaHandler1>(c, 0, null, static (_, handler) => global::Game.World.Reset -= (global::System.Action)handler);
             return 0;
         }
 
         private int LuaFunction3(ref global::Looah.LuaCallContext c)
         {
-            global::Game.World.Reset -= c.Unsubscribe<global::System.Action, LuaHandler1>(0);
+            global::Game.World.Reset -= global::Looah.Interop.LuaCallSupport.Unsubscribe<global::System.Action, LuaHandler1>(c, 0);
             return 0;
         }
 
@@ -112,10 +112,10 @@ namespace Game
         private int LuaFunction5(ref global::Looah.LuaCallContext c)
         {
             var self = this;
-            var given = c.GivenCount;
+            var given = global::Looah.Interop.LuaCallSupport.GivenCount(c);
             if (given == 1)
             {
-                if (c.TryArgument<int>(0, out var a0))
+                if (global::Looah.Interop.LuaCallSupport.TryArgument<int>(c, 0, out var a0))
                 {
                     self.Say(a0);
                     return 0;
@@ -124,14 +124,14 @@ namespace Game
 
             if (given == 1)
             {
-                if (c.TryArgument<string>(0, out var a0))
+                if (global::Looah.Interop.LuaCallSupport.TryArgument<string>(c, 0, out var a0))
                 {
                     global::Game.World.Say(a0);
                     return 0;
                 }
             }
 
-            return c.NoOverload("say", 0, "(integer) or (string)");
+            return global::Looah.Interop.LuaCallSupport.NoOverload(c, "say", 0, "(integer) or (string)");
         }
 
         private int LuaFunction6(ref global::Looah.LuaCallContext c) => this.Raw(ref c);
@@ -144,7 +144,7 @@ namespace Game
             return c.Return(global::Looah.LuaConvert<double>.ToLua(c.Engine, global::System.Math.Clamp(a0, a1, a2)));
         }
 
-        private sealed class LuaHandler0 : global::Looah.LuaHandler<global::System.EventHandler<global::Game.Item>>
+        private sealed class LuaHandler0 : global::Looah.Interop.LuaHandler<global::System.EventHandler<global::Game.Item>>
         {
             public override global::System.EventHandler<global::Game.Item> CreateDelegate() => Invoke;
 
@@ -165,7 +165,7 @@ namespace Game
             }
         }
 
-        private sealed class LuaHandler1 : global::Looah.LuaHandler<global::System.Action>
+        private sealed class LuaHandler1 : global::Looah.Interop.LuaHandler<global::System.Action>
         {
             public override global::System.Action CreateDelegate() => Invoke;
 

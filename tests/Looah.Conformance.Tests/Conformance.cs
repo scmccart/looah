@@ -176,7 +176,7 @@ public static class Conformance
     public static byte[] Run(Tier tier, ConformanceScript script, ReferenceInterpreter interpreter, Action<LuaEngine>? prepare = null)
     {
         var output = new MemoryStream();
-        var engine = tier.Create(new LuaEngineOptions { Output = new StreamOutput(output) });
+        var engine = tier.Create(new LuaEngineOptions { Output = new LuaStreamOutput(output) });
         engine.Open(Libraries);
         // Opt-in libraries before the host ones, whose package library comes last so package.loaded holds them all.
         foreach (var name in script.Needs)

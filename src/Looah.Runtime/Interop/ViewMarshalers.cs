@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 
-namespace Looah;
+namespace Looah.Interop;
 
 // The marshalers of live views (D-088). The view itself is a binding, which one of these picks and a host never names.
 

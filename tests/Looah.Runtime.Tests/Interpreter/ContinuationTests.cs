@@ -200,7 +200,7 @@ public class ContinuationTests
         engine.Globals[engine.CreateString("asksThenFails")] = engine.CreateFunction("asksThenFails", static (ref LuaCallContext c) =>
         {
             c.CallThen(c[0], [], static (ref LuaCallContext c, bool ok, int count) => 0);
-            c.Error("changed my mind");
+            c.ThrowError("changed my mind");
             return 0;
         });
         Assert.Equal("false\tchanged my mind", engine.Eval("return pcall(asksThenFails, print)"));

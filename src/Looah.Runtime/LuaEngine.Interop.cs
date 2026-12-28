@@ -33,12 +33,12 @@ public sealed partial class LuaEngine
     /// <summary>
     /// Makes <typeparamref name="T"/> convert through <typeparamref name="TBinding"/> in typed calls and
     /// <see cref="LuaConvert{T}"/>. Replaces an earlier registration for the type, as
-    /// <see cref="RegisterConversion{T}"/> does. The binding is made when first used, so types may refer to each other.
+    /// <see cref="RegisterMarshaler"/> does. The binding is made when first used, so types may refer to each other.
     /// </summary>
     public void RegisterBinding<T, TBinding>()
         where T : class
         where TBinding : LuaObjectBinding<T>, ILuaBinding<TBinding> =>
-        RegisterConversion(new BindingConverter<T, TBinding>(this));
+        Register(new BindingConverter<T, TBinding>());
 
     // Keys by LuaBindingSlot<TKeys>.Index, made when first used. The host's types bound how many there are.
     private LuaString[]?[] _tableKeys = [];

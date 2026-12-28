@@ -128,8 +128,8 @@ catch (LuaExitException)
   the budget of coroutines and jobs, too.
 - **It doesn't bound time.** A library call is one instruction, however long it takes, so within a million instructions a
   hostile script can run for a minute, even with low [limits](#limits). Use a time limit for scripts that you don't trust.
-- **A Lua error is the gentler way:** `c.Error("…")` in the hook. A script can catch that one and go on for another
-  million instructions, for ever if it likes. Use it for scripts that you trust to stop.
+- **A Lua error is the gentler way:** `c.ThrowError("…")` in the hook. A script can catch that one and go on for
+  another million instructions, for ever if it likes. Use it for scripts that you trust to stop.
 
 Coroutines that the script starts share the countdown. The [runtime compiler](performance.md#compile-hot-functions) works under a count hook.
 

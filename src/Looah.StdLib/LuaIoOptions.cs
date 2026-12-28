@@ -1,6 +1,6 @@
 namespace Looah;
 
-/// <summary>What the <c>io</c> library is given besides its file system (add-host-libraries D4).</summary>
+/// <summary>What the <c>io</c> library is given besides its file system.</summary>
 public sealed class LuaIoOptions
 {
     /// <summary>What <c>io.stdin</c> reads; without one it reads as an empty file. The host owns the stream.</summary>

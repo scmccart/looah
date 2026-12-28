@@ -3,10 +3,10 @@ using System.Runtime.CompilerServices;
 namespace Looah;
 
 /// <summary>
-/// A Lua thread (coroutine): a value stack and the frames running on it (design D1, D-018, D-025). Every frame keeps
-/// what is needed to continue it in its <see cref="CallInfo"/>, so the interpreter can be entered and left at any
-/// call, return or (later) yield.
+/// A Lua thread (coroutine): a value stack and the frames running on it.
 /// </summary>
+// Every frame keeps what is needed to continue it in its CallInfo, so the interpreter can be entered and left at any call,
+// return or yield (D-018, D-025).
 public sealed class LuaThread : LuaObject
 {
     private const int InitialStack = 64;
@@ -90,8 +90,7 @@ public sealed class LuaThread : LuaObject
     /// <summary>
     /// Resumes this coroutine with <paramref name="arguments"/>: they are the arguments of its function the first
     /// time, and the results of the <c>yield</c> it waits in after that. Copies as many of the values it yields or
-    /// returns as fit into <paramref name="results"/>. A Lua error ends the coroutine and is reported, not thrown
-    /// (design D6).
+    /// returns as fit into <paramref name="results"/>. A Lua error ends the coroutine and is reported, not thrown.
     /// </summary>
     /// <exception cref="InvalidOperationException">This is the engine's main thread, which can't be resumed.</exception>
     public LuaResumeResult Resume(ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results)
@@ -182,19 +181,16 @@ public sealed class LuaThread : LuaObject
     /// bits that name no event.
     /// </exception>
     /// <remarks>
-    /// <para>
-    /// A thread with no hook runs the interpreter's loop without hook tests; setting one makes the running loop leave
-    /// when the .NET function that set it returns, and continue in the hooked form (D6). That holds for a function a
-    /// call instruction called, one that then continues with <see cref="LuaCallContext.CallThen"/>, and a .NET
-    /// metamethod.
-    /// </para>
-    /// <para>
-    /// Call it on the thread that drives the engine (engine R8): from the host before or between calls, or from a
+    /// Call it on the thread that drives the engine: from the host before or between calls, or from a
     /// .NET function or hook the script runs. It is not a watchdog that another OS thread can use to stop a running
     /// script: the fields it writes aren't synchronised, and an unhooked loop never reads them. Set a count hook
     /// before the run instead, which bounds the script's instructions.
-    /// </para>
     /// </remarks>
+    // One thread at a time: engine R8.
+    //
+    // A thread with no hook runs the interpreter's loop without hook tests; setting one makes the running loop leave when
+    // the .NET function that set it returns, and continue in the hooked form. That holds for a function a call instruction
+    // called, one that then continues with LuaCallContext.CallThen, and a .NET metamethod.
     public void SetHook(LuaValue function, LuaHookMask mask, int count = 0, bool inherited = true)
     {
         if (!function.IsNil && !function.IsFunction)

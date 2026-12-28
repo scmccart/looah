@@ -5,14 +5,15 @@ using System.Text;
 namespace Looah;
 
 /// <summary>
-/// One conversion of a Lua value to .NET, with everything nested in it: what it may still cost, and where it failed
-/// (D-087). A marshaler that converts a table passes the same reading on to the marshalers of what is in it.
+/// One conversion of a Lua value to .NET, with everything nested in it: what it may still cost, and where it failed.
+/// A marshaler that converts a table passes the same reading on to the marshalers of what is in it.
 /// </summary>
 /// <remarks>
 /// Scripts are untrusted, and no hook can interrupt a conversion. So a reading goes no deeper than
 /// <see cref="LuaEngineOptions.MaxNesting"/> tables, which ends a cyclic one, and takes no more than
 /// <see cref="LuaEngineOptions.MaxConvertedEntries"/> entries, which ends one that has its parts many times over.
 /// </remarks>
+// D-087.
 public ref struct LuaReading
 {
     private const string TooLarge = "table too large to convert";

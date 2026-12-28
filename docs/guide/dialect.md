@@ -51,7 +51,7 @@ on LuaJIT gives the same output here.
 
 ```csharp
 var log = new MemoryStream();
-var engine = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(log) });
+var engine = new LuaEngine(new LuaEngineOptions { Output = new LuaStreamOutput(log) });
 engine.Open(LuaLibraries.Safe);
 var chunk = (LuaLoadResult.Loaded)engine.Load("""
     const items = { { name = "sword" }, {}, { name = "shield" } }

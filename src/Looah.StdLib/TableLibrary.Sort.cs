@@ -164,7 +164,7 @@ internal sealed partial class TableLibrary
         }
     }
 
-    private static void InvalidOrder(ref LuaCallContext c) => c.Error("invalid order function for sorting");
+    private static void InvalidOrder(ref LuaCallContext c) => c.ThrowError("invalid order function for sorting");
 
     private interface IOrder
     {

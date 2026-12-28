@@ -1,6 +1,7 @@
 namespace Looah;
 
-/// <summary>What loading a chunk gives: a function to call, or why the source was rejected (types-and-errors R4).</summary>
+/// <summary>What loading a chunk gives: a function to call, or why the source was rejected.</summary>
+// types-and-errors R4.
 public abstract class LuaLoadResult
 {
     private protected LuaLoadResult()

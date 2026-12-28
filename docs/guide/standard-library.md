@@ -32,7 +32,7 @@ Open `Package` last, because `package.loaded` lists the libraries already open.
 
 ```csharp
 var log = new MemoryStream(); // or Console.OpenStandardOutput()
-var engine = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(log) });
+var engine = new LuaEngine(new LuaEngineOptions { Output = new LuaStreamOutput(log) });
 engine.Open(LuaLibraries.Safe);
 var chunk = (LuaLoadResult.Loaded)engine.Load("print('hello', 6 * 7, nil)", "=sample");
 engine.Call(chunk.Function);
@@ -72,8 +72,8 @@ else.
 | `LuaLibraries.Io(files, options)`: `io` and file handles | `ILuaFileSystem` | `LuaFolder`, `LuaMemoryFileSystem`, `LuaFileSystems.ReadOnly` |
 | `LuaLibraries.OsTime(clock)`: `os.time`, `date`, `clock`, `difftime`, `setlocale` | `TimeProvider` | `TimeProvider.System`, or the game's clock |
 | `LuaLibraries.OsFiles(files)`: `os.remove`, `rename`, `tmpname` | `ILuaFileSystem` | as for `io` |
-| `LuaLibraries.OsEnvironment(environment)`: `os.getenv` | `ILuaEnvironment` | `SystemEnvironment` |
-| `LuaLibraries.OsProcess(process)`: `os.execute`, `os.exit` | `ILuaProcess` | `SystemProcess` |
+| `LuaLibraries.OsEnvironment(environment)`: `os.getenv` | `ILuaEnvironment` | `LuaSystemEnvironment` |
+| `LuaLibraries.OsProcess(process)`: `os.execute`, `os.exit` | `ILuaProcess` | `LuaSystemProcess` |
 
 The `os` pieces open separately, so a host can give scripts the date without the process. `os.clock` and `os.time` let
 a script measure time, which matters for timing side channels in multiplayer: that is why even the clock is a choice.
@@ -161,10 +161,10 @@ script can't make the host's `Dispose` throw. After `Dispose`, `io.open` gives "
 - **`os.setlocale`** accepts only `"C"`, `"POSIX"` and `""`, and reports the C locale. looah has no other.
 - **`os.tmpname`** creates an empty file through the file port and returns its relative path.
 - **`os.getenv`** asks the `ILuaEnvironment`. A host that wants to show some variables but not others wraps
-  `SystemEnvironment` and returns `null` for the rest.
+  `LuaSystemEnvironment` and returns `null` for the rest.
 - **`os.execute`** runs a command through `ILuaProcess.Execute` and returns C's wait status, the exit code times 256,
   as PUC-Rio does on Linux.
-- **`os.exit`** calls `ILuaProcess.Exit`. `SystemProcess` ends the process. A host's own implementation can return
+- **`os.exit`** calls `ILuaProcess.Exit`. `LuaSystemProcess` ends the process. A host's own implementation can return
   instead: the script then unwinds with a `LuaExitException`, which no `pcall` or coroutine catches. The host catches it
   and reads `Code`.
 

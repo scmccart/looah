@@ -1,6 +1,6 @@
 namespace Looah;
 
-/// <summary>File systems built from others (add-host-libraries D3).</summary>
+/// <summary>File systems built from others.</summary>
 public static class LuaFileSystems
 {
     /// <summary>

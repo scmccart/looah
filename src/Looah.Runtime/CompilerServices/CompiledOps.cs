@@ -7,9 +7,9 @@ using Looah.Frontend.Ir;
 namespace Looah.CompilerServices;
 
 /// <summary>
-/// What compiled code calls (add-il-tier D7). For looah's compilers only: a call with other arguments than theirs can
+/// What compiled code calls. For looah's compilers only: a call with other arguments than theirs can
 /// corrupt memory. An instruction has a fast path here that the JIT inlines, with constant operands, and a slow one that
-/// isn't inlined and does what the interpreter's loop does in the same case, through the same helpers (engine R2).
+/// isn't inlined and does what the interpreter's loop does in the same case, through the same helpers.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -18,19 +18,18 @@ namespace Looah.CompilerServices;
 /// instruction, otherwise what the compiled function must return at once. All can move the stack.
 /// </para>
 /// <para>
-/// Unchecked access rests on the front end's verified invariants, as in <see cref="Interpreter"/> (engine R12): the
-/// compiler passes only registers, constants and children that the verified code names, and takes the reference to the
-/// registers again after each slow path.
-/// </para>
-/// <para>
-/// Slow paths are <see cref="MethodImplOptions.AggressiveOptimization"/>, as compiled code is optimized at once: unoptimized
-/// helpers held it back for its first calls (D-032).
-/// </para>
-/// <para>
 /// What is public here is what code generated at build time calls, from the host's assembly. When the meaning of one
 /// changes, so does the contract's version in <see cref="ProtoFingerprint"/>.
 /// </para>
 /// </remarks>
+// The slow paths use the interpreter's helpers: engine R2.
+//
+// Unchecked access rests on the front end's verified invariants, as in Interpreter (engine R12): the compiler passes only
+// registers, constants and children that the verified code names, and takes the reference to the registers again after
+// each slow path.
+//
+// Slow paths are AggressiveOptimization, as compiled code is optimized at once: unoptimized helpers held it back for its
+// first calls (D-032).
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class CompiledOps
 {

@@ -5,8 +5,9 @@ namespace Looah;
 /// <summary>
 /// The base of every Lua value that is a reference: <see cref="LuaString"/>, <see cref="LuaTable"/>,
 /// <see cref="LuaFunction"/>, <see cref="LuaThread"/> and <see cref="LuaUserdata"/>. The set is closed: no other assembly
-/// can derive from it, so a switch over a value's type is exhaustive (types-and-errors R9).
+/// can derive from it, so a switch over a value's type is exhaustive.
 /// </summary>
+// types-and-errors R9.
 public abstract class LuaObject
 {
     private protected LuaObject()

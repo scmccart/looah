@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 namespace Looah;
 
 /// <summary>
-/// The engine's pseudo-random generator, which <c>math.random</c> draws from (add-table-and-math-libraries D5). Its
+/// The engine's pseudo-random generator, which <c>math.random</c> draws from. Its
 /// sequence depends only on the seed: the same on every platform, in every tier and in every run, and the same as
 /// LuaJIT 2.1's <c>math.random</c> after <c>math.randomseed</c> with the same number. It never reads a clock or any
 /// entropy, and it isn't cryptographically strong.

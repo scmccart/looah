@@ -1,3 +1,5 @@
+using Looah.Interop;
+
 namespace Looah.Runtime.Tests.Interpreter;
 
 /// <summary>
@@ -107,8 +109,8 @@ internal static partial class TestLua
         var g = engine.Globals;
         void Set(string name, LuaHostFunction body) => g[engine.CreateString(name)] = engine.CreateFunction(name, body);
 
-        g[engine.CreateString("pcall")] = engine.CreateProtectedCall(withHandler: false);
-        g[engine.CreateString("xpcall")] = engine.CreateProtectedCall(withHandler: true);
+        g[engine.CreateString("pcall")] = ((ILuaLibrarySupport)engine).CreateProtectedCall(withHandler: false);
+        g[engine.CreateString("xpcall")] = ((ILuaLibrarySupport)engine).CreateProtectedCall(withHandler: true);
         Set("error", Error);
         Set("traceback", (ref LuaCallContext c) =>
         {
@@ -164,7 +166,7 @@ internal static partial class TestLua
             var mt = c[1];
             if (!mt.IsNil && !mt.IsTable)
             {
-                c.ArgumentError(1, "nil or table expected");
+                c.ThrowArgumentError(1, "nil or table expected");
             }
 
             t.Metatable = mt.IsNil ? null : mt.AsTable();
@@ -189,7 +191,7 @@ internal static partial class TestLua
         {
             if (!c.CheckAny(0).IsTruthy)
             {
-                c.Error(c.ArgumentCount > 1 ? Show(c[1]) : "assertion failed!");
+                c.ThrowError(c.ArgumentCount > 1 ? Show(c[1]) : "assertion failed!");
             }
 
             return c.Return(c.Arguments);
@@ -236,12 +238,12 @@ internal static partial class TestLua
         }
         else if (i == 0)
         {
-            c.ArgumentError(0, "index out of range");
+            c.ThrowArgumentError(0, "index out of range");
         }
 
         if (i < 0)
         {
-            c.ArgumentError(0, "index out of range");
+            c.ThrowArgumentError(0, "index out of range");
         }
 
         return c.Return(c.Arguments[Math.Min(i, n)..]);

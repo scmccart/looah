@@ -52,8 +52,8 @@ Members and parameters of a bound object can have these types with no registrati
 - **Arrays, `List<T>`, `IReadOnlyList<T>`, `Dictionary<K, V>` and `IReadOnlyDictionary<K, V>` are copied too.** A list has the
   entries 1 to n, so a table with only other keys isn't one. Nulls at its end are lost, as a table can't hold them. Keys are
   strings, numbers, enums, `bool` or `char`; if you write a marshaler for another key type, give the type a hash code that a
-  script can't make collide. To use a copy in a call, register its marshaler:
-  `engine.RegisterMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>()`.
+  script can't make collide. To use a copy in a call, register its marshaler, from the
+  namespace `Looah.Interop`: `engine.RegisterMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>()`.
 - **A copy is a copy.** `player.items[1] = x` changes a table made for that one expression, and not the player's list. The
   script has to take the list, change it and assign it back. The build warns of a property like that (LUA009); a
   [view](#let-scripts-change-a-collection) is the usual answer.
@@ -213,8 +213,8 @@ Console.WriteLine($"{string.Join(", ", camp.Notes)}; {string.Join(", ", camp.Sto
   couldn't count them; .NET strings are fine.
 - **Elements that are references are shared.** A method that takes a `List<List<int>>` and changes an inner list changes your
   own if a script passes it a view. `ReadOnly = true` is about the collection itself: elements that are views can be changed.
-- **Give a dictionary with number keys `LuaMarshal.KeyComparer<TKey>()`** if scripts can add to it. .NET hashes a number to
-  itself, so a script could choose keys that collide and make every lookup slow. String keys need nothing.
+- **Give a dictionary with number keys `LuaMarshal.KeyComparer<TKey>()`** (in `Looah.Interop`) if scripts can add to it. .NET
+  hashes a number to itself, so a script could choose keys that collide and make every lookup slow. String keys need nothing.
 - **Reading and assigning allocate nothing** beside what an element needs, and a `for` over a list doesn't either. String
   keys are free in a `Dictionary` itself, up to 128 bytes long; others make a .NET string at each use. A `for` over a
   dictionary allocates its iterator, which isn't disposed if the script leaves the loop early.

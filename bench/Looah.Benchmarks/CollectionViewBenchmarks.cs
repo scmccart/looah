@@ -1,4 +1,5 @@
 using BenchmarkDotNet.Attributes;
+using Looah.Interop;
 
 namespace Looah.Benchmarks;
 

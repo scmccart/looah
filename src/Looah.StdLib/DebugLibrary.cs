@@ -1,3 +1,5 @@
+using Looah.Interop;
+
 namespace Looah;
 
 /// <summary>
@@ -70,7 +72,7 @@ internal sealed class DebugLibrary : LuaLibrary
         var level = Level(ref c, thread, c.CheckInt(arg));
         if (!level.Exists)
         {
-            c.ArgumentError(arg, "level out of range");
+            c.ThrowArgumentError(arg, "level out of range");
         }
 
         next = arg + 1;
@@ -79,7 +81,7 @@ internal sealed class DebugLibrary : LuaLibrary
 
     // lua_isnumber: a number, or a string that converts to one.
     private static bool IsNumber(LuaValue value) =>
-        value.IsNumber || (value.TryGetString(out var s) && LuaEngine.TryParseNumber(s.AsSpan(), out _));
+        value.IsNumber || (value.TryGetString(out var s) && ILuaLibrarySupport.TryParseNumber(s.AsSpan(), out _));
 
     // getinfo([thread,] function or level [, what]): a table of what the options ask for (db_getinfo).
     private static int GetInfo(ref LuaCallContext c, InfoKeys keys)
@@ -103,7 +105,7 @@ internal sealed class DebugLibrary : LuaLibrary
         }
         else if (!c[arg].TryGetFunction(out function))
         {
-            c.ArgumentError(arg, "function or level expected");
+            c.ThrowArgumentError(arg, "function or level expected");
             return 0;
         }
 
@@ -115,7 +117,7 @@ internal sealed class DebugLibrary : LuaLibrary
             var index = "SlunfL"u8.IndexOf(option);
             if (index < 0 && !level.IsTailCall)
             {
-                c.ArgumentError(arg + 1, "invalid option");
+                c.ThrowArgumentError(arg + 1, "invalid option");
             }
 
             fields += index switch { 0 => 5, 2 => 3, 3 => 2, < 0 => 0, _ => 1 };
@@ -262,7 +264,7 @@ internal sealed class DebugLibrary : LuaLibrary
         var function = c.CheckFunction(index);
         if (function.What == "C")
         {
-            c.ArgumentError(index, "Lua function expected");
+            c.ThrowArgumentError(index, "Lua function expected");
         }
 
         return function;
@@ -273,7 +275,7 @@ internal sealed class DebugLibrary : LuaLibrary
         var n = c.CheckInt(index);
         if ((uint)(n - 1) >= (uint)function.UpvalueCount)
         {
-            c.ArgumentError(index, "index out of range");
+            c.ThrowArgumentError(index, "index out of range");
         }
 
         return n;
@@ -332,7 +334,7 @@ internal sealed class DebugLibrary : LuaLibrary
         }
         else if (!c[0].TryGetFunction(out var function) || !c.Engine.TrySetEnvironment(function, env))
         {
-            c.Error(EnvironmentLibrary.SetFenvRefused);
+            c.ThrowError(EnvironmentLibrary.SetFenvRefused);
         }
 
         return c.Return(c[0]);
@@ -374,7 +376,7 @@ internal sealed class DebugLibrary : LuaLibrary
         {
             if (!(c[i].IsString || c[i].IsNumber))
             {
-                c.Error(engine.CreateString($"attempt to concatenate a {c[i].TypeName} value"), 0);
+                c.ThrowError(engine.CreateString($"attempt to concatenate a {c[i].TypeName} value"), 0);
             }
         }
 

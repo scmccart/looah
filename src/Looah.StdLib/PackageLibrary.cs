@@ -88,7 +88,7 @@ internal sealed class PackageLibrary : LuaLibrary
         {
             if (loaded == state.Sentinel)
             {
-                c.Error(Message(state, "loop or previous error loading module '", name, "'"));
+                c.ThrowError(Message(state, "loop or previous error loading module '", name, "'"));
             }
 
             return c.Return(loaded);
@@ -97,7 +97,7 @@ internal sealed class PackageLibrary : LuaLibrary
         var loaders = c.Index(state.Package, state.LoadersKey);
         if (!loaders.IsTable)
         {
-            c.Error("'package.loaders' must be a table");
+            c.ThrowError("'package.loaders' must be a table");
         }
 
         c.Push(state.Self);
@@ -117,7 +117,8 @@ internal sealed class PackageLibrary : LuaLibrary
         var loader = slots[1].AsTable().RawGet(index);
         if (loader.IsNil)
         {
-            c.Error(Message((PackageState)slots[0].AsUserdata().Value, "module '", name, "' not found:", slots[2].AsString()));
+            c.ThrowError(
+                Message((PackageState)slots[0].AsUserdata().Value, "module '", name, "' not found:", slots[2].AsString()));
         }
 
         return c.CallThen(loader, [name], static (ref LuaCallContext c, bool ok, int count) =>
@@ -161,7 +162,7 @@ internal sealed class PackageLibrary : LuaLibrary
                 var piece = c.Engine.ToText(found);
                 if ((long)message.Length + piece.Length > c.Engine.Options.MaxStringLength)
                 {
-                    c.Error(ChunkFiles.TooBig); // the message is a string a script builds
+                    c.ThrowError(ChunkFiles.TooBig); // the message is a string a script builds
                 }
 
                 message = Message(state, message, piece);
@@ -181,7 +182,7 @@ internal sealed class PackageLibrary : LuaLibrary
         var preload = c.Index(state.Package, state.PreloadKey);
         if (!preload.IsTable)
         {
-            c.Error("'package.preload' must be a table");
+            c.ThrowError("'package.preload' must be a table");
         }
 
         var loader = c.Index(preload, name);
@@ -220,7 +221,7 @@ internal sealed class PackageLibrary : LuaLibrary
     {
         if (source.Length > c.Engine.Options.MaxStringLength)
         {
-            c.Error(ChunkFiles.TooBig);
+            c.ThrowError(ChunkFiles.TooBig);
         }
 
         return source;
@@ -231,7 +232,7 @@ internal sealed class PackageLibrary : LuaLibrary
     {
         if (!ChunkFiles.TryFunction(result, out var function, out var message))
         {
-            c.Error(file is null
+            c.ThrowError(file is null
                 ? Message(state, "error loading module '", name, "' from override:\n\t", message)
                 : Message(state, "error loading module '", name, "' from file '", file, "':\n\t", message));
         }
@@ -321,7 +322,7 @@ internal sealed class PackageLibrary : LuaLibrary
         var path = c.Index(state.Package, key);
         if (!path.IsString && !path.IsNumber)
         {
-            c.Error("'package." + key + "' must be a string");
+            c.ThrowError("'package." + key + "' must be a string");
         }
 
         return c.Engine.ToText(path);
@@ -430,7 +431,7 @@ internal sealed class PackageLibrary : LuaLibrary
         {
             if (!FindTable(engine, engine.Globals, name.AsSpan(), out module))
             {
-                c.Error(Message(state, "name conflict for module '", name, "'"));
+                c.ThrowError(Message(state, "name conflict for module '", name, "'"));
             }
 
             state.Loaded[name] = module;
@@ -447,7 +448,7 @@ internal sealed class PackageLibrary : LuaLibrary
         var caller = c.GetLevel(1);
         if (caller.Function is not { } function || !engine.TrySetEnvironment(function, module))
         {
-            c.Error("'module' not called from a Lua function");
+            c.ThrowError("'module' not called from a Lua function");
         }
 
         c.Push(module);

@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Looah.Interop;
 using Boss = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Boss;
 using Camp =Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Camp;
 using Caster = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Caster;
@@ -211,7 +212,7 @@ public sealed partial class EmbeddingSampleTests
     {
         var Console = new Output();
         var log = new MemoryStream(); // or Console.OpenStandardOutput()
-        var engine = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(log) });
+        var engine = new LuaEngine(new LuaEngineOptions { Output = new LuaStreamOutput(log) });
         engine.Open(LuaLibraries.Safe);
         var chunk = (LuaLoadResult.Loaded)engine.Load("print('hello', 6 * 7, nil)", "=sample");
         engine.Call(chunk.Function);
@@ -225,7 +226,7 @@ public sealed partial class EmbeddingSampleTests
     {
         var Console = new Output();
         var log = new MemoryStream();
-        var engine = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(log) });
+        var engine = new LuaEngine(new LuaEngineOptions { Output = new LuaStreamOutput(log) });
         engine.Open(LuaLibraries.Safe);
         var chunk = (LuaLoadResult.Loaded)engine.Load("""
             const items = { { name = "sword" }, {}, { name = "shield" } }

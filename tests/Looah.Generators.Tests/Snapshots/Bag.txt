@@ -4,12 +4,12 @@
 
 namespace Game
 {
-    partial class Bag : global::Looah.ILuaObject
+    partial class Bag : global::Looah.Interop.ILuaObject
     {
-        global::Looah.LuaObjectBinding global::Looah.ILuaObject.GetLuaBinding(global::Looah.LuaEngine engine) => engine.Binding<LuaBinding>();
+        global::Looah.Interop.LuaObjectBinding global::Looah.Interop.ILuaObject.GetLuaBinding(global::Looah.LuaEngine engine) => engine.Binding<LuaBinding>();
 
         /// <summary>How scripts see the class.</summary>
-        public sealed class LuaBinding : global::Looah.LuaObjectBinding<global::Game.Bag>, global::Looah.ILuaBinding<LuaBinding>
+        public sealed class LuaBinding : global::Looah.Interop.LuaObjectBinding<global::Game.Bag>, global::Looah.Interop.ILuaBinding<LuaBinding>
         {
             private LuaBinding(global::Looah.LuaEngine engine)
                 : base(engine, "Bag")
@@ -25,30 +25,30 @@ namespace Game
 
             protected override global::Looah.LuaValue GetProperty(global::Game.Bag self, int id) => id switch
             {
-                0 => global::Looah.LuaMarshal.ToLua<global::System.Collections.Generic.IList<global::Game.Item>, global::Looah.LuaListViewMarshaler<global::System.Collections.Generic.IList<global::Game.Item>, global::Game.Item, global::Looah.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>(base.Engine, self.Items),
-                1 => global::Looah.LuaMarshal.ToLua<global::System.Collections.ObjectModel.ObservableCollection<string>?, global::Looah.LuaOptionalMarshaler<global::System.Collections.ObjectModel.ObservableCollection<string>, global::Looah.LuaListViewMarshaler<global::System.Collections.ObjectModel.ObservableCollection<string>, string?, global::Looah.LuaOptionalMarshaler<string, global::Looah.LuaStringMarshaler>>>>(base.Engine, self.Notes),
-                2 => global::Looah.LuaMarshal.ToLua<string[], global::Looah.LuaReadOnlyListViewMarshaler<string[], string?, global::Looah.LuaOptionalMarshaler<string, global::Looah.LuaStringMarshaler>>>(base.Engine, self.Tags),
-                3 => global::Looah.LuaMarshal.ToLua<global::System.Collections.Generic.IDictionary<string, global::System.Collections.Generic.IList<double>>, global::Looah.LuaDictionaryViewMarshaler<global::System.Collections.Generic.IDictionary<string, global::System.Collections.Generic.IList<double>>, string, global::System.Collections.Generic.IList<double>, global::Looah.LuaStringMarshaler, global::Looah.LuaListViewMarshaler<global::System.Collections.Generic.IList<double>, double, global::Looah.LuaValueMarshaler<double>>>>(base.Engine, self.Prices),
+                0 => global::Looah.Interop.LuaMarshal.ToLua<global::System.Collections.Generic.IList<global::Game.Item>, global::Looah.Interop.LuaListViewMarshaler<global::System.Collections.Generic.IList<global::Game.Item>, global::Game.Item, global::Looah.Interop.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>(base.Engine, self.Items),
+                1 => global::Looah.Interop.LuaMarshal.ToLua<global::System.Collections.ObjectModel.ObservableCollection<string>?, global::Looah.Interop.LuaOptionalMarshaler<global::System.Collections.ObjectModel.ObservableCollection<string>, global::Looah.Interop.LuaListViewMarshaler<global::System.Collections.ObjectModel.ObservableCollection<string>, string?, global::Looah.Interop.LuaOptionalMarshaler<string, global::Looah.Interop.LuaStringMarshaler>>>>(base.Engine, self.Notes),
+                2 => global::Looah.Interop.LuaMarshal.ToLua<string[], global::Looah.Interop.LuaReadOnlyListViewMarshaler<string[], string?, global::Looah.Interop.LuaOptionalMarshaler<string, global::Looah.Interop.LuaStringMarshaler>>>(base.Engine, self.Tags),
+                3 => global::Looah.Interop.LuaMarshal.ToLua<global::System.Collections.Generic.IDictionary<string, global::System.Collections.Generic.IList<double>>, global::Looah.Interop.LuaDictionaryViewMarshaler<global::System.Collections.Generic.IDictionary<string, global::System.Collections.Generic.IList<double>>, string, global::System.Collections.Generic.IList<double>, global::Looah.Interop.LuaStringMarshaler, global::Looah.Interop.LuaListViewMarshaler<global::System.Collections.Generic.IList<double>, double, global::Looah.Interop.LuaValueMarshaler<double>>>>(base.Engine, self.Prices),
                 _ => base.GetProperty(self, id),
             };
 
-            protected override void SetProperty(global::Game.Bag self, int id, global::Looah.LuaAssignment value)
+            protected override void SetProperty(global::Game.Bag self, int id, global::Looah.Interop.LuaAssignment value)
             {
                 switch (id)
                 {
                     case 0:
                     {
-                        self.Items = value.Convert<global::System.Collections.Generic.IList<global::Game.Item>, global::Looah.LuaListViewMarshaler<global::System.Collections.Generic.IList<global::Game.Item>, global::Game.Item, global::Looah.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>();
+                        self.Items = value.Convert<global::System.Collections.Generic.IList<global::Game.Item>, global::Looah.Interop.LuaListViewMarshaler<global::System.Collections.Generic.IList<global::Game.Item>, global::Game.Item, global::Looah.Interop.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>();
                         break;
                     }
                     case 1:
                     {
-                        self.Notes = value.Convert<global::System.Collections.ObjectModel.ObservableCollection<string>?, global::Looah.LuaOptionalMarshaler<global::System.Collections.ObjectModel.ObservableCollection<string>, global::Looah.LuaListViewMarshaler<global::System.Collections.ObjectModel.ObservableCollection<string>, string?, global::Looah.LuaOptionalMarshaler<string, global::Looah.LuaStringMarshaler>>>>();
+                        self.Notes = value.Convert<global::System.Collections.ObjectModel.ObservableCollection<string>?, global::Looah.Interop.LuaOptionalMarshaler<global::System.Collections.ObjectModel.ObservableCollection<string>, global::Looah.Interop.LuaListViewMarshaler<global::System.Collections.ObjectModel.ObservableCollection<string>, string?, global::Looah.Interop.LuaOptionalMarshaler<string, global::Looah.Interop.LuaStringMarshaler>>>>();
                         break;
                     }
                     case 2:
                     {
-                        self.Tags = value.Convert<string[], global::Looah.LuaReadOnlyListViewMarshaler<string[], string?, global::Looah.LuaOptionalMarshaler<string, global::Looah.LuaStringMarshaler>>>();
+                        self.Tags = value.Convert<string[], global::Looah.Interop.LuaReadOnlyListViewMarshaler<string[], string?, global::Looah.Interop.LuaOptionalMarshaler<string, global::Looah.Interop.LuaStringMarshaler>>>();
                         break;
                     }
                     default:
@@ -62,9 +62,9 @@ namespace Game
             private int LuaMethod0(ref global::Looah.LuaCallContext c)
             {
                 var self = base.Self(ref c);
-                global::System.Collections.Generic.IReadOnlyList<int> a1 = c.Argument<global::System.Collections.Generic.IReadOnlyList<int>, global::Looah.LuaReadOnlyListViewMarshaler<global::System.Collections.Generic.IReadOnlyList<int>, int, global::Looah.LuaValueMarshaler<int>>>(1);
-                global::System.Collections.Generic.SortedDictionary<int, string>? a2 = c.Argument<global::System.Collections.Generic.SortedDictionary<int, string>?, global::Looah.LuaOptionalMarshaler<global::System.Collections.Generic.SortedDictionary<int, string>, global::Looah.LuaDictionaryViewMarshaler<global::System.Collections.Generic.SortedDictionary<int, string>, int, string?, global::Looah.LuaValueMarshaler<int>, global::Looah.LuaOptionalMarshaler<string, global::Looah.LuaStringMarshaler>>>>(2);
-                return c.Return(global::Looah.LuaMarshal.ToLua<global::System.Collections.Generic.IList<int>, global::Looah.LuaListViewMarshaler<global::System.Collections.Generic.IList<int>, int, global::Looah.LuaValueMarshaler<int>>>(base.Engine, self.Pack(a1, a2)));
+                global::System.Collections.Generic.IReadOnlyList<int> a1 = c.Argument<global::System.Collections.Generic.IReadOnlyList<int>, global::Looah.Interop.LuaReadOnlyListViewMarshaler<global::System.Collections.Generic.IReadOnlyList<int>, int, global::Looah.Interop.LuaValueMarshaler<int>>>(1);
+                global::System.Collections.Generic.SortedDictionary<int, string>? a2 = c.Argument<global::System.Collections.Generic.SortedDictionary<int, string>?, global::Looah.Interop.LuaOptionalMarshaler<global::System.Collections.Generic.SortedDictionary<int, string>, global::Looah.Interop.LuaDictionaryViewMarshaler<global::System.Collections.Generic.SortedDictionary<int, string>, int, string?, global::Looah.Interop.LuaValueMarshaler<int>, global::Looah.Interop.LuaOptionalMarshaler<string, global::Looah.Interop.LuaStringMarshaler>>>>(2);
+                return c.Return(global::Looah.Interop.LuaMarshal.ToLua<global::System.Collections.Generic.IList<int>, global::Looah.Interop.LuaListViewMarshaler<global::System.Collections.Generic.IList<int>, int, global::Looah.Interop.LuaValueMarshaler<int>>>(base.Engine, self.Pack(a1, a2)));
             }
         }
     }
@@ -75,7 +75,7 @@ namespace Game
 
 namespace Game
 {
-    partial class ItemBinding : global::Looah.LuaObjectBinding<global::Game.Item>, global::Looah.ILuaBinding<ItemBinding>
+    partial class ItemBinding : global::Looah.Interop.LuaObjectBinding<global::Game.Item>, global::Looah.Interop.ILuaBinding<ItemBinding>
     {
         private ItemBinding(global::Looah.LuaEngine engine)
             : base(engine, "Item")
@@ -91,7 +91,7 @@ namespace Game
             _ => base.GetProperty(self, id),
         };
 
-        protected override void SetProperty(global::Game.Item self, int id, global::Looah.LuaAssignment value)
+        protected override void SetProperty(global::Game.Item self, int id, global::Looah.Interop.LuaAssignment value)
         {
             switch (id)
             {

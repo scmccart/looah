@@ -4,18 +4,12 @@ namespace Looah;
 
 /// <summary>
 /// A Lua value: nil, a boolean, a number, or a reference to a <see cref="LuaObject"/>. It is 16 bytes, copying it
-/// never allocates, and <c>default</c> is nil (D-009).
+/// never allocates, and <c>default</c> is nil.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Scalars are NaN-boxed in <see cref="_bits"/>: a number is its IEEE 754 bits, every NaN made the one positive quiet
-/// NaN, and the other kinds are tags among the negative quiet NaNs that numbers then never use. The stored bits are the
-/// decoded bits XOR <see cref="Key"/>, so all-zero is nil. A reference also keeps its kind in the tag, so asking for a
-/// value's type reads only the value (design D1). The layout stays inside this type and its helpers (engine R11).
-/// </para>
-/// <para>
 /// Values aren't thread-safe: a torn write could pair one value's kind with another's object. Engines are
-/// single-threaded (engine R8), so this can only happen to a host that shares values between threads without a lock.
+/// single-threaded, so this can only happen to a host that shares values between threads without a lock.
 /// </para>
 /// <para>
 /// <see cref="op_Equality"/> and <see cref="RawEquals"/> are Lua's raw equality, in which NaN isn't equal to itself.
@@ -23,6 +17,12 @@ namespace Looah;
 /// works as a .NET dictionary key.
 /// </para>
 /// </remarks>
+// D-009. One thread at a time: engine R8.
+//
+// Scalars are NaN-boxed in _bits: a number is its IEEE 754 bits, every NaN made the one positive quiet NaN, and the other
+// kinds are tags among the negative quiet NaNs that numbers then never use. The stored bits are the decoded bits XOR Key,
+// so all-zero is nil. A reference also keeps its kind in the tag, so asking for a value's type reads only the value. The
+// layout stays inside this type and its helpers (engine R11).
 public readonly struct LuaValue : IEquatable<LuaValue>
 {
     // Decoded tags: negative quiet NaNs, which a number never has after canonicalisation. The low bits are the tag code.
@@ -320,9 +320,10 @@ public readonly struct LuaValue : IEquatable<LuaValue>
 
     /// <summary>A hash that agrees with both equalities: 0 and -0 hash alike, strings by content.</summary>
     /// <remarks>
-    /// A script can build any number of strings or numbers with one hash. looah's tables bound what that costs (D-082); a
+    /// A script can build any number of strings or numbers with one hash. looah's tables bound what that costs; a
     /// host's own dictionary with keys from a script does not, unless its comparer hashes them another way.
     /// </remarks>
+    // D-082.
     public override int GetHashCode()
     {
         if (IsNumber)

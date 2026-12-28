@@ -209,7 +209,7 @@ internal sealed class MathLibrary : LuaLibrary
                 var upper = c.CheckInt(0);
                 if (upper < 1)
                 {
-                    c.ArgumentError(0, "interval is empty");
+                    c.ThrowArgumentError(0, "interval is empty");
                 }
 
                 return c.Return(Math.Floor(r * upper) + 1);
@@ -221,7 +221,7 @@ internal sealed class MathLibrary : LuaLibrary
                 var upper = c.CheckInt(1);
                 if (lower > upper)
                 {
-                    c.ArgumentError(1, "interval is empty");
+                    c.ThrowArgumentError(1, "interval is empty");
                 }
 
                 // u - l + 1 in C int arithmetic, which wraps on x86-64 for a range wider than an int, as 5.1.5's does.
@@ -229,7 +229,7 @@ internal sealed class MathLibrary : LuaLibrary
             }
 
             default:
-                c.Error("wrong number of arguments");
+                c.ThrowError("wrong number of arguments");
                 return 0;
         }
     }

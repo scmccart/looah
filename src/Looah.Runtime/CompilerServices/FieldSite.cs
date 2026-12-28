@@ -3,8 +3,8 @@ using System.ComponentModel;
 namespace Looah.CompilerServices;
 
 /// <summary>
-/// For looah's compilers only. Where one instruction of compiled code last found its string key (speed-up-compiled-code D1). It is only a hint, tested
-/// at each use, and holds numbers rather than a <see cref="Looah.Shape"/>, so it keeps no layout from being collected.
+/// For looah's compilers only. Where one instruction of compiled code last found its string key. It is only a hint,
+/// tested at each use, and holds numbers rather than a <see cref="Looah.Shape"/>, so it keeps no layout from being collected.
 /// </summary>
 /// <remarks>A site belongs to one instruction with one constant key, in a function of one engine.</remarks>
 [EditorBrowsable(EditorBrowsableState.Never)]

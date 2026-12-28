@@ -275,7 +275,7 @@ public sealed class IoLibraryTests
     public void Stderr_writes_the_error_output_or_nothing()
     {
         var error = new MemoryStream();
-        var (lua, _) = Open(new LuaIoOptions { ErrorOutput = new StreamOutput(error) });
+        var (lua, _) = Open(new LuaIoOptions { ErrorOutput = new LuaStreamOutput(error) });
         Assert.Equal("true\n", lua.Run("print(io.stderr:write('oops ', 1, '\\n'))"));
         Assert.Equal("oops 1\n", Encoding.UTF8.GetString(error.ToArray()));
 

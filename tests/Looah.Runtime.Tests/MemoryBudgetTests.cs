@@ -246,7 +246,7 @@ public sealed class MemoryBudgetTests
         var engine = Engine(64 * Megabyte);
         engine.Define("error_",static (ref LuaCallContext c) =>
         {
-            c.ArgumentError(0, "no");
+            c.ThrowArgumentError(0, "no");
             return 0;
         });
         engine.Eval("function run() " + source.Replace("NAME", LongName(Length), StringComparison.Ordinal) + " end");

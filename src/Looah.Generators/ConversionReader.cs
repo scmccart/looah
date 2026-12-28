@@ -19,7 +19,7 @@ internal sealed class ConversionReader
         _compilation = compilation;
         _problems = problems;
         _marshalers = compilation.Assembly.GetAttributes()
-            .Where(a => Is(a, RuntimeNames.MarshalerAttribute))
+            .Where(a => Is(a, RuntimeNames.DefaultMarshalerAttribute))
             .Select(a => Argument(a, 0))
             .OfType<INamedTypeSymbol>()
             .ToList();
@@ -104,7 +104,7 @@ internal sealed class ConversionReader
         {
             if (ShapeReader.IsOnlyBase(shape))
             {
-                Report(Diagnostics.NoConversion, place, $"'{shape.Name}' is abstract, so no object of it can be made from a table. Convert it with [LuaMarshal] or [assembly: LuaMarshaler].");
+                Report(Diagnostics.NoConversion, place, $"'{shape.Name}' is abstract, so no object of it can be made from a table. Convert it with [LuaMarshal] or [assembly: LuaDefaultMarshaler].");
                 return null;
             }
 
@@ -144,7 +144,7 @@ internal sealed class ConversionReader
                 return ReadDelegate(function, taker, place);
             }
 
-            Report(Diagnostics.NoConversion, place, $"'{Display(type.WithNullableAnnotation(NullableAnnotation.None))}' has no Lua conversion here: only events and parameters passed by value can be delegates. Use a LuaFunction, or convert it with [LuaMarshal] or [assembly: LuaMarshaler].");
+            Report(Diagnostics.NoConversion, place, $"'{Display(type.WithNullableAnnotation(NullableAnnotation.None))}' has no Lua conversion here: only events and parameters passed by value can be delegates. Use a LuaFunction, or convert it with [LuaMarshal] or [assembly: LuaDefaultMarshaler].");
             return null;
         }
 
