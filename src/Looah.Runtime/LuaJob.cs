@@ -139,6 +139,11 @@ public class LuaJob
     /// <summary>Whether somebody gets the error.</summary>
     internal virtual bool Failed(LuaException error) => false;
 
+    /// <summary>An exception that no script can catch ended it. The call that ran the job throws it.</summary>
+    internal virtual void Broken(Exception exception)
+    {
+    }
+
     internal virtual void Stopped()
     {
     }
@@ -186,6 +191,13 @@ internal sealed class LuaJob<T>(LuaScheduler scheduler, LuaFunction function) : 
         End();
         _source.SetException(error);
         return true;
+    }
+
+    internal override void Broken(Exception exception)
+    {
+        End();
+        _source.SetException(exception);
+        _ = Task.Exception; // the host gets it anyway, so a task that nobody awaits isn't an unobserved failure
     }
 
     internal override void Stopped()

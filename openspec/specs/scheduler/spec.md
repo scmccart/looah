@@ -62,6 +62,10 @@ The system SHALL give a task for the result of a function run as a job, which co
 - **WHEN** the function raises an error
 - **THEN** the task fails with the `LuaException`
 
+#### Scenario: Time limit
+- **WHEN** the engine's time limit stops the function during a tick
+- **THEN** the tick throws the `LuaTimeLimitException`, and the task fails with it
+
 ### Requirement: Jobs end cleanly
 The system SHALL let the host stop a job, stop all jobs when the engine is disposed, and never resume a stopped one.
 

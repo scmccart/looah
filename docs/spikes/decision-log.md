@@ -1602,3 +1602,8 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - Generating the registration: the engine would have to be told of each assembly.
 - **Evidence:** not benchmarked, as the user asked: without a limit an entry still tests one flag. The figures for a hand-written limit of the same form are in D-104.
 - **Revisit if:** hosts want a time limit and a hook of their own at once.
+
+### D-107 A job's task fails with what stopped the job
+- **Decided:** an exception that no script can catch (a time limit, `os.exit`, out of memory) fails the task of `RunAsync`. The call that ran the job still throws it. Before, the task was cancelled (D-096), and the code that awaited it couldn't tell a time limit from a stop by the host. `Stop`, a token and disposal still cancel it.
+- **Consequences:** a job that awaits such a task (`c.Await`) is stopped by the same exception, as if it had called the function. No `pcall` catches it there either.
+- **Alternative:** an `OperationCanceledException` around it, which a script that awaits could catch: a script could then outlive the limit of a job that it waits for, but not of a function that it calls.
