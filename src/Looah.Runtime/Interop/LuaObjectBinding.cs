@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
-namespace Looah;
+namespace Looah.Interop;
 
 /// <summary>
 /// A binding that <see cref="LuaEngine.Binding{TBinding}"/> can make: how a .NET type looks to one engine's scripts.
@@ -154,7 +154,7 @@ public abstract class LuaObjectBinding
     {
         if (!IsTypeArgument(ref c, index))
         {
-            c.TypeError(index, "type " + TypeName);
+            c.ThrowTypeError(index, "type " + TypeName);
         }
     }
 
@@ -469,7 +469,7 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
     {
         if (!TryFromLua(c[index], out var result))
         {
-            c.TypeError(index, TypeName);
+            c.ThrowTypeError(index, TypeName);
         }
 
         return result;
@@ -482,7 +482,7 @@ public abstract class LuaObjectBinding<T> : LuaObjectBinding
     {
         if (!TryFromLua(value.Value, out var result))
         {
-            value.TypeError(Expected);
+            value.ThrowTypeError(Expected);
         }
 
         Engine.KeepBound(result);
@@ -673,7 +673,7 @@ public readonly ref struct LuaAssignment
     {
         if (failure is null or { IsInside: false })
         {
-            TypeError(failure?.Expected ?? expected);
+            ThrowTypeError(failure?.Expected ?? expected);
         }
 
         var key = LuaObjectBinding.IsQuotable(_key) ?_key.StringUnchecked.ToString() : LuaObjectBinding.KeyText(_key);
@@ -682,9 +682,9 @@ public readonly ref struct LuaAssignment
             : $"{LuaObjectBinding.KeyText(_key)} of {_binding.TypeName} can't be assigned: {failure.Describe(failure.Path.Count > 0 ? key : "")}");
     }
 
-    /// <summary>Raises the error of a value that isn't what is wanted, such as <c>a number from 0 to 1</c>.</summary>
+    /// <summary>Throws the error of a value that isn't what is wanted, such as <c>a number from 0 to 1</c>.</summary>
     [DoesNotReturn]
-    public void TypeError(string expected) =>
+    public void ThrowTypeError(string expected) =>
         LuaErrors.Run(_thread, $"{LuaObjectBinding.KeyText(_key)} of {_binding.TypeName} can't be {LuaConversion.Describe(Value)}: {expected} was expected");
 
     [DoesNotReturn]

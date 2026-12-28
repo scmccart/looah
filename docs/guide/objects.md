@@ -42,7 +42,7 @@ Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 8
 - **A C# operator can be a metamethod,** as can any static method: put `[LuaMetamethod(LuaMetamethod.Add)]` on it.
 - **A type converts** if it is a number, a string, `bool`, `char`, an enum, one of looah's own types such as `LuaTable`, a
   class with a binding, or something [copied to a table](tables.md#exchange-tables). For others, write an `ILuaMarshaler<T>` and name it in `[LuaMarshal(typeof(...))]` on the member or
-  parameter, or in `[assembly: LuaMarshaler(typeof(...))]`.
+  parameter, or in `[assembly: LuaDefaultMarshaler(typeof(...))]`.
 - **A method can take `ref LuaCallContext`** alone and return its number of results, to read any arguments itself.
 - **What can't be bound is a build error** at the member.
 
@@ -114,7 +114,7 @@ Console.WriteLine(engine.Call(chunk.Function).AsString()); // shelf 2, 1 rope, 1
 - **Two overloads that a call can't tell apart are a build error,** such as `Give(float)` and `Give(double)`. Give one another name.
 - **If none fits,** the script gets an error such as `no overload of 'find' takes (boolean): expected (integer) or
   (string [, integer])`.
-- **An `[LuaMarshaler]` of your own is tried before all else.** One that takes any value hides the overloads after it.
+- **A `[LuaDefaultMarshaler]` of your own is tried before all else.** One that takes any value hides the overloads after it.
 - **Nil or no argument gives an optional parameter its default.** Trailing nils don't count as arguments, so an overload
   isn't picked by them.
 - **`out` and `ref` parameters are further results,** after the method's own. An `out` parameter takes no argument.
@@ -293,7 +293,8 @@ boss.Hit(1); // the script's handler is gone
 
 ## Without the generator
 
-A binding is a class that can be written by hand, for what the attributes don't cover:
+A binding is a class that can be written by hand, for what the attributes don't cover. Its base class is in the namespace
+`Looah.Interop`:
 
 ```csharp
 public sealed class Door

@@ -3,7 +3,7 @@ using System.Text;
 namespace Looah;
 
 /// <summary>
-/// A folder on disk as a script's file system (add-host-libraries D3, host-ports R5, R6): every path the policy approves
+/// A folder on disk as a script's file system: every path the policy approves
 /// is mapped under the folder, and refused if links lead it out.
 /// </summary>
 /// <remarks>
@@ -22,6 +22,7 @@ namespace Looah;
 /// every platform. Safe to use from several engines at once: it holds nothing but the folder's path.
 /// </para>
 /// </remarks>
+// host-ports R5, R6.
 public sealed class LuaFolder : ILuaFileSystem
 {
     private const string TemporaryFolder = ".tmp";

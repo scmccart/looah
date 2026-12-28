@@ -33,9 +33,9 @@ The function is named in messages as the calling code named it, as in PUC-Rio Lu
 A host function can call back into Lua with `c.Call`. Errors pass through in both directions: a Lua error raised
 inside the callback unwinds through the host function to the nearest `pcall`.
 
-To raise an error of your own, throw a `LuaException`, call `c.Error`, or return `c.Raise(value)`. Scripts can't tell
-them apart. `Raise` is the one to use for errors scripts are expected to catch: a `pcall` in the same Lua code catches
-it without a .NET exception, which is many times faster and allocates nothing.
+To raise an error of your own, throw a `LuaException`, call `c.ThrowError`, or return `c.Raise(value)`. Scripts can't
+tell them apart. `Raise` is the one to use for errors scripts are expected to catch: a `pcall` in the same Lua code
+catches it without a .NET exception, which is many times faster and allocates nothing.
 
 ```csharp
 var engine = new LuaEngine();

@@ -1309,7 +1309,7 @@ internal static class Interpreter
         var nargs = context.ArgumentCount;
         if (nargs < (withHandler ? 2 : 1))
         {
-            context.ArgumentError(withHandler ? 1 : 0, "value expected");
+            context.ThrowArgumentError(withHandler ? 1 : 0, "value expected");
         }
 
         var func = context.ArgumentBase;

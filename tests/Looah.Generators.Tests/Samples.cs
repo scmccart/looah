@@ -1,7 +1,7 @@
 using Looah;
 using Looah.Generators.Tests;
 
-[assembly: LuaMarshaler(typeof(PointMarshaler))]
+[assembly: LuaDefaultMarshaler(typeof(PointMarshaler))]
 
 namespace Looah.Generators.Tests;
 

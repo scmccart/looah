@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 namespace Looah;
 
 /// <summary>
-/// Runs Lua functions as coroutines that wait for time, for the next tick or for .NET tasks (add-scheduler, D-096). Lua runs
+/// Runs Lua functions as coroutines that wait for time, for the next tick or for .NET tasks. Lua runs
 /// only in the host's calls of <see cref="Start"/>, <see cref="RunAsync{T}"/>, <see cref="Tick"/> and
 /// <see cref="RunPending"/>, on the thread that makes them.
 /// </summary>
@@ -11,6 +11,7 @@ namespace Looah;
 /// Opened as a library, <c>engine.Open(scheduler)</c>, it gives scripts <c>wait(seconds)</c>. It has no clock: time is what the
 /// host passes to <see cref="Tick"/>. Disposing it, or its engine, stops its jobs.
 /// </remarks>
+// D-096.
 public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
 {
     // What a job takes beside its thread: the object, a timer, and the task of RunAsync.

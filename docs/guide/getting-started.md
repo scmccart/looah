@@ -36,7 +36,7 @@ Console.WriteLine(engine.Call(hello.Function).AsString()); // hello hello world
 - **`LuaEngine`** is one Lua state, with its own globals. Use it from one thread at a time, and dispose it at the end.
 - **`Open`** adds libraries. A new engine has none, not even `print`. `LuaLibraries.Safe` has those that reach nothing outside.
 - **`print` writes nowhere** until you say where, since a game rarely has a console. For one, make the engine with
-  `new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(Console.OpenStandardOutput()) })`.
+  `new LuaEngine(new LuaEngineOptions { Output = new LuaStreamOutput(Console.OpenStandardOutput()) })`.
 - **`Load`** compiles. It returns `Loaded` with a function, or `Rejected` with the syntax error. The cast here is for scripts
   that you know are right; the next sample handles both.
 - **`"=hello"`** is the name used in messages. For a file, write `"@hello.lua"`.

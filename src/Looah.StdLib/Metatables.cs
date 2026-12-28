@@ -14,7 +14,7 @@ internal static class Metatables
         var mt = c[index];
         if (!(mt.IsTable || (mt.IsNil && c.ArgumentCount > index)))
         {
-            c.ArgumentError(index, "nil or table expected");
+            c.ThrowArgumentError(index, "nil or table expected");
         }
 
         return mt.IsNil ? null : mt.AsTable();
@@ -32,7 +32,7 @@ internal static class Metatables
     {
         if (mt is not null && !mt.RawGet(c.Engine.CreateString("__metatable")).IsNil)
         {
-            c.Error("cannot change a protected metatable");
+            c.ThrowError("cannot change a protected metatable");
         }
     }
 }

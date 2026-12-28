@@ -4,12 +4,12 @@
 
 namespace Game
 {
-    partial class Player : global::Looah.ILuaObject
+    partial class Player : global::Looah.Interop.ILuaObject
     {
-        global::Looah.LuaObjectBinding global::Looah.ILuaObject.GetLuaBinding(global::Looah.LuaEngine engine) => engine.Binding<LuaBinding>();
+        global::Looah.Interop.LuaObjectBinding global::Looah.Interop.ILuaObject.GetLuaBinding(global::Looah.LuaEngine engine) => engine.Binding<LuaBinding>();
 
         /// <summary>How scripts see the class.</summary>
-        public sealed class LuaBinding : global::Looah.LuaObjectBinding<global::Game.Player>, global::Looah.ILuaBinding<LuaBinding>
+        public sealed class LuaBinding : global::Looah.Interop.LuaObjectBinding<global::Game.Player>, global::Looah.Interop.ILuaBinding<LuaBinding>
         {
             private LuaBinding(global::Looah.LuaEngine engine)
                 : base(engine, "Player")
@@ -33,7 +33,7 @@ namespace Game
                 _ => base.GetProperty(self, id),
             };
 
-            protected override void SetProperty(global::Game.Player self, int id, global::Looah.LuaAssignment value)
+            protected override void SetProperty(global::Game.Player self, int id, global::Looah.Interop.LuaAssignment value)
             {
                 switch (id)
                 {
@@ -87,7 +87,7 @@ namespace Game
 
 namespace Game
 {
-    partial class ItemBinding : global::Looah.LuaObjectBinding<global::Game.Item>, global::Looah.ILuaBinding<ItemBinding>
+    partial class ItemBinding : global::Looah.Interop.LuaObjectBinding<global::Game.Item>, global::Looah.Interop.ILuaBinding<ItemBinding>
     {
         private ItemBinding(global::Looah.LuaEngine engine)
             : base(engine, "Item")
@@ -103,7 +103,7 @@ namespace Game
             _ => base.GetProperty(self, id),
         };
 
-        protected override void SetProperty(global::Game.Item self, int id, global::Looah.LuaAssignment value)
+        protected override void SetProperty(global::Game.Item self, int id, global::Looah.Interop.LuaAssignment value)
         {
             switch (id)
             {

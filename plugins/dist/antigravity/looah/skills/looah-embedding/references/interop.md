@@ -237,7 +237,7 @@ Console.WriteLine(engine.Call(chunk.Function).AsString()); // sample:1: not enou
 ```
 
 - `CheckNumber(0)` and its like raise Lua's usual messages. The first argument is number 0.
-- `return c.Return(…)` gives results. `return c.Raise(value, level)` raises an error cheaply. `c.Error(…)` throws one.
+- `return c.Return(…)` gives results. `return c.Raise(value, level)` raises an error cheaply. `c.ThrowError(…)` throws one.
 - Make the lambda `static`, so that it holds on to nothing by accident.
 
 ## Tables: copies, views and contracts
@@ -374,17 +374,17 @@ Console.WriteLine($"{string.Join(", ", camp.Notes)}; {string.Join(", ", camp.Sto
 
 - `pairs`, `ipairs` and `table.*` don't work on views. Scripts use `v:iter()`, `v:insert(x)` and `v:remove(i)`.
 - A plain `List<T>` property is copied at each read, and the build warns of it (LUA009).
-- A dictionary with number keys that scripts can add to needs `LuaMarshal.KeyComparer<TKey>()`.
+- A dictionary with number keys that scripts can add to needs `LuaMarshal.KeyComparer<TKey>()`, from `Looah.Interop`.
 
 ## What converts
 
 Numbers, `string`, `bool`, `char`, enums, `LuaValue` and looah's other types, bound classes, `[LuaTable]` types, contracts, lists and dictionaries
 of these, and delegates as parameters. For anything else, write an `ILuaMarshaler<T>` and name it in `[LuaMarshal(typeof(…))]` or
-`[assembly: LuaMarshaler(typeof(…))]`.
+`[assembly: LuaDefaultMarshaler(typeof(…))]`.
 
 Conversions are strict: a number becomes an `int` only if it is whole and fits, nil only something nullable, and `"10"` is no number.
 
 Types used with `Invoke` or `c.Argument<T>` must be registered with the engine: `RegisterBinding<X, X.LuaBinding>()`,
 `RegisterMarshaler<X, X.LuaShape>()` for a `[LuaTable]`, `RegisterMarshaler<X, X.LuaView>()` for a `[LuaTableView]`, or `RegisterContract<IX, IXLua>()`.
-For an array of numbers it is `RegisterMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>()`; a list as a member of a `[LuaTable]` type is
+For an array of numbers it is `RegisterMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>()`, with `using Looah.Interop;`; a list as a member of a `[LuaTable]` type is
 simpler. Types of bound members need none.

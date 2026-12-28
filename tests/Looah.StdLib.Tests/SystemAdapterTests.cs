@@ -10,7 +10,7 @@ public sealed class SystemAdapterTests
     public void The_environment_reads_the_process_variables()
     {
         var name = "LOOAH_TEST_" + Guid.NewGuid().ToString("N");
-        var environment = new SystemEnvironment();
+        var environment = new LuaSystemEnvironment();
         Assert.Null(environment.Get(name));
         Environment.SetEnvironmentVariable(name, "a value");
         try
@@ -29,19 +29,20 @@ public sealed class SystemAdapterTests
     [InlineData("")]
     [InlineData("a=b")]
     [InlineData("a\0b")]
-    public void Odd_names_are_simply_unset(string name) => Assert.Null(new SystemEnvironment().Get(name));
+    public void Odd_names_are_simply_unset(string name) => Assert.Null(new LuaSystemEnvironment().Get(name));
 
     [Fact]
-    public void There_is_a_shell() => Assert.NotEqual(0, new SystemProcess().Execute(null));
+    public void There_is_a_shell() => Assert.NotEqual(0, new LuaSystemProcess().Execute(null));
 
     [Fact]
     public void Execute_runs_echo_through_the_shell() =>
-        Assert.Equal(0, new SystemProcess().Execute(OperatingSystem.IsWindows() ? "echo looah > NUL" : "echo looah > /dev/null"));
+        Assert.Equal(
+            0, new LuaSystemProcess().Execute(OperatingSystem.IsWindows() ? "echo looah > NUL" : "echo looah > /dev/null"));
 
     [Fact]
     public void Execute_returns_the_exit_code()
     {
-        var process = new SystemProcess();
+        var process = new LuaSystemProcess();
         Assert.Equal(3, process.Execute("exit 3"));
         Assert.Equal(0, process.Execute(OperatingSystem.IsWindows() ? "exit 0" : "true"));
     }
@@ -53,7 +54,7 @@ public sealed class SystemAdapterTests
         Environment.SetEnvironmentVariable(name, "seen");
         try
         {
-            var process = new SystemProcess();
+            var process = new LuaSystemProcess();
             var check = OperatingSystem.IsWindows()
                 ? $"if \"%{name}%\"==\"seen\" (exit 0) else (exit 1)"
                 : $"echo \"${name}\" | grep -qx seen";
@@ -74,6 +75,6 @@ public sealed class SystemAdapterTests
     {
         // Quotes, pipes and separators are the shell's to parse, as C's system leaves them.
         var command = OperatingSystem.IsWindows() ? "echo a b | findstr /c:\"a b\" > NUL && exit 4" : "echo 'a  b' | grep -q 'a  b' && exit 4";
-        Assert.Equal(4, new SystemProcess().Execute(command));
+        Assert.Equal(4, new LuaSystemProcess().Execute(command));
     }
 }

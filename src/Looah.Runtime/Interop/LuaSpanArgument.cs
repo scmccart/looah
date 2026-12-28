@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
-namespace Looah;
+namespace Looah.Interop;
 
 /// <summary>
 /// An argument converted to a span, for generated code: the items of a list, or a call's remaining arguments. They can be in
@@ -110,7 +110,7 @@ public ref struct LuaSpanArgument<T, TMarshaler>
     {
         result = default;
         failed = index;
-        var count = Math.Max(0, c.GivenCount - index);
+        var count = Math.Max(0, LuaCallSupport.GivenCount(in c) - index);
         if (!TryRent(ref reading, count, out var items, out var pooled))
         {
             return false;

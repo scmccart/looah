@@ -78,7 +78,7 @@ internal sealed class OsFilesLibrary : OsPiece
             // The port's path, relative to its root: PUC-Rio's is an absolute /tmp path, which no port would accept.
             if (!files.CreateTemporary(out var path).Succeeded)
             {
-                c.Error("unable to generate a unique filename");
+                c.ThrowError("unable to generate a unique filename");
             }
 
             return c.Return(c.Engine.CreateString(path));

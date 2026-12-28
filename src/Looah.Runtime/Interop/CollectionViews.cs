@@ -210,18 +210,18 @@ internal sealed class ListView<T, TMarshaler> : ListViewBase<IList<T>, T, TMarsh
         var count = list.Count;
         if (c.ArgumentCount is not (2 or 3))
         {
-            c.Error("wrong number of arguments to 'insert'");
+            c.ThrowError("wrong number of arguments to 'insert'");
         }
 
         var position = c.ArgumentCount == 2 ? count + 1L : c.CheckInteger(1);
         if (position < 1 || position > count + 1L)
         {
-            c.ArgumentError(1, "position out of bounds");
+            c.ThrowArgumentError(1, "position out of bounds");
         }
 
         if (list.IsReadOnly)
         {
-            c.Error(FixedSize);
+            c.ThrowError(FixedSize);
         }
 
         var item = c.Argument<T, TMarshaler>(c.ArgumentCount - 1, ViewElement<T>.IsNoted, out var made);
@@ -241,7 +241,7 @@ internal sealed class ListView<T, TMarshaler> : ListViewBase<IList<T>, T, TMarsh
 
         if (list.IsReadOnly)
         {
-            c.Error(FixedSize);
+            c.ThrowError(FixedSize);
         }
 
         var index = (int)position - 1;

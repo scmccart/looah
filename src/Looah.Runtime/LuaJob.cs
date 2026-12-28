@@ -89,7 +89,7 @@ public class LuaJob
     {
         if (c.RunningThread.Job is not { } job)
         {
-            c.Error("can only wait in a scheduled coroutine");
+            c.ThrowError("can only wait in a scheduled coroutine");
             return 0; // not reached
         }
 

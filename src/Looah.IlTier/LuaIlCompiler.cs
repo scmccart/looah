@@ -15,8 +15,9 @@ namespace Looah;
 /// </summary>
 /// <remarks>
 /// A NativeAOT build then has none of it, nor does a trimmed one whose project sets the feature switch
-/// <c>Looah.IlTier</c> to false (D-034). Engines can share a compiler: it holds nothing of theirs.
+/// <c>Looah.IlTier</c> to false. Engines can share a compiler: it holds nothing of theirs.
 /// </remarks>
+// D-034.
 public sealed class LuaIlCompiler : LuaRuntimeCompiler
 {
     /// <summary>

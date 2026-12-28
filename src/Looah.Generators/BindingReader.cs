@@ -397,6 +397,11 @@ internal sealed class BindingReader
             return;
         }
 
+        if (IsWronglyReadOnly(attribute, member, place))
+        {
+            return;
+        }
+
         var name = IsConstructor(member) ? RuntimeNames.Constructor : member.Name;
         var types = member.GetAttributes()
             .Where(a => Is(a, RuntimeNames.GenericAttribute))
@@ -447,11 +452,28 @@ internal sealed class BindingReader
             return;
         }
 
+        if (IsWronglyReadOnly(attribute, found[0], place)) // the others are its overloads
+        {
+            return;
+        }
+
         foreach (var member in found)
         {
             Add(member, LuaName(attribute, 1, name, _naming), Named(attribute, RuntimeNames.ReadOnly) is true,
                 IsOfClass(member), types is null ? Array.Empty<ITypeSymbol?[]>() : new[] { types }, place);
         }
+    }
+
+    // Whether a mark says ReadOnly of something that scripts can't assign to anyway.
+    private bool IsWronglyReadOnly(AttributeData attribute, ISymbol member, SourcePlace place)
+    {
+        if (member is IPropertySymbol or IFieldSymbol || Named(attribute, RuntimeNames.ReadOnly) is not true)
+        {
+            return false;
+        }
+
+        Report(Diagnostics.Member, place, $"'{Display(member)}': ReadOnly is for a property or a field. Leave it out.");
+        return true;
     }
 
     private static string Shown(ITypeSymbol? type) => type is null ? "null" : Display(type);

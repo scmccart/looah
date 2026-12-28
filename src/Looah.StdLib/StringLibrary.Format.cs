@@ -58,7 +58,7 @@ internal sealed partial class StringLibrary
             // argument is "no value".
             if (++arg >= c.ArgumentCount)
             {
-                c.ArgumentError(arg, "no value");
+                c.ThrowArgumentError(arg, "no value");
             }
 
             var spec = ScanFormat(ref c, f, ref i);
@@ -163,7 +163,7 @@ internal sealed partial class StringLibrary
 
         if (flags > 5)
         {
-            c.Error("invalid format (repeated flags)");
+            c.ThrowError("invalid format (repeated flags)");
         }
 
         spec.Width = ScanDigits(f, ref i);
@@ -175,7 +175,7 @@ internal sealed partial class StringLibrary
 
         if (i < f.Length && IsDigit(f[i]))
         {
-            c.Error("invalid format (width or precision too long)");
+            c.ThrowError("invalid format (width or precision too long)");
         }
 
         return spec;
@@ -210,7 +210,7 @@ internal sealed partial class StringLibrary
         }
 
         suffix.CopyTo(message[at..]);
-        c.Error(c.Engine.CreateString(message[..(at + suffix.Length)]));
+        c.ThrowError(c.Engine.CreateString(message[..(at + suffix.Length)]));
     }
 
     // (unsigned long)x, as gcc compiles it on x86-64: below 2^63 (negatives included) it converts as a signed value; from

@@ -153,7 +153,7 @@ public sealed class FrameApiTests
         engine.Globals[engine.CreateString("fail")] = engine.CreateFunction("fail", static (ref LuaCallContext c) =>
         {
             c.Push(new LuaUserdata("secret"));
-            c.Error("failed");
+            c.ThrowError("failed");
             return 0;
         });
         var thread = engine.CreateThread(engine.Run("return function(a) local b = a + 1 fail(b) end")[0].AsFunction());
@@ -290,7 +290,7 @@ public sealed class FrameApiTests
         var engine = TestLua.Engine();
         engine.Globals[engine.CreateString("fail")] = engine.CreateFunction("fail", static (ref LuaCallContext c) =>
         {
-            c.Error("failed");
+            c.ThrowError("failed");
             return 0;
         });
         var deep = engine.Run(source, "@deep.lua")[0];

@@ -120,7 +120,7 @@ internal sealed partial class StringLibrary
         var max = c.OptionalInt(3, subject.Length + 1);
         if (!(replacement.IsNumber || replacement.IsString || replacement.IsFunction || replacement.IsTable))
         {
-            c.ArgumentError(2, "string/function/table expected");
+            c.ThrowArgumentError(2, "string/function/table expected");
         }
 
         // A number replacement is its text, as lua_tolstring gives it.
@@ -261,7 +261,7 @@ internal sealed partial class StringLibrary
         }
         else
         {
-            c.Error($"invalid replacement value (a {value.TypeName})");
+            c.ThrowError($"invalid replacement value (a {value.TypeName})");
         }
     }
 

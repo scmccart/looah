@@ -29,7 +29,7 @@ The system SHALL convert booleans, all built-in numeric types, strings, enums as
 - **THEN** the result is null, while a non-nullable type fails
 
 ### Requirement: Hosts can add conversions
-The system SHALL let a host register a conversion for its own type with an engine, and SHALL fail clearly for a type that has none.
+The system SHALL let a host register a conversion for its own type with an engine, written as a marshaler, and SHALL fail clearly for a type that has none.
 
 #### Scenario: Unregistered type
 - **WHEN** a typed call uses a type without a conversion

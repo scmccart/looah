@@ -28,12 +28,12 @@ public sealed partial class HostAdapterTests
     [Fact]
     public void The_adapters_are_where_the_check_looks()
     {
-        foreach (var name in new[] { "LuaFolder", "SystemEnvironment", "SystemProcess" })
+        foreach (var name in new[] { "LuaFolder", "LuaSystemEnvironment", "LuaSystemProcess" })
         {
             Assert.True(File.Exists(Path.Combine(Src, "Looah.StdLib", "Host", name + ".cs")), name);
         }
     }
 
-    [GeneratedRegex(@"\b(LuaFolder|SystemEnvironment|SystemProcess)\b")]
+    [GeneratedRegex(@"\b(LuaFolder|LuaSystemEnvironment|LuaSystemProcess)\b")]
     private static partial Regex Adapter();
 }

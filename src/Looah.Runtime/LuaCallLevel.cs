@@ -21,16 +21,17 @@ internal enum LevelKind : byte
 
 /// <summary>
 /// A level of a thread's calls, from <see cref="LuaCallContext.GetLevel"/> or <see cref="LuaThread.GetLevel"/>: what
-/// <c>debug.getinfo</c>, <c>getlocal</c> and <c>setlocal</c> read (add-debug-and-package-libraries D7). A host's own
+/// <c>debug.getinfo</c>, <c>getlocal</c> and <c>setlocal</c> read. A host's own
 /// debugger or error reporter can use it too.
 /// </summary>
 /// <remarks>
 /// A level refers to the thread's frame as it is now, so it is valid only until the thread runs again: read it from the
 /// .NET function that asked for it, or while the coroutine it belongs to is suspended. Besides Lua and .NET functions, a
 /// level may be a call a tail call replaced (<see cref="IsTailCall"/>), the <c>pcall</c> or <c>xpcall</c> below a
-/// protected call, which the interpreter runs as a flag on the frame it protects (D-057), or, below the main thread's
-/// frames, the host that entered the engine, which plays lua.c's part. The last two are .NET levels with no function.
+/// protected call, or, below the main thread's frames, the host that entered the engine, which plays lua.c's part. The
+/// last two are .NET levels with no function.
 /// </remarks>
+// The interpreter runs a pcall or xpcall as a flag on the frame it protects (D-057).
 public readonly struct LuaCallLevel
 {
     private readonly LuaThread? _thread;
@@ -199,9 +200,10 @@ public readonly struct LuaCallLevel
     /// </summary>
     /// <remarks>
     /// Temporaries are read-only: they hold what the compiler put there for the instruction in progress, such as the
-    /// table a constructor is filling, and the interpreter relies on their types (engine R3). PUC-Rio writes them, and
-    /// can crash for it; here a script can't (D-075).
+    /// table a constructor is filling, and the interpreter relies on their types. PUC-Rio writes them, and
+    /// can crash for it; here a script can't.
     /// </remarks>
+    // D-075, engine R3.
     public string? SetLocal(int index, LuaValue value)
     {
         var slot = Local(index, out var name, out var temporary);

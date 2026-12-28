@@ -61,7 +61,7 @@ public sealed class CoroutineMemoryTests
         lua.Engine.Globals[lua.Engine.CreateString("fail")] = lua.Engine.CreateFunction("fail", (ref LuaCallContext c) =>
         {
             Push(ref c, ref pushed);
-            c.Error("stop");
+            c.ThrowError("stop");
             return 0;
         });
         var co = lua.Engine.Call(lua.Compile("local co = coroutine.create(function() fail() end) coroutine.resume(co) return co")).AsThread();

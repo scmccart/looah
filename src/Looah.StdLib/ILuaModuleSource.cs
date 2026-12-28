@@ -1,16 +1,16 @@
 namespace Looah;
 
 /// <summary>
-/// Where <c>require</c>'s Lua loader finds module text (add-debug-and-package-libraries D1, host-ports R3, R4): one
-/// read, by path. The host passes one to <see cref="LuaLibraries.Package"/>; without it only <c>package.preload</c>
-/// and the host's overrides find modules.
+/// Where <c>require</c>'s Lua loader finds module text: one read, by path. The host passes one to
+/// <see cref="LuaLibraries.Package"/>; without it only <c>package.preload</c> and the host's overrides find modules.
 /// </summary>
 /// <remarks>
 /// The loader builds each candidate from a <c>package.path</c> template and passes it through
 /// <see cref="LuaPath.TryNormalize(ReadOnlySpan{byte}, out string?)"/> before asking, so the path <see cref="TryRead"/> gets is always
 /// relative, with <c>/</c> separators and no <c>..</c>. Candidates the policy refuses are never asked for. A miss is
-/// <see langword="false"/>, not an exception; an exception that escapes becomes a Lua error (D-061).
+/// <see langword="false"/>, not an exception; an exception that escapes becomes a Lua error.
 /// </remarks>
+// D-061, host-ports R3, R4.
 public interface ILuaModuleSource
 {
     /// <summary>Reads the module at <paramref name="path"/>, such as <c>ui/button.lua</c>.</summary>

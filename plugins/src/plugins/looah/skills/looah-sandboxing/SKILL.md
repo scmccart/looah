@@ -98,7 +98,7 @@ The sandbox ends where the host's code begins. For each `[LuaMember]`, and each 
   `catch (Exception e) when (e is not LuaExitException)`. Otherwise the script goes on.
 - **Is it called from two mods?** Don't keep a `LuaTable` or another Lua value in an object that several engines share, or in a static:
   one mod would get into the other's engine.
-- **Is a script's number a dictionary key?** Give such a dictionary `LuaMarshal.KeyComparer<TKey>()`. .NET hashes numbers to themselves, so a
+- **Is a script's number a dictionary key?** Give such a dictionary `LuaMarshal.KeyComparer<TKey>()`, from `Looah.Interop`. .NET hashes numbers to themselves, so a
   script can choose keys that collide.
 
 ## Give files safely

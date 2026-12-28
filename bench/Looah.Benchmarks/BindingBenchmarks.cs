@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using BenchmarkDotNet.Attributes;
+using Looah.Interop;
 
 namespace Looah.Benchmarks;
 
@@ -334,7 +335,7 @@ public class MemberDispatchBenchmarks
     {
         if (!c[2].TryGetNumber(out var value))
         {
-            c.TypeError(2, "number");
+            c.ThrowTypeError(2, "number");
         }
 
         switch (id)
@@ -342,7 +343,7 @@ public class MemberDispatchBenchmarks
             case 0: self.Health = value; break;
             case 2: self.Armor = value; break;
             case 3: self.Speed = value; break;
-            default: c.Error("no such member"); break;
+            default: c.ThrowError("no such member"); break;
         }
     }
 }

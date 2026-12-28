@@ -3,9 +3,10 @@ using System.Diagnostics.CodeAnalysis;
 namespace Looah;
 
 /// <summary>
-/// A Lua error: what <c>error</c> raises and <c>pcall</c> catches. Every Lua error is one, and nothing else is
-/// (types-and-errors R5). <see cref="Value"/> is the error object, which needn't be a string.
+/// A Lua error: what <c>error</c> raises and <c>pcall</c> catches. Every Lua error is one, and nothing else is.
+/// <see cref="Value"/> is the error object, which needn't be a string.
 /// </summary>
+// types-and-errors R5.
 public class LuaException : Exception
 {
     /// <summary>Creates an error whose object is <paramref name="value"/>.</summary>

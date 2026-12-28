@@ -45,7 +45,7 @@ internal sealed class EnvironmentLibrary : LuaLibrary
 
         if (function is null || !c.Engine.TrySetEnvironment(function, env))
         {
-            c.Error(SetFenvRefused);
+            c.ThrowError(SetFenvRefused);
         }
 
         return c.Return(function!);
@@ -63,7 +63,7 @@ internal sealed class EnvironmentLibrary : LuaLibrary
         var level = c[0].IsNil && defaultLevel > 0 ? defaultLevel : c.CheckInt(0);
         if (level < 0)
         {
-            c.ArgumentError(0, "level must be non-negative");
+            c.ThrowArgumentError(0, "level must be non-negative");
         }
 
         if (level == 0)
@@ -74,12 +74,12 @@ internal sealed class EnvironmentLibrary : LuaLibrary
         var at = c.GetLevel(level);
         if (!at.Exists)
         {
-            c.ArgumentError(0, "invalid level");
+            c.ThrowArgumentError(0, "invalid level");
         }
 
         if (at.IsTailCall)
         {
-            c.Error($"no function environment for tail call at level {level}");
+            c.ThrowError($"no function environment for tail call at level {level}");
         }
 
         return at.Function;

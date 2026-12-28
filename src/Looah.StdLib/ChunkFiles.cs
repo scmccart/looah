@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Looah.Interop;
 
 namespace Looah;
 
@@ -127,7 +128,7 @@ internal static class ChunkFiles
         }
 
         var span = source.Span;
-        if (!span.IsEmpty && span[0] == (byte)'#' && !LuaEngine.StartsWithLineDirective(source))
+        if (!span.IsEmpty && span[0] == (byte)'#' && !ILuaLibrarySupport.StartsWithLineDirective(source))
         {
             var newline = span.IndexOf((byte)'\n');
             source = newline < 0 ? default

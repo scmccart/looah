@@ -1,8 +1,8 @@
 namespace Looah;
 
 /// <summary>
-/// Files held in memory (add-host-libraries D3): for tests, and for hosts that serve a mod's files from an archive.
-/// It touches nothing outside the process, so it lives outside <c>Host/</c>.
+/// Files held in memory: for tests, and for hosts that serve a mod's files from an archive.
+/// It touches nothing outside the process.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,6 +21,7 @@ namespace Looah;
 /// still open keeps its bytes counted until its last stream is closed, as on disk.
 /// </para>
 /// </remarks>
+// It touches nothing outside the process, so it lives outside Host/.
 public sealed class LuaMemoryFileSystem : ILuaFileSystem
 {
     /// <summary>What each file and directory takes from the capacity besides its name: <see cref="EntrySize"/>.</summary>

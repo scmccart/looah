@@ -4,12 +4,12 @@
 
 namespace Game
 {
-    partial class Roster : global::Looah.ILuaObject
+    partial class Roster : global::Looah.Interop.ILuaObject
     {
-        global::Looah.LuaObjectBinding global::Looah.ILuaObject.GetLuaBinding(global::Looah.LuaEngine engine) => engine.Binding<LuaBinding>();
+        global::Looah.Interop.LuaObjectBinding global::Looah.Interop.ILuaObject.GetLuaBinding(global::Looah.LuaEngine engine) => engine.Binding<LuaBinding>();
 
         /// <summary>How scripts see the class.</summary>
-        public sealed class LuaBinding : global::Looah.LuaObjectBinding<global::Game.Roster>, global::Looah.ILuaBinding<LuaBinding>
+        public sealed class LuaBinding : global::Looah.Interop.LuaObjectBinding<global::Game.Roster>, global::Looah.Interop.ILuaBinding<LuaBinding>
         {
             private LuaBinding(global::Looah.LuaEngine engine)
                 : base(engine, "Roster")
@@ -31,7 +31,7 @@ namespace Game
                 _ => base.GetStaticProperty(id),
             };
 
-            protected override void SetStaticProperty(int id, global::Looah.LuaAssignment value)
+            protected override void SetStaticProperty(int id, global::Looah.Interop.LuaAssignment value)
             {
                 switch (id)
                 {
@@ -51,10 +51,10 @@ namespace Game
             private int LuaMethod0(ref global::Looah.LuaCallContext c)
             {
                 var self = base.Self(ref c);
-                var given = c.GivenCount;
+                var given = global::Looah.Interop.LuaCallSupport.GivenCount(c);
                 if (given == 3)
                 {
-                    if (base.Engine.Binding<global::Game.ItemBinding>().IsTypeArgument(ref c, 1) && c.TryArgument<string>(2, out var a2))
+                    if (base.Engine.Binding<global::Game.ItemBinding>().IsTypeArgument(ref c, 1) && global::Looah.Interop.LuaCallSupport.TryArgument<string>(c, 2, out var a2))
                     {
                         return c.Return(base.Engine.Binding<global::Game.ItemBinding>().ToLua(self.Find<global::Game.Item>(a2)));
                     }
@@ -62,18 +62,18 @@ namespace Game
 
                 if (given == 3)
                 {
-                    if (c.IsTypeArgument(1, "int"u8) && c.TryArgument<string>(2, out var a2))
+                    if (global::Looah.Interop.LuaCallSupport.IsTypeArgument(c, 1,"int"u8) && global::Looah.Interop.LuaCallSupport.TryArgument<string>(c, 2, out var a2))
                     {
                         return c.Return(global::Looah.LuaConvert<int>.ToLua(base.Engine, self.Find<int>(a2)));
                     }
                 }
 
-                return c.NoOverload("find", 1, "(type Item, string) or (type int, string)");
+                return global::Looah.Interop.LuaCallSupport.NoOverload(c, "find", 1, "(type Item, string) or (type int, string)");
             }
 
             private int LuaStaticMethod0(ref global::Looah.LuaCallContext c)
             {
-                var given = c.GivenCount;
+                var given = global::Looah.Interop.LuaCallSupport.GivenCount(c);
                 if (given == 0)
                 {
                     return c.Return(base.ToLua(new global::Game.Roster()));
@@ -86,7 +86,7 @@ namespace Game
                     return c.Return(base.ToLua(new global::Game.Roster(a0, a1)));
                 }
 
-                return c.NoOverload("new", 0, "() or (string [, integer])");
+                return global::Looah.Interop.LuaCallSupport.NoOverload(c, "new", 0, "() or (string [, integer])");
             }
 
             private int LuaStaticMethod1(ref global::Looah.LuaCallContext c)
@@ -98,7 +98,7 @@ namespace Game
             private int LuaStaticMethod2(ref global::Looah.LuaCallContext c)
             {
                 base.TypeArgument(ref c, 0);
-                c.TypeArgument(1, "List<string>"u8);
+                global::Looah.Interop.LuaCallSupport.TypeArgument(c, 1,"List<string>"u8);
                 global::Game.Roster a2 = base.Argument(ref c, 2);
                 return c.Return(global::Looah.LuaConvert<int>.ToLua(base.Engine, global::Game.Roster.Count<global::Game.Roster, global::System.Collections.Generic.List<string>>(a2)));
             }
@@ -111,7 +111,7 @@ namespace Game
 
 namespace Game
 {
-    partial class Numbers : global::Looah.LuaObjectBinding<global::System.Collections.Generic.List<int>>, global::Looah.ILuaBinding<Numbers>
+    partial class Numbers : global::Looah.Interop.LuaObjectBinding<global::System.Collections.Generic.List<int>>, global::Looah.Interop.ILuaBinding<Numbers>
     {
         private Numbers(global::Looah.LuaEngine engine)
             : base(engine, "Numbers")
@@ -129,7 +129,7 @@ namespace Game
             _ => base.GetStaticProperty(id),
         };
 
-        protected override void SetStaticProperty(int id, global::Looah.LuaAssignment value)
+        protected override void SetStaticProperty(int id, global::Looah.Interop.LuaAssignment value)
         {
             switch (id)
             {
@@ -148,7 +148,7 @@ namespace Game
 
         private int LuaStaticMethod0(ref global::Looah.LuaCallContext c)
         {
-            var a0 = c.Rest<int, global::Looah.LuaValueMarshaler<int>>(0);
+            var a0 = global::Looah.Interop.LuaCallSupport.Rest<int, global::Looah.Interop.LuaValueMarshaler<int>>(c, 0);
             return c.Return(base.ToLua(global::Game.Numbers.Of(a0)));
         }
 
@@ -165,7 +165,7 @@ namespace Game
 
 namespace Game
 {
-    partial class ItemBinding : global::Looah.LuaObjectBinding<global::Game.Item>, global::Looah.ILuaBinding<ItemBinding>
+    partial class ItemBinding : global::Looah.Interop.LuaObjectBinding<global::Game.Item>, global::Looah.Interop.ILuaBinding<ItemBinding>
     {
         private ItemBinding(global::Looah.LuaEngine engine)
             : base(engine, "Item")
@@ -181,7 +181,7 @@ namespace Game
             _ => base.GetProperty(self, id),
         };
 
-        protected override void SetProperty(global::Game.Item self, int id, global::Looah.LuaAssignment value)
+        protected override void SetProperty(global::Game.Item self, int id, global::Looah.Interop.LuaAssignment value)
         {
             switch (id)
             {

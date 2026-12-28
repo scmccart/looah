@@ -31,7 +31,7 @@ public sealed partial class PluginExampleTests
         var block = Blocks(page)[number - 1];
         var source = block.Groups["source"].Value;
         var printed = new MemoryStream();
-        using var engine = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(printed) });
+        using var engine = new LuaEngine(new LuaEngineOptions { Output = new LuaStreamOutput(printed) });
         engine.Open(LuaLibraries.Safe);
         var loaded = engine.Load(source, "=example");
         Assert.True(loaded is LuaLoadResult.Loaded, (loaded as LuaLoadResult.Rejected)?.Message);

@@ -50,7 +50,7 @@ internal sealed class FileLoadingLibrary : LuaLibrary
 
             if (function is null)
             {
-                c.Error(c.Engine.CreateString(failure!), level: 0); // lua_error: the message as it is
+                c.ThrowError(c.Engine.CreateString(failure!), level: 0); // lua_error: the message as it is
             }
 
             // Only the chunk's results: dofile passes it no arguments.

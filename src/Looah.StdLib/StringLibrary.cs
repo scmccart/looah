@@ -110,7 +110,7 @@ internal sealed partial class StringLibrary : LuaLibrary
             var value = c.CheckInt(i);
             if ((uint)value > 255)
             {
-                c.ArgumentError(i, "invalid value");
+                c.ThrowArgumentError(i, "invalid value");
             }
 
             result.Append((byte)value);

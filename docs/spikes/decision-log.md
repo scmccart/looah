@@ -1573,3 +1573,17 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - `claude plugin validate` and `agy plugin validate` accept both packages.
   - **The time limit** (AMD Ryzen 7 8745HS, .NET 10.0.16, Linux, a stopwatch): of ten hostile scripts under 50 ms, with the sample's options, the worst returned after 250 to 296 ms in three runs (`gsub` in a loop), the others within 103 ms. Under a budget of 1,000,000 instructions and similar limits, a loop over a backtracking pattern ran for more than 12 s.
 - **Revisit if:** `agent-plugins` changes its tool or its layout, or another agent needs a package.
+
+### D-105 The public API shows people what is for people
+- **Decided** (`tidy-public-api`), in the review of `docs/api.md` before the first release:
+  - **What only generated code calls is in the namespace `Looah.Interop`.** The call context's members for it are static methods of `LuaCallSupport`, which take the context by reference. `ILuaMarshaler<T>` and `LuaReading` stay in `Looah`, as hosts write conversions with them.
+  - **A conversion is an `ILuaMarshaler<T>`,** whether an attribute names it or a host registers it. `LuaConverter<T>` is gone, and with it a conversion that keeps state in an object of its own.
+  - **What only libraries need of the engine is on `ILuaLibrarySupport`,** which the engine implements explicitly, so it shows only after a cast. The standard library still uses nothing that another library can't.
+  - **What throws is named `Throw…`,** beside `Raise`, which returns.
+  - **`ReadOnly` on a method, an event or in a contract is a build error** (LUA004). It did nothing there.
+  - **Public XML documentation has no numbers of decisions, rules or designs.** They are in ordinary comments beside it.
+- **Alternatives:**
+  - Hiding these members with `[EditorBrowsable]`: Visual Studio hides them only from other solutions, and they stay in the documentation of the type.
+  - An interface on the call context too: it is a `ref struct`, which can't be cast to one.
+- **Evidence:** not benchmarked: the methods moved with their bodies unchanged.
+- **Revisit if:** hosts need a conversion that holds state.

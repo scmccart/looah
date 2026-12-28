@@ -173,7 +173,7 @@ internal sealed partial class TableLibrary
             // overflow too, at 2^26 entries.
             if (to - from >= MaxPresizedArray)
             {
-                c.Error("table overflow");
+                c.ThrowError("table overflow");
             }
 
             for (var step = from; step <= to; step++)

@@ -119,7 +119,7 @@ static double Bench(Func<LuaEngine, LuaLoadResult> load)
     var add = engine.Globals[engine.CreateString("add")];
     var three = engine.Globals[engine.CreateString("three")];
     var mirror = engine.Globals[engine.CreateString("mirror")];
-    engine.RegisterConversion(new HarnessHandleConverter());
+    engine.RegisterMarshaler<HarnessHandle, HarnessHandleMarshaler>();
     var checks = new (string Name, Func<bool> Check)[]
     {
         ("invoke double", () => engine.Invoke<double, double, double>(add, 1.5, 2) == 3.5),
@@ -599,11 +599,13 @@ internal interface IHarnessPlugin
 
 internal sealed record HarnessHandle(int Id);
 
-internal sealed class HarnessHandleConverter : LuaConverter<HarnessHandle>
+internal readonly struct HarnessHandleMarshaler : ILuaMarshaler<HarnessHandle>
 {
-    public override LuaValue ToLua(LuaEngine engine, HarnessHandle value) => new LuaUserdata(value);
+    public static string Expected => "a handle";
 
-    public override bool TryFromLua(LuaEngine engine, LuaValue value, out HarnessHandle result)
+    public static LuaValue ToLua(LuaEngine engine, HarnessHandle value) => engine.CreateUserdata(value);
+
+    public static bool TryFromLua(ref LuaReading reading, LuaValue value, out HarnessHandle result)
     {
         result = (value.TryGetUserdata(out var u) ? u.Value as HarnessHandle : null)!;
         return result is not null;

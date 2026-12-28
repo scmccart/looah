@@ -102,7 +102,7 @@ public sealed class LuaJitLibraryTests
         Assert.Equal(expected, WithPackage().Run(script));
 
         var output = new MemoryStream();
-        var packageFirst = new LuaEngine(new LuaEngineOptions { Output = new StreamOutput(output) });
+        var packageFirst = new LuaEngine(new LuaEngineOptions { Output = new LuaStreamOutput(output) });
         packageFirst.Open(LuaLibraries.Base, LuaLibraries.Package(), LuaLibraries.Table);
         packageFirst.Call(((LuaLoadResult.Loaded)packageFirst.Load(script, "=test")).Function);
         Assert.Equal(expected, System.Text.Encoding.UTF8.GetString(output.ToArray()));

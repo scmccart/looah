@@ -67,64 +67,9 @@ taken as source text, and errors read `[string "file.lua"]:1:`. `Load`'s documen
 
 **Recommendation:** keep the raw form in `Load`, and let `Run` from point 1 take a plain file name.
 
-### 4. `LuaCallContext` serves two audiences
+### 4 to 11: done
 
-It has about 70 members. Among them are ones only generated code needs: `GivenCount`, `TryArgument`, `Rest`, `TryRest`, `RestSpan`,
-`TryRestSpan`, `SpanArgument`, `TrySpanArgument`, `IsTypeArgument`, `TypeArgument`, `NoOverload`, `Subscribe` and `Unsubscribe`.
-All show up in code completion for a person who writes a function by hand.
-
-**Recommendation:** mark those `[EditorBrowsable(Never)]`, as `Looah.CompilerServices` is. Moving them to a separate type
-would be cleaner, but costs a wrapper in each generated call.
-
-### 5. The marshalers and binding base classes are in the main namespace
-
-`using Looah;` brings 27 types that hardly anyone but generated code names: all of part 9 that isn't already in
-`Looah.CompilerServices`.
-
-**Recommendation:** move them to a namespace `Looah.Interop`. `ILuaMarshaler<T>` and `LuaReading`, which hosts use to write a conversion,
-stay where they are.
-
-### 6. Two ways to add a conversion, with similar names
-
-- `LuaConverter<T>` is registered with an engine by `RegisterConversion`, and is a class with virtual methods.
-- `ILuaMarshaler<T>` has static methods, and is named in `[LuaMarshal]` or `[LuaMarshaler]`, or registered with `RegisterMarshaler`.
-
-`LuaConvert<T>`, `LuaConverter<T>`, `LuaMarshal`, `LuaMarshalAttribute`, `LuaMarshalerAttribute` and `ILuaMarshaler<T>` all exist and are
-easy to mix up.
-
-**Recommendation:** drop `LuaConverter<T>` and `RegisterConversion` from the public API. `RegisterMarshaler` covers them, with the type that
-the attributes also accept. What is lost is a conversion that keeps state in an object of its own. Rename the assembly-wide `[LuaMarshaler]` to `[LuaDefaultMarshaler]`.
-
-### 7. `LuaEngine` has members only the standard library needs
-
-`CreateProtectedCall`, `CreateCoroutineFunction`, `StartsWithLineDirective`, `FormatNumber`, `TryParseNumber` and `MaxNumberLength`. They are public because the standard library may only use what any other library can.
-
-**Recommendation:** keep that rule, and hide them from code completion.
-
-### 8. Three names lack the `Lua` prefix
-
-`StreamOutput`, `SystemEnvironment` and `SystemProcess` do; `LuaFolder` and `LuaMemoryFileSystem` beside them don't.
-
-**Recommendation:** rename them to `LuaStreamOutput`, `LuaSystemEnvironment` and `LuaSystemProcess`.
-
-### 9. Two ways to raise an error in a function
-
-`LuaCallContext.Error`, `ArgumentError`, `TypeError` and `ConversionError` throw. `Raise` returns a value the function has to
-return, and is much cheaper when Lua catches the error. The names don't say which is which.
-
-**Recommendation:** rename the first group `Throw…` (`ThrowError`, `ThrowArgumentError`, …), and `LuaAssignment.TypeError` with them.
-
-### 10. `ReadOnly` does nothing on an event or a method
-
-`[LuaMember(ReadOnly = true)]` and `[LuaInclude(…, ReadOnly = true)]` are accepted there and ignored.
-
-**Recommendation:** make it a build error, like the other marks that can't apply.
-
-### 11. Documentation refers to internal decisions
-
-Summaries that users see in their editor cite `D-026`, `engine R4` or a change's design.
-
-**Recommendation:** move those references from the public XML documentation to ordinary comments.
+D-105 in the [decision log](spikes/decision-log.md) says what was decided.
 
 ### 12. Nothing stops an endless loop by default
 
@@ -153,9 +98,8 @@ One `LuaEngine` is one Lua state, for one .NET thread at a time. Options are fix
 
 <!-- api LuaEngine -->
 ```csharp
-public sealed class LuaEngine : IDisposable
+public sealed class LuaEngine : IDisposable, ILuaLibrarySupport
 {
-    public const int MaxNumberLength = 24;
     public LuaEngine(LuaEngineOptions? options = null);
     public LuaRandom Random { get; }
     public LuaEngineOptions Options { get; }
@@ -168,13 +112,11 @@ public sealed class LuaEngine : IDisposable
     public void Own(IDisposable resource);
     public void Dispose();
     public LuaThread CreateThread(LuaFunction function);
-    public LuaFunction CreateCoroutineFunction(LuaFunction function);
     public void Open(params ReadOnlySpan<LuaLibrary> libraries);
     public LuaLoadResult Load(string source, string chunkName, LuaTable? environment = null);
     public LuaLoadResult Load(ReadOnlyMemory<byte> source, string chunkName, LuaTable? environment = null);
     public LuaLoadResult Load(LuaScript script, LuaTable? environment = null);
     public LuaLoadResult Load(LuaSourceReader reader, string chunkName, LuaTable? environment = null);
-    public static bool StartsWithLineDirective(ReadOnlyMemory<byte> source);
     public LuaFunction CreateFunction(string name, LuaHostFunction body);
     public LuaTable CreateTable(int arrayCount = 0, int recordCount = 0);
     public LuaString CreateString(string text);
@@ -185,10 +127,7 @@ public sealed class LuaEngine : IDisposable
     public LuaValue Call(LuaValue function, params ReadOnlySpan<LuaValue> arguments);
     public int Call(LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results);
     public LuaCallResult TryCall(LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results, LuaValue handler = default(LuaValue));
-    public LuaFunction CreateProtectedCall(bool withHandler);
     public LuaTable? GetMetatable(LuaValue value);
-    public static int FormatNumber(double value, Span<byte> destination);
-    public static bool TryParseNumber(ReadOnlySpan<byte> text, out double value);
     public LuaString ToText(LuaValue value);
     public string Traceback(LuaThread thread, string? message = null, int level = 0);
     public LuaTable? GetEnvironment(LuaFunction function);
@@ -200,7 +139,6 @@ public sealed class LuaEngine : IDisposable
     public void RegisterBinding<T, TBinding>() where T : class where TBinding : LuaObjectBinding<T>, ILuaBinding<TBinding>;
     public ReadOnlySpan<LuaString> TableKeys<TKeys>() where TKeys : ILuaTableKeys;
     public TBinding Binding<TBinding>() where TBinding : LuaObjectBinding, ILuaBinding<TBinding>;
-    public void RegisterConversion<T>(LuaConverter<T> converter);
     public void RegisterMarshaler<T, TMarshaler>() where TMarshaler : ILuaMarshaler<T>;
     public void Invoke(LuaValue function);
     public TResult Invoke<TResult>(LuaValue function);
@@ -556,17 +494,6 @@ public static class LuaConvert<T>
 }
 ```
 
-<!-- api LuaConverter<T> -->
-```csharp
-public abstract class LuaConverter<T>
-{
-    protected LuaConverter();
-    public virtual string Expected { get; }
-    public abstract LuaValue ToLua(LuaEngine engine, T value);
-    public abstract bool TryFromLua(LuaEngine engine, LuaValue value, [MaybeNullWhen(false)] out T result);
-}
-```
-
 **Numbers:** the engine's random generator, and what bit operations do to a number.
 
 <!-- api LuaRandom -->
@@ -613,7 +540,6 @@ public ref struct LuaCallContext
     public readonly LuaValue this[int index] { get; }
     public readonly bool IsYieldable { get; }
     public readonly int PushedCount { get; }
-    public readonly int GivenCount { get; }
     public readonly int Await<T, TMarshaler>(Task<T> task) where TMarshaler : ILuaMarshaler<T>;
     public readonly int Await<T>(Task<T> task);
     public readonly int Await(Task task);
@@ -635,12 +561,12 @@ public ref struct LuaCallContext
     public readonly LuaFunction CheckFunction(int index);
     public readonly T Argument<T>(int index);
     public readonly T Argument<T, TMarshaler>(int index) where TMarshaler : ILuaMarshaler<T>;
-    [DoesNotReturn] public readonly void ConversionError(int index, string expected);
+    [DoesNotReturn] public readonly void ThrowConversionError(int index, string expected);
     public readonly LuaValue CheckAny(int index);
-    [DoesNotReturn] public readonly void TypeError(int index, string expected);
-    [DoesNotReturn] public readonly void ArgumentError(int index, string message);
-    [DoesNotReturn] public readonly void Error(string message);
-    [DoesNotReturn] public readonly void Error(LuaString message, int level = 1);
+    [DoesNotReturn] public readonly void ThrowTypeError(int index, string expected);
+    [DoesNotReturn] public readonly void ThrowArgumentError(int index, string message);
+    [DoesNotReturn] public readonly void ThrowError(string message);
+    [DoesNotReturn] public readonly void ThrowError(LuaString message, int level = 1);
     public readonly int Call(LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results);
     public readonly LuaValue CaughtValue(LuaException error);
     public readonly int CallThen(LuaValue function, ReadOnlySpan<LuaValue> arguments, LuaContinuation then);
@@ -659,19 +585,6 @@ public ref struct LuaCallContext
     public readonly LuaHook GetHook();
     public readonly string Traceback(string? message = null, int level = 0);
     public readonly ReadOnlySpan<LuaValue> Pushed(int count);
-    public readonly TDelegate Subscribe<TDelegate, THandler>(int index, object? source, Action<object?, Delegate> remove) where TDelegate : Delegate where THandler : LuaHandler<TDelegate>, new();
-    public readonly TDelegate? Unsubscribe<TDelegate, THandler>(int index) where TDelegate : Delegate where THandler : LuaHandler<TDelegate>, new();
-    public readonly bool TryArgument<T>(int index, [MaybeNullWhen(false)] out T result);
-    public readonly bool TryArgument<T, TMarshaler>(int index, [MaybeNullWhen(false)] out T result) where TMarshaler : ILuaMarshaler<T>;
-    public readonly T[] Rest<T, TMarshaler>(int index) where TMarshaler : ILuaMarshaler<T>;
-    public readonly bool TryRest<T, TMarshaler>(int index, [NotNullWhen(true)] out T[]? result) where TMarshaler : ILuaMarshaler<T>;
-    public readonly LuaSpanArgument<T, TMarshaler> RestSpan<T, TMarshaler>(int index) where TMarshaler : ILuaMarshaler<T>;
-    public readonly bool TryRestSpan<T, TMarshaler>(int index, out LuaSpanArgument<T, TMarshaler> result) where TMarshaler : ILuaMarshaler<T>;
-    public readonly LuaSpanArgument<T, TMarshaler> SpanArgument<T, TMarshaler>(int index, bool stored) where TMarshaler : ILuaMarshaler<T>;
-    public readonly bool TrySpanArgument<T, TMarshaler>(int index, bool stored, out LuaSpanArgument<T, TMarshaler> result) where TMarshaler : ILuaMarshaler<T>;
-    public readonly bool IsTypeArgument(int index, ReadOnlySpan<byte> name);
-    public readonly void TypeArgument(int index, ReadOnlySpan<byte> name);
-    public readonly int NoOverload(string name, int first, string expected);
 }
 ```
 
@@ -931,12 +844,12 @@ public sealed class LuaMarshalAttribute : Attribute
 }
 ```
 
-<!-- api LuaMarshalerAttribute -->
+<!-- api LuaDefaultMarshalerAttribute -->
 ```csharp
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
-public sealed class LuaMarshalerAttribute : Attribute
+public sealed class LuaDefaultMarshalerAttribute : Attribute
 {
-    public LuaMarshalerAttribute(Type marshaler);
+    public LuaDefaultMarshalerAttribute(Type marshaler);
     public Type Marshaler { get; }
 }
 ```
@@ -1089,6 +1002,21 @@ public abstract class LuaLibrary
 }
 ```
 
+`LuaEngine` implements this explicitly, for libraries that do what the standard ones do:
+
+<!-- api ILuaLibrarySupport -->
+```csharp
+public interface ILuaLibrarySupport
+{
+    static const int MaxNumberLength = 24;
+    LuaFunction CreateCoroutineFunction(LuaFunction function);
+    LuaFunction CreateProtectedCall(bool withHandler);
+    static bool StartsWithLineDirective(ReadOnlyMemory<byte> source);
+    static int FormatNumber(double value, Span<byte> destination);
+    static bool TryParseNumber(ReadOnlySpan<byte> text, out double value);
+}
+```
+
 **Text output**, for `print` and `io`:
 
 <!-- api ILuaOutput -->
@@ -1099,11 +1027,11 @@ public interface ILuaOutput
 }
 ```
 
-<!-- api StreamOutput -->
+<!-- api LuaStreamOutput -->
 ```csharp
-public sealed class StreamOutput : ILuaOutput
+public sealed class LuaStreamOutput : ILuaOutput
 {
-    public StreamOutput(Stream stream);
+    public LuaStreamOutput(Stream stream);
     public void Write(ReadOnlySpan<byte> text);
 }
 ```
@@ -1284,11 +1212,11 @@ public interface ILuaEnvironment
 }
 ```
 
-<!-- api SystemEnvironment -->
+<!-- api LuaSystemEnvironment -->
 ```csharp
-public sealed class SystemEnvironment : ILuaEnvironment
+public sealed class LuaSystemEnvironment : ILuaEnvironment
 {
-    public SystemEnvironment();
+    public LuaSystemEnvironment();
     public string? Get(string name);
 }
 ```
@@ -1302,11 +1230,11 @@ public interface ILuaProcess
 }
 ```
 
-<!-- api SystemProcess -->
+<!-- api LuaSystemProcess -->
 ```csharp
-public sealed class SystemProcess : ILuaProcess
+public sealed class LuaSystemProcess : ILuaProcess
 {
-    public SystemProcess();
+    public LuaSystemProcess();
     public int Execute(string? command);
     public void Exit(int code);
 }
@@ -1423,7 +1351,8 @@ public abstract class LuaRuntimeCompiler
 ## 9. For generated code
 
 Generated code is part of the user's assembly, so what it calls has to be public. A binding can also be written by hand on
-`LuaObjectBinding<T>`.
+`LuaObjectBinding<T>`. All of it is in the namespace `Looah.Interop`, but for what compiled Lua uses, which is in
+`Looah.CompilerServices`.
 
 ### Bindings
 
@@ -1489,7 +1418,28 @@ public readonly ref struct LuaAssignment
     public LuaValue Value { get; }
     public TValue Convert<TValue>();
     public TValue Convert<TValue, TMarshaler>() where TMarshaler : ILuaMarshaler<TValue>;
-    [DoesNotReturn] public void TypeError(string expected);
+    [DoesNotReturn] public void ThrowTypeError(string expected);
+}
+```
+
+<!-- api LuaCallSupport -->
+```csharp
+public static class LuaCallSupport
+{
+    public static int GivenCount(scoped in LuaCallContext c);
+    public static bool TryArgument<T>(scoped in LuaCallContext c, int index, [MaybeNullWhen(false)] out T result);
+    public static bool TryArgument<T, TMarshaler>(scoped in LuaCallContext c, int index, [MaybeNullWhen(false)] out T result) where TMarshaler : ILuaMarshaler<T>;
+    public static T[] Rest<T, TMarshaler>(scoped in LuaCallContext c, int index) where TMarshaler : ILuaMarshaler<T>;
+    public static bool TryRest<T, TMarshaler>(scoped in LuaCallContext c, int index, [NotNullWhen(true)] out T[]? result) where TMarshaler : ILuaMarshaler<T>;
+    public static LuaSpanArgument<T, TMarshaler> RestSpan<T, TMarshaler>(scoped in LuaCallContext c, int index) where TMarshaler : ILuaMarshaler<T>;
+    public static bool TryRestSpan<T, TMarshaler>(scoped in LuaCallContext c, int index, out LuaSpanArgument<T, TMarshaler> result) where TMarshaler : ILuaMarshaler<T>;
+    public static LuaSpanArgument<T, TMarshaler> SpanArgument<T, TMarshaler>(scoped in LuaCallContext c, int index, bool stored) where TMarshaler : ILuaMarshaler<T>;
+    public static bool TrySpanArgument<T, TMarshaler>(scoped in LuaCallContext c, int index, bool stored, out LuaSpanArgument<T, TMarshaler> result) where TMarshaler : ILuaMarshaler<T>;
+    public static bool IsTypeArgument(scoped in LuaCallContext c, int index, ReadOnlySpan<byte> name);
+    public static void TypeArgument(scoped in LuaCallContext c, int index, ReadOnlySpan<byte> name);
+    public static int NoOverload(scoped in LuaCallContext c, string name, int first, string expected);
+    public static TDelegate Subscribe<TDelegate, THandler>(scoped in LuaCallContext c, int index, object? source, Action<object?, Delegate> remove) where TDelegate : Delegate where THandler : LuaHandler<TDelegate>, new();
+    public static TDelegate? Unsubscribe<TDelegate, THandler>(scoped in LuaCallContext c, int index) where TDelegate : Delegate where THandler : LuaHandler<TDelegate>, new();
 }
 ```
 

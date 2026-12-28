@@ -6,9 +6,10 @@ using System.Text.Unicode;
 namespace Looah;
 
 /// <summary>
-/// The path policy every file port relies on (add-host-libraries D2, host-ports R6): a pure function from the path a
+/// The path policy every file port relies on: a pure function from the path a
 /// script wrote to a relative path under the port's root, with the same rules on every platform.
 /// </summary>
+// host-ports R6.
 public static class LuaPath
 {
     /// <summary>The message a script sees, after its path, for a path the policy refuses, with <see cref="LuaIoResult.AccessDenied"/>.</summary>
@@ -115,7 +116,7 @@ public static class LuaPath
 
     /// <summary>
     /// Whether <paramref name="path"/> is <paramref name="root"/> or inside it, both already full, resolved paths: the
-    /// check a disk adapter makes after following links (D2).
+    /// check a disk adapter makes after following links.
     /// </summary>
     /// <param name="root">The root's real path.</param>
     /// <param name="path">The real path to check.</param>

@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
-namespace Looah;
+namespace Looah.Interop;
 
 // The marshalers generated code composes (D-087). They are structs so that each combination is compiled for itself: a
 // type argument that is a class would share code, and look its static methods up at run time.

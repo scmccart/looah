@@ -154,7 +154,7 @@ public sealed class InvokeTests
 
         var argument = Assert.Throws<InvalidOperationException>(() => _engine.Invoke<Point, double>(f, new Point(1, 2)));
         Assert.Contains(typeof(Point).FullName!, argument.Message);
-        Assert.Contains("RegisterConversion", argument.Message);
+        Assert.Contains("RegisterMarshaler", argument.Message);
         Assert.False(Global("ran").AsBoolean());
 
         var result = Assert.Throws<InvalidOperationException>(() => _engine.Invoke<double, Point>(f, 1));
@@ -170,7 +170,7 @@ public sealed class InvokeTests
     [Fact]
     public void A_registered_type_passes_both_ways()
     {
-        _engine.RegisterConversion(new PointConverter());
+        _engine.RegisterMarshaler<Point, PointMarshaler>();
         Define("function mirror(p) return { x = -p.x, y = -p.y } end");
         Assert.Equal(new Point(-1, 2), _engine.Invoke<Point, Point>(Global("mirror"), new Point(1, -2)));
     }
@@ -290,9 +290,11 @@ public sealed class InvokeTests
         Assert.Equal(LuaThreadStatus.Dead, coroutine.Status);
     }
 
-    private sealed class PointConverter : LuaConverter<Point>
+    private readonly struct PointMarshaler : ILuaMarshaler<Point>
     {
-        public override LuaValue ToLua(LuaEngine engine, Point value)
+        public static string Expected => "a point table";
+
+        public static LuaValue ToLua(LuaEngine engine, Point value)
         {
             var t = engine.CreateTable(0, 2);
             t[engine.CreateString("x")] = value.X;
@@ -300,8 +302,9 @@ public sealed class InvokeTests
             return t;
         }
 
-        public override bool TryFromLua(LuaEngine engine, LuaValue value, out Point result)
+        public static bool TryFromLua(ref LuaReading reading, LuaValue value, out Point result)
         {
+            var engine = reading.Engine;
             result = default;
             if (!value.TryGetTable(out var t)
                 || !t[engine.CreateString("x")].TryGetNumber(out var x)

@@ -4,7 +4,7 @@
 
 namespace Game
 {
-    partial class ItemBinding : global::Looah.LuaObjectBinding<global::Game.Item>, global::Looah.ILuaBinding<ItemBinding>
+    partial class ItemBinding : global::Looah.Interop.LuaObjectBinding<global::Game.Item>, global::Looah.Interop.ILuaBinding<ItemBinding>
     {
         private ItemBinding(global::Looah.LuaEngine engine)
             : base(engine, "Item")
@@ -20,7 +20,7 @@ namespace Game
             _ => base.GetProperty(self, id),
         };
 
-        protected override void SetProperty(global::Game.Item self, int id, global::Looah.LuaAssignment value)
+        protected override void SetProperty(global::Game.Item self, int id, global::Looah.Interop.LuaAssignment value)
         {
             switch (id)
             {
@@ -45,7 +45,7 @@ namespace Game
 namespace Game
 {
     /// <summary>Implements <see cref="global::Game.IPlugin"/> with a Lua table.</summary>
-    public sealed class IPluginLua : global::Looah.LuaContract, global::Looah.ILuaContract<IPluginLua>, global::Game.IPlugin
+    public sealed class IPluginLua : global::Looah.Interop.LuaContract, global::Looah.Interop.ILuaContract<IPluginLua>, global::Game.IPlugin
     {
         private Default0? _default0;
         private Default1? _default1;
@@ -60,21 +60,21 @@ namespace Game
         {
         }
 
-        static global::System.ReadOnlySpan<string> global::Looah.ILuaTableKeys.Keys => new string[] { "level", "on_load", "choose", "say", "on_tick", "active", "name", "rank", "dispose" };
+        static global::System.ReadOnlySpan<string> global::Looah.Interop.ILuaTableKeys.Keys => new string[] { "level", "on_load", "choose", "say", "on_tick", "active", "name", "rank", "dispose" };
 
-        static IPluginLua global::Looah.ILuaContract<IPluginLua>.Create(global::Looah.LuaEngine engine, global::Looah.LuaTable table) => new IPluginLua(engine, table);
+        static IPluginLua global::Looah.Interop.ILuaContract<IPluginLua>.Create(global::Looah.LuaEngine engine, global::Looah.LuaTable table) => new IPluginLua(engine, table);
 
         int? global::Game.IPlugin.Level
         {
-            get => base.Read<IPluginLua, int?, global::Looah.LuaValueMarshaler<int?>>(0, "IPlugin", base.Find<IPluginLua>(0));
-            set => base.Write<IPluginLua, int?, global::Looah.LuaValueMarshaler<int?>>(0, value);
+            get => base.Read<IPluginLua, int?, global::Looah.Interop.LuaValueMarshaler<int?>>(0, "IPlugin", base.Find<IPluginLua>(0));
+            set => base.Write<IPluginLua, int?, global::Looah.Interop.LuaValueMarshaler<int?>>(0, value);
         }
 
         void global::Game.IPlugin.OnLoad() => base.Call<IPluginLua>(1, "IPlugin", base.Find<IPluginLua>(1), new global::Looah.LuaValue(base.Table));
 
-        global::Game.Item? global::Game.IPlugin.Choose(global::Game.Item[] a0, in double a1, string? a2) => base.Call<IPluginLua, global::Game.Item?, global::Looah.LuaOptionalMarshaler<global::Game.Item, global::Looah.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>(2, "IPlugin", base.Find<IPluginLua>(2), new global::Looah.LuaValue(base.Table), global::Looah.LuaMarshal.ToLua<global::Game.Item[], global::Looah.LuaArrayMarshaler<global::Game.Item, global::Looah.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>(base.Engine, a0), global::Looah.LuaConvert<double>.ToLua(base.Engine, a1), global::Looah.LuaConvert<string>.ToLua(base.Engine, a2));
+        global::Game.Item? global::Game.IPlugin.Choose(global::Game.Item[] a0, in double a1, string? a2) => base.Call<IPluginLua, global::Game.Item?, global::Looah.Interop.LuaOptionalMarshaler<global::Game.Item, global::Looah.Interop.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>(2, "IPlugin", base.Find<IPluginLua>(2), new global::Looah.LuaValue(base.Table), global::Looah.Interop.LuaMarshal.ToLua<global::Game.Item[], global::Looah.Interop.LuaArrayMarshaler<global::Game.Item, global::Looah.Interop.LuaBindingMarshaler<global::Game.Item, global::Game.ItemBinding>>>(base.Engine, a0), global::Looah.LuaConvert<double>.ToLua(base.Engine, a1), global::Looah.LuaConvert<string>.ToLua(base.Engine, a2));
 
-        string global::Game.IPlugin.Say(string a0) => base.Call<IPluginLua, string, global::Looah.LuaStringMarshaler>(3, "IPlugin", base.Find<IPluginLua>(3), new global::Looah.LuaValue(base.Table), global::Looah.LuaConvert<string>.ToLua(base.Engine, a0));
+        string global::Game.IPlugin.Say(string a0) => base.Call<IPluginLua, string, global::Looah.Interop.LuaStringMarshaler>(3, "IPlugin", base.Find<IPluginLua>(3), new global::Looah.LuaValue(base.Table), global::Looah.LuaConvert<string>.ToLua(base.Engine, a0));
 
         string global::Game.IPlugin.Say(int? a0)
         {
@@ -92,7 +92,7 @@ namespace Game
                 }
             }
 
-            return base.Call<IPluginLua, string, global::Looah.LuaStringMarshaler>(3, "IPlugin", found, new global::Looah.LuaValue(base.Table), global::Looah.LuaConvert<int?>.ToLua(base.Engine, a0));
+            return base.Call<IPluginLua, string, global::Looah.Interop.LuaStringMarshaler>(3, "IPlugin", found, new global::Looah.LuaValue(base.Table), global::Looah.LuaConvert<int?>.ToLua(base.Engine, a0));
         }
 
         void global::Game.IPlugin.OnTick(double a0)
@@ -133,14 +133,14 @@ namespace Game
                     }
                 }
 
-                return base.Read<IPluginLua, bool, global::Looah.LuaValueMarshaler<bool>>(5, "IPlugin", found);
+                return base.Read<IPluginLua, bool, global::Looah.Interop.LuaValueMarshaler<bool>>(5, "IPlugin", found);
             }
-            set => base.Write<IPluginLua, bool, global::Looah.LuaValueMarshaler<bool>>(5, value);
+            set => base.Write<IPluginLua, bool, global::Looah.Interop.LuaValueMarshaler<bool>>(5, value);
         }
 
         string? global::Game.INamed.Name
         {
-            get => base.Read<IPluginLua, string?, global::Looah.LuaOptionalMarshaler<string, global::Looah.LuaStringMarshaler>>(6, "IPlugin", base.Find<IPluginLua>(6));
+            get => base.Read<IPluginLua, string?, global::Looah.Interop.LuaOptionalMarshaler<string, global::Looah.Interop.LuaStringMarshaler>>(6, "IPlugin", base.Find<IPluginLua>(6));
         }
 
         int global::Game.INamed.Rank
@@ -161,13 +161,13 @@ namespace Game
                     }
                 }
 
-                return base.Read<IPluginLua, int, global::Looah.LuaValueMarshaler<int>>(7, "IPlugin", found);
+                return base.Read<IPluginLua, int, global::Looah.Interop.LuaValueMarshaler<int>>(7, "IPlugin", found);
             }
         }
 
         void global::System.IDisposable.Dispose() => base.Call<IPluginLua>(8, "IPlugin", base.Find<IPluginLua>(8), new global::Looah.LuaValue(base.Table));
 
-        private sealed class Default0(IPluginLua contract) : global::Looah.LuaContract(contract), global::Game.IPlugin
+        private sealed class Default0(IPluginLua contract) : global::Looah.Interop.LuaContract(contract), global::Game.IPlugin
         {
             int? global::Game.IPlugin.Level
             {
@@ -202,7 +202,7 @@ namespace Game
             void global::System.IDisposable.Dispose() => ((global::System.IDisposable)contract).Dispose();
         }
 
-        private sealed class Default1(IPluginLua contract) : global::Looah.LuaContract(contract), global::Game.IPlugin
+        private sealed class Default1(IPluginLua contract) : global::Looah.Interop.LuaContract(contract), global::Game.IPlugin
         {
             int? global::Game.IPlugin.Level
             {
@@ -237,7 +237,7 @@ namespace Game
             void global::System.IDisposable.Dispose() => ((global::System.IDisposable)contract).Dispose();
         }
 
-        private sealed class Default2(IPluginLua contract) : global::Looah.LuaContract(contract), global::Game.IPlugin
+        private sealed class Default2(IPluginLua contract) : global::Looah.Interop.LuaContract(contract), global::Game.IPlugin
         {
             int? global::Game.IPlugin.Level
             {
@@ -268,7 +268,7 @@ namespace Game
             void global::System.IDisposable.Dispose() => ((global::System.IDisposable)contract).Dispose();
         }
 
-        private sealed class Default3(IPluginLua contract) : global::Looah.LuaContract(contract), global::Game.IPlugin
+        private sealed class Default3(IPluginLua contract) : global::Looah.Interop.LuaContract(contract), global::Game.IPlugin
         {
             int? global::Game.IPlugin.Level
             {
@@ -311,7 +311,7 @@ namespace Game
     {
         #pragma warning disable CS0108 // a base class can have an interface of the same name
         /// <summary>Implements <see cref="global::Game.Outer.IPlain"/> with a Lua table.</summary>
-        private sealed class IPlainLua : global::Looah.LuaContract, global::Looah.ILuaContract<IPlainLua>, global::Game.Outer.IPlain
+        private sealed class IPlainLua : global::Looah.Interop.LuaContract, global::Looah.Interop.ILuaContract<IPlainLua>, global::Game.Outer.IPlain
         {
             /// <summary>Makes the contract of a table.</summary>
             /// <param name="engine">The engine the table belongs to.</param>
@@ -321,15 +321,15 @@ namespace Game
             {
             }
 
-            static global::System.ReadOnlySpan<string> global::Looah.ILuaTableKeys.Keys => new string[] { "fmt", "owner" };
+            static global::System.ReadOnlySpan<string> global::Looah.Interop.ILuaTableKeys.Keys => new string[] { "fmt", "owner" };
 
-            static IPlainLua global::Looah.ILuaContract<IPlainLua>.Create(global::Looah.LuaEngine engine, global::Looah.LuaTable table) => new IPlainLua(engine, table);
+            static IPlainLua global::Looah.Interop.ILuaContract<IPlainLua>.Create(global::Looah.LuaEngine engine, global::Looah.LuaTable table) => new IPlainLua(engine, table);
 
-            string global::Game.Outer.IPlain.Format(double a0) => base.Call<IPlainLua, string, global::Looah.LuaStringMarshaler>(0, "IPlain", base.Find<IPlainLua>(0), global::Looah.LuaConvert<double>.ToLua(base.Engine, a0));
+            string global::Game.Outer.IPlain.Format(double a0) => base.Call<IPlainLua, string, global::Looah.Interop.LuaStringMarshaler>(0, "IPlain", base.Find<IPlainLua>(0), global::Looah.LuaConvert<double>.ToLua(base.Engine, a0));
 
             global::Game.IPlugin? global::Game.Outer.IPlain.Owner
             {
-                set => base.Write<IPlainLua, global::Game.IPlugin?, global::Looah.LuaOptionalMarshaler<global::Game.IPlugin, global::Looah.LuaContractMarshaler<global::Game.IPlugin, global::Game.IPluginLua>>>(1, value);
+                set => base.Write<IPlainLua, global::Game.IPlugin?, global::Looah.Interop.LuaOptionalMarshaler<global::Game.IPlugin, global::Looah.Interop.LuaContractMarshaler<global::Game.IPlugin, global::Game.IPluginLua>>>(1, value);
             }
         }
     }

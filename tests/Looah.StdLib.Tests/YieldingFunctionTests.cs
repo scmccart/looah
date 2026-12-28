@@ -85,7 +85,7 @@ public sealed class YieldingFunctionTests
         var lua = WithFunction("fetch", static (ref LuaCallContext c) =>
             c.Yield([], static (ref LuaCallContext c, bool succeeded, int count) =>
             {
-                c.Error("timed out");
+                c.ThrowError("timed out");
                 return 0;
             }));
 

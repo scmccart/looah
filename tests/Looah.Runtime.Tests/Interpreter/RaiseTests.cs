@@ -20,7 +20,7 @@ public class RaiseTests
             ? static (ref LuaCallContext c) => c.Raise(c.CheckString(0), level: 1)
             : static (ref LuaCallContext c) =>
             {
-                c.Error(c.CheckString(0), level: 1);
+                c.ThrowError(c.CheckString(0), level: 1);
                 return 0;
             });
 

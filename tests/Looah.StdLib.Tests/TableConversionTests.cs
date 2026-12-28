@@ -1,3 +1,5 @@
+using Looah.Interop;
+
 namespace Looah.StdLib.Tests;
 
 [LuaTable]

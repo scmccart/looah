@@ -4,16 +4,17 @@ using System.Runtime.CompilerServices;
 namespace Looah;
 
 /// <summary>
-/// A .NET function that Lua can call (design D5, D-026). It reads its arguments from <paramref name="context"/>,
+/// A .NET function that Lua can call. It reads its arguments from <paramref name="context"/>,
 /// pushes its results with <see cref="LuaCallContext.Return(LuaValue)"/> or <see cref="LuaCallContext.Push"/>, and
 /// returns how many it pushed.
 /// </summary>
 /// <param name="context">The call: arguments, results and the engine.</param>
 /// <returns>The number of results, which are the last values pushed.</returns>
+// D-026.
 public delegate int LuaHostFunction(ref LuaCallContext context);
 
 /// <summary>
-/// A call from Lua to a .NET function: its arguments, a place for its results, and the engine (design D5, D-026).
+/// A call from Lua to a .NET function: its arguments, a place for its results, and the engine.
 /// Valid only during the call.
 /// </summary>
 /// <remarks>
@@ -21,6 +22,7 @@ public delegate int LuaHostFunction(ref LuaCallContext context);
 /// The checking methods raise Lua errors worded as PUC-Rio's auxiliary library words them, such as
 /// <c>bad argument #1 to 'spawn' (number expected, got string)</c>.
 /// </remarks>
+// D-026.
 public ref partial struct LuaCallContext
 {
     private readonly LuaThread _thread;
@@ -152,7 +154,7 @@ public ref partial struct LuaCallContext
         var value = this[index];
         if (!LuaOps.ToNumber(value, out var number))
         {
-            TypeError(index, "number");
+            ThrowTypeError(index, "number");
         }
 
         return number;
@@ -191,7 +193,7 @@ public ref partial struct LuaCallContext
     {
         if (!LuaOps.ToStringCoerce(Engine, this[index], out var text))
         {
-            TypeError(index, "string");
+            ThrowTypeError(index, "string");
         }
 
         return text;
@@ -203,7 +205,7 @@ public ref partial struct LuaCallContext
     {
         if (!this[index].TryGetTable(out var table))
         {
-            TypeError(index, "table");
+            ThrowTypeError(index, "table");
         }
 
         return table;
@@ -215,7 +217,7 @@ public ref partial struct LuaCallContext
     {
         if (!this[index].TryGetFunction(out var function))
         {
-            TypeError(index, "function");
+            ThrowTypeError(index, "function");
         }
 
         return function;
@@ -234,7 +236,7 @@ public ref partial struct LuaCallContext
         var value = this[index];
         if (!LuaConvert<T>.TryFromLua(Engine, value, out var result))
         {
-            ConversionError<T>(index);
+            ThrowConversionError<T>(index);
         }
 
         Engine.KeepConverted(value, result);
@@ -263,7 +265,7 @@ public ref partial struct LuaCallContext
 
         if (!TMarshaler.TryFromLua(ref reading, this[index], out var result))
         {
-            ConversionError(index, reading.Failure, TMarshaler.Expected);
+            ThrowConversionError(index, reading.Failure, TMarshaler.Expected);
         }
 
         reading.KeepResult(result);
@@ -272,29 +274,29 @@ public ref partial struct LuaCallContext
     }
 
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
-    private readonly void ConversionError<T>(int index) =>
-        ConversionError(index, LuaConvert<T>.Explain(Engine, this[index]), LuaConvert<T>.Expected(Engine));
+    private readonly void ThrowConversionError<T>(int index) =>
+        ThrowConversionError(index, LuaConvert<T>.Explain(Engine, this[index]), LuaConvert<T>.Expected(Engine));
 
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
-    private readonly void ConversionError(int index, ReadingFailure? failure, string expected)
+    internal readonly void ThrowConversionError(int index, ReadingFailure? failure, string expected)
     {
         if (failure is { IsInside: true })
         {
-            ArgumentError(index, failure.Describe(""));
+            ThrowArgumentError(index, failure.Describe(""));
         }
 
-        ConversionError(index, failure?.Expected ?? expected);
+        ThrowConversionError(index, failure?.Expected ?? expected);
     }
 
     /// <summary>
-    /// Raises the error of an argument that a conversion refused. It is <see cref="TypeError"/> with the conversion's own
-    /// text, such as "a number", without its article, as Lua's messages have it.
+    /// Throws the error of an argument that a conversion refused. It is <see cref="ThrowTypeError"/> with the conversion's
+    /// own text, such as "a number", without its article, as Lua's messages have it.
     /// </summary>
     [DoesNotReturn]
-    public readonly void ConversionError(int index, string expected)
+    public readonly void ThrowConversionError(int index, string expected)
     {
         ArgumentNullException.ThrowIfNull(expected);
-        TypeError(index, expected.StartsWith("a ", StringComparison.Ordinal) ? expected[2..] : expected);
+        ThrowTypeError(index, expected.StartsWith("a ", StringComparison.Ordinal) ? expected[2..] : expected);
     }
 
     /// <summary>Raises "value expected" if argument <paramref name="index"/> is absent (luaL_checkany).</summary>
@@ -302,36 +304,39 @@ public ref partial struct LuaCallContext
     {
         if (index >= ArgumentCount)
         {
-            ArgumentError(index, "value expected");
+            ThrowArgumentError(index, "value expected");
         }
 
         return this[index];
     }
 
-    /// <summary>Raises "bad argument #n to 'name' (expected expected, got T)" for argument <paramref name="index"/>.</summary>
+    /// <summary>Throws "bad argument #n to 'name' (expected expected, got T)" for argument <paramref name="index"/>.</summary>
     [DoesNotReturn]
-    public readonly void TypeError(int index, string expected) =>
-        ArgumentError(index, $"{expected} expected, got {(index < ArgumentCount ? this[index].TypeName : "no value")}");
+    public readonly void ThrowTypeError(int index, string expected) =>
+        ThrowArgumentError(index, $"{expected} expected, got {(index < ArgumentCount ? this[index].TypeName : "no value")}");
 
-    /// <summary>Raises "bad argument #n to 'name' (message)" for argument <paramref name="index"/> (luaL_argerror).</summary>
+    /// <summary>Throws "bad argument #n to 'name' (message)" for argument <paramref name="index"/> (luaL_argerror).</summary>
     [DoesNotReturn]
-    public readonly void ArgumentError(int index, string message) =>
+    public readonly void ThrowArgumentError(int index, string message) =>
         LuaErrors.BadArgument(_thread, index, message);
 
     /// <summary>The stack slot of the first argument.</summary>
     internal readonly int ArgumentBase => _args;
 
-    /// <summary>Raises a Lua error with <paramref name="message"/>, prefixed by the calling Lua function's position (luaL_error).</summary>
+    /// <summary>
+    /// Throws a Lua error with <paramref name="message"/>, prefixed by the calling Lua function's position (luaL_error).
+    /// <see cref="Raise(LuaString, int)"/> is much cheaper where Lua code catches the error.
+    /// </summary>
     [DoesNotReturn]
-    public readonly void Error(string message) => LuaErrors.FromHost(_thread, message);
+    public readonly void ThrowError(string message) => LuaErrors.FromHost(_thread, message);
 
     /// <summary>
-    /// Raises <paramref name="message"/> as a Lua error, prefixed by the position <paramref name="level"/> names, as
+    /// Throws <paramref name="message"/> as a Lua error, prefixed by the position <paramref name="level"/> names, as
     /// <c>error(message, level)</c> does: 1 is the function that called this one, 0 adds nothing. The message keeps its
     /// bytes, UTF-8 or not.
     /// </summary>
     [DoesNotReturn]
-    public readonly void Error(LuaString message, int level = 1)
+    public readonly void ThrowError(LuaString message, int level = 1)
     {
         ArgumentNullException.ThrowIfNull(message);
         throw new LuaException(Positioned(message, level));
@@ -372,7 +377,7 @@ public ref partial struct LuaCallContext
     /// Asks for <paramref name="function"/> to be called with <paramref name="arguments"/> once this function returns
     /// <see cref="Continue"/>, and for <paramref name="then"/> to run in this function's place with the results. The
     /// interpreter makes the call in its own loop, so no .NET call nests and a Lua callee meets the ordinary depth
-    /// limit (add-base-library D2, engine R3). An error in the call passes through this function as usual.
+    /// limit. An error in the call passes through this function as usual.
     /// </summary>
     /// <remarks>
     /// Values pushed before this call stay where they are. When <paramref name="then"/> runs, the call's results are
@@ -380,6 +385,7 @@ public ref partial struct LuaCallContext
     /// another call. Use a static lambda: a delegate that captures allocates.
     /// </remarks>
     /// <returns><see cref="Continue"/>, which this function must return.</returns>
+    // engine R3.
     public readonly int CallThen(LuaValue function, ReadOnlySpan<LuaValue> arguments, LuaContinuation then) =>
         Request(function, arguments, then, protect: false, handler: default);
 
@@ -461,7 +467,7 @@ public ref partial struct LuaCallContext
 
     /// <summary>
     /// As <see cref="Raise(LuaValue)"/>, with <paramref name="message"/> prefixed by the position
-    /// <paramref name="level"/> names, as <see cref="Error(LuaString, int)"/> does.
+    /// <paramref name="level"/> names, as <see cref="ThrowError(LuaString, int)"/> does.
     /// </summary>
     /// <returns><see cref="Continue"/>, which this function must return.</returns>
     public readonly int Raise(LuaString message, int level)
@@ -484,7 +490,7 @@ public ref partial struct LuaCallContext
     /// <summary>
     /// Yields <paramref name="values"/> from the coroutine that called this function, and names
     /// <paramref name="then"/> to run in this function's place when it is resumed, with the resume's values as the last
-    /// <c>count</c> values pushed (design D3). Values pushed before this call stay where they are, so they can carry the
+    /// <c>count</c> values pushed. Values pushed before this call stay where they are, so they can carry the
     /// function's state to <paramref name="then"/>, which returns a result count, or yields or calls again.
     /// </summary>
     /// <remarks>
@@ -579,7 +585,7 @@ public ref partial struct LuaCallContext
     {
         if (!this[index].TryGetThread(out var thread))
         {
-            TypeError(index, "coroutine");
+            ThrowTypeError(index, "coroutine");
         }
 
         return thread;
@@ -587,9 +593,10 @@ public ref partial struct LuaCallContext
 
     /// <summary>
     /// Whether <see cref="Yield"/> called here would suspend rather than raise "attempt to yield across a .NET call
-    /// boundary": this thread is a coroutine, and no .NET code on it waits for a Lua call to return (D-069). LuaJIT's
+    /// boundary": this thread is a coroutine, and no .NET code on it waits for a Lua call to return. LuaJIT's
     /// <c>coroutine.isyieldable</c>.
     /// </summary>
+    // D-069.
     public readonly bool IsYieldable => _thread.CanYield;
 
     /// <summary>How many values this function has pushed (above its arguments).</summary>

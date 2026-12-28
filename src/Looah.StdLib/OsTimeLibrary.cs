@@ -90,7 +90,7 @@ internal sealed partial class OsTimeLibrary : OsPiece
 
         if (@default < 0)
         {
-            c.Error($"field '{state.Fields[field]}' missing in date table");
+            c.ThrowError($"field '{state.Fields[field]}' missing in date table");
         }
 
         return @default;

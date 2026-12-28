@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Looah.Interop;
 using Looah.Runtime.Tests.Interpreter;
 
 namespace Looah.Runtime.Tests;
@@ -81,12 +82,12 @@ public sealed class HandlerTests
         engine.Define("add", (ref c) => Add(ref c, source));
         engine.Define("remove", (ref c) =>
         {
-            source.Hit -= c.Unsubscribe<Action<double>, HitHandler>(0);
+            source.Hit -= LuaCallSupport.Unsubscribe<Action<double>, HitHandler>(c, 0);
             return 0;
         });
         engine.Define("add_asked", (ref c) =>
         {
-            source.Asked += c.Subscribe<Func<double, double>, AskHandler>(0, source, static (o, d) => ((Source)o!).Asked -= (Func<double, double>)d);
+            source.Asked += LuaCallSupport.Subscribe<Func<double, double>, AskHandler>(c, 0, source, static (o, d) => ((Source)o!).Asked -= (Func<double, double>)d);
             return 0;
         });
         return engine;
@@ -94,7 +95,7 @@ public sealed class HandlerTests
 
     private static int Add(ref LuaCallContext c, Source source)
     {
-        source.Hit += c.Subscribe<Action<double>, HitHandler>(0, source, static (o, d) => ((Source)o!).Hit -= (Action<double>)d);
+        source.Hit += LuaCallSupport.Subscribe<Action<double>, HitHandler>(c, 0, source, static (o, d) => ((Source)o!).Hit -= (Action<double>)d);
         return 0;
     }
 
@@ -263,7 +264,7 @@ public sealed class HandlerTests
         var source = _source;
         engine.Define("add_fails", (ref c) =>
         {
-            source.Fails += c.Subscribe<Action<double>, HitHandler>(0, source, static (o, d) => ((Source)o!).Fails -= (Action<double>)d);
+            source.Fails += LuaCallSupport.Subscribe<Action<double>, HitHandler>(c, 0, source, static (o, d) => ((Source)o!).Fails -= (Action<double>)d);
             return 0;
         });
         var owned = new Owned();
@@ -351,12 +352,12 @@ public sealed class HandlerTests
         });
         engine.Define("remove_fails", (ref c) =>
         {
-            source.Fails -= c.Unsubscribe<Action<double>, HitHandler>(0);
+            source.Fails -= LuaCallSupport.Unsubscribe<Action<double>, HitHandler>(c, 0);
             return 0;
         });
         engine.Define("add_view", (ref c) =>
         {
-            source.Hit += c.Subscribe<Action<double>, HitHandler>(0, new object(), static (_, _) => { });
+            source.Hit += LuaCallSupport.Subscribe<Action<double>, HitHandler>(c, 0, new object(), static (_, _) => { });
             return 0;
         });
         engine.Run("function f() end");
@@ -374,10 +375,10 @@ public sealed class HandlerTests
         var engine = Engine();
         engine.Define("add_first", (ref c) =>
         {
-            list.Add(c.Subscribe<Action<double>, HitHandler>(0, list, static (o, d) => ((List<Action<double>>)o!).Remove((Action<double>)d)));
+            list.Add(LuaCallSupport.Subscribe<Action<double>, HitHandler>(c, 0, list, static (o, d) => ((List<Action<double>>)o!).Remove((Action<double>)d)));
             return 0;
         });
-        engine.Define("remove_first", (ref c) => c.Return(list.Remove(c.Unsubscribe<Action<double>, HitHandler>(0)!)));
+        engine.Define("remove_first", (ref c) => c.Return(list.Remove(LuaCallSupport.Unsubscribe<Action<double>, HitHandler>(c, 0)!)));
         engine.Run("function f() end add_first(f) add_first(f) remove_first(f)");
         Collect();
         engine.MeasureMemory();
@@ -433,7 +434,7 @@ public sealed class HandlerTests
         var source = _source;
         engine.Define("add_loud", (ref c) =>
         {
-            source.Hit += c.Subscribe<Action<double>, HitHandler>(0, source, static (o, d) =>
+            source.Hit += LuaCallSupport.Subscribe<Action<double>, HitHandler>(c, 0, source, static (o, d) =>
             {
                 ((Source)o!).Raise(1);
                 ((Source)o).Hit -= (Action<double>)d;

@@ -5,10 +5,11 @@ using System.Text;
 namespace Looah;
 
 /// <summary>
-/// A Lua string: an immutable sequence of bytes, which may hold zero bytes and needn't be UTF-8 (D-010). Its length is
+/// A Lua string: an immutable sequence of bytes, which may hold zero bytes and needn't be UTF-8. Its length is
 /// in bytes. Two strings with the same bytes are equal and hash alike however they were made, but needn't be the same
-/// object, so nothing may compare strings by reference except as a first check (design D2).
+/// object, so nothing may compare strings by reference except as a first check.
 /// </summary>
+// D-010.
 public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<LuaString>
 {
     /// <summary>The longest string whose hash is computed when it is made, and which an engine's cache may share.</summary>
@@ -86,7 +87,7 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
     /// zero byte, as in PUC-Rio.
     /// </summary>
     /// <returns>False, with <paramref name="value"/> 0, if the string isn't a number.</returns>
-    public bool TryParseNumber(out double value) => LuaEngine.TryParseNumber(_bytes, out value);
+    public bool TryParseNumber(out double value) => Frontend.LuaNumber.TryParseText(_bytes, out value);
 
     /// <summary>Whether both strings hold the same bytes.</summary>
     public bool Equals(LuaString? other)
@@ -107,11 +108,12 @@ public sealed class LuaString : LuaObject, IEquatable<LuaString>, IComparable<Lu
     /// <inheritdoc/>
     public override bool Equals(object? obj) => obj is LuaString other && Equals(other);
 
-    /// <summary>A hash of every byte with a fixed seed, so it is the same in every process (design D3).</summary>
+    /// <summary>A hash of every byte with a fixed seed, so it is the same in every process.</summary>
     /// <remarks>
-    /// A script can build any number of strings with one hash. looah's tables bound what that costs (D-082); a host's own
+    /// A script can build any number of strings with one hash. looah's tables bound what that costs; a host's own
     /// <see cref="Dictionary{TKey, TValue}"/> with keys from a script does not, unless its comparer hashes them another way.
     /// </remarks>
+    // D-082.
     public override int GetHashCode()
     {
         var h = _hash;

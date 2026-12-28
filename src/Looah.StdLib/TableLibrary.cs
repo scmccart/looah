@@ -1,4 +1,5 @@
 using System.Globalization;
+using Looah.Interop;
 
 namespace Looah;
 
@@ -92,7 +93,7 @@ internal sealed partial class TableLibrary : LuaLibrary
         var arraySlots = narray == 0 ? 0u : (uint)narray + 1;
         if (arraySlots > (1u << 27) + 1 || (uint)nhash > 1u << 26)
         {
-            c.Error("table overflow");
+            c.ThrowError("table overflow");
         }
 
         var array = arraySlots == 0 ? 0 : (int)Math.Min(arraySlots - 1, MaxPresizedArray);
@@ -104,7 +105,7 @@ internal sealed partial class TableLibrary : LuaLibrary
     {
         if (index >= c.ArgumentCount)
         {
-            c.ArgumentError(index, expected + " expected, got nil");
+            c.ThrowArgumentError(index, expected + " expected, got nil");
         }
     }
 
@@ -117,7 +118,7 @@ internal sealed partial class TableLibrary : LuaLibrary
     private static int SetN(ref LuaCallContext c)
     {
         c.CheckTable(0);
-        c.Error("'setn' is obsolete");
+        c.ThrowError("'setn' is obsolete");
         return 0;
     }
 
@@ -134,7 +135,7 @@ internal sealed partial class TableLibrary : LuaLibrary
                 InsertAt(c.Engine, t, c.CheckInt(1), c[2]);
                 return 0;
             default:
-                c.Error("wrong number of arguments to 'insert'");
+                c.ThrowError("wrong number of arguments to 'insert'");
                 return 0;
         }
     }
@@ -353,7 +354,7 @@ internal sealed partial class TableLibrary : LuaLibrary
             return c.Return(LuaString.Empty);
         }
 
-        Span<byte> number = stackalloc byte[LuaEngine.MaxNumberLength];
+        Span<byte> number = stackalloc byte[ILuaLibrarySupport.MaxNumberLength];
         var total = (long)sep.Length * ((long)last - first);
         for (long i = first; i <= last; i++)
         {
@@ -364,11 +365,11 @@ internal sealed partial class TableLibrary : LuaLibrary
             }
             else if (value.TryGetNumber(out var d))
             {
-                total += LuaEngine.FormatNumber(d, number);
+                total += ILuaLibrarySupport.FormatNumber(d, number);
             }
             else
             {
-                c.Error(string.Create(CultureInfo.InvariantCulture, $"invalid value ({value.TypeName}) at index {i} in table for 'concat'"));
+                c.ThrowError(string.Create(CultureInfo.InvariantCulture, $"invalid value ({value.TypeName}) at index {i} in table for 'concat'"));
             }
         }
 
@@ -386,7 +387,7 @@ internal sealed partial class TableLibrary : LuaLibrary
             var value = t.RawGet((int)i);
             ReadOnlySpan<byte> text = value.TryGetString(out var s)
                 ? s.AsSpan()
-                : number[..LuaEngine.FormatNumber(value.AsNumber(), number)];
+                : number[..ILuaLibrarySupport.FormatNumber(value.AsNumber(), number)];
             text.CopyTo(bytes[at..]);
             at += text.Length;
             if (i < last)

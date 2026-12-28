@@ -83,7 +83,9 @@ public sealed class LuaMemberAttribute(string? name = null) : Attribute
     /// <summary>The name scripts use, or null for the default.</summary>
     public string? Name { get; } = name;
 
-    /// <summary>Keeps scripts from assigning to a property or field that has a setter they could use.</summary>
+    /// <summary>
+    /// Keeps scripts from assigning to a property or field that has a setter they could use. It is an error on anything else.
+    /// </summary>
     public bool ReadOnly { get; set; }
 
     /// <summary>
@@ -363,7 +365,7 @@ public sealed class LuaCollectionViewAttribute : Attribute
 /// <summary>Converts a type with a marshaler wherever the assembly's generated bindings meet it.</summary>
 /// <param name="marshaler">A type that implements <see cref="ILuaMarshaler{T}"/>, for one or more types.</param>
 [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
-public sealed class LuaMarshalerAttribute(Type marshaler) : Attribute
+public sealed class LuaDefaultMarshalerAttribute(Type marshaler) : Attribute
 {
     /// <summary>The marshaler.</summary>
     public Type Marshaler { get; } = marshaler;

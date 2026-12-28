@@ -1,3 +1,5 @@
+using Looah.Interop;
+
 namespace Looah;
 
 /// <summary>
@@ -57,14 +59,15 @@ internal sealed class CoroutineLibrary : LuaLibrary
     }
 
     // The runtime makes the function, so it can reuse the coroutine's thread once it ends (D4).
-    private static int Wrap(ref LuaCallContext c) => c.Return(c.Engine.CreateCoroutineFunction(Function(ref c)));
+    private static int Wrap(ref LuaCallContext c) =>
+        c.Return(((ILuaLibrarySupport)c.Engine).CreateCoroutineFunction(Function(ref c)));
 
     // lbaselib's check for create and wrap, with its message; a .NET function is accepted too (D2).
     private static LuaFunction Function(ref LuaCallContext c)
     {
         if (!c[0].TryGetFunction(out var function))
         {
-            c.ArgumentError(0, "Lua function expected");
+            c.ThrowArgumentError(0, "Lua function expected");
         }
 
         return function;
@@ -75,7 +78,7 @@ internal sealed class CoroutineLibrary : LuaLibrary
     {
         if (!c[0].TryGetThread(out var co))
         {
-            c.ArgumentError(0, "coroutine expected");
+            c.ThrowArgumentError(0, "coroutine expected");
         }
 
         return co;

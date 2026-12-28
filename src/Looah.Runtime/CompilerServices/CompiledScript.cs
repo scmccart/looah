@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 namespace Looah.CompilerServices;
 
 /// <summary>
-/// A script that was compiled at build time (add-build-time-lua D2). The code that looah generates for a class marked
+/// A script that was compiled at build time. The code that looah generates for a class marked
 /// <see cref="LuaScriptsAttribute"/> derives from this; nothing else should.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]

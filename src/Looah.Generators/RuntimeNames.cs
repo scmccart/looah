@@ -16,7 +16,7 @@ internal static class RuntimeNames
     public const string PropertyAttribute = "Looah.LuaPropertyAttribute";
     public const string MetamethodAttribute = "Looah.LuaMetamethodAttribute";
     public const string MarshalAttribute = "Looah.LuaMarshalAttribute";
-    public const string MarshalerAttribute = "Looah.LuaMarshalerAttribute";
+    public const string DefaultMarshalerAttribute = "Looah.LuaDefaultMarshalerAttribute";
     public const string ViewAttribute = "Looah.LuaCollectionViewAttribute";
     public const string NamingAttribute = "Looah.LuaNamingAttribute";
     public const string TableAttribute = "Looah.LuaTableAttribute";
@@ -77,31 +77,32 @@ internal static class RuntimeNames
     public const string Engine = "global::Looah.LuaEngine";
     public const string Value = "global::Looah.LuaValue";
     public const string String = "global::Looah.LuaString";
-    public const string SpanArgument = "global::Looah.LuaSpanArgument";
+    public const string CallSupport = "global::Looah.Interop.LuaCallSupport";
+    public const string SpanArgument = "global::Looah.Interop.LuaSpanArgument";
     public const string Convert = "global::Looah.LuaConvert";
     public const string CallContext = "global::Looah.LuaCallContext";
-    public const string Assignment = "global::Looah.LuaAssignment";
+    public const string Assignment = "global::Looah.Interop.LuaAssignment";
     public const string Library = "global::Looah.LuaLibrary";
-    public const string ObjectBinding = "global::Looah.LuaObjectBinding";
-    public const string BindingInterface = "global::Looah.ILuaBinding";
-    public const string ObjectInterface = "global::Looah.ILuaObject";
-    public const string Marshal = "global::Looah.LuaMarshal";
+    public const string ObjectBinding = "global::Looah.Interop.LuaObjectBinding";
+    public const string BindingInterface = "global::Looah.Interop.ILuaBinding";
+    public const string ObjectInterface = "global::Looah.Interop.ILuaObject";
+    public const string Marshal = "global::Looah.Interop.LuaMarshal";
     public const string Reading = "global::Looah.LuaReading";
     public const string Table = "global::Looah.LuaTable";
     public const string Marshaler = "global::Looah.ILuaMarshaler";
-    public const string TableAccess = "global::Looah.LuaTableAccess";
-    public const string TableKeys ="global::Looah.ILuaTableKeys";
-    public const string ValueMarshaler = "global::Looah.LuaValueMarshaler";
-    public const string StringMarshaler = "global::Looah.LuaStringMarshaler";
-    public const string BindingMarshaler = "global::Looah.LuaBindingMarshaler";
-    public const string NullableMarshaler = "global::Looah.LuaNullableMarshaler";
-    public const string OptionalMarshaler = "global::Looah.LuaOptionalMarshaler";
-    public const string HandlerMarshaler = "global::Looah.LuaHandlerMarshaler";
-    public const string Handler = "global::Looah.LuaHandler";
+    public const string TableAccess = "global::Looah.Interop.LuaTableAccess";
+    public const string TableKeys = "global::Looah.Interop.ILuaTableKeys";
+    public const string ValueMarshaler = "global::Looah.Interop.LuaValueMarshaler";
+    public const string StringMarshaler = "global::Looah.Interop.LuaStringMarshaler";
+    public const string BindingMarshaler = "global::Looah.Interop.LuaBindingMarshaler";
+    public const string NullableMarshaler = "global::Looah.Interop.LuaNullableMarshaler";
+    public const string OptionalMarshaler = "global::Looah.Interop.LuaOptionalMarshaler";
+    public const string HandlerMarshaler = "global::Looah.Interop.LuaHandlerMarshaler";
+    public const string Handler = "global::Looah.Interop.LuaHandler";
     public const string Exception = "global::Looah.LuaException";
-    public const string Contract = "global::Looah.LuaContract";
-    public const string ContractInterface = "global::Looah.ILuaContract";
-    public const string ContractMarshaler = "global::Looah.LuaContractMarshaler";
+    public const string Contract = "global::Looah.Interop.LuaContract";
+    public const string ContractInterface = "global::Looah.Interop.ILuaContract";
+    public const string ContractMarshaler = "global::Looah.Interop.LuaContractMarshaler";
     public const string Thread = "global::Looah.LuaThread";
     public const string Function = "global::Looah.LuaFunction";
     public const string Script = "global::Looah.LuaScript";
@@ -115,19 +116,19 @@ internal static class RuntimeNames
     /// <summary>The marshaler of an array, written <c>T[]</c>, or of a type of <c>System.Collections.Generic</c>, or null.</summary>
     public static string? CollectionMarshaler(string metadataName) => metadataName switch
     {
-        "T[]" or "IReadOnlyList`1" => "global::Looah.LuaArrayMarshaler",
-        "List`1" => "global::Looah.LuaListMarshaler",
-        "Dictionary`2" or "IReadOnlyDictionary`2" => "global::Looah.LuaDictionaryMarshaler",
+        "T[]" or "IReadOnlyList`1" => "global::Looah.Interop.LuaArrayMarshaler",
+        "List`1" => "global::Looah.Interop.LuaListMarshaler",
+        "Dictionary`2" or "IReadOnlyDictionary`2" => "global::Looah.Interop.LuaDictionaryMarshaler",
         _ => null,
     };
 
     /// <summary>The marshaler of a live view through an interface of <c>System.Collections.Generic</c>, or null.</summary>
     public static string? ViewMarshaler(string metadataName) => metadataName switch
     {
-        "IList`1" => "global::Looah.LuaListViewMarshaler",
-        "IDictionary`2" => "global::Looah.LuaDictionaryViewMarshaler",
-        "IReadOnlyList`1" => "global::Looah.LuaReadOnlyListViewMarshaler",
-        "IReadOnlyDictionary`2" => "global::Looah.LuaReadOnlyDictionaryViewMarshaler",
+        "IList`1" => "global::Looah.Interop.LuaListViewMarshaler",
+        "IDictionary`2" => "global::Looah.Interop.LuaDictionaryViewMarshaler",
+        "IReadOnlyList`1" => "global::Looah.Interop.LuaReadOnlyListViewMarshaler",
+        "IReadOnlyDictionary`2" => "global::Looah.Interop.LuaReadOnlyDictionaryViewMarshaler",
         _ => null,
     };
 

@@ -1,7 +1,7 @@
 namespace Looah;
 
 /// <summary>
-/// The function <c>coroutine.wrap</c> returns (<see cref="LuaEngine.CreateCoroutineFunction"/>): each call resumes its
+/// The function <c>coroutine.wrap</c> returns (<see cref="ILuaLibrarySupport.CreateCoroutineFunction"/>): each call resumes its
 /// coroutine. The coroutine's thread is never a Lua value unless the coroutine itself asks for it, so once it ends the
 /// thread goes back to the engine for the next wrap (design D4), and this function forgets it.
 /// </summary>
@@ -20,7 +20,7 @@ internal sealed class WrappedCoroutine : ILuaMemoryHolder
         var engine = c.Engine;
         if (thread is null)
         {
-            c.Error(engine.Strings.Get("cannot resume dead coroutine"), 1);
+            c.ThrowError(engine.Strings.Get("cannot resume dead coroutine"), 1);
         }
 
         var result = c.Resume(thread, c.Arguments);

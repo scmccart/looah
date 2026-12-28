@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
-namespace Looah;
+namespace Looah.Interop;
 
 /// <summary>
 /// The table a <see cref="LuaTableViewAttribute"/> type is over, for generated code. It reads and writes entries without

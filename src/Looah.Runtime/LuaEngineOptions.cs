@@ -2,8 +2,9 @@ namespace Looah;
 
 /// <summary>
 /// The limits and modes of a <see cref="LuaEngine"/>. Limits bound what a script can make the engine grow, so an
-/// untrusted script fails with a Lua error instead of exhausting the host (engine R4, D-024). Scripts can't change them.
+/// untrusted script fails with a Lua error instead of exhausting the host. Scripts can't change them.
 /// </summary>
+// D-024, engine R4.
 public sealed record LuaEngineOptions
 {
     /// <summary>The most Lua and .NET frames active on a thread at once; one more raises "stack overflow".</summary>
@@ -14,8 +15,9 @@ public sealed record LuaEngineOptions
 
     /// <summary>
     /// The deepest nesting of .NET-to-Lua re-entries (a .NET function calling Lua, a metamethod called from .NET);
-    /// one more raises "C stack overflow". Lua-to-Lua calls don't count (engine R3).
+    /// one more raises "C stack overflow". Lua-to-Lua calls don't count.
     /// </summary>
+    // engine R3.
     public int MaxNesting { get; init; } = 200;
 
     /// <summary>The longest string a script can make, in bytes; a longer one raises "string length overflow".</summary>
@@ -47,7 +49,7 @@ public sealed record LuaEngineOptions
 
     /// <summary>
     /// Whether <c>collectgarbage("collect")</c> and <c>("step")</c> run a full, blocking .NET collection. With false,
-    /// they only clear dead stack slots, so a script can't stall the host with collections (add-base-library D5). Nor does
+    /// they only clear dead stack slots, so a script can't stall the host with collections. Nor does
     /// the engine then make .NET collect before it refuses a script memory (<see cref="MaxMemory"/>).
     /// </summary>
     public bool AllowCollect { get; init; } = true;

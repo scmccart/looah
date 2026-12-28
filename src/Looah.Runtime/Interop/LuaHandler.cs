@@ -1,6 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 
-namespace Looah;
+namespace Looah.Interop;
 
 /// <summary>
 /// A Lua function that .NET can call through a delegate: a handler of an event, or a callback. The class for each type of
@@ -8,9 +8,10 @@ namespace Looah;
 /// </summary>
 /// <remarks>
 /// <para>.NET compares delegates by target and method, and an engine has one handler of a type for a function. So a delegate
-/// made for the function again equals the first, and takes it off an event (D-093).</para>
+/// made for the function again equals the first, and takes it off an event.</para>
 /// <para>Once the engine is disposed, a handler does nothing.</para>
 /// </remarks>
+// D-093.
 public abstract class LuaHandler
 {
     /// <summary>The handler, and a delegate of its method.</summary>
@@ -48,8 +49,9 @@ public abstract class LuaHandler
     /// </summary>
     /// <remarks>
     /// The generated method asks before the call, for the filter of its <c>catch</c>. To catch an error and throw it again
-    /// would nest .NET's own work for it at each level, which overflows the stack (D-025).
+    /// would nest .NET's own work for it at each level, which overflows the stack.
     /// </remarks>
+    // D-025.
     protected bool Reports => Engine is { ReportsHandlerErrors: true };
 
     /// <summary>Gives an error to <see cref="LuaEngineOptions.HandlerError"/>.</summary>

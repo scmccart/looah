@@ -1,4 +1,5 @@
 using System.Buffers;
+using Looah.Interop;
 
 namespace Looah;
 
@@ -72,8 +73,8 @@ internal sealed class BaseLibrary : LuaLibrary
             return 3;
         });
 
-        g[engine.CreateString("pcall")] = engine.CreateProtectedCall(withHandler: false);
-        g[engine.CreateString("xpcall")] = engine.CreateProtectedCall(withHandler: true);
+        g[engine.CreateString("pcall")] = ((ILuaLibrarySupport)engine).CreateProtectedCall(withHandler: false);
+        g[engine.CreateString("xpcall")] = ((ILuaLibrarySupport)engine).CreateProtectedCall(withHandler: true);
     }
 
     private static int Assert(ref LuaCallContext c)
@@ -144,7 +145,7 @@ internal sealed class BaseLibrary : LuaLibrary
 
         if (i < 1)
         {
-            c.ArgumentError(0, "index out of range");
+            c.ThrowArgumentError(0, "index out of range");
         }
 
         return (int)(n - i); // the arguments after the index, already the last values on the stack
@@ -202,7 +203,7 @@ internal sealed class BaseLibrary : LuaLibrary
         var text = c.CheckString(0);
         if (@base is < 2 or > 36)
         {
-            c.ArgumentError(1, "base out of range");
+            c.ThrowArgumentError(1, "base out of range");
         }
 
         return ParseUnsigned(text.AsSpan(), @base, out var result) ? c.Return(result) : c.Return(LuaValue.Nil);
@@ -302,7 +303,7 @@ internal sealed class BaseLibrary : LuaLibrary
         var n = j - i + 1;
         if (n >= int.MaxValue || n + c.Engine.Options.MaxStackSlots / 2 > c.Engine.Options.MaxStackSlots)
         {
-            c.Error("too many results to unpack");
+            c.ThrowError("too many results to unpack");
         }
 
         var slots = c.ReturnSlots((int)n);
@@ -359,7 +360,7 @@ internal sealed class BaseLibrary : LuaLibrary
                 }
                 else if (!text.IsString)
                 {
-                    c.Error("'tostring' must return a string to 'print'");
+                    c.ThrowError("'tostring' must return a string to 'print'");
                 }
 
                 return PrintNext(ref c);
@@ -386,7 +387,7 @@ internal sealed class BaseLibrary : LuaLibrary
 
         if (total > c.Engine.Options.MaxStringLength)
         {
-            c.Error(ChunkFiles.TooBig);
+            c.ThrowError(ChunkFiles.TooBig);
         }
 
         var length = (int)total;
@@ -454,7 +455,7 @@ internal sealed class BaseLibrary : LuaLibrary
 
         if (reader.TooBig)
         {
-            c.Error(ChunkFiles.TooBig); // not a result: the script can't do anything about the host's limit
+            c.ThrowError(ChunkFiles.TooBig); // not a result: the script can't do anything about the host's limit
         }
 
         // As lua_load, which runs its protected call under the handler of the xpcall around it.
@@ -466,7 +467,7 @@ internal sealed class BaseLibrary : LuaLibrary
     {
         try
         {
-            c.Error(error.Message);
+            c.ThrowError(error.Message);
         }
         catch (LuaException positioned)
         {
@@ -513,7 +514,7 @@ internal sealed class BaseLibrary : LuaLibrary
                     metatable = c.Engine.GetMetatable(argument);
                     if (metatable is null || !IsMade(argument, metatable))
                     {
-                        c.ArgumentError(0, "boolean or proxy expected");
+                        c.ThrowArgumentError(0, "boolean or proxy expected");
                     }
                 }
             }

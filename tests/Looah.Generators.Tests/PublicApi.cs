@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Xml.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
@@ -59,7 +60,41 @@ internal static class PublicApi
         return types;
     }
 
-    private static void AddPublic(INamespaceOrTypeSymbol container, SortedDictionary<string, string> types)
+    /// <summary>What the XML documentation of each public type and member says, by its documentation ID.</summary>
+    public static IEnumerable<KeyValuePair<string, string>> Documentation()
+    {
+        var references = _shipped.Select(a => MetadataReference.CreateFromFile(a.Location)).ToList();
+        var compilation = CSharpCompilation.Create("api", references: [.. references, .. Generation.LoadedReferences()]);
+        foreach (var (assembly, reference) in _shipped.Zip(references))
+        {
+            var visible = new HashSet<string>();
+            AddIds(((IAssemblySymbol)compilation.GetAssemblyOrModuleSymbol(reference)!).GlobalNamespace, visible);
+            foreach (var member in XDocument.Load(Path.ChangeExtension(assembly.Location, ".xml")).Descendants("member"))
+            {
+                if (visible.Contains(member.Attribute("name")!.Value))
+                {
+                    yield return new(member.Attribute("name")!.Value, member.Value);
+                }
+            }
+        }
+
+        static void AddIds(INamespaceOrTypeSymbol container, HashSet<string> ids)
+        {
+            foreach (var member in container.GetMembers())
+            {
+                if (member is INamespaceSymbol || IsVisible(member) || member is INamedTypeSymbol { IsExtension: true })
+                {
+                    ids.Add(member.GetDocumentationCommentId() ?? "");
+                    if (member is INamespaceOrTypeSymbol inner)
+                    {
+                        AddIds(inner, ids);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void AddPublic(INamespaceOrTypeSymbol container,SortedDictionary<string, string> types)
     {
         foreach (var member in container.GetMembers())
         {

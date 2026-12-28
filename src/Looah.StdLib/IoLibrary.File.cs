@@ -1,3 +1,5 @@
+using Looah.Interop;
+
 namespace Looah;
 
 /// <summary>The file methods: the handles' metatable, which is its own <c>__index</c> as in 5.1.</summary>
@@ -64,13 +66,13 @@ internal sealed partial class IoLibrary
     // aren't written, but are still checked.
     private static int Write(ref LuaCallContext c, IoState state, IoFile file, int first)
     {
-        Span<byte> number = stackalloc byte[LuaEngine.MaxNumberLength];
+        Span<byte> number = stackalloc byte[ILuaLibrarySupport.MaxNumberLength];
         var failure = LuaIoResult.Success;
         for (var i = first; i < c.ArgumentCount; i++)
         {
             var value = c[i];
             ReadOnlySpan<byte> bytes = value.IsNumber
-                ? number[..LuaEngine.FormatNumber(value.AsNumber(), number)]
+                ? number[..ILuaLibrarySupport.FormatNumber(value.AsNumber(), number)]
                 : c.CheckString(i).AsSpan();
             if (failure.Succeeded)
             {
@@ -217,12 +219,12 @@ internal sealed partial class IoLibrary
             var file = (IoFile)handle.Value;
             if (file.Closed)
             {
-                c.Error("file is already closed");
+                c.ThrowError("file is already closed");
             }
 
             if (!file.Readable)
             {
-                c.Error(LuaIoResult.Describe(LuaIoResult.BadFile));
+                c.ThrowError(LuaIoResult.Describe(LuaIoResult.BadFile));
             }
 
             var count = Read(ref c, state, file, formats, number: 0, raise: true);
