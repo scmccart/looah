@@ -77,7 +77,7 @@ public sealed class FrameApiTests
             seen.Add(Format(c.GetLevel((int)c.CheckInteger(0))));
             return 0;
         });
-        engine.Run(Script, "@frame.lua");
+        engine.RunAll(Script, "@frame.lua");
         Assert.Equal(Recorded, seen);
     }
 
@@ -91,7 +91,7 @@ public sealed class FrameApiTests
             text = Format(c.GetLevel(0));
             return 0;
         });
-        engine.Run("probe()", "@frame.lua");
+        engine.RunAll("probe()", "@frame.lua");
         Assert.Equal("C|=[C]|[C]|-1|-1|-1|global|probe|0", text);
     }
 
@@ -140,7 +140,7 @@ public sealed class FrameApiTests
             c.Pop(1);
             return 0;
         });
-        engine.Run("probe(1, 2)");
+        engine.RunAll("probe(1, 2)");
         Assert.Equal(
             ["null=nil", "null=nil", "null=nil", "(*temporary)=1", "(*temporary)=2", "null=nil", "null=nil", "null=nil", "null", "1"],
             seen);
@@ -156,7 +156,7 @@ public sealed class FrameApiTests
             c.ThrowError("failed");
             return 0;
         });
-        var thread = engine.CreateThread(engine.Run("return function(a) local b = a + 1 fail(b) end")[0].AsFunction());
+        var thread = engine.CreateThread(engine.RunAll("return function(a) local b = a + 1 fail(b) end")[0].AsFunction());
         Assert.False(thread.Resume([1], []).Succeeded);
 
         Assert.Equal(LuaThreadStatus.Dead, thread.Status);
@@ -181,7 +181,7 @@ public sealed class FrameApiTests
         // Not a Lua error: nothing is kept.
         var engine = TestLua.Engine();
         engine.Globals[engine.CreateString("exit")] = engine.CreateFunction("exit", static (ref LuaCallContext c) => throw new LuaExitException(0));
-        var thread = engine.CreateThread(engine.Run("return function() exit() end")[0].AsFunction());
+        var thread = engine.CreateThread(engine.RunAll("return function() exit() end")[0].AsFunction());
         Assert.Throws<LuaExitException>(() => thread.Resume([], []));
         Assert.Equal(LuaThreadStatus.Dead, thread.Status);
         Assert.False(thread.GetLevel(0).Exists);
@@ -199,7 +199,7 @@ public sealed class FrameApiTests
         });
 
         // The first argument of print is evaluated into a register before probe is called.
-        engine.Run("local a = 1 print(a, probe())");
+        engine.RunAll("local a = 1 print(a, probe())");
         Assert.Equal("(*temporary)", name);
     }
 
@@ -207,7 +207,7 @@ public sealed class FrameApiTests
     public void Upvalues_are_read_and_written_and_shared()
     {
         var engine = TestLua.Engine();
-        var results = engine.Run("local n = 1 local function get() return n end local function set(v) n = v end return get, set");
+        var results = engine.RunAll("local n = 1 local function get() return n end local function set(v) n = v end return get, set");
         var get = results[0].AsFunction();
         Assert.Equal(1, get.UpvalueCount);
         Assert.Equal("n", get.GetUpvalue(1, out var value));
@@ -232,7 +232,7 @@ public sealed class FrameApiTests
     public void A_function_reports_its_definition()
     {
         var engine = TestLua.Engine();
-        var f = engine.Run("\nlocal function f()\n  return 1\nend\nreturn f", "@mod.lua")[0].AsFunction();
+        var f = engine.RunAll("\nlocal function f()\n  return 1\nend\nreturn f", "@mod.lua")[0].AsFunction();
         Assert.Equal(("Lua", "@mod.lua", "mod.lua", 2, 4), (f.What, f.Source, f.ShortSource, f.LineDefined, f.LastLineDefined));
         Assert.Equal([3, 4], f.InstructionLines.ToArray().Distinct());
         var main = engine.Compile("return 1", "=chunk");
@@ -275,7 +275,7 @@ public sealed class FrameApiTests
             kept = c.GetLevel(0);
             return 0;
         });
-        engine.Run("probe()");
+        engine.RunAll("probe()");
         Assert.Throws<InvalidOperationException>(() => kept.Function);
         Assert.Throws<InvalidOperationException>(() => default(LuaCallLevel).What);
     }
@@ -293,7 +293,7 @@ public sealed class FrameApiTests
             c.ThrowError("failed");
             return 0;
         });
-        var deep = engine.Run(source, "@deep.lua")[0];
+        var deep = engine.RunAll(source, "@deep.lua")[0];
         var error = Assert.Throws<LuaException>(() => engine.Call(deep, depth));
 
         string? handled = null;
@@ -304,7 +304,7 @@ public sealed class FrameApiTests
         });
         engine.Globals[engine.CreateString("handler")] = handler;
         engine.Globals[engine.CreateString("deep")] = deep;
-        engine.Run($"xpcall(function() deep({depth}) end, handler)");
+        engine.RunAll($"xpcall(function() deep({depth}) end, handler)");
 
         // The header, fail and the deep frames but the outermost (named only in the xpcall) are the same lines, truncated the same way; below them the xpcall differs.
         var expected = error.LuaTraceback!.Split('\n');
@@ -331,7 +331,7 @@ public sealed class FrameApiTests
 
             return 0;
         });
-        var f = engine.Run("# 7 \"host/core.lua\"\nlocal function f()\n  probe()\nend\nf()\nreturn f", "@mod.lua")[0].AsFunction();
+        var f = engine.RunAll("# 7 \"host/core.lua\"\nlocal function f()\n  probe()\nend\nf()\nreturn f", "@mod.lua")[0].AsFunction();
         Assert.Equal(["=[C]|=[C]|[C]|-1", "@mod.lua|@host/core.lua|host/core.lua|8", "@mod.lua|@host/core.lua|host/core.lua|10"], seen);
         Assert.Equal(("@mod.lua", "@host/core.lua", "host/core.lua"), (f.ChunkName, f.Source, f.ShortSource));
 

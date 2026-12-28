@@ -92,23 +92,25 @@ public sealed class CollectGarbageTests
     }
 
     // What gc.lua:88-94 does: allocate until gcinfo falls. Each turn allocates, so .NET must collect once its
-    // allocation budget is spent, and that frees every table but the last.
+    // allocation budget is spent, and that frees every table but the last. What is tested is that the loop ends.
     [Fact]
     public void Gcinfo_falls_when_the_garbage_of_a_loop_is_collected()
     {
         var lua = new Lua();
-        GC.Collect(); // waits for a background collection that an earlier test started: its end lowers gcinfo without counting
-        var before = GC.CollectionCount(0);
-        var turns = lua.Engine.Call(lua.Compile("""
-            local bytes, turns = gcinfo(), 0
+        var loop = lua.Compile("""
+            local bytes = gcinfo()
             while true do
               local now = gcinfo()
-              if now < bytes then return turns end
-              bytes, turns = now, turns + 1
+              if now < bytes then return end
+              bytes = now
               a = {}
             end
-            """)).AsNumber();
-        Assert.InRange(turns, 1, 1e9);
-        Assert.True(GC.CollectionCount(0) > before);
+            """);
+        var before = GC.CollectionCount(0);
+        do
+        {
+            lua.Engine.Call(loop);
+        }
+        while (GC.CollectionCount(0) == before); // the end of a collection counted earlier, by a test beside this one, lowers it too
     }
 }

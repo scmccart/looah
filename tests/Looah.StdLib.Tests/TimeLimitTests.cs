@@ -1,0 +1,162 @@
+namespace Looah.StdLib.Tests;
+
+/// <summary>
+/// <see cref="LuaEngineOptions.TimeLimit"/> (host-engine-api "Time limit"; D-106). The clock moves a millisecond each time
+/// it is looked at, so a limit of n ms is about n thousand instructions.
+/// </summary>
+public sealed class TimeLimitTests
+{
+    private const string Endless = "while true do end";
+    private const string Stubborn = "while true do pcall(function() while true do end end) end";
+
+    // 30 looks at the clock, so less than a limit of 50 and two of them more.
+    private const string Long = "for i = 1, 30000 do end ";
+
+    private static Lua New(LuaEngineOptions? options = null) =>
+        new((options ?? new LuaEngineOptions()) with { TimeLimit = TimeSpan.FromMilliseconds(50), Clock = new SteppingClock() });
+
+    [Theory]
+    [InlineData(Endless)]
+    [InlineData(Stubborn)]
+    [InlineData("while true do coroutine.wrap(function() while true do pcall(coroutine.yield) end end)() end")]
+    [InlineData("local t = setmetatable({}, { __index = function() while true do end end }) return pcall(function() return t.x end)")]
+    [InlineData("string.gsub(('x'):rep(100), 'x', function() while true do end end)")]
+    public void A_script_that_runs_too_long_is_stopped(string source)
+    {
+        var lua = New();
+        var function = lua.Compile(source);
+        var e = Assert.Throws<LuaTimeLimitException>(() => lua.Engine.Call(function));
+        Assert.Equal(TimeSpan.FromMilliseconds(50), e.Limit);
+        Assert.Equal("The script ran for longer than its time limit of 50 ms.", e.Message);
+        Assert.Throws<LuaTimeLimitException>(() => lua.Engine.TryCall(function, [], []));
+        Assert.Throws<LuaTimeLimitException>(() => lua.Engine.Invoke(function));
+        Assert.Throws<LuaTimeLimitException>(() => lua.Engine.CreateThread(function).Resume([], []));
+        Assert.Equal("1\n", lua.Run("print(1)"));
+    }
+
+    [Fact]
+    public void Each_call_from_the_host_has_all_of_the_time()
+    {
+        var lua = New();
+        var function = lua.Compile(Long);
+        var thread = lua.Engine.CreateThread(lua.Compile($"while true do {Long} coroutine.yield() end"));
+        for (var i = 0; i < 10; i++)
+        {
+            lua.Engine.Call(function);
+            thread.Resume([], []);
+        }
+    }
+
+    [Fact]
+    public void A_call_that_a_script_waits_for_is_part_of_its_time()
+    {
+        var lua = New();
+        var inner = lua.Compile(Long);
+        lua.Set("nested", lua.Engine.CreateFunction("nested", (ref LuaCallContext c) =>
+        {
+            c.Engine.Call(inner);
+            c.Engine.Load("return 1", "=x");
+            c.Engine.SetGlobal("x", 1);
+            return 0;
+        }));
+        Assert.Equal("", lua.Run("nested()"));
+        Assert.Throws<LuaTimeLimitException>(() => lua.Run("while true do nested() end"));
+    }
+
+    [Fact]
+    public void A_coroutine_shares_the_time_of_who_resumes_it()
+    {
+        var lua = New();
+        Assert.Throws<LuaTimeLimitException>(() => lua.Run($"for i = 1, 3 do coroutine.wrap(function() {Long} end)() end"));
+    }
+
+    [Fact]
+    public void A_tick_is_one_call()
+    {
+        var lua = New();
+        var scheduler = new LuaScheduler(lua.Engine);
+        lua.Engine.Open(scheduler);
+        var body = lua.Compile($"while true do wait(1) {Long} end");
+        scheduler.Start(body);
+        for (var i = 0; i < 5; i++)
+        {
+            scheduler.Tick(1);
+        }
+
+        scheduler.Start(body);
+        scheduler.Start(body);
+        Assert.Throws<LuaTimeLimitException>(() => scheduler.Tick(1));
+        scheduler.Tick(0); // the scheduler can go on: the job whose turn hadn't come has all of the time
+        Assert.Equal(2, scheduler.Count);
+    }
+
+    [Fact]
+    public void Finalizers_have_the_time_too()
+    {
+        // A stale start would stop the first one at its first look at the clock.
+        var lua = New();
+        var step = lua.Compile(Long);
+        lua.Engine.Call(lua.Compile($"n = 0 proxy = newproxy(true) getmetatable(proxy).__gc = function() {Long} n = n + 1 end proxy = nil"));
+        for (var i = 0; i < 5; i++)
+        {
+            lua.Engine.Call(step);
+        }
+
+        lua.Engine.Collect();
+        Assert.Equal(1, lua.Engine.GetGlobal<int>("n"));
+    }
+
+    [Fact]
+    public void Nothing_takes_the_hook()
+    {
+        var lua = New();
+        lua.Engine.Open(LuaLibraries.Debug);
+        Assert.Throws<InvalidOperationException>(() => lua.Engine.MainThread.SetHook(default, LuaHookMask.None));
+        Assert.Equal(
+            "false\ttest:1: the host's time limit uses the hook\n",
+            lua.Run("print(pcall(function() debug.sethook() end))"));
+        Assert.Throws<LuaTimeLimitException>(() => lua.Run("pcall(debug.sethook) coroutine.wrap(function() pcall(debug.sethook) while true do end end)()"));
+    }
+
+    [Fact]
+    public void Without_a_limit_no_clock_is_read_and_no_hook_is_set()
+    {
+        var engine = new LuaEngine(new LuaEngineOptions { Clock = new BrokenClock() });
+        engine.Run("for i = 1, 5000 do end");
+        Assert.Equal(LuaHookMask.None, engine.MainThread.GetHook().Mask);
+    }
+
+    private sealed class BrokenClock : TimeProvider
+    {
+        public override long GetTimestamp() => throw new InvalidOperationException();
+    }
+
+    [Fact]
+    public void Entering_under_a_limit_allocates_nothing()
+    {
+        var engine = New().Engine;
+        LuaValue function = engine.LoadOrThrow("return 1", "=f");
+        for (var i = 0; i < 100; i++)
+        {
+            engine.Call(function);
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; i++)
+        {
+            engine.Call(function);
+        }
+
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void A_limit_must_be_positive(int milliseconds) =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => new LuaEngine(new LuaEngineOptions { TimeLimit = TimeSpan.FromMilliseconds(milliseconds) }));
+
+    [Fact]
+    public void There_must_be_a_clock() =>
+        Assert.Throws<ArgumentNullException>(() => new LuaEngine(new LuaEngineOptions { Clock = null! }));
+}

@@ -24,15 +24,19 @@ public partial class Player
 }
 ```
 
-The engine makes one of each binding. `ToLua` turns an object into a value to pass to a script or put in a table:
+Give scripts an object as a global:
 
 ```csharp
 var engine = new LuaEngine();
 var player = new Player();
-engine.Globals[engine.CreateString("player")] = engine.Binding<Player.LuaBinding>().ToLua(player);
-var chunk = (LuaLoadResult.Loaded)engine.Load("player.health = 5 player:heal(3) return player.health", "=sample");
-Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 8
+engine.SetGlobal("player", player);
+LuaValue health = engine.Run("player.health = 5 player:heal(3) return player.health");
+Console.WriteLine(health.AsNumber()); // 8
 ```
+
+`Invoke`, `GetGlobal<Player>` and `c.Argument<Player>(i)` take and give the class too, and nothing has to be registered. For a
+`LuaValue`, to put in a table for example, write `engine.Binding<Player.LuaBinding>().ToLua(player)`. The engine makes one of
+each binding.
 
 - **Names are snake_case to scripts:** `MaxHealth` is `max_health`. `[LuaMember("hp")]` gives another name, and
   `[assembly: LuaNaming(LuaNaming.AsDeclared)]` or `CamelCase` another rule.
@@ -46,7 +50,9 @@ Console.WriteLine(engine.Call(chunk.Function).AsNumber()); // 8
 - **A method can take `ref LuaCallContext`** alone and return its number of results, to read any arguments itself.
 - **What can't be bound is a build error** at the member.
 
-For a class you can't change, mark a partial class as its binding:
+## Bind a class you can't change
+
+Mark a partial class as the binding of the other:
 
 ```csharp
 [LuaBinding(typeof(Version))]
@@ -62,9 +68,13 @@ public sealed partial class VersionBinding
 }
 ```
 
+The class doesn't know this binding, so register it: `engine.RegisterBinding<Version, VersionBinding>()`. Then `SetGlobal`,
+`GetGlobal`, `Invoke` and `c.Argument<Version>(i)` take and give a `Version`.
+
 `Extends = typeof(...)` names the binding of a base class, whose members this one then adds to. To **hide** members from some
 scripts, use a second binding that extends nothing: a binding accepts the objects of those that extend it, so a script could
-get back what one of them left out.
+get back what one of them left out. Give scripts the object as `engine.Binding<ThatBinding>().ToLua(value)`, which `SetGlobal`
+takes: with the object itself, `SetGlobal` uses the class's own binding, and shows everything.
 
 ## Overloads and other parameters
 
@@ -95,16 +105,15 @@ public partial class Shop
 
 ```csharp
 var engine = new LuaEngine();
-engine.Globals[engine.CreateString("shop")] = engine.Binding<Shop.LuaBinding>().ToLua(new Shop());
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+engine.SetGlobal("shop", new Shop());
+LuaValue answers = engine.Run(
     """
     local found, price = shop:try_get_price("rope")
     local prices = { 3, 1, 2 }
     shop:sort(prices)
     return shop:find(2) .. ", " .. shop:find("rope") .. ", " .. price .. ", " .. shop:pack("box", "a", "b") .. ", " .. prices[1]
-    """,
-    "=sample");
-Console.WriteLine(engine.Call(chunk.Function).AsString()); // shelf 2, 1 rope, 1.5, box: a+b, 1
+    """);
+Console.WriteLine(answers.AsString()); // shelf 2, 1 rope, 1.5, box: a+b, 1
 ```
 
 - **The narrowest overload that takes the arguments is called,** wherever it is declared: `int` before `long` before
@@ -170,17 +179,16 @@ public partial class Caster
 
 ```csharp
 var engine = new LuaEngine();
-engine.Globals[engine.CreateString("Spell")] = engine.Binding<Spell.LuaBinding>().ClassObject;
-engine.Globals[engine.CreateString("Element")] = ElementLua.CreateTable(engine);
-engine.Globals[engine.CreateString("caster")] = engine.Binding<Caster.LuaBinding>().ToLua(new Caster());
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+engine.SetGlobal("Spell", engine.Binding<Spell.LuaBinding>().ClassObject);
+engine.SetGlobal("Element", ElementLua.CreateTable(engine));
+engine.SetGlobal("caster", new Caster());
+LuaValue result = engine.Run(
     """
     local dark = Spell.new(Element.dark_matter, 3)
     local both = Spell.combine(dark, caster:get(Spell))
     return both.power .. " of " .. Spell.max_power .. ", " .. caster:get("string")
-    """,
-    "=sample");
-Console.WriteLine(engine.Call(chunk.Function).AsString()); // 7 of 9, a wand
+    """);
+Console.WriteLine(result.AsString()); // 7 of 9, a wand
 ```
 
 - **Static members are called with a dot.** Objects don't have them, and a derived class's object doesn't have its base's.
@@ -232,8 +240,8 @@ public partial class Boss
 var engine = new LuaEngine(new LuaEngineOptions { HandlerError = e => Console.WriteLine("script: " + e.Message) });
 engine.Open(LuaLibraries.Safe);
 var boss = new Boss();
-engine.Globals[engine.CreateString("boss")] = engine.Binding<Boss.LuaBinding>().ToLua(boss);
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+engine.SetGlobal("boss", boss);
+LuaValue log = engine.Run(
     """
     local log = "hit for"
     local function on_damaged(amount) log = log .. " " .. amount end
@@ -242,9 +250,8 @@ var chunk = (LuaLoadResult.Loaded)engine.Load(
     boss:remove_damaged(on_damaged)
     boss:add_damaged(function() error("no more", 0) end)
     return boss:check(function(health) return health == 7 end) and log
-    """,
-    "=sample");
-Console.WriteLine(engine.Call(chunk.Function).AsString()); // hit for 3
+    """);
+Console.WriteLine(log.AsString()); // hit for 3
 boss.Hit(1); // script: no more
 engine.Dispose();
 boss.Hit(1); // the script's handler is gone
@@ -256,8 +263,8 @@ boss.Hit(1); // the script's handler is gone
   type. Without it they are thrown to the code that raised the event, and the handlers after it aren't called. If a handler
   raises another event, an error in that one's handlers is the first handler's error, which it can catch with `pcall`.
 - **Disposing the engine takes its handlers off the events,** so a mod can be reloaded while your objects live on. A delegate
-  you kept yourself does nothing from then on. An object to which scripts added more than 16,384 handlers keeps them, as
-  taking them off could take hours. They do nothing either, and nor do those added through a view object that is gone.
+  you kept yourself does nothing from then on, while calling a `LuaFunction` throws an `ObjectDisposedException`. An object to
+  which scripts added more than 16,384 handlers keeps them, as taking them off could take hours. They do nothing either, and nor do those added through a view object that is gone.
 - **A handler and all that its function holds count against `MaxMemory`** for as long as .NET has the delegate. An event
   that holds its handlers weakly loses a script's: nothing else keeps them.
 - **The same function gives an equal delegate** for parameters of one type in one class, so an `Off(callback)` of your own
@@ -287,7 +294,6 @@ boss.Hit(1); // the script's handler is gone
   into the other.
 - **With `MaxMemory` or a count hook,** where a script that is given objects is stopped can differ between runs by a little,
   as with weak tables: it depends on when .NET collects.
-- **`engine.RegisterBinding<Player, Player.LuaBinding>()`** lets `Invoke` and `c.Argument<Player>(i)` take and give the type.
 
 `engine.CreateUserdata(value)` wraps an object that scripts only pass around.
 
@@ -342,6 +348,7 @@ public sealed class DoorBinding : LuaObjectBinding<Door>, ILuaBinding<DoorBindin
 }
 ```
 
+- **Register it** as any binding that isn't generated with its class: `engine.RegisterBinding<Door, DoorBinding>()`.
 - **For a collection, override `GetItem` and `SetItem`,** which get the keys that aren't members' names.
 - **For the class object,** call `DefineStaticMethod` and `DefineStaticProperty`, and override `GetStaticProperty` and
   `SetStaticProperty`. A constructor is a static method named `new`. Argument 0 is the first one a script passes.

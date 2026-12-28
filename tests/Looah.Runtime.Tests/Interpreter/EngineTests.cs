@@ -9,9 +9,9 @@ public sealed class EngineTests
         var a = TestLua.Engine();
         var b = TestLua.Engine();
         a.SetTypeMetatable(LuaType.String, a.CreateTable());
-        a.Run("shared = 1");
-        Assert.True(a.Run("return shared")[0] == 1);
-        Assert.True(b.Run("return shared")[0].IsNil);
+        a.RunAll("shared = 1");
+        Assert.True(a.RunAll("return shared")[0] == 1);
+        Assert.True(b.RunAll("return shared")[0].IsNil);
         Assert.Null(b.GetTypeMetatable(LuaType.String));
     }
 
@@ -79,7 +79,7 @@ public sealed class EngineTests
         });
         engine.Globals[engine.CreateString("raise")] =
             engine.CreateFunction("raise", static (ref LuaCallContext c) => throw new LuaException(c.Engine.CreateString("host")));
-        engine.Run("""
+        engine.RunAll("""
             local runs = 0
             local function handler(m) runs = runs + 1 return "handled " .. m end
             local function fail() raise() end
@@ -123,7 +123,7 @@ public sealed class EngineTests
     public void Calls_report_every_result_and_fill_what_fits()
     {
         var engine = TestLua.Engine();
-        var f = engine.Run("return function() return 1, 2, 3, 4, 5 end")[0];
+        var f = engine.RunAll("return function() return 1, 2, 3, 4, 5 end")[0];
         var results = new LuaValue[2];
         Assert.Equal(5, engine.Call(f, [], results));
         Assert.True(results[0] == 1 && results[1] == 2);
@@ -134,7 +134,7 @@ public sealed class EngineTests
     public void Repeated_calls_allocate_nothing()
     {
         var engine = TestLua.Engine();
-        var add = engine.Run("return function(a, b) return a + b end")[0];
+        var add = engine.RunAll("return function(a, b) return a + b end")[0];
         var results = new LuaValue[1];
         for (var i = 0; i < 100; i++)
         {
@@ -166,7 +166,7 @@ public sealed class EngineTests
     {
         var engine = TestLua.Engine();
         engine.Globals[engine.CreateString("twice")] = engine.CreateFunction("twice", static (ref LuaCallContext c) => c.Return(c.CheckNumber(0) * 2));
-        var f = engine.Run("return function(n) local s = 0 for i = 1, n do s = s + twice(i) end return s end")[0];
+        var f = engine.RunAll("return function(n) local s = 0 for i = 1, n do s = s + twice(i) end return s end")[0];
         engine.Call(f, 100);
         var before = GC.GetAllocatedBytesForCurrentThread();
         var r = engine.Call(f, 10_000);
@@ -178,7 +178,7 @@ public sealed class EngineTests
     public void Fib_allocates_nothing()
     {
         var engine = TestLua.Engine();
-        var fib = engine.Run("local function fib(n) if n < 2 then return n end return fib(n - 1) + fib(n - 2) end return fib")[0];
+        var fib = engine.RunAll("local function fib(n) if n < 2 then return n end return fib(n - 1) + fib(n - 2) end return fib")[0];
         engine.Call(fib, 20);
         var before = GC.GetAllocatedBytesForCurrentThread();
         var r = engine.Call(fib, 25);
@@ -224,7 +224,7 @@ public sealed class EngineTests
         var engine = TestLua.Engine();
         var t = engine.CreateTable();
         engine.Globals[engine.CreateString("obj")] = t;
-        var e = Assert.Throws<LuaException>(() => engine.Run("error(obj)"));
+        var e = Assert.Throws<LuaException>(() => engine.RunAll("error(obj)"));
         Assert.True(e.Value == t);
         Assert.Equal("(error object is a table value)", e.Message);
     }
@@ -235,7 +235,7 @@ public sealed class EngineTests
         var engine = TestLua.Engine();
         var boom = new FormatException("boom");
         engine.Globals[engine.CreateString("fail")] = engine.CreateFunction("fail", (ref LuaCallContext c) => throw boom);
-        var e = Assert.Throws<LuaException>(() => engine.Run("local x = 1\nfail()"));
+        var e = Assert.Throws<LuaException>(() => engine.RunAll("local x = 1\nfail()"));
         Assert.Same(boom, e.InnerException);
         Assert.Equal("boom", e.Message);
         Assert.Contains("[C]: in function 'fail'", e.LuaTraceback);
@@ -248,7 +248,7 @@ public sealed class EngineTests
         var engine = TestLua.Engine();
         // Claiming more results than were pushed is a host bug that looah reports outside Lua.
         engine.Globals[engine.CreateString("liar")] = engine.CreateFunction("liar", static (ref LuaCallContext c) => 1000);
-        Assert.Throws<InvalidOperationException>(() => engine.Run("return pcall(liar)"));
+        Assert.Throws<InvalidOperationException>(() => engine.RunAll("return pcall(liar)"));
         Assert.Equal("1", engine.Eval("return 1"));
     }
 
@@ -257,22 +257,22 @@ public sealed class EngineTests
     {
         var engine = TestLua.Engine();
         engine.Globals[engine.CreateString("oom")] = engine.CreateFunction("oom", static (ref LuaCallContext c) => throw new OutOfMemoryException());
-        Assert.Throws<OutOfMemoryException>(() => engine.Run("return pcall(oom)"));
+        Assert.Throws<OutOfMemoryException>(() => engine.RunAll("return pcall(oom)"));
     }
 
     [Fact]
     public void TryCall_returns_the_error_and_runs_the_handler_before_unwinding()
     {
         var engine = TestLua.Engine();
-        var f = engine.Run("return function(x) local t = nil return t.x end")[0];
-        var handler = engine.Run("return function(m) return 'handled: ' .. m end")[0];
+        var f = engine.RunAll("return function(x) local t = nil return t.x end")[0];
+        var handler = engine.RunAll("return function(m) return 'handled: ' .. m end")[0];
         var results = new LuaValue[1];
         var r = engine.TryCall(f, [1], results, handler);
         Assert.False(r.Succeeded);
         Assert.Equal("handled: test:1: attempt to index local 't' (a nil value)", TestLua.Show(r.Error));
         Assert.Contains("stack traceback:", r.Exception!.LuaTraceback);
 
-        var ok = engine.TryCall(engine.Run("return function(a) return a, a end")[0], [3], results);
+        var ok = engine.TryCall(engine.RunAll("return function(a) return a, a end")[0], [3], results);
         Assert.True(ok.Succeeded);
         Assert.Equal(2, ok.Count);
         Assert.True(results[0] == 3);
@@ -291,7 +291,7 @@ public sealed class EngineTests
             """);
         Assert.Equal("false\ttest:3: at 1000\t0", r);
         Assert.Equal("2", engine.Eval("return 1 + 1"));
-        Assert.Throws<LuaException>(() => engine.Run("error('x')"));
+        Assert.Throws<LuaException>(() => engine.RunAll("error('x')"));
         Assert.Equal("ok", engine.Eval("return 'ok'"));
     }
 
@@ -320,12 +320,12 @@ public sealed class EngineTests
             release.Wait(TestContext.Current.CancellationToken);
             return c.Return(c.Engine.CreateString("first"));
         });
-        var f = engine.Run("return function() return wait() end")[0];
+        var f = engine.RunAll("return function() return wait() end")[0];
         LuaValue firstResult = default;
         var first = new Thread(() => firstResult = engine.Call(f));
         first.Start();
         inside.Wait(TestContext.Current.CancellationToken);
-        Assert.Throws<InvalidOperationException>(() => engine.Run("return 1"));
+        Assert.Throws<InvalidOperationException>(() => engine.RunAll("return 1"));
         release.Set();
         first.Join();
         Assert.Equal("first", TestLua.Show(firstResult));
@@ -352,7 +352,7 @@ public sealed class EngineTests
         var results = new LuaValue[2];
         Assert.Equal(2, engine.Call(pcall, [error, engine.CreateString("x")], results));
         Assert.Equal("false x", TestLua.Show(results[0]) + " " + TestLua.Show(results[1]));
-        Assert.Equal(2, engine.Call(pcall, [engine.Run("return function() return 7 end")[0]], results));
+        Assert.Equal(2, engine.Call(pcall, [engine.RunAll("return function() return 7 end")[0]], results));
         Assert.True(results[0] == true && results[1] == 7);
     }
 }

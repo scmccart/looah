@@ -180,6 +180,7 @@ public sealed class LuaThread : LuaObject
     /// <paramref name="mask"/> has <see cref="LuaHookMask.Count"/> and <paramref name="count"/> isn't positive, or has
     /// bits that name no event.
     /// </exception>
+    /// <exception cref="InvalidOperationException">The engine has a <see cref="LuaEngineOptions.TimeLimit"/>, which uses the hook.</exception>
     /// <remarks>
     /// Call it on the thread that drives the engine: from the host before or between calls, or from a
     /// .NET function or hook the script runs. It is not a watchdog that another OS thread can use to stop a running
@@ -193,6 +194,11 @@ public sealed class LuaThread : LuaObject
     // called, one that then continues with LuaCallContext.CallThen, and a .NET metamethod.
     public void SetHook(LuaValue function, LuaHookMask mask, int count = 0, bool inherited = true)
     {
+        if (Engine.HookIsTimeLimit)
+        {
+            throw new InvalidOperationException("The engine's time limit uses the hook, so it can't be set.");
+        }
+
         if (!function.IsNil && !function.IsFunction)
         {
             throw new ArgumentException("A hook must be a function or nil.", nameof(function));

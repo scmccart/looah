@@ -398,6 +398,11 @@ internal sealed class DebugLibrary : LuaLibrary
     // with an empty mask, for gethook (ldblib's hook table).
     private static int SetHook(ref LuaCallContext c)
     {
+        if (c.Engine.Options.TimeLimit is not null)
+        {
+            c.ThrowError("the host's time limit uses the hook");
+        }
+
         var arg = ThreadArgument(ref c, out var thread);
         LuaValue function = default;
         var mask = LuaHookMask.None;

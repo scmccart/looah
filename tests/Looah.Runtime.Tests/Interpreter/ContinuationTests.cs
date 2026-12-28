@@ -131,7 +131,7 @@ public class ContinuationTests
     public void Protected_calls_through_a_continuation_allocate_nothing()
     {
         var engine = Engine();
-        var run = engine.Run(
+        var run = engine.RunAll(
             """
             local function ok() return 1 end
             return function() for i = 1, 1000 do protect(ok) end end
@@ -149,11 +149,11 @@ public class ContinuationTests
         var engine = Engine();
         var protect = engine.Globals[engine.CreateString("protect")];
         var results = new LuaValue[3];
-        var add = engine.Run("return function(a, b) return a + b end")[0];
+        var add = engine.RunAll("return function(a, b) return a + b end")[0];
         Assert.Equal(2, engine.Call(protect, [add, 2, 3], results));
         Assert.Equal("true 5", $"{results[0]} {results[1]}");
 
-        var fail = engine.Run("return function() error('no', 0) end")[0];
+        var fail = engine.RunAll("return function() error('no', 0) end")[0];
         Assert.Equal(2, engine.Call(protect, [fail], results));
         Assert.Equal("false no", $"{results[0]} {results[1]}");
     }
@@ -186,8 +186,8 @@ public class ContinuationTests
             return 0;
         });
         engine.Globals[engine.CreateString("claims")] = engine.CreateFunction("claims", static (ref LuaCallContext c) => LuaCallContext.Continue);
-        Assert.Throws<InvalidOperationException>(() => engine.Run("forgot(print)"));
-        Assert.Throws<InvalidOperationException>(() => engine.Run("claims()"));
+        Assert.Throws<InvalidOperationException>(() => engine.RunAll("forgot(print)"));
+        Assert.Throws<InvalidOperationException>(() => engine.RunAll("claims()"));
 
         // The engine still works.
         Assert.Equal("true\t1", engine.Eval("return protect(function() return 1 end)"));

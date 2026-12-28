@@ -38,7 +38,7 @@ public sealed class CollectionTests
             checks++;
             return 0;
         });
-        engine.Run(source);
+        engine.RunAll(source);
         Assert.Equal(1, checks);
     }
 

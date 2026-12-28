@@ -32,7 +32,7 @@ public sealed class ContainmentTests
     public void Uncaught_stack_overflow_reaches_the_host_and_the_engine_recovers() => OnSmallStack(() =>
     {
         var engine = TestLua.Engine();
-        var e = Assert.Throws<LuaException>(() => engine.Run("local function f() return 1 + f() end f()"));
+        var e = Assert.Throws<LuaException>(() => engine.RunAll("local function f() return 1 + f() end f()"));
         Assert.Equal("test:1: stack overflow", e.Message);
         Assert.Contains("...", e.LuaTraceback);
         Assert.Equal("3", engine.Eval("return 1 + 2"));
@@ -52,7 +52,7 @@ public sealed class ContainmentTests
     public void An_error_after_a_long_chain_of_nil_tests_is_an_ordinary_one() => OnSmallStack(() =>
     {
         var chain = string.Concat(Enumerable.Repeat("g == nil and ", 30_000));
-        var e = Assert.Throws<LuaException>(() => TestLua.Engine().Run("return (" + chain + "g).x"));
+        var e = Assert.Throws<LuaException>(() => TestLua.Engine().RunAll("return (" + chain + "g).x"));
         Assert.Equal("test:1: attempt to index a nil value", e.Message);
     });
 

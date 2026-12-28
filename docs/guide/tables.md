@@ -19,22 +19,22 @@ public partial class Level
 public readonly partial record struct Spawn(string Kind, double X, double Y, int Count = 1);
 ```
 
-Register it to use the type in calls. A configuration file is then a chunk that returns a table:
+Register it to use the type in calls and globals. A configuration file is then a chunk that returns a table:
 
 ```csharp
 var engine = new LuaEngine();
 engine.RegisterMarshaler<Level, Level.LuaShape>();
-var file = (LuaLoadResult.Loaded)engine.Load("return { name = 'Cave', spawns = { { kind = 'bat', x = 1, y = 2 } } }", "=cave");
-Level level = engine.Invoke<Level>(file.Function);
+LuaFunction file = engine.LoadOrThrow("return { name = 'Cave', spawns = { { kind = 'bat', x = 1, y = 2 } } }", "@cave.lua");
+Level level = engine.Invoke<Level>(file);
 Console.WriteLine($"{level.Name} {level.Width} {level.Spawns[0].Kind}"); // Cave 80 bat
-var wrong = (LuaLoadResult.Loaded)engine.Load("return { name = 'Cave', spawns = { { kind = 'bat', x = 1 } } }", "=wrong");
+LuaFunction wrong = engine.LoadOrThrow("return { name = 'Cave', spawns = { { kind = 'bat', x = 1 } } }", "@mine.lua");
 try
 {
-    engine.Invoke<Level>(wrong.Function);
+    engine.Invoke<Level>(wrong);
 }
 catch (LuaException e)
 {
-    Console.WriteLine(e.Message); // result #1 of main chunk wrong: 'spawns[1].y' is nil: a number was expected
+    Console.WriteLine(e.Message); // result #1 of main chunk mine.lua: 'spawns[1].y' is nil: a number was expected
 }
 ```
 
@@ -88,12 +88,12 @@ public sealed partial class Position
 
 ```csharp
 var engine = new LuaEngine();
-var script = (LuaLoadResult.Loaded)engine.Load("unit = { name = 'Ada', level = 7, at = { x = 1, y = 2 } } return unit", "=unit");
-var unit = new UnitView(engine, engine.Invoke<LuaTable>(script.Function));
+engine.Run("unit = { name = 'Ada', level = 7, at = { x = 1, y = 2 } }");
+var unit = new UnitView(engine, engine.GetGlobal<LuaTable>("unit"));
 unit.Level++;
 unit.At.X = 5;
-var check = (LuaLoadResult.Loaded)engine.Load("return unit.level + unit.at.x", "=check");
-Console.WriteLine($"{unit.Name} {unit.Title ?? "no title"} {engine.Invoke<double>(check.Function)}"); // Ada no title 13
+LuaValue sum = engine.Run("return unit.level + unit.at.x");
+Console.WriteLine($"{unit.Name} {unit.Title ?? "no title"} {sum}"); // Ada no title 13
 ```
 
 - **Each use of a property reads or writes the table,** with names as for bindings; `[LuaMember("name")]` gives another.
@@ -129,15 +129,15 @@ public interface IEnemy
 var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
 engine.RegisterContract<IEnemy, IEnemyLua>();
-var script = (LuaLoadResult.Loaded)engine.Load(
+LuaFunction script = engine.LoadOrThrow(
     """
     local Goblin = {}
     Goblin.__index = Goblin
     function Goblin:score(distance, target) return self.greed / distance + #target end
     return setmetatable({ name = "Grub", greed = 10 }, Goblin)
     """,
-    "=goblin");
-IEnemy enemy = engine.Invoke<IEnemy>(script.Function);
+    "@goblin.lua");
+IEnemy enemy = engine.Invoke<IEnemy>(script);
 enemy.OnTick(0.1);
 Console.WriteLine($"{enemy.Name} {enemy.Score(5, "you")}"); // Grub 5
 ```
@@ -183,17 +183,15 @@ public partial class Camp
 ```csharp
 var engine = new LuaEngine();
 var camp = new Camp();
-engine.Globals[engine.CreateString("camp")] = engine.Binding<Camp.LuaBinding>().ToLua(camp);
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+engine.SetGlobal("camp", camp);
+engine.Run(
     """
     local notes, stock = camp.notes, camp.stock
     notes[#notes + 1] = "rained"            -- or notes:insert("rained")
     stock.rope = stock.rope + 1
     stock.lamp = nil                        -- removes the entry
     for i, note in notes:iter() do stock[note] = i end
-    """,
-    "=sample");
-engine.Call(chunk.Function);
+    """);
 Console.WriteLine($"{string.Join(", ", camp.Notes)}; {string.Join(", ", camp.Stock)}"); // arrived, rained; [rope, 3], [arrived, 1], [rained, 2]
 ```
 

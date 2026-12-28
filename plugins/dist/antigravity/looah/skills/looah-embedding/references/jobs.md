@@ -18,14 +18,14 @@ var file = new TaskCompletionSource<int>();
 var engine = new LuaEngine(new LuaEngineOptions { HandlerError = e => Console.WriteLine("script: " + e.Message) });
 var scheduler = new LuaScheduler(engine);
 engine.Open(new World(name => file.Task), scheduler);
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+LuaFunction script = engine.LoadOrThrow(
     """
     local enemies = world.load_level("forest") -- until the task is done
     wait(2)                                    -- until two seconds have passed
     return enemies
     """,
-    "=sample");
-Task<int> intro = scheduler.RunAsync<int>(chunk.Function);
+    "@intro.lua");
+Task<int> intro = scheduler.RunAsync<int>(script);
 scheduler.Tick(0.5);  // once a frame, with the time since the last one
 file.SetResult(3);    // any thread may complete a task
 scheduler.Tick(0.5);  // now the script goes on, and sleeps
@@ -42,7 +42,9 @@ Console.WriteLine(intro.Result); // 3
 - **After `await scheduler.RunAsync(…)`,** code may run on the thread pool, where it must not use the engine.
 - **Only jobs can wait.** Elsewhere, also in a coroutine that a script made, a method whose task isn't done raises "can only wait in a scheduled coroutine".
 - **`LuaJob.Stop()`** ends a job. Disposing the scheduler or the engine stops all.
-- **Set the hook of a time limit before starting jobs,** which inherit it, and renew the limit before each `Tick`. See the `looah-sandboxing` skill.
+- **With `LuaEngineOptions.TimeLimit`,** each `Tick`, `RunPending`, `Start` and `RunAsync` has the whole limit, and the jobs it runs share it. The job
+  that is running when it is up is stopped, though others used the time. Be ready to catch `LuaTimeLimitException` there. See the
+  `looah-sandboxing` skill.
 
 ## Coroutines by hand
 
@@ -51,8 +53,8 @@ For a script that yields once a frame, without a scheduler:
 ```csharp
 var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
-var script = (LuaLoadResult.Loaded)engine.Load("for i = 1, 3 do coroutine.yield(i * 10) end return 'done'", "=sample");
-LuaThread thread = engine.CreateThread(script.Function);
+LuaFunction script = engine.LoadOrThrow("for i = 1, 3 do coroutine.yield(i * 10) end return 'done'", "@steps.lua");
+LuaThread thread = engine.CreateThread(script);
 Span<LuaValue> results = new LuaValue[1];
 while (thread.Status == LuaThreadStatus.Suspended)
 {

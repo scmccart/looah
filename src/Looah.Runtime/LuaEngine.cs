@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using Looah.Frontend;
 using Looah.Frontend.Ir;
@@ -28,6 +29,9 @@ public sealed partial class LuaEngine : IDisposable, ILuaLibrarySupport
 
     private readonly LuaTable?[] _typeMetatables = new LuaTable?[8];
     private readonly List<IDisposable> _owned = [];
+    private readonly TimeLimiter? _timeLimiter;
+    private readonly bool _countsEntries;
+    private bool _guarded;   // _countsEntries or _disposed: what EnterChecked tests
     private bool _disposed;
     private int _nesting;
     private int _owner;
@@ -55,7 +59,18 @@ public sealed partial class LuaEngine : IDisposable, ILuaLibrarySupport
         MainThread = new LuaThread(this);
         Current = MainThread;
         Random = new LuaRandom(Options.RandomSeed);
+        if (Options.TimeLimit is { } limit)
+        {
+            var limiter = new TimeLimiter(limit, Options.Clock);
+            limiter.Watch(this);
+            _timeLimiter = limiter;   // from now on nothing sets a hook
+        }
+
+        _guarded = _countsEntries = Options.CheckedMode || _timeLimiter is not null;
     }
+
+    /// <summary>Whether the threads' hook is the time limit's, which nothing may replace (<see cref="LuaThread.SetHook"/>).</summary>
+    internal bool HookIsTimeLimit => _timeLimiter is not null;
 
     // The roots of a measurement; library state is added through AddMemoryHolder.
     internal void MeasureRoots(MemoryTrace trace)
@@ -150,7 +165,14 @@ public sealed partial class LuaEngine : IDisposable, ILuaLibrarySupport
     /// Takes the scripts' functions off the host's events, after which a delegate of one does nothing. Then disposes
     /// everything given to <see cref="Own"/>, once each, the last given first. Disposing again does nothing.
     /// </summary>
-    /// <remarks>If several throw, the first exception is rethrown after all of that is done.</remarks>
+    /// <remarks>
+    /// <para>
+    /// From then on, also while it disposes what it was given, loading a script, calling a function, resuming a coroutine,
+    /// <see cref="SetGlobal"/> and <see cref="GetGlobal"/> throw <see cref="ObjectDisposedException"/>. Values and tables that
+    /// the host still has can be read. A script that is running, whose function disposed the engine, runs on to its end.
+    /// </para>
+    /// <para>If several throw, the first exception is rethrown after all of that is done.</para>
+    /// </remarks>
     public void Dispose()
     {
         if (_disposed)
@@ -158,7 +180,7 @@ public sealed partial class LuaEngine : IDisposable, ILuaLibrarySupport
             return;
         }
 
-        _disposed = true;
+        _disposed = _guarded = true;
         CompiledRoom?.Close();
         Handlers.DetachAll();  // first, as the accessors that take them off may raise events
         var first = Subscriptions.RemoveAll();
@@ -906,26 +928,52 @@ public sealed partial class LuaEngine : IDisposable, ILuaLibrarySupport
         }
     }
 
-    internal void EnterChecked()
+    /// <summary>
+    /// .NET code enters the engine, to run Lua or change what it uses; <see cref="ExitChecked"/> must follow. Checks the
+    /// thread in checked mode, and starts the time limit when no other entry is in progress: then the caller is the host.
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">The engine is disposed and runs no script, unless <paramref name="evenDisposed"/>.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void EnterChecked(bool evenDisposed = false)
     {
-        if (!Options.CheckedMode)
+        if (_guarded)
+        {
+            EnterGuarded(evenDisposed);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void EnterGuarded(bool evenDisposed)
+    {
+        // A script that was running then runs on to its end, and with it what its functions call.
+        ObjectDisposedException.ThrowIf(_disposed && !evenDisposed && !IsRunning, this);
+        if (!_countsEntries)
         {
             return;
         }
 
-        var id = Environment.CurrentManagedThreadId;
-        var owner = Interlocked.CompareExchange(ref _owner, id, 0);
-        if (owner != 0 && owner != id)
+        if (Options.CheckedMode)
         {
-            throw new InvalidOperationException("The Lua engine is in use on another thread. Engines are not thread-safe.");
+            var id = Environment.CurrentManagedThreadId;
+            var owner = Interlocked.CompareExchange(ref _owner, id, 0);
+            if (owner != 0 && owner != id)
+            {
+                throw new InvalidOperationException("The Lua engine is in use on another thread. Engines are not thread-safe.");
+            }
+        }
+
+        if (_entries == 0)
+        {
+            _timeLimiter?.Renew();
         }
 
         _entries++;
     }
 
+    // _countsEntries never changes, so an entry that was counted is counted out though the engine was disposed meanwhile.
     internal void ExitChecked()
     {
-        if (Options.CheckedMode && --_entries == 0)
+        if (_countsEntries && --_entries == 0)
         {
             Volatile.Write(ref _owner, 0);
         }

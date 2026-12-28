@@ -41,7 +41,8 @@ internal abstract class LuaConverter<T>
 /// <see cref="string"/> as UTF-8 strings; enums, as numbers of their underlying type; <see cref="Nullable{T}"/> of
 /// each of these value types, with null as nil; and looah's own <see cref="LuaValue"/>, <see cref="LuaString"/>,
 /// <see cref="LuaTable"/>, <see cref="LuaFunction"/>, <see cref="LuaThread"/>, <see cref="LuaUserdata"/> and
-/// <see cref="LuaObject"/>. Other types convert as the engine was told to with <see cref="LuaEngine.RegisterMarshaler"/> or
+/// <see cref="LuaObject"/>. So is a class marked <see cref="LuaObjectAttribute"/>, whose objects know their binding. Other types
+/// convert as the engine was told to with <see cref="LuaEngine.RegisterMarshaler"/> or
 /// <see cref="LuaEngine.RegisterBinding"/>.
 /// </para>
 /// <para>

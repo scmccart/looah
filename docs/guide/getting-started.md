@@ -29,21 +29,22 @@ Everything you need is in one namespace, so start each file with `using Looah;`.
 ```csharp
 using var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
-var hello = (LuaLoadResult.Loaded)engine.Load("return ('hello '):rep(2) .. 'world'", "=hello");
-Console.WriteLine(engine.Call(hello.Function).AsString()); // hello hello world
+LuaValue greeting = engine.Run("return ('hello '):rep(2) .. 'world'", "hello.lua");
+Console.WriteLine(greeting.AsString()); // hello hello world
 ```
 
-- **`LuaEngine`** is one Lua state, with its own globals. Use it from one thread at a time, and dispose it at the end.
+- **`LuaEngine`** is one Lua state, with its own globals. Use it from one thread at a time, and dispose it at the end. After that
+  it runs nothing more.
 - **`Open`** adds libraries. A new engine has none, not even `print`. `LuaLibraries.Safe` has those that reach nothing outside.
 - **`print` writes nowhere** until you say where, since a game rarely has a console. For one, make the engine with
   `new LuaEngine(new LuaEngineOptions { Output = new LuaStreamOutput(Console.OpenStandardOutput()) })`.
-- **`Load`** compiles. It returns `Loaded` with a function, or `Rejected` with the syntax error. The cast here is for scripts
-  that you know are right; the next sample handles both.
-- **`"=hello"`** is the name used in messages. For a file, write `"@hello.lua"`.
+- **`Run`** runs a script and returns its first result. `"hello.lua"` is the name used in messages. Any mistake of the script
+  is a `LuaException`.
 
 ## Handle a script's mistakes
 
-A script can have a syntax error, and it can fail while it runs. A host that runs other people's scripts handles both:
+A script can have a syntax error, and it can fail while it runs. `Run` throws for both. To tell them apart, use `Load`, which
+only compiles: it returns `Loaded` with a function, or `Rejected` with the syntax error.
 
 ```csharp
 using var engine = new LuaEngine();
@@ -52,8 +53,8 @@ foreach (var source in new[] { "return 1 +", "return missing.field" })
 {
     switch (engine.Load(source, "@mod.lua"))
     {
-        case LuaLoadResult.Loaded loaded:
-            LuaCallResult result = engine.TryCall(loaded.Function, [], []);
+        case LuaLoadResult.Loaded { Function: var main }:
+            LuaCallResult result = engine.TryCall(main, [], []);
             Console.WriteLine(result.Succeeded ? "fine" : result.Error);
             break;
         case LuaLoadResult.Rejected rejected:
@@ -66,7 +67,8 @@ foreach (var source in new[] { "return 1 +", "return missing.field" })
 // mod.lua:1: attempt to index global 'missing' (a nil value)
 ```
 
-`TryCall` returns the error, and `Call` throws it as a `LuaException`. See [Handle errors](scripts.md#handle-errors).
+`TryCall` returns the error, and `Call` throws it as a `LuaException`. `Load` takes the name as Lua does, with an `@` before
+a file's. See [Run a script](scripts.md#run-a-script) and [Handle errors](scripts.md#handle-errors).
 
 ## Give scripts an object
 
@@ -87,15 +89,15 @@ public partial class Hero
 }
 ```
 
-When you build, a source generator writes the nested class `LuaBinding`. It turns a `Hero` into a Lua value:
+When you build, a source generator writes the code that connects the class to Lua. Then a `Hero` can be a global:
 
 ```csharp
 using var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
 var hero = new Hero();
-engine.Globals[engine.CreateString("hero")] = engine.Binding<Hero.LuaBinding>().ToLua(hero);
-var quest = (LuaLoadResult.Loaded)engine.Load("hero:earn(20) return hero.name .. ' has ' .. hero.gold", "=quest");
-Console.WriteLine(engine.Call(quest.Function).AsString()); // Ada has 20
+engine.SetGlobal("hero", hero);
+LuaValue report = engine.Run("hero:earn(20) return hero.name .. ' has ' .. hero.gold", "quest.lua");
+Console.WriteLine(report.AsString()); // Ada has 20
 Console.WriteLine(hero.Gold); // 20
 ```
 
@@ -105,14 +107,14 @@ Scripts see `snake_case` names, call methods with a colon, and can't reach anyth
 
 ```csharp
 using var engine = new LuaEngine();
-var script = (LuaLoadResult.Loaded)engine.Load("function damage(base, armor) return base * 10 / (10 + armor) end", "=rules");
-engine.Call(script.Function); // runs the script, which defines the function
-LuaValue damage = engine.Globals[engine.CreateString("damage")];
+engine.Run("function damage(base, armor) return base * 10 / (10 + armor) end", "rules.lua"); // defines the function
+LuaFunction damage = engine.GetGlobal<LuaFunction>("damage");
 Console.WriteLine(engine.Invoke<double, double, double>(damage, 30, 5)); // 20
 ```
 
-The type arguments of `Invoke` are the parameters' types, then the result's. Look the function up once and keep the
-`LuaValue`, rather than looking it up for each call.
+The type arguments of `Invoke` are the parameters' types, then the result's. Look the function up once and keep it,
+rather than looking it up for each call. `GetGlobal` throws a `LuaException` if the script didn't define a function of that
+name.
 
 ## Where to go next
 

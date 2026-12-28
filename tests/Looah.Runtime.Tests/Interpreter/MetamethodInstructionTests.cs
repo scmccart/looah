@@ -44,7 +44,7 @@ public sealed class MetamethodInstructionTests
     public void A_Lua_metamethod_completes_the_instruction(string instruction, string @event, string script, string expected)
     {
         var engine = TestLua.Engine();
-        var metamethod = engine.Run(@event == "__newindex"
+        var metamethod = engine.RunAll(@event == "__newindex"
             ? "return function() rawset(seen_target, 'seen', 'ok') end"
             : "return function() return 'ok' end")[0];
         Assert.Equal(expected, Run(engine, @event, script, metamethod), StringComparer.Ordinal);
@@ -85,7 +85,7 @@ public sealed class MetamethodInstructionTests
 
         // For GETGLOBAL and SETGLOBAL the environment itself gets the metatable.
         g.Metatable = script.Contains("_global", StringComparison.Ordinal) ? mt : null;
-        var r = engine.Run(script);
+        var r = engine.RunAll(script);
         g.Metatable = null;
         return r.Length == 0 ? "" : TestLua.Show(r[0]);
     }

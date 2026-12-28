@@ -7,16 +7,14 @@ engine may run them, on the thread that uses it. So call `RunFinalizers` now and
 ```csharp
 var engine = new LuaEngine(new LuaEngineOptions { HandlerError = e => Console.WriteLine("script: " + e.Message) });
 engine.Open(LuaLibraries.Safe);
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+engine.Run(
     """
     local guard = newproxy(true)
     getmetatable(guard).__gc = function() closed = true end
-    """,
-    "=sample");
-engine.Call(chunk.Function);
+    """);
 engine.RunFinalizers();   // once a frame: runs those of what .NET has collected by itself, and costs nothing if there is none
 engine.Collect();         // has .NET collect now, and runs them too: for a loading screen
-Console.WriteLine(engine.Globals[engine.CreateString("closed")].AsBoolean()); // True
+Console.WriteLine(engine.GetGlobal<bool>("closed")); // True
 ```
 
 - **A scheduler's `Tick` and `RunPending` do it too,** after the jobs. So do `collectgarbage()` and
@@ -27,9 +25,9 @@ Console.WriteLine(engine.Globals[engine.CreateString("closed")].AsBoolean()); //
   called it.
 - **When .NET collects isn't fixed,** so neither is when a `__gc` runs, or whether it ever does. A host that replays its
   scripts, and needs the same run each time, should set the global `newproxy` to nil.
-- **An [instruction budget](untrusted-scripts.md#an-instruction-budget) covers them,** unlike in Lua 5.1, where no hook runs in a `__gc`. They
-  can't yield.
-- **`Dispose` runs none.** Release what the host must have back in .NET, with `engine.Own(resource)`.
+- **A [time limit](untrusted-scripts.md#a-time-limit) or an [instruction budget](untrusted-scripts.md#an-instruction-budget) covers them,**
+  unlike in Lua 5.1, where no hook runs in a `__gc`. They can't yield.
+- **`Dispose` runs none,** and nor does `RunFinalizers` after it. Release what the host must have back in .NET, with `engine.Own(resource)`.
 - **The `__gc` must be in the metatable when the userdata gets it,** as from Lua 5.2 on, but for `newproxy`. If yours comes
   later, call `engine.KeepForFinalizer(userdata)`. The objects of a [binding](objects.md) have none.
 - **If your object has a .NET finalizer,** or holds a `SafeHandle`, that has run by the time its `__gc` gets it, as both die

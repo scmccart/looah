@@ -10,7 +10,7 @@ public sealed class InvokeTests
 
     private LuaValue Global(string name) => _engine.Globals[_engine.CreateString(name)];
 
-    private void Define(string source) => _engine.Run(source);
+    private void Define(string source) => _engine.RunAll(source);
 
     // host-calls "Numbers": two doubles in, a double out, 1000 times after a warm-up, with no bytes allocated.
     [Fact]
@@ -128,7 +128,7 @@ public sealed class InvokeTests
     [Fact]
     public void Functions_without_a_global_are_named_by_where_they_are()
     {
-        var local = _engine.Run("return function() return {} end", "=chunk")[0];
+        var local = _engine.RunAll("return function() return {} end", "=chunk")[0];
         Assert.Equal(
             "result #1 of function <chunk:1> is a table where a number was expected",
             Assert.Throws<LuaException>(() => _engine.Invoke<double>(local)).Message);

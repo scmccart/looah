@@ -5,8 +5,8 @@ The declarations are generated from the built assemblies, and a test fails when 
 the public API shows in this file's diff. Options show their defaults. Of the attributes, only those are shown that a caller or
 the compiler goes by.
 
-- **Start with [Points to decide](#points-to-decide).** They are what I would settle before 0.1.0, with a recommendation for each.
-- **Then skim the parts by audience.** Parts 1 to 8 are for people who embed looah. [Part 9](#9-for-generated-code) is public only
+- **What the first review decided** is in D-105 and D-106 of the [decision log](spikes/decision-log.md).
+- **The parts go by audience.** Parts 1 to 8 are for people who embed looah. [Part 9](#9-for-generated-code) is public only
   because generated code calls it.
 - **What a member does** is in its XML documentation, which is in the package.
 
@@ -27,70 +27,6 @@ needs a mark here, `<!-- api TypeName -->`, with an empty `csharp` block under i
 | [7. Debugging and memory](#7-debugging-and-memory) | hooks, call levels, memory that .NET objects hold | `LuaHook`, `LuaCallLevel`, `ILuaMemoryHolder` |
 | [8. Runtime compiler](#8-runtime-compiler) | the package `Looah.IlTier` | `LuaIlCompiler` |
 | [9. For generated code](#9-for-generated-code) | marshalers, binding base classes, compiled code | none for people |
-
-## Points to decide
-
-Nothing has shipped, so all of these are still free to change. The first three affect every user's first hour.
-
-### 1. Running a script takes too much ceremony
-
-The shortest way to run a script today needs a cast to a nested type:
-
-```csharp
-var chunk = (LuaLoadResult.Loaded)engine.Load("return 6 * 7", "=sample");
-var answer = engine.Call(chunk.Function).AsNumber();
-```
-
-`Load` returns a closed result, so a host that shows syntax errors to users can't forget to. Everyone else casts, and gets an
-`InvalidCastException` with no message about the script when it has a syntax error.
-
-**Recommendation:** add `LuaValue Run(string source, string chunkName = …)`, and a `LoadOrThrow` that returns the `LuaFunction` and
-throws a `LuaException` with the syntax error. Keep `Load` as it is.
-
-### 2. Setting a global or passing an object is wordy
-
-```csharp
-engine.Globals[engine.CreateString("player")] = engine.Binding<Player.LuaBinding>().ToLua(player);
-```
-
-`LuaTable` has indexers for `LuaValue` and `int` but not for `string`, because a string belongs to an engine and a table doesn't know
-its engine. And `LuaBinding` is a generated name that has to be known.
-
-**Recommendation:** add `engine.SetGlobal<T>(string name, T value)` and `engine.GetGlobal<T>(string name)`, which convert as `Invoke` does.
-That alone still needs `engine.RegisterBinding<Player, Player.LuaBinding>()` first, since `Invoke` throws for a type that isn't
-registered. So also let a `[LuaObject]` class tell the engine its binding, through an interface that the generator adds to it.
-
-### 3. Chunk names use Lua's prefixes
-
-The second argument of `Load` is `"@file.lua"` for a file and `"=name"` for any other name, as in Lua's C API. Without a prefix it is
-taken as source text, and errors read `[string "file.lua"]:1:`. `Load`'s documentation says so, but .NET developers won't expect it.
-
-**Recommendation:** keep the raw form in `Load`, and let `Run` from point 1 take a plain file name.
-
-### 4 to 11: done
-
-D-105 in the [decision log](spikes/decision-log.md) says what was decided.
-
-### 12. Nothing stops an endless loop by default
-
-An engine limits memory (256 MB) and call depth (200,000 on each thread), but not running time. `while true do end` never returns
-unless the host writes a count hook that raises an error. For hosts that run untrusted scripts that is easy to miss.
-
-**Recommendation:** add `LuaEngineOptions.MaxInstructions`, unlimited by default, with a way to renew it before each call.
-
-### 13. A disposed engine still runs scripts
-
-After `Dispose`, `Load` and `Call` still work, while `Own`, a scheduler and the files of `io` refuse.
-
-**Recommendation:** throw `ObjectDisposedException` from every entry point: loading, calling and resuming.
-
-### 14. Smaller questions
-
-- **`LuaCallLevel` and `LuaFunction`** both give `What`, `Source`, `ShortSource`, `ChunkName` and the line numbers. The level needs its own,
-  as some levels have no function: a tail call, for one. Is the repetition fine?
-- **`Invoke`** has 36 overloads: up to 8 arguments, and 0 to 3 results. Up to 4 arguments would leave 20.
-- **`LuaIoResult`** has POSIX error numbers as `int` constants. An `enum LuaIoError` would show what a port usually returns, but it would
-  have to allow others, since the operating system's own numbers pass through.
 
 ## 1. Engine and scripts
 
@@ -176,6 +112,13 @@ public sealed class LuaEngine : IDisposable, ILuaLibrarySupport
     public TResult Invoke<T1, T2, T3, T4, T5, T6, T7, T8, TResult>(LuaValue function, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5, T6 arg6, T7 arg7, T8 arg8);
     public (TResult1, TResult2) Invoke<T1, T2, T3, T4, T5, T6, T7, T8, TResult1, TResult2>(LuaValue function, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5, T6 arg6, T7 arg7, T8 arg8);
     public (TResult1, TResult2, TResult3) Invoke<T1, T2, T3, T4, T5, T6, T7, T8, TResult1, TResult2, TResult3>(LuaValue function, T1 arg1, T2 arg2, T3 arg3, T4 arg4, T5 arg5, T6 arg6, T7 arg7, T8 arg8);
+    public LuaValue Run(string source, string fileName = "script");
+    public LuaValue Run(LuaScript script);
+    public LuaFunction LoadOrThrow(string source, string chunkName, LuaTable? environment = null);
+    public LuaFunction LoadOrThrow(ReadOnlyMemory<byte> source, string chunkName, LuaTable? environment = null);
+    public LuaFunction LoadOrThrow(LuaScript script, LuaTable? environment = null);
+    public void SetGlobal<T>(string name, T value);
+    public T GetGlobal<T>(string name);
 }
 ```
 
@@ -199,6 +142,8 @@ public sealed record LuaEngineOptions : IEquatable<LuaEngineOptions>
     public double RandomSeed { get; init; } = 0;
     public Action<LuaException>? HandlerError { get; init; }
     public LuaRuntimeCompiler? Compiler { get; init; }
+    public TimeSpan? TimeLimit { get; init; }
+    public TimeProvider Clock { get; init; }
 }
 ```
 
@@ -593,7 +538,8 @@ public ref struct LuaCallContext
 public delegate int LuaContinuation(ref LuaCallContext context, bool succeeded, int count);
 ```
 
-Every Lua error is a `LuaException`. `LuaExitException` is `os.exit`, which no script can catch.
+Every Lua error is a `LuaException`. No script can catch a `LuaExitException`, which is `os.exit`, or the `LuaTimeLimitException` of a
+script that ran for too long.
 
 <!-- api LuaException -->
 ```csharp
@@ -610,11 +556,20 @@ public class LuaException : Exception
 
 <!-- api LuaExitException -->
 ```csharp
-public sealed class LuaExitException : Exception
+public class LuaExitException : Exception
 {
     public LuaExitException(int code, bool close = false);
     public int Code { get; }
     public bool Close { get; }
+}
+```
+
+<!-- api LuaTimeLimitException -->
+```csharp
+public sealed class LuaTimeLimitException : LuaExitException
+{
+    public LuaTimeLimitException(TimeSpan limit);
+    public TimeSpan Limit { get; }
 }
 ```
 

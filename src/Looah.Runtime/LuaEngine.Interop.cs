@@ -35,6 +35,11 @@ public sealed partial class LuaEngine
     /// <see cref="LuaConvert{T}"/>. Replaces an earlier registration for the type, as
     /// <see cref="RegisterMarshaler"/> does. The binding is made when first used, so types may refer to each other.
     /// </summary>
+    /// <remarks>
+    /// A class marked <see cref="LuaObjectAttribute"/> converts without it. It is for a binding written by hand, or generated
+    /// for a class the host doesn't own (<see cref="LuaBindingAttribute"/>). It is for values declared as
+    /// <typeparamref name="T"/>: an object of a marked class that the host passes as another type has its own binding.
+    /// </remarks>
     public void RegisterBinding<T, TBinding>()
         where T : class
         where TBinding : LuaObjectBinding<T>, ILuaBinding<TBinding> =>

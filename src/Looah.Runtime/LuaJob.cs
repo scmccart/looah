@@ -53,7 +53,7 @@ public class LuaJob
         }
 
         var engine = thread.Engine;
-        engine.EnterChecked();
+        engine.EnterChecked(evenDisposed: true); // disposing the scheduler stops its jobs
         try
         {
             if (thread.State == LuaThreadStatus.Suspended)

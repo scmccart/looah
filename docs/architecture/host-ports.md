@@ -29,7 +29,7 @@ engine.Open(LuaLibraries.OsTime(gameClock));             // os.time, os.date and
 ## Rules
 
 - **R1. A new state MUST give scripts no way out.** `io`, `os`, `debug`, loading bytecode, and anything else that reaches files, processes, the environment or the engine's internals exists only after the host opens it. A convenience "open everything safe" never includes them.
-- **R2. Library code MUST reach the outside only through a port.** No direct `File`, `Console`, `Environment`, `Process` or `DateTime` calls. Time comes from `TimeProvider`.
+- **R2. Library code MUST reach the outside only through a port.** No direct `File`, `Console`, `Environment`, `Process` or `DateTime` calls. Time comes from a `TimeProvider` that the host passes. The engine's own time limit, off by default, uses `LuaEngineOptions.Clock`, which no script can read.
 - **R3. Ports exist only for what the host provides.** There is no interface over tables, the compiler or the interpreter for the sake of mocking.
 - **R4. A port MUST speak .NET primitives and looah types**, and be small enough to implement in a few lines. It never exposes engine internals.
 - **R5. Default adapters live in `src/Looah.StdLib/Host/`, the only folder that may call the banned APIs.** An adapter translates and decides nothing: path policy, for example, is a function it calls.

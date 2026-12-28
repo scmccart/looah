@@ -12,7 +12,7 @@ where scripts must be quick, must not make the garbage collector busy, and may c
 - **Accurate.** Interpreted or compiled, it runs the official Lua 5.1 test suite. The few parts left out, such as tests of the C API, are
   [listed with reasons](https://github.com/scmccart/looah/blob/main/tests/Looah.Conformance.Tests/official-skips.txt).
 - **Safe by default.** A new engine gives scripts no files, no process and no clock. Memory, call depth and string sizes have limits,
-  and you can set an instruction budget.
+  and you can set a time limit.
 - **No reflection.** Source generators write the code that connects your classes to Lua, when you build.
 - **Runs where a JIT can't.** It works under NativeAOT and trimming, and can compile your Lua scripts to C# with your project.
 
@@ -55,19 +55,18 @@ Give it to a script, and call the script's functions:
 ```csharp
 using var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe); // string, table, math and the like: nothing that reaches outside the engine
-engine.Globals[engine.CreateString("tower")] = engine.Binding<Tower.LuaBinding>().ToLua(new Tower());
+engine.SetGlobal("tower", new Tower());
 
-var mod = (LuaLoadResult.Loaded)engine.Load(
+engine.Run(
     """
     function on_wave(number)
       if number % 5 == 0 then return tower:upgrade(1) end
       return "wave " .. number
     end
     """,
-    "@mod.lua");
-engine.Call(mod.Function);
+    "mod.lua");
 
-LuaValue onWave = engine.Globals[engine.CreateString("on_wave")];
+LuaFunction onWave = engine.GetGlobal<LuaFunction>("on_wave");
 Console.WriteLine(engine.Invoke<int, string>(onWave, 4)); // wave 4
 Console.WriteLine(engine.Invoke<int, string>(onWave, 5)); // range is now 7
 ```

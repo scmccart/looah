@@ -9,8 +9,8 @@ once a frame. Coroutines need no .NET threads, and a resume and yield allocate n
 ```csharp
 var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
-var script = (LuaLoadResult.Loaded)engine.Load("for i = 1, 3 do coroutine.yield(i * 10) end return 'done'", "=sample");
-LuaThread thread = engine.CreateThread(script.Function);
+LuaFunction script = engine.LoadOrThrow("for i = 1, 3 do coroutine.yield(i * 10) end return 'done'", "@steps.lua");
+LuaThread thread = engine.CreateThread(script);
 Span<LuaValue> results = new LuaValue[1];
 while (thread.Status == LuaThreadStatus.Suspended)
 {
@@ -30,11 +30,11 @@ pushed before the yield are still there, so they can carry its state.
 ```csharp
 var engine = new LuaEngine();
 engine.Open(LuaLibraries.Safe);
-engine.Globals[engine.CreateString("ask")] = engine.CreateFunction("ask", static (ref LuaCallContext c) =>
+engine.SetGlobal("ask", engine.CreateFunction("ask", static (ref LuaCallContext c) =>
     c.Yield([c[0]], static (ref LuaCallContext c, bool succeeded, int count) =>
-        c.Return(c.Pushed(count)[0])));
-var script = (LuaLoadResult.Loaded)engine.Load("return 'hello, ' .. ask('name?')", "=sample");
-LuaThread thread = engine.CreateThread(script.Function);
+        c.Return(c.Pushed(count)[0]))));
+LuaFunction script = engine.LoadOrThrow("return 'hello, ' .. ask('name?')", "@greet.lua");
+LuaThread thread = engine.CreateThread(script);
 Span<LuaValue> results = new LuaValue[1];
 thread.Resume([], results);
 Console.WriteLine(results[0]); // name?
@@ -61,14 +61,14 @@ var file = new TaskCompletionSource<int>();
 var engine = new LuaEngine(new LuaEngineOptions { HandlerError = e => Console.WriteLine("script: " + e.Message) });
 var scheduler = new LuaScheduler(engine);
 engine.Open(new World(name => file.Task), scheduler);
-var chunk = (LuaLoadResult.Loaded)engine.Load(
+LuaFunction script = engine.LoadOrThrow(
     """
     local enemies = world.load_level("forest") -- until the task is done
     wait(2)                                    -- until two seconds have passed
     return enemies
     """,
-    "=sample");
-Task<int> intro = scheduler.RunAsync<int>(chunk.Function);
+    "@intro.lua");
+Task<int> intro = scheduler.RunAsync<int>(script);
 scheduler.Tick(0.5);  // once a frame, with the time since the last one
 file.SetResult(3);    // any thread may complete a task
 scheduler.Tick(0.5);  // now the script goes on, and sleeps
@@ -104,5 +104,8 @@ Console.WriteLine(intro.Result); // 3
 - **By hand,** a function returns `c.Await(task)`.
 - **A job counts against `MaxMemory`** until it ends, and one whose task never completes doesn't end. Stop those that you no
   longer need, or dispose the scheduler or the engine, which stops all.
-- **Set the hook of a [time limit](untrusted-scripts.md#a-time-limit) or a budget before you start jobs.** A job has the hook that the main
-  thread had when it started. To renew a budget, set the same function and count again on the main thread: all jobs share it.
+- **A [time limit](untrusted-scripts.md#a-time-limit) is for each `Tick`,** `RunPending`, `Start` and `RunAsync`, and the jobs that one of them
+  runs share it. Whichever job is running when the time is up is stopped, though others used the time. The jobs that weren't
+  reached stay due.
+- **Set the hook of an [instruction budget](untrusted-scripts.md#an-instruction-budget) before you start jobs.** A job has the hook that the
+  main thread had when it started. To renew the budget, set the same function and count again on the main thread: all jobs share it.

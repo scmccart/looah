@@ -124,7 +124,7 @@ print(select(2, pcall(error, { code = 7 })).code)   --> 7
 | `stack overflow` | Recursion without an end, or too deep |
 | `string length overflow`, `pattern too complex` | One library call would do too much. Work in smaller pieces, and avoid patterns such as `.-.-.-x` |
 | `attempt to yield across a .NET call boundary` | A yield inside a callback that .NET waits for |
-| The script stops without an error it could catch | The host's instruction budget ended it. Do less per call, or spread the work over frames |
+| The script stops without an error it could catch | The host's time limit or instruction budget ended it. Do less per call, or spread the work over frames |
 
 Don't wrap a main loop in `pcall` and ignore the result: the error message is the only sign of what is wrong.
 
