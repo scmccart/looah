@@ -107,6 +107,9 @@ dotnet build Looah.slnx -c Release
 dotnet test --solution Looah.slnx -c Release
 ```
 
+[Contributing](https://github.com/scmccart/looah/blob/main/CONTRIBUTING.md) says how to report a bug or change something. Report a way out
+of the sandbox [privately](https://github.com/scmccart/looah/blob/main/SECURITY.md).
+
 ## License
 
 [MIT](https://github.com/scmccart/looah/blob/main/LICENSE)

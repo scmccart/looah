@@ -1,10 +1,10 @@
 # Value representation spike: results
 
-Change: `openspec/changes/archive/2026-12-21-spike-value-representation`. Spike code is throwaway; this file is what carries forward.
+Change: `openspec/changes/archive/2026-12-21-spike-value-representation`. The spike's code was removed once the product had replaced it, and is in history at 1d086ba; this file is what carries forward.
 
 **Machine and runtime.** Intel Core i7-10875H (8 cores, 16 threads), 32 GB, Windows 11 Pro 10.0.26300; .NET SDK 10.0.405, runtime 10.0.16, x64 RyuJIT (x86-64-v3); BenchmarkDotNet 0.15.8. NativeAOT figures come from `bench/Values.AotHarness`, published with `dotnet publish -c Release -r win-x64`.
 
-**How to read the numbers.** Micro-benchmarks use BenchmarkDotNet's ShortRun job (3 iterations), so their error bars are wide: treat differences under ~30% as noise. The workloads use the default (full) job. Rerun everything with:
+**How to read the numbers.** Micro-benchmarks use BenchmarkDotNet's ShortRun job (3 iterations), so their error bars are wide: treat differences under ~30% as noise. The workloads use the default (full) job. Rerun everything, from a checkout of 1d086ba, with:
 
 ```sh
 cd bench/Values.Benchmarks && dotnet run -c Release -- --filter '*'

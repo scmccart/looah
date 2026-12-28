@@ -18,7 +18,7 @@ looah aims to be the fastest and most accurate Lua implementation for .NET, for 
 ```sh
 dotnet build Looah.slnx -c Release
 dotnet test --solution Looah.slnx -c Release
-dotnet test --solution spikes/value-representation/Spike.slnx -c Release   # a spike; each has its own solution
+dotnet test --solution spikes/NAME/Spike.slnx -c Release   # a spike, while there is one; each has its own solution
 ```
 
 - Tests run on Microsoft.Testing.Platform (set in `global.json`), so `dotnet test` needs `--solution` or `--project`; a bare path is rejected.
