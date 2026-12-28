@@ -87,9 +87,12 @@ Console.WriteLine(intro.Result); // 3
   `coroutine.yield()` in a job. Tasks can be awaited without it.
 - **`Start` is for a job whose result you don't need.** Its error goes to `HandlerError`, and with none set is thrown by the
   call that ran the job. The other jobs stay due.
-- **`RunAsync` gives a task.** It fails with the job's error, and is cancelled if the job is stopped. Code after your `await`
+- **`RunAsync` gives a task.** It fails with the job's error, and is cancelled if you stop the job. Code after your `await`
   of it runs outside `Tick`: on your synchronization context, or else on the thread pool, where it must not use the engine.
   Blocking on the task (`Result`, `Wait()`) on the thread that ticks waits for ever.
+- **An exception that no script can catch,** such as a `LuaTimeLimitException`, ends the job that was running. The call that ran
+  the job throws it, `Tick` for example, and the task of `RunAsync` fails with it too. A job that awaits that task is stopped by
+  it as well.
 - **`LuaJob.Stop()` ends a job** without running it again, and a running one when it next waits. A cancellation token given
   to `RunAsync` does so at the next pump. The .NET task a job waits for isn't cancelled.
 - **A failed or cancelled task is an error in the script,** which `pcall` catches.

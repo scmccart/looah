@@ -93,7 +93,10 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
     /// <param name="function">The function.</param>
     /// <param name="arguments">Its arguments.</param>
     /// <param name="cancel">Stops the job at the next <see cref="Tick"/> or <see cref="RunPending"/>.</param>
-    /// <returns>A task that fails with the job's error, and is cancelled if the job is stopped.</returns>
+    /// <returns>
+    /// A task that fails with the job's error, and is cancelled if the host stops the job. An exception that no script can
+    /// catch, such as a <see cref="LuaTimeLimitException"/>, fails it too, and is also thrown by the call that ran the job.
+    /// </returns>
     /// <exception cref="ObjectDisposedException">The scheduler or its engine is disposed.</exception>
     public Task<T> RunAsync<T>(LuaFunction function, ReadOnlySpan<LuaValue> arguments = default, CancellationToken cancel = default)
     {
@@ -334,13 +337,12 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
             kind = LuaResumeKind.Failed; // there is no memory for its arguments
             exception = e;
         }
-        finally
+        catch (Exception e)
         {
-            if (kind == LuaResumeKind.None)
-            {
-                Drop(job); // an exception that no script can catch, such as a script's exit
-                job.Stopped();
-            }
+            // One that no script can catch, such as a script's exit. It also goes to whoever runs the jobs.
+            Drop(job);
+            job.Broken(e);
+            throw;
         }
 
         switch (kind)

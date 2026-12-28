@@ -91,6 +91,26 @@ public sealed class TimeLimitTests
     }
 
     [Fact]
+    public async Task The_task_of_a_job_fails_with_the_exception_that_stopped_it()
+    {
+        var lua = New();
+        var scheduler = new LuaScheduler(lua.Engine);
+        lua.Engine.Open(scheduler);
+        var stopped = scheduler.RunAsync(lua.Compile("wait(1) " + Endless), cancel: TestContext.Current.CancellationToken);
+        lua.Engine.SetGlobal("other", lua.Engine.CreateFunction("other", (ref c) => c.Await(stopped)));
+        var awaiting = scheduler.RunAsync(lua.Compile("pcall(other) caught = true"), cancel: TestContext.Current.CancellationToken);
+        var thrown = Assert.Throws<LuaTimeLimitException>(() => scheduler.Tick(1));
+        Assert.Same(thrown, await Assert.ThrowsAsync<LuaTimeLimitException>(() => stopped));
+
+        // A job that awaits it is stopped too, as if it had called the function: no pcall catches the exception.
+        Assert.False(awaiting.IsCompleted);
+        Assert.Same(thrown, Assert.Throws<LuaTimeLimitException>(scheduler.RunPending));
+        Assert.Same(thrown, await Assert.ThrowsAsync<LuaTimeLimitException>(() => awaiting));
+        Assert.True(lua.Engine.GetGlobal<LuaValue>("caught").IsNil);
+        Assert.Equal(0, scheduler.Count);
+    }
+
+    [Fact]
     public void Finalizers_have_the_time_too()
     {
         // A stale start would stop the first one at its first look at the clock.
