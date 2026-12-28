@@ -183,30 +183,30 @@ internal sealed partial class TableLibrary : LuaLibrary
 
     // The rest of insert's shift, where there are holes, or for a position below zero: t[i] = t[i - 1] from last down to
     // pos + 1, as PUC-Rio does one key at a time, then t[pos] = value. A position such as -2^31 would make that two
-    // billion steps inside one host call, which nothing can interrupt, so only the keys present move: above zero there
-    // are at most #t to look at, and below it the table is searched. The result is the same; the cost is the table's size.
-    // Rare, so the list may allocate.
+    // billion steps inside one host call, which nothing can interrupt, and #t can be nearly as large in a table of few keys.
+    // So only the keys present move: they are looked up while enough are found, and then the table is searched. The result is
+    // the same; the cost is the table's size. Rare, so the list may allocate.
     private static void InsertSparse(LuaEngine engine, LuaTable t, int pos, int last, LuaValue value)
     {
         var writes = new List<(int Key, LuaValue Value)>();
-        for (var k = last - 1; k >= Math.Max(pos, 1); k--)
+        var k = last - 1;
+        for (var credit = MaxIdleSteps; k >= Math.Max(pos, 1) && credit > 0; k--)
         {
-            if (t.RawGet(k) is { IsNil: false } moved)
+            var moved = t.RawGet(k);
+            if (moved.IsNil)
             {
+                credit--;
+            }
+            else
+            {
+                credit++;
                 Charged.Add(engine, writes, (k + 1, moved));
             }
         }
 
-        if (pos <= 0)
+        if (pos <= k)
         {
-            LuaValue key = default;
-            while (t.Next(ref key, out var moved))
-            {
-                if (key.TryGetNumber(out var d) && d >= pos && d <= 0 && d < last && d == Math.Floor(d))
-                {
-                    Charged.Add(engine, writes, ((int)d + 1, moved));
-                }
-            }
+            AddPresent(engine, t, pos, k, 1, writes);
         }
 
         var shifted = writes.Count;
@@ -222,9 +222,22 @@ internal sealed partial class TableLibrary : LuaLibrary
             t[writes[i].Key - 1] = LuaValue.Nil;
         }
 
-        foreach (var (k, moved) in writes)
+        foreach (var (target, moved) in writes)
         {
-            t[k] = moved;
+            t[target] = moved;
+        }
+    }
+
+    /// <summary>Adds the entries with keys from <paramref name="from"/> to <paramref name="to"/>, to be written <paramref name="by"/> keys further.</summary>
+    private static void AddPresent(LuaEngine engine, LuaTable t, int from, int to, int by, List<(int Key, LuaValue Value)> writes)
+    {
+        LuaValue key = default;
+        while (t.Next(ref key, out var moved))
+        {
+            if (key.TryGetNumber(out var d) && d >= from && d <= to && d == Math.Floor(d))
+            {
+                Charged.Add(engine, writes, ((int)d + by, moved));
+            }
         }
     }
 
@@ -277,14 +290,79 @@ internal sealed partial class TableLibrary : LuaLibrary
             return 0;
         }
 
+        // While it moves values and no nils, only the first write can make a key, so only that one can be refused. A weak
+        // table may lose a value at any time.
         var removed = t.RawGet(pos);
-        for (; pos < end; pos++)
+        var i = pos;
+        if (!t.IsWeak)
         {
-            t[pos] = t.RawGet(pos + 1);
+            for (; i < end && t.RawGet(i + 1) is { IsNil: false } moved; i++)
+            {
+                t[i] = moved;
+            }
         }
 
-        t[end] = LuaValue.Nil;
+        if (i == end)
+        {
+            t[end] = LuaValue.Nil;
+            return c.Return(removed);
+        }
+
+        try
+        {
+            RemoveSparse(c.Engine, t, i, end);
+        }
+        catch
+        {
+            // Every one of these keys is there, so none of the writes can be refused.
+            for (var k = i; k > pos; k--)
+            {
+                t[k] = t.RawGet(k - 1);
+            }
+
+            t[pos] = removed;
+            throw;
+        }
+
         return c.Return(removed);
+    }
+
+    // The rest of remove's shift, where there are holes: t[i] = t[i + 1] from first up to end - 1, then t[end] = nil. As in
+    // InsertSparse, only the keys present move, and all keys are made before any is cleared.
+    private static void RemoveSparse(LuaEngine engine, LuaTable t, int first, int end)
+    {
+        var writes = new List<(int Key, LuaValue Value)>();
+        var i = first + 1;
+        for (var credit = MaxIdleSteps; i <= end && credit > 0; i++)
+        {
+            var moved = t.RawGet(i);
+            if (moved.IsNil)
+            {
+                credit--;
+            }
+            else
+            {
+                credit++;
+                Charged.Add(engine, writes, (i - 1, moved));
+            }
+        }
+
+        if (i <= end)
+        {
+            AddPresent(engine, t, i, end, -1, writes);
+        }
+
+        MakeRoom(engine, t, writes);
+        t[first] = LuaValue.Nil;
+        foreach (var (target, _) in writes)
+        {
+            t[target + 1] = LuaValue.Nil;
+        }
+
+        foreach (var (target, moved) in writes)
+        {
+            t[target] = moved;
+        }
     }
 
     // The largest positive numeric key, or 0: every key is visited, as lua_next visits them.

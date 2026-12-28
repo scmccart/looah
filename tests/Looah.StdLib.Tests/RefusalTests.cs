@@ -55,6 +55,113 @@ public sealed class RefusalTests
     }
 
     [Fact]
+    public void Remove_shifts_nothing_when_refused()
+    {
+        // Key 3 is a hole below the border 7. The shift gives it a value, for which the full node array has no place.
+        Assert.Equal("false\tnot enough memory\n1 2 nil 4 5 6 7 nil\n1\n2 nil 4 5 6 7 nil nil\n", MemoryAttacks.Lua().Run($$"""
+            {{FullTable}}
+            local t = require 'table.new'(0, 65536)
+            for _, i in ipairs { 1, 2, 4, 5, 6, 7 } do t[i] = i end
+            for i = 1, 65530 do t[-i] = i end
+            local function show()
+              local s = {}
+              for i = 1, 8 do s[i] = tostring(t[i]) end
+              print(table.concat(s, ' '))
+            end
+            print(pcall(table.remove, t, 1))
+            show()
+            hold = nil
+            print(table.remove(t, 1))
+            show()
+            """));
+    }
+
+    [Fact]
+    public void Remove_undoes_a_shift_whose_second_hole_is_refused()
+    {
+        // The nodes are placed so that the hole 4180 could take the place of 4179, had the shift cleared that first. Then the
+        // refusal of the hole 4186 would leave 4179 without one. These negative keys would take that place earlier.
+        Assert.Equal("4191\nfalse\tnot enough memory\t4191\ttrue\n4170\t4190\ttrue\n", MemoryAttacks.Lua().Run($$"""
+            {{FullTable}}
+            local t = require 'table.new'(0, 65536)
+            local skip = { [-57292] = true, [-50255] = true, [-43218] = true }
+            for _, i in ipairs { -17165, -24202, -50247, 4179 } do t[i] = i skip[i] = true end
+            for i = 1, 4191 do if i ~= 4180 and i ~= 4186 then t[i] = i end end
+            local count, i = 4189 + 3, 0
+            while count < 65536 do
+              i = i - 1
+              if not skip[i] then t[i] = i count = count + 1 end
+            end
+            local function intact(first, last, by)
+              for i = first, last do
+                local v = i + by
+                if v == 4180 or v == 4186 then v = nil end
+                if t[i] ~= v then return i end
+              end
+              return true
+            end
+            print(#t)
+            local ok, e = pcall(table.remove, t, 4170)
+            print(ok, e, #t, intact(1, 4191, 0))
+            hold = nil
+            print(table.remove(t, 4170), #t, intact(4170, 4190, 1))
+            """));
+    }
+
+    [Fact]
+    public void Remove_shifts_tables_with_holes_as_one_key_at_a_time_does()
+    {
+        Assert.Equal("true\n", new Lua().Run("""
+            local function plain(t, pos)
+              local last, value = #t, t[pos]
+              if pos < 1 or pos > last then return nil end
+              for i = pos, last - 1 do t[i] = t[i + 1] end
+              t[last] = nil
+              return value
+            end
+            local seed = 1
+            local function random(n) seed = (seed * 1103515245 + 12345) % 2147483648 return math.floor(seed / 65536) % n end
+            local function make(mode, bits)
+              local t = setmetatable({}, { __mode = mode })
+              for i = -1, 15 do if bits % 2 == 1 then t[i] = i * 10 end bits = math.floor(bits / 2) end
+              t.x = 'x'
+              return t
+            end
+            for round = 1, 3000 do
+              local bits, pos = random(32768) * 4 + random(4), random(16)
+              for _, mode in ipairs { '', 'v' } do
+                local a, b = make(mode, bits), make(mode, bits)
+                if table.remove(a, pos) ~= plain(b, pos) then return print(bits, pos, mode) end
+                for i = -5, 20 do if a[i] ~= b[i] then return print(bits, pos, mode, i, a[i], b[i]) end end
+              end
+            end
+            print(true)
+            """));
+    }
+
+    [Fact]
+    public void Insert_and_remove_look_at_entries_and_not_at_each_position_of_a_long_border()
+    {
+        // 30 keys make a border of 2^29. A hundred walks over that many positions would take minutes.
+        Assert.Equal("536870912\ttrue\n", MemoryAttacks.Lua().Run("""
+            local new = require 'table.new'
+            local function make()
+              local t = new(0, 64)
+              for k = 0, 29 do t[2 ^ k] = k end
+              return t
+            end
+            for i = 1, 50 do
+              local a, b = make(), make()
+              table.insert(a, 3, 'new')
+              assert(a[2] == 1 and a[3] == 'new' and a[4] == nil and a[5] == 2 and a[2 ^ 29] == nil and a[2 ^ 29 + 1] == 29)
+              assert(table.remove(b, 2) == 1)
+              assert(b[1] == 0 and b[2] == nil and b[3] == 2 and b[4] == nil and b[2 ^ 29 - 1] == 29 and b[2 ^ 29] == nil)
+            end
+            print(#make(), true)
+            """));
+    }
+
+    [Fact]
     public void A_sparse_move_loses_nothing_when_refused()
     {
         // From below the entries, so that the plain loop gives up before it finds one.
