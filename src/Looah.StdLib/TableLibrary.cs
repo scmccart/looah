@@ -277,14 +277,46 @@ internal sealed partial class TableLibrary : LuaLibrary
             return 0;
         }
 
+        // A key that has a value takes another without being refused. So only from a hole on may there be something to undo.
         var removed = t.RawGet(pos);
-        for (; pos < end; pos++)
+        var i = pos;
+        for (var filled = !t.IsWeak; filled && i < end; i++)
         {
-            t[pos] = t.RawGet(pos + 1);
+            var moved = t.RawGet(i + 1);
+            t[i] = moved;
+            filled = !moved.IsNil;
+        }
+
+        if (i < end)
+        {
+            RemoveSparse(t, pos, i, end, removed);
         }
 
         t[end] = LuaValue.Nil;
         return c.Return(removed);
+    }
+
+    // The rest of remove's shift, from i on, where a hole may need a new key. If that is refused, what was shifted goes back
+    // (engine R4).
+    private static void RemoveSparse(LuaTable t, int pos, int i, int end, LuaValue removed)
+    {
+        try
+        {
+            for (; i < end; i++)
+            {
+                t[i] = t.RawGet(i + 1);
+            }
+        }
+        catch
+        {
+            for (i--; i > pos; i--)
+            {
+                t[i] = t.RawGet(i - 1);
+            }
+
+            t[pos] = removed;
+            throw;
+        }
     }
 
     // The largest positive numeric key, or 0: every key is visited, as lua_next visits them.

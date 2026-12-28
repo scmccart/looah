@@ -55,6 +55,28 @@ public sealed class RefusalTests
     }
 
     [Fact]
+    public void Remove_shifts_nothing_when_refused()
+    {
+        // Key 3 is a hole below the border 7. The shift gives it a value, for which the full node array has no place.
+        Assert.Equal("false\tnot enough memory\n1 2 nil 4 5 6 7 nil\n1\n2 nil 4 5 6 7 nil nil\n", MemoryAttacks.Lua().Run($$"""
+            {{FullTable}}
+            local t = require 'table.new'(0, 65536)
+            for _, i in ipairs { 1, 2, 4, 5, 6, 7 } do t[i] = i end
+            for i = 1, 65530 do t[-i] = i end
+            local function show()
+              local s = {}
+              for i = 1, 8 do s[i] = tostring(t[i]) end
+              print(table.concat(s, ' '))
+            end
+            print(pcall(table.remove, t, 1))
+            show()
+            hold = nil
+            print(table.remove(t, 1))
+            show()
+            """));
+    }
+
+    [Fact]
     public void A_sparse_move_loses_nothing_when_refused()
     {
         // From below the entries, so that the plain loop gives up before it finds one.
