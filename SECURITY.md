@@ -20,7 +20,7 @@ With the settings of the [checklist for untrusted scripts](docs/guide/untrusted-
 
 - reach files, the process, the clock or .NET, except through what the host gave it;
 - crash the host's process, for example by using up its stack;
-- use much more memory than `MaxMemory`, or run on long after its time limit or instruction budget;
+- keep much more memory than `MaxMemory`, or run on long after its time limit;
 - read or change the state of another engine;
 - get an object's members that its binding doesn't offer.
 
@@ -31,6 +31,7 @@ If you aren't sure, report it privately.
 - What the host's own functions and objects allow. The sandbox ends where the host's code begins.
 - Scripts that never end or use much time, in a host that sets no time limit or keeps the large default limits. The checklist
   says what to set.
+- What the guide says a script can do or see, such as the size of the process's managed heap through `collectgarbage("count")`.
 - Libraries outside `LuaLibraries.Safe` doing what their documentation says.
 
 An ordinary bug, such as a wrong result, belongs in a [public issue](https://github.com/scmccart/looah/issues).
