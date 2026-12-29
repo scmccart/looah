@@ -93,7 +93,7 @@ The scheduler SHALL allocate nothing for a tick or a timed wait once warm, and c
 - **THEN** it gets "not enough memory" at the engine's limit
 
 ### Requirement: Jobs that start jobs are contained
-The system SHALL count each start of a job as an instruction, run a due count hook before it, and let an exception that no script can catch pass any number of nested jobs.
+The system SHALL count each start of a job and each use of a contract as an instruction, run a due count hook before it, and let an exception that no script can catch pass any number of nested jobs.
 
 #### Scenario: Endless starts
 - **WHEN** a host function starts two jobs that each call it again, and the engine has a time limit

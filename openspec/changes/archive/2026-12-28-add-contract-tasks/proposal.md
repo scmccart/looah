@@ -25,4 +25,4 @@ None.
 ## Impact
 
 - **Changed:** `Looah.Runtime`, `Looah.Generators`, tests, the NativeAOT harness, the guide, the agent plugin and `docs/api.md`.
-- **Existing contracts:** the same generated code as before. A body of the interface now runs a due count hook.
+- **Existing contracts:** the same generated code as before. Each use of one now runs a due count hook.

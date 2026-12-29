@@ -393,7 +393,7 @@ namespace Game
                     base.EnterDefault();
                     try
                     {
-                        return ((global::Game.IQuest)(_default0 ??= new Default0(this))).Reward(a0);
+                        return base.Unstopped(((global::Game.IQuest)(_default0 ??= new Default0(this))).Reward(a0));
                     }
                     finally
                     {

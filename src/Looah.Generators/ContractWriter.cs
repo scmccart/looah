@@ -119,7 +119,7 @@ internal sealed class ContractWriter(ContractModel model) : CodeWriter
             var typed = member.Result is { } awaited ? $"<{awaited.DeclaredType}>" : "";
             Open(member.Declaration);
             Open("try");
-            Statements(true, otherwise, value => task == "Task" ? Call("CallAsync", value) : $"new {RuntimeNames.Tasks}.{task}{typed}({Call("CallAsync", value)})");
+            Statements(true, $"base.Unstopped({otherwise})", value => task == "Task" ? Call("CallAsync", value) : $"new {RuntimeNames.Tasks}.{task}{typed}({Call("CallAsync", value)})");
             Close();
             Open($"catch ({RuntimeNames.Exception} error)");
             Line($"return {RuntimeNames.Tasks}.{task}.FromException{typed}(error);");

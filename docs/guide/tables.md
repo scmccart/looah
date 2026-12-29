@@ -202,8 +202,6 @@ Console.WriteLine(opened.Result); // 3
   a task is then an `InvalidOperationException`.
 - **What the script does wrong fails the task,** also a missing function, and isn't thrown by the call. If you don't await the task, you
   don't see the error.
-- **A script can make its tables point at each other.** An `async` body of yours that calls itself through them more than once, as with
-  `Task.WhenAll`, needs a depth limit of its own.
 - **The task is that of `RunAsync`,** so the same holds for what runs after your `await`, and for blocking on it. To stop such a job, dispose its
   scheduler.
 

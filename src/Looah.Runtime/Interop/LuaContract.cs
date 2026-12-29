@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 
 namespace Looah.Interop;
 
@@ -175,14 +176,64 @@ public abstract class LuaContract
         Engine.ExitChecked();
     }
 
+    /// <summary>
+    /// Gives the task of a body that the interface has for a member, unless that failed with what no script can catch, such as
+    /// a time limit: an <c>async</c> body has that in its task, and this throws it, so that it stops the script's caller too.
+    /// </summary>
+    /// <param name="task">The task.</param>
+    /// <exception cref="LuaExitException">The task failed with it.</exception>
+    [SuppressMessage("Performance", "CA1822", Justification = "Generated code calls it as base.Unstopped.")]
+    protected Task Unstopped(Task task)
+    {
+        ThrowStop(task);
+        return task;
+    }
+
+    /// <inheritdoc cref="Unstopped(Task)"/>
+    [SuppressMessage("Performance", "CA1822", Justification = "Generated code calls it as base.Unstopped.")]
+    protected Task<T> Unstopped<T>(Task<T> task)
+    {
+        ThrowStop(task);
+        return task;
+    }
+
+    /// <inheritdoc cref="Unstopped(Task)"/>
+    protected ValueTask Unstopped(ValueTask task) => task.IsFaulted ? new ValueTask(Unstopped(task.AsTask())) : task;
+
+    /// <inheritdoc cref="Unstopped(Task)"/>
+    protected ValueTask<T> Unstopped<T>(ValueTask<T> task) => task.IsFaulted ? new ValueTask<T>(Unstopped(task.AsTask())) : task;
+
+    // A body can return null, which is for its caller to find.
+    private static void ThrowStop(Task? task)
+    {
+        if (task is { IsFaulted: true })
+        {
+            foreach (var error in task.Exception!.InnerExceptions)
+            {
+                if (error is LuaExitException)
+                {
+                    ExceptionDispatchInfo.Throw(error);
+                }
+            }
+        }
+    }
+
     private void Call<TKeys>(int key, string contract, LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results)
         where TKeys : ILuaTableKeys
     {
         FunctionOf<TKeys>(key, contract, function);
 
         // Counts as an instruction, as a call that Lua makes does: a script's call can make the host call many objects.
-        Engine.Current.CountSteps(1);
-        Engine.Call(function, arguments, results);
+        Engine.EnterChecked();
+        try
+        {
+            LuaHooks.CountStep(Engine.Current);
+            Engine.Call(function, arguments, results);
+        }
+        finally
+        {
+            Engine.ExitChecked();
+        }
     }
 
     // The function for a job, which can't start with another value: a __call metamethod takes that as its first argument.

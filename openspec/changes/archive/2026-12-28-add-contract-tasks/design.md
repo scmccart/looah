@@ -22,7 +22,7 @@ What the host does wrong, such as a disposed scheduler, is thrown by the call. S
 
 ## D4. Starting a job is a step that can be stopped
 
-An error that fails a task doesn't unwind. A host function that starts two jobs, each of which calls it again, so makes 2^n calls up to the nesting limit, and needs no Lua instruction for it. Neither a time limit nor an instruction budget saw that, as both wait for the next instruction. Each start now counts as one, and runs the count hook if it is due. So does each body of an interface, which can call itself through a script's tables in the same way.
+An error that fails a task doesn't unwind. A host function that starts two jobs, each of which calls it again, so makes 2^n calls up to the nesting limit, and needs no Lua instruction for it. Neither a time limit nor an instruction budget saw that, as both wait for the next instruction. Each start now counts as one, and runs the count hook if it is due. So does each use of a contract, as a body of the interface can call itself through a script's tables, and an `__index` function can use the contract again. An `async` body has the exception that stops it in its task, where the generated method finds it and throws it.
 
 This was so for hosts that call `RunAsync` in a host function too, but contracts would have made it ordinary.
 

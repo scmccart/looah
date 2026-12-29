@@ -212,7 +212,26 @@ public sealed class GeneratedContractTaskTests
         var fork = _lua.Engine.Invoke<IFork>(_lua.Compile("local t = {} t.next = t return t"));
         StopAfter(10_000);
         Assert.Throws<LuaExitException>(() => { _ = fork.Walk(); });
+        Assert.Throws<LuaExitException>(() => { _ = fork.Run(); });
+        Assert.Throws<LuaExitException>(() => { _ = fork.Count(); });
         _scheduler.Tick(1); // not refused: nothing runs any more
+    }
+
+    // The lookup makes the calls, so no job ever starts.
+    [Fact]
+    public void Lookups_that_make_calls_are_stopped_by_the_count_hook()
+    {
+        var quest = Quest();
+        _lua.Set("twice", _lua.Engine.CreateFunction("twice", (ref LuaCallContext c) =>
+        {
+            _ = quest.Rest(0);
+            _ = quest.Rest(0);
+            return 0;
+        }));
+        _lua.Run("setmetatable(q, { __index = twice })");
+        StopAfter(10_000);
+        Assert.Throws<LuaExitException>(() => { _ = quest.Rest(0); });
+        _scheduler.Tick(1);
     }
 
     private void StopAfter(int count) =>

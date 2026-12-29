@@ -36,6 +36,14 @@ public interface IFork
     IFork? Next { get; }
 
     Task Walk() => Next is { } next ? Task.WhenAll(next.Walk(), next.Walk()) : Task.CompletedTask;
+
+    async ValueTask<int> Count()
+    {
+        await Task.WhenAll(Next!.Count().AsTask(), Next.Count().AsTask());
+        return 1;
+    }
+
+    async Task Run() => await Task.WhenAll(Next!.Run(), Next.Run());
 }
 
 [LuaObject]

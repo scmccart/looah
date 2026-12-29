@@ -57,11 +57,11 @@ public sealed partial class LuaEngine
             return value;
         }
 
-        // Counts as an instruction, as it does in Lua: a metamethod can be a host function, which has none to count.
-        Current.CountSteps(1);
         var call = BeginInvoke();
         try
         {
+            // As in Lua, this is an instruction: a metamethod can be a host function, which has none to count.
+            LuaHooks.CountStep(call.Thread);
             LuaOps.Index(call.Thread, new LuaValue(table), key, register: -1, frames: false, out value);
             return value;
         }
@@ -92,10 +92,10 @@ public sealed partial class LuaEngine
             }
         }
 
-        Current.CountSteps(1); // as above
         var call = BeginInvoke();
         try
         {
+            LuaHooks.CountStep(call.Thread); // as above
             LuaOps.NewIndex(call.Thread, new LuaValue(table), key, value, register: -1, frames: false);
         }
         catch (LuaException e) when (AttachTraceback(call.Thread, call.Depth, e))

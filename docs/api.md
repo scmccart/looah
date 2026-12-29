@@ -1458,6 +1458,10 @@ public abstract class LuaContract
     protected void Write<TKeys, T, TMarshaler>(int key, T? value) where TKeys : ILuaTableKeys where TMarshaler : ILuaMarshaler<T>;
     protected void EnterDefault();
     protected void LeaveDefault();
+    protected Task Unstopped(Task task);
+    protected Task<T> Unstopped<T>(Task<T> task);
+    protected ValueTask Unstopped(ValueTask task);
+    protected ValueTask<T> Unstopped<T>(ValueTask<T> task);
 }
 ```
 
