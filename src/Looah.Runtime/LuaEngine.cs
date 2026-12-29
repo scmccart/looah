@@ -664,7 +664,7 @@ public sealed partial class LuaEngine : IDisposable, ILuaLibrarySupport
     private const int ShrinkAbove = 64 * 1024;
 
     // Drops what a call from .NET left above its entry: frames an error abandoned, open upvalues, and dead values.
-    private static void Reset(LuaThread thread, int depth, int top, int func)
+    internal static void Reset(LuaThread thread, int depth, int top, int func)
     {
         thread.DropFrames(depth, func);
         thread.Top = top;

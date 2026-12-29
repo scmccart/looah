@@ -190,7 +190,7 @@ internal static class PublicApi
 
             else if (member.IsStatic)
             {
-                text.Append(member.IsAbstract ? "static abstract " : "static ");   // the format leaves out an interface's modifiers
+                text.Append(member.IsAbstract ? "static abstract " : member.IsVirtual ? "static virtual " : "static ");   // the format leaves out an interface's modifiers
             }
 
             AppendMember(member);

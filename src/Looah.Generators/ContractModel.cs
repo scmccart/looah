@@ -54,7 +54,14 @@ internal sealed record ContractMember(
     Conversion? Result,
     bool IsOptional,
     bool IsLeftOutIfOdd,
-    SourcePlace Place);
+    SourcePlace Place)
+{
+    /// <summary>
+    /// <c>Task</c> or <c>ValueTask</c> if it is a method that returns one, whose function runs as a job, or null.
+    /// <see cref="Result"/> is then the task's, if it has one.
+    /// </summary>
+    public string? Task { get; init; }
+}
 
 /// <summary>What a member of a contract is.</summary>
 internal enum ContractForm

@@ -551,6 +551,61 @@ public sealed class SchedulerTests
     }
 
     [Fact]
+    public void A_count_hook_can_refuse_to_start_a_job()
+    {
+        _engine.MainThread.SetHook(_engine.CreateFunction("hook", (ref _) => throw new LuaException("budget")), LuaHookMask.Count, 1);
+        var refused = RunAsync("log('ran')");
+        _engine.MainThread.SetHook(default, LuaHookMask.None);
+        Assert.Equal("budget", Assert.IsType<LuaException>(refused.Exception!.InnerException).Message);
+        _scheduler.Tick(1); // not refused: nothing runs any more
+        Assert.Equal("", Logged());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_function_goes_on_after_the_count_hook_refused_its_job(bool waits)
+    {
+        var hooks = 0;
+        var refused = 0;
+        var nothing = Function("");
+        _engine.Define("start", (ref c) =>
+        {
+            for (var i = 0; i < 60; i++)
+            {
+                refused += _scheduler.RunAsync(nothing, cancel: TestContext.Current.CancellationToken).IsFaulted ? 1 : 0;
+            }
+
+            return waits
+                ? c.Await(_load.Task)
+                : c.CallThen(c[0], [], static (ref c, _, _) => c.Return(42));
+        });
+        _engine.MainThread.SetHook(
+            _engine.CreateFunction("hook", (ref _) => ++hooks == 1 ? throw new LuaException("budget") : 0), LuaHookMask.Count, 50);
+        var job = RunAsync<double>("local a, b = 'a', 'b' local r = start(function() end) log(r) log(a .. b) return r");
+        _load.SetResult(42);
+        _scheduler.Tick(1);
+        Assert.Equal(1, refused);
+        Assert.True(job.IsCompletedSuccessfully);
+        Assert.Equal("42 ab", Logged());
+    }
+
+    [Fact]
+    public void A_count_hook_can_dispose_the_scheduler()
+    {
+        _engine.MainThread.SetHook(
+            _engine.CreateFunction("hook", (ref _) =>
+            {
+                _scheduler.Dispose();
+                return 0;
+            }),
+            LuaHookMask.Count,
+            1);
+        Assert.Throws<ObjectDisposedException>(() => { _ = RunAsync("coroutine.yield()"); });
+        Assert.Equal(0, _scheduler.Count);
+    }
+
+    [Fact]
     public void Warm_ticks_allocate_nothing()
     {
         for (var i = 0; i < 1000; i++)

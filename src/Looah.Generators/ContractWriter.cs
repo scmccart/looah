@@ -46,6 +46,12 @@ internal sealed class ContractWriter(ContractModel model) : CodeWriter
         Line();
         Keys(_keys);
         Line($"static {model.Name} {RuntimeNames.ContractInterface}<{model.Name}>.Create({RuntimeNames.Engine} engine, {RuntimeNames.Table} table) => new {model.Name}(engine, table);");
+        if (model.Members.Any(m => m.Task is not null))
+        {
+            Line();
+            Line($"static bool {RuntimeNames.ContractInterface}<{model.Name}>.UsesScheduler => true;");
+        }
+
         foreach (var member in model.Members)
         {
             Line();
@@ -101,9 +107,24 @@ internal sealed class ContractWriter(ContractModel model) : CodeWriter
                 arguments = arguments.Prepend($"new {RuntimeNames.Value}(base.Table)");
             }
 
-            Body(
-                member.Declaration, member.Result is not null, $"{fallback}({member.Arguments})",
-                value => $"base.Call<{types}>({string.Join(", ", arguments.Prepend(value).Prepend(name).Prepend(key))})");
+            string Call(string method, string value) => $"base.{method}<{types}>({string.Join(", ", arguments.Prepend(value).Prepend(name).Prepend(key))})";
+            var otherwise = $"{fallback}({member.Arguments})";
+            if (member.Task is not { } task)
+            {
+                Body(member.Declaration, member.Result is not null, otherwise, value => Call("Call", value));
+                return;
+            }
+
+            // Errors before there is a job, such as for a missing function, fail the task as well.
+            var typed = member.Result is { } awaited ? $"<{awaited.DeclaredType}>" : "";
+            Open(member.Declaration);
+            Open("try");
+            Statements(true, otherwise, value => task == "Task" ? Call("CallAsync", value) : $"new {RuntimeNames.Tasks}.{task}{typed}({Call("CallAsync", value)})");
+            Close();
+            Open($"catch ({RuntimeNames.Exception} error)");
+            Line($"return {RuntimeNames.Tasks}.{task}.FromException{typed}(error);");
+            Close();
+            Close();
             return;
         }
 
@@ -129,6 +150,18 @@ internal sealed class ContractWriter(ContractModel model) : CodeWriter
             }
 
             Open(declaration);
+            Statements(returns, otherwise, use);
+            Close();
+        }
+
+        void Statements(bool returns, string otherwise, System.Func<string, string> use)
+        {
+            if (number is null)
+            {
+                Line($"{(returns ? "return " : "")}{use(find)};");
+                return;
+            }
+
             Line($"var found = {find};");
             Open("if (found.IsNil)");
             Line("base.EnterDefault();");
@@ -146,7 +179,6 @@ internal sealed class ContractWriter(ContractModel model) : CodeWriter
             Close();
             Line();
             Line($"{(returns ? "return " : "")}{use("found")};");
-            Close();
         }
     }
 

@@ -41,7 +41,7 @@ public sealed class LuaEngine : IDisposable, ILuaLibrarySupport
     public LuaEngineOptions Options { get; }
     public LuaTable Globals { get; }
     public LuaThread MainThread { get; }
-    public void RegisterContract<T, TContract>() where T : class where TContract : LuaContract, ILuaContract<TContract>, T;
+    public void RegisterContract<T, TContract>(LuaScheduler? scheduler = null) where T : class where TContract : LuaContract, ILuaContract<TContract>, T;
     public void ChargeMemory(long bytes);
     public void AddMemoryHolder(ILuaMemoryHolder holder);
     public long MeasureMemory();
@@ -1434,6 +1434,7 @@ public readonly record struct LuaTableAccess : IEquatable<LuaTableAccess>
 ```csharp
 public interface ILuaContract<TSelf> : ILuaTableKeys where TSelf : LuaContract, ILuaContract<TSelf>
 {
+    static virtual bool UsesScheduler { get; }
     static abstract TSelf Create(LuaEngine engine, LuaTable table);
 }
 ```
@@ -1451,6 +1452,8 @@ public abstract class LuaContract
     protected LuaValue Find<TKeys>(int key) where TKeys : ILuaTableKeys;
     protected void Call<TKeys>(int key, string contract, LuaValue function, params ReadOnlySpan<LuaValue> arguments) where TKeys : ILuaTableKeys;
     protected T Call<TKeys, T, TMarshaler>(int key, string contract, LuaValue function, params ReadOnlySpan<LuaValue> arguments) where TKeys : ILuaTableKeys where TMarshaler : ILuaMarshaler<T>;
+    protected Task CallAsync<TKeys>(int key, string contract, LuaValue function, params ReadOnlySpan<LuaValue> arguments) where TKeys : ILuaTableKeys;
+    protected Task<T> CallAsync<TKeys, T, TMarshaler>(int key, string contract, LuaValue function, params ReadOnlySpan<LuaValue> arguments) where TKeys : ILuaTableKeys where TMarshaler : ILuaMarshaler<T>;
     protected T Read<TKeys, T, TMarshaler>(int key, string contract, LuaValue value) where TKeys : ILuaTableKeys where TMarshaler : ILuaMarshaler<T>;
     protected void Write<TKeys, T, TMarshaler>(int key, T? value) where TKeys : ILuaTableKeys where TMarshaler : ILuaMarshaler<T>;
     protected void EnterDefault();

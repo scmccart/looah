@@ -197,6 +197,47 @@ internal static class LuaHooks
     }
 
     /// <summary>
+    /// Counts a step that .NET code takes for a script as an instruction, and calls the hook if the count is up.
+    /// <see cref="LuaThread.CountSteps"/> leaves that to the next instruction, which is enough where an error unwinds. Where
+    /// .NET turns the script's errors into failed tasks and goes on, as when it starts jobs, a script can have it call
+    /// itself without end and without one instruction.
+    /// </summary>
+    public static void CountStep(LuaThread thread)
+    {
+        thread.CountSteps(1);
+
+        // CountSteps paid what it could, so what is still owed is for the event.
+        if (thread.HookOwed > 0 && !thread.InHook && (thread.HookMask & LuaHookMask.Count) != 0)
+        {
+            thread.HookOwed--;
+            thread.HookCountdown = thread.HookCount;
+            FireFromHost(thread);
+            thread.PayHookDebt();
+        }
+    }
+
+    // As LuaEngine.Call: the caller may go on after an error, or be the outermost, so this is the boundary that drops the
+    // hook's frames.
+    private static void FireFromHost(LuaThread thread)
+    {
+        var depth = thread.Depth;
+        var top = thread.Top;
+        var func = Interpreter.ScratchSlot(thread);
+        try
+        {
+            Fire(thread, HookEvent.Count);
+        }
+        catch (LuaException e) when (LuaEngine.AttachTraceback(thread, depth, e))
+        {
+            throw; // not reached: the filter only records
+        }
+        finally
+        {
+            LuaEngine.Reset(thread, depth, top, func);
+        }
+    }
+
+    /// <summary>
     /// Count and line events before the instruction at <paramref name="pc"/> of the Lua frame on top, as PUC-Rio's
     /// <c>traceexec</c>: a count event when the countdown ran out, and a line event on entering the function, on a jump
     /// back, or on a new line. The frame's <see cref="CallInfo.Pc"/> is where the last such test (or call) left it,

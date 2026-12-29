@@ -281,6 +281,17 @@ static double Bench(Func<LuaEngine, LuaLoadResult> load)
     {
         Console.WriteLine("contract error " + e.Message);
     }
+
+    // Methods that return tasks (add-contract-tasks): results of value and reference types, none, a body, and an error.
+    var scheduler = new LuaScheduler(engine);
+    engine.Open(scheduler);
+    engine.RegisterContract<IHarnessQuest, IHarnessQuestLua>(scheduler);
+    var quest = engine.Invoke<IHarnessQuest>(engine.Compile(
+        "return { size = function(self, n) wait(1) return n + 1 end, title = function() wait(1) return 'ring' end, rest = function() error('tired', 0) end }"));
+    var (size, title, rest) = (quest.Size(4), quest.Title(), quest.Rest().AsTask());
+    var waited = !size.IsCompleted;
+    scheduler.Tick(1);
+    Console.WriteLine($"contract tasks {waited} {size.Result} {title.Result} {quest.Rank().Result} {rest.Exception!.InnerException!.Message}");
 }
 
 // Generated table conversions (add-generated-tables): a shape with collections of value and reference types, init members set
@@ -595,6 +606,18 @@ internal interface IHarnessPlugin
     double Score(double hp, IHarnessPlugin? other);
 
     double Twice(double hp) => 2 * Score(hp, this);
+}
+
+[LuaContract]
+internal interface IHarnessQuest
+{
+    Task<int> Size(int more);
+
+    Task<string> Title();
+
+    ValueTask Rest();
+
+    ValueTask<int> Rank() => new(3);
 }
 
 internal sealed record HarnessHandle(int Id);
