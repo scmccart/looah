@@ -157,7 +157,53 @@ Console.WriteLine($"{enemy.Name} {enemy.Score(5, "you")}"); // Grub 5
 - **Events, indexers, generic methods, `ref`, `out` and spans can't be in a contract.** With a body, such a member can stay if it
   is marked `[LuaIgnore]`: then its body always runs. For a member of a base interface, mark the body that your contract gives it:
   `[LuaIgnore] void IDisposable.Dispose() { }`.
-- **Calling it allocates nothing** for numbers, booleans, enums and looah's own types.
+- **Calling it allocates nothing** for numbers, booleans, enums and looah's own types, unless the method returns a task.
+
+#### Methods that take time
+
+If a method returns `Task`, `Task<T>`, `ValueTask` or `ValueTask<T>`, the script's function runs as a
+[job](coroutines.md#jobs-that-wait-for-time-and-for-net), so it can wait for time and for .NET tasks. Register the interface with the
+scheduler that runs it:
+
+```csharp
+[LuaContract]
+public interface IDoor
+{
+    Task<int> Open(double seconds);
+}
+```
+
+```csharp
+var engine = new LuaEngine();
+var scheduler = new LuaScheduler(engine);
+engine.Open(scheduler); // gives scripts wait
+engine.RegisterContract<IDoor, IDoorLua>(scheduler);
+LuaFunction script = engine.LoadOrThrow(
+    """
+    local door = { creaks = 3 }
+    function door:open(seconds)
+      wait(seconds)
+      return self.creaks
+    end
+    return door
+    """,
+    "@door.lua");
+IDoor door = engine.Invoke<IDoor>(script);
+Task<int> opened = door.Open(2); // runs until the script waits
+scheduler.Tick(1);
+Console.WriteLine(opened.IsCompleted); // False
+scheduler.Tick(1);
+Console.WriteLine(opened.Result); // 3
+```
+
+- **Each interface has one scheduler in an engine.** Two interfaces can have different ones, such as one for the game, which you don't tick while
+  it is paused, and one for menus.
+- **Register it even if you only use it in a bound method's parameter.** Such a parameter converts without that, but calling a method that returns
+  a task is then an `InvalidOperationException`.
+- **What the script does wrong fails the task,** also a missing function, and isn't thrown by the call. If you don't await the task, you
+  don't see the error.
+- **The task is that of `RunAsync`,** so the same holds for what runs after your `await`, and for blocking on it. To stop such a job, dispose its
+  scheduler.
 
 ## Let scripts change a collection
 

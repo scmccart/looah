@@ -12,6 +12,8 @@ using GameScripts = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.GameS
 using Hero = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Hero;
 using Level = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Level;
 using Player = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Player;
+using IDoor = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.IDoor;
+using IDoorLua = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.IDoorLua;
 using IEnemy = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.IEnemy;
 using IEnemyLua = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.IEnemyLua;
 using Shop = Looah.StdLib.Tests.EmbeddingSampleTests.BindingSamples.Shop;
@@ -763,6 +765,36 @@ public sealed partial class EmbeddingSampleTests
         Assert.Equal(["Grub 5"], Console.Lines);
     }
 
+#pragma warning disable xUnit1031 // The task is done when its result is read.
+    [Fact]
+    public void Await_a_method_of_a_table()
+    {
+        var Console = new Output();
+        var engine = new LuaEngine();
+        var scheduler = new LuaScheduler(engine);
+        engine.Open(scheduler); // gives scripts wait
+        engine.RegisterContract<IDoor, IDoorLua>(scheduler);
+        LuaFunction script = engine.LoadOrThrow(
+            """
+            local door = { creaks = 3 }
+            function door:open(seconds)
+              wait(seconds)
+              return self.creaks
+            end
+            return door
+            """,
+            "@door.lua");
+        IDoor door = engine.Invoke<IDoor>(script);
+        Task<int> opened = door.Open(2); // runs until the script waits
+        scheduler.Tick(1);
+        Console.WriteLine(opened.IsCompleted); // False
+        scheduler.Tick(1);
+        Console.WriteLine(opened.Result); // 3
+
+        Assert.Equal(["False", "3"], Console.Lines);
+    }
+#pragma warning restore xUnit1031
+
     [Fact]
     public void Let_scripts_change_a_collection()
     {
@@ -892,6 +924,12 @@ public sealed partial class EmbeddingSampleTests
             string Name { get; }
             double Score(double distance, string target);
             void OnTick(double delta) { } // has a body, so scripts can leave it out
+        }
+
+        [LuaContract]
+        public interface IDoor
+        {
+            Task<int> Open(double seconds);
         }
 
         [LuaObject]

@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 
 namespace Looah.Interop;
 
@@ -11,7 +12,7 @@ namespace Looah.Interop;
 /// <para>Members are looked up at each use, as a script's <c>object.name</c> does: through <c>__index</c>, so that the table
 /// can be an object of a Lua class. A script that replaces a function replaces it for the host too.</para>
 /// <para>What the script does wrong is a <see cref="LuaException"/> for the caller. It doesn't go to
-/// <see cref="LuaEngineOptions.HandlerError"/>.</para>
+/// <see cref="LuaEngineOptions.HandlerError"/>. A method that returns a task doesn't throw it: the task fails with it.</para>
 /// <para>In the body that an interface has for a member, <c>this</c> is an object that stands for the contract. It equals the
 /// contract, and its other members are the contract's, but that one member is always the body, also once the table has a
 /// function for it. So a host that keeps objects should keep the one it converted, not a body's <c>this</c>.</para>
@@ -83,6 +84,35 @@ public abstract class LuaContract
         return Engine.CalledResult<T, TMarshaler>(function, value);
     }
 
+    /// <summary>
+    /// Runs a function that <see cref="Find"/> found as a job, on the scheduler given to
+    /// <see cref="LuaEngine.RegisterContract{T, TContract}"/>. The task is done when the function returns.
+    /// </summary>
+    /// <typeparam name="TKeys">The contract's keys.</typeparam>
+    /// <param name="key">The index of the function's key, for messages.</param>
+    /// <param name="contract">The interface's name, for messages.</param>
+    /// <param name="function">The function.</param>
+    /// <param name="arguments">Its arguments, with the table first if it takes that.</param>
+    /// <returns>A task as <see cref="LuaScheduler.RunAsync"/> gives it, which fails with the function's error.</returns>
+    /// <exception cref="LuaException">It isn't a function.</exception>
+    /// <exception cref="InvalidOperationException">The contract was registered without a scheduler, or not at all.</exception>
+    /// <exception cref="ObjectDisposedException">The scheduler or the engine is disposed.</exception>
+    protected Task CallAsync<TKeys>(int key, string contract, LuaValue function, params ReadOnlySpan<LuaValue> arguments)
+        where TKeys : ILuaTableKeys
+    {
+        var called = Callable<TKeys>(key, contract, function, ref arguments);
+        return Engine.ContractScheduler(_type, contract).RunAsync(called, arguments);
+    }
+
+    /// <summary>As <see cref="CallAsync{TKeys}"/>, for the first result, converted.</summary>
+    protected Task<T> CallAsync<TKeys, T, TMarshaler>(int key, string contract, LuaValue function, params ReadOnlySpan<LuaValue> arguments)
+        where TKeys : ILuaTableKeys
+        where TMarshaler : ILuaMarshaler<T>
+    {
+        var called = Callable<TKeys>(key, contract, function, ref arguments);
+        return Engine.ContractScheduler(_type, contract).RunAsync<T, TMarshaler>(called, arguments);
+    }
+
     /// <summary>Converts the value of a property, which <see cref="Find"/> found.</summary>
     /// <typeparam name="TKeys">The contract's keys.</typeparam>
     /// <typeparam name="T">The property's type.</typeparam>
@@ -124,26 +154,108 @@ public abstract class LuaContract
     /// <exception cref="LuaException">Calls are nested too deeply.</exception>
     protected void EnterDefault()
     {
-        var thread = Engine.Current;
-        thread.CountSteps(1);
-        Engine.EnterNested(thread);
+        // An entry, so that bodies that call each other share one time limit, also if the host called the first.
+        Engine.EnterChecked();
+        try
+        {
+            var thread = Engine.Current;
+            LuaHooks.CountStep(thread);
+            Engine.EnterNested(thread);
+        }
+        catch
+        {
+            Engine.ExitChecked();
+            throw;
+        }
     }
 
     /// <summary>Ends what <see cref="EnterDefault"/> began, also if the body threw.</summary>
-    protected void LeaveDefault() => Engine.LeaveNested();
+    protected void LeaveDefault()
+    {
+        Engine.LeaveNested();
+        Engine.ExitChecked();
+    }
+
+    /// <summary>
+    /// Gives the task of a body that the interface has for a member, unless that failed with what no script can catch, such as
+    /// a time limit: an <c>async</c> body has that in its task, and this throws it, so that it stops the script's caller too.
+    /// </summary>
+    /// <param name="task">The task.</param>
+    /// <exception cref="LuaExitException">The task failed with it.</exception>
+    [SuppressMessage("Performance", "CA1822", Justification = "Generated code calls it as base.Unstopped.")]
+    protected Task Unstopped(Task task)
+    {
+        ThrowStop(task);
+        return task;
+    }
+
+    /// <inheritdoc cref="Unstopped(Task)"/>
+    [SuppressMessage("Performance", "CA1822", Justification = "Generated code calls it as base.Unstopped.")]
+    protected Task<T> Unstopped<T>(Task<T> task)
+    {
+        ThrowStop(task);
+        return task;
+    }
+
+    /// <inheritdoc cref="Unstopped(Task)"/>
+    protected ValueTask Unstopped(ValueTask task) => task.IsFaulted ? new ValueTask(Unstopped(task.AsTask())) : task;
+
+    /// <inheritdoc cref="Unstopped(Task)"/>
+    protected ValueTask<T> Unstopped<T>(ValueTask<T> task) => task.IsFaulted ? new ValueTask<T>(Unstopped(task.AsTask())) : task;
+
+    // A body can return null, which is for its caller to find.
+    private static void ThrowStop(Task? task)
+    {
+        if (task is { IsFaulted: true })
+        {
+            foreach (var error in task.Exception!.InnerExceptions)
+            {
+                if (error is LuaExitException)
+                {
+                    ExceptionDispatchInfo.Throw(error);
+                }
+            }
+        }
+    }
 
     private void Call<TKeys>(int key, string contract, LuaValue function, ReadOnlySpan<LuaValue> arguments, Span<LuaValue> results)
         where TKeys : ILuaTableKeys
     {
-        if (!function.IsFunction && LuaOps.GetMetamethod(Engine, function, MetaMethod.Call).IsNil)
-        {
-            throw NoFunction(contract, Engine.TableKeys<TKeys>()[key], function);
-        }
+        FunctionOf<TKeys>(key, contract, function);
 
         // Counts as an instruction, as a call that Lua makes does: a script's call can make the host call many objects.
-        Engine.Current.CountSteps(1);
-        Engine.Call(function, arguments, results);
+        Engine.EnterChecked();
+        try
+        {
+            LuaHooks.CountStep(Engine.Current);
+            Engine.Call(function, arguments, results);
+        }
+        finally
+        {
+            Engine.ExitChecked();
+        }
     }
+
+    // The function for a job, which can't start with another value: a __call metamethod takes that as its first argument.
+    private LuaFunction Callable<TKeys>(int key, string contract, LuaValue value, ref ReadOnlySpan<LuaValue> arguments)
+        where TKeys : ILuaTableKeys
+    {
+        var function = FunctionOf<TKeys>(key, contract, value);
+        if (!value.IsFunction)
+        {
+            LuaValue[] withValue = [value, .. arguments];
+            arguments = withValue;
+        }
+
+        return function;
+    }
+
+    // Gives the function that a call of a value runs: the value itself, or its __call metamethod.
+    private LuaFunction FunctionOf<TKeys>(int key, string contract, LuaValue value)
+        where TKeys : ILuaTableKeys =>
+        value.TryGetFunction(out var function) || LuaOps.GetMetamethod(Engine, value, MetaMethod.Call).TryGetFunction(out function)
+            ? function
+            : throw NoFunction(contract, Engine.TableKeys<TKeys>()[key], value);
 
     // The table's contents are the script's doing, so this is a Lua error, as for a view (D-089).
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -158,6 +270,9 @@ public interface ILuaContract<TSelf> : ILuaTableKeys
 {
     /// <summary>Makes the contract of a table.</summary>
     static abstract TSelf Create(LuaEngine engine, LuaTable table);
+
+    /// <summary>Whether it has methods that return a task, whose functions a scheduler runs.</summary>
+    static virtual bool UsesScheduler => false;
 }
 
 /// <summary>Converts between a Lua table and an interface, through the contract generated for it.</summary>

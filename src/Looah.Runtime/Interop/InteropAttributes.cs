@@ -295,7 +295,9 @@ public sealed class LuaTableViewAttribute : Attribute;
 /// <remarks>
 /// Members have the names that the assembly's <see cref="LuaNamingAttribute"/> gives, or that of a
 /// <see cref="LuaMemberAttribute"/>. A member with a body in the interface is optional: the body runs if the table has nil for
-/// it. <see cref="LuaIgnoreAttribute"/> leaves one out, so that the body always runs. See <see cref="LuaContract"/>.
+/// it. <see cref="LuaIgnoreAttribute"/> leaves one out, so that the body always runs. The function of a method that returns a
+/// task runs as a job of a <see cref="LuaScheduler"/>, so that it can wait: give that to
+/// <see cref="LuaEngine.RegisterContract{T, TContract}"/>. See <see cref="LuaContract"/>.
 /// </remarks>
 [AttributeUsage(AttributeTargets.Interface, Inherited = false)]
 public sealed class LuaContractAttribute : Attribute

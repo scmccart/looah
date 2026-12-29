@@ -301,6 +301,42 @@ enemy.OnTick(0.1);
 Console.WriteLine($"{enemy.Name} {enemy.Score(5, "you")}"); // Grub 5
 ```
 
+If a method of the interface returns `Task`, `Task<T>`, `ValueTask` or `ValueTask<T>`, the script's function runs as a job (see `jobs.md`) and can
+wait. Give the scheduler when you register it:
+
+```csharp
+[LuaContract]
+public interface IDoor
+{
+    Task<int> Open(double seconds);
+}
+```
+
+```csharp
+var engine = new LuaEngine();
+var scheduler = new LuaScheduler(engine);
+engine.Open(scheduler); // gives scripts wait
+engine.RegisterContract<IDoor, IDoorLua>(scheduler);
+LuaFunction script = engine.LoadOrThrow(
+    """
+    local door = { creaks = 3 }
+    function door:open(seconds)
+      wait(seconds)
+      return self.creaks
+    end
+    return door
+    """,
+    "@door.lua");
+IDoor door = engine.Invoke<IDoor>(script);
+Task<int> opened = door.Open(2); // runs until the script waits
+scheduler.Tick(1);
+Console.WriteLine(opened.IsCompleted); // False
+scheduler.Tick(1);
+Console.WriteLine(opened.Result); // 3
+```
+
+The script's errors fail the task, also a missing function, and aren't thrown by the call: await it, or the error is lost.
+
 A view, to read or change single entries of a table in place:
 
 ```csharp
@@ -381,6 +417,6 @@ Conversions are strict: a number becomes an `int` only if it is whole and fits, 
 
 `SetGlobal`, `GetGlobal`, `Invoke` and `c.Argument<T>` take a `[LuaObject]` class as it is. These types must be registered with the engine first:
 `RegisterBinding<X, XBinding>()` for a class bound with `[LuaBinding(typeof(X))]` or by hand,
-`RegisterMarshaler<X, X.LuaShape>()` for a `[LuaTable]`, `RegisterMarshaler<X, X.LuaView>()` for a `[LuaTableView]`, or `RegisterContract<IX, IXLua>()`.
+`RegisterMarshaler<X, X.LuaShape>()` for a `[LuaTable]`, `RegisterMarshaler<X, X.LuaView>()` for a `[LuaTableView]`, or `RegisterContract<IX, IXLua>()`, with the scheduler if a method returns a task.
 For an array of numbers it is `RegisterMarshaler<int[], LuaArrayMarshaler<int, LuaValueMarshaler<int>>>()`, with `using Looah.Interop;`; a list as a member of a `[LuaTable]` type is
 simpler. Types of bound members need none.

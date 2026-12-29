@@ -212,10 +212,14 @@ internal static class ContractReader
 
         var method = (IMethodSymbol)member;
         var parameters = method.Parameters.Select(p => conversions.Read(p.Type, p.GetAttributes(), place)).ToList();
-        var result = method.ReturnsVoid ? null : conversions.Read(method.ReturnType, method.GetReturnTypeAttributes(), place);
-        return parameters.Contains(null) || (result is null && !method.ReturnsVoid)
+        var returned = Returned(method);
+        var result = returned is null ? null : conversions.Read(returned, method.GetReturnTypeAttributes(), place);
+        return parameters.Contains(null) || (result is null && returned is not null)
             ? null
-            : Model(member, name, ContractForm.Method, parameters.Select(p => p!).ToEquatable(), result, place);
+            : Model(member, name, ContractForm.Method, parameters.Select(p => p!).ToEquatable(), result, place) with
+            {
+                Task = IsTask(method.ReturnType) ? method.ReturnType.Name : null,
+            };
     }
 
     private static ContractMember Model(

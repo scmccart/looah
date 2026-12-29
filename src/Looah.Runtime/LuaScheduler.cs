@@ -54,6 +54,8 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
     /// <summary>The jobs that haven't ended.</summary>
     public int Count { get; private set; }
 
+    internal LuaEngine Engine => _engine;
+
     /// <summary>Sets the global <c>wait</c>.</summary>
     /// <exception cref="ArgumentException">The scheduler is another engine's.</exception>
     public override void Install(LuaEngine engine)
@@ -115,6 +117,15 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
     /// <summary>As <see cref="RunAsync{T}"/>, for a function whose results don't matter.</summary>
     public Task RunAsync(LuaFunction function, ReadOnlySpan<LuaValue> arguments = default, CancellationToken cancel = default) =>
         RunAsync<LuaValue>(function, arguments, cancel);
+
+    /// <summary>As <see cref="RunAsync{T}"/>, with a contract's conversion of the result.</summary>
+    internal Task<T> RunAsync<T, TMarshaler>(LuaFunction function, ReadOnlySpan<LuaValue> arguments)
+        where TMarshaler : ILuaMarshaler<T>
+    {
+        var job = new LuaJob<T, TMarshaler>(this, function);
+        Begin(job, function, arguments);
+        return job.Task;
+    }
 
     /// <summary>
     /// Advances the time, and resumes the jobs that are due: those whose task is done, those whose time has come, and those that
@@ -246,11 +257,13 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
             LuaThread thread;
             try
             {
+                LuaHooks.CountStep(_engine.Current);
+                ObjectDisposedException.ThrowIf(_disposed, this); // the hook is the host's, and can do that
                 thread = _engine.RentThread(function);
             }
             catch (LuaException e)
             {
-                Report(job, e); // there is no memory for it
+                Report(job, e); // there is no memory for it, or the host's count hook raised an error
                 return;
             }
 
@@ -328,6 +341,7 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
         var kind = LuaResumeKind.None;
         LuaValue error = default;
         LuaException? exception = null;
+        Exception? fault = null;
         try
         {
             kind = Coroutines.Resume(thread, arguments, out error, out exception, job);
@@ -337,12 +351,20 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
             kind = LuaResumeKind.Failed; // there is no memory for its arguments
             exception = e;
         }
-        catch (Exception e)
+        catch (Exception e) when (Record(e, ref fault))
         {
-            // One that no script can catch, such as a script's exit. It also goes to whoever runs the jobs.
-            Drop(job);
-            job.Broken(e);
+            // Not reached: the filter only records. Jobs can start jobs, and .NET needs more stack for each level that catches
+            // and throws again, until it overflows.
             throw;
+        }
+        finally
+        {
+            if (fault is not null)
+            {
+                // One that no script can catch, such as a script's exit. It also goes to whoever runs the jobs.
+                Drop(job);
+                job.Broken(fault);
+            }
         }
 
         switch (kind)
@@ -374,6 +396,12 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
                 Report(job, exception);
                 break;
         }
+    }
+
+    private static bool Record(Exception e, ref Exception? fault)
+    {
+        fault = e;
+        return false;
     }
 
     // Puts a job that yielded where it waits. A time that isn't later than now is the next tick, as is a plain yield.

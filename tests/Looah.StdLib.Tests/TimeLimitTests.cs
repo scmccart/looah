@@ -47,6 +47,61 @@ public sealed class TimeLimitTests
         }
     }
 
+    // "C stack overflow" fails the innermost tasks and doesn't unwind, so this would go on for 2^200 calls, without an instruction.
+    [Fact]
+    public void Jobs_that_start_jobs_are_stopped()
+    {
+        var lua = New();
+        var scheduler = new LuaScheduler(lua.Engine);
+        var cancel = TestContext.Current.CancellationToken;
+        var calls = 0;
+        LuaFunction? twice = null;
+        twice = lua.Engine.CreateFunction("twice", (ref LuaCallContext c) =>
+        {
+            calls++;
+            _ = scheduler.RunAsync(twice!, cancel: cancel);
+            _ = scheduler.RunAsync(twice!, cancel: cancel);
+            return 0;
+        });
+        Assert.Throws<LuaTimeLimitException>(() => lua.Engine.Call(twice));
+        Assert.InRange(calls, 22_000, 28_000); // 50 looks at the clock, and half of what is started is refused
+        Assert.Equal(0, scheduler.Count);
+        scheduler.Tick(1); // not refused: nothing runs any more
+    }
+
+    // Each level that catches and throws again takes more of the stack than the call itself did.
+    [Fact]
+    public void An_exit_passes_nested_jobs_on_a_small_stack()
+    {
+        Exception? thrown = null;
+        var depth = 0.0;
+        var left = -1;
+        var thread = new Thread(
+            () =>
+            {
+                var lua = new Lua();
+                var scheduler = new LuaScheduler(lua.Engine);
+                lua.Set("start", lua.Engine.CreateFunction("start", (ref LuaCallContext c) =>
+                {
+                    _ = scheduler.RunAsync(c.CheckFunction(0));
+                    return 0;
+                }));
+                lua.Set("exit", lua.Engine.CreateFunction("exit", (ref LuaCallContext c) =>
+                {
+                    depth = c.CheckNumber(0);
+                    throw new LuaExitException(1);
+                }));
+                thrown = Record.Exception(() => lua.Run("local n = 0 local function go() n = n + 1 local mine = n start(go) if n == mine then exit(n) end end go()"));
+                left = scheduler.Count;
+            },
+            maxStackSize: 1 << 20);
+        thread.Start();
+        thread.Join();
+        Assert.IsType<LuaExitException>(thrown);
+        Assert.InRange(depth, 60, 200);
+        Assert.Equal(0, left);
+    }
+
     [Fact]
     public void A_call_that_a_script_waits_for_is_part_of_its_time()
     {

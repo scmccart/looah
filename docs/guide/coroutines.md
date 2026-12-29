@@ -105,6 +105,8 @@ Console.WriteLine(intro.Result); // 3
   use the engine, a callback the script passed, or a view of a script's table. A method that returns a task can't have
   `ref`, `out` or `Span` parameters.
 - **By hand,** a function returns `c.Await(task)`.
+- **A method of a script's table can be a job too,** through an interface whose
+  [methods return tasks](tables.md#methods-that-take-time).
 - **A job counts against `MaxMemory`** until it ends, and one whose task never completes doesn't end. Stop those that you no
   longer need, or dispose the scheduler or the engine, which stops all.
 - **A [time limit](untrusted-scripts.md#a-time-limit) is for each `Tick`,** `RunPending`, `Start` and `RunAsync`, and the jobs that one of them

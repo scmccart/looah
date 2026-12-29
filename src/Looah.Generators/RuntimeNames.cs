@@ -103,6 +103,7 @@ internal static class RuntimeNames
     public const string Contract = "global::Looah.Interop.LuaContract";
     public const string ContractInterface = "global::Looah.Interop.ILuaContract";
     public const string ContractMarshaler = "global::Looah.Interop.LuaContractMarshaler";
+    public const string Tasks = "global::System.Threading.Tasks";
     public const string Thread = "global::Looah.LuaThread";
     public const string Function = "global::Looah.LuaFunction";
     public const string Script = "global::Looah.LuaScript";

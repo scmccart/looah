@@ -230,6 +230,11 @@ internal static class Symbols
     public static bool IsTask(ITypeSymbol type) =>
         type is INamedTypeSymbol { Name: "Task" or "ValueTask", Arity: 0 or 1, ContainingType: null, ContainingNamespace: { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } };
 
+    /// <summary>What a method gives in the end: its result, or for a task what that gives. Null if it is nothing.</summary>
+    public static ITypeSymbol? Returned(IMethodSymbol method) => method.ReturnsVoid ? null
+        : IsTask(method.ReturnType) ? ((INamedTypeSymbol)method.ReturnType).TypeArguments.FirstOrDefault()
+        : method.ReturnType;
+
     private static bool IsTypeIn(string @namespace, ITypeSymbol type, string name) =>
         type.Name == name && type.ContainingType is null
         && type.ContainingNamespace is { ContainingNamespace.IsGlobalNamespace: true } within && within.Name == @namespace;

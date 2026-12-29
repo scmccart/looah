@@ -1043,8 +1043,7 @@ internal sealed class BindingReader
             return null;
         }
 
-        // Of a task, what it gives.
-        var returned = isAwaited ? ((INamedTypeSymbol)method.ReturnType).TypeArguments.FirstOrDefault() : method.ReturnsVoid ? null : method.ReturnType;
+        var returned = Returned(method);
         var result = isConstructor ? ConversionReader.OfBound(_bound, BindingOf(_class, out _)!)
             : returned is null ? null
             : Convert(returned, method.GetReturnTypeAttributes(), place);

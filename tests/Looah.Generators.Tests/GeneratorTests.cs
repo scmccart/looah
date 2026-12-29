@@ -204,6 +204,7 @@ public sealed class GeneratorTests
 
     private const string Plugins = """
         using System;
+        using System.Threading.Tasks;
         using Looah;
         namespace Game;
 
@@ -235,6 +236,14 @@ public sealed class GeneratorTests
                 [LuaMember("fmt")] string Format(double x);
                 IPlugin? Owner { set; }
             }
+        }
+
+        [LuaContract]
+        public interface IQuest : IAsyncDisposable
+        {
+            Task<Item?> Find(string name);
+            Task Rest(double seconds);
+            ValueTask<int> Reward(int gold) => new(gold);
         }
 
         """;
@@ -760,7 +769,7 @@ public sealed class GeneratorTests
     [InlineData("public interface P { void B() { } } [LuaContract] public interface I : P { abstract void P.B(); } public interface J : P { [LuaIgnore] void C(); } [LuaContract] public interface K : J { }", "LUA004 at C: 'J.C()' can't be left out of the contract: it has no body in the interface to run instead.")]
     [InlineData("[LuaContract] public interface I { int B(Thing b); void C() { } }", "LUA001 at B: 'Thing' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaDefaultMarshaler].")]
     [InlineData("[LuaContract] public interface I { Thing? B => null; }", "LUA001 at B: 'Thing' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaDefaultMarshaler], or leave the member to its body with [LuaIgnore].")]
-    [InlineData("[LuaContract] public interface I { System.Threading.Tasks.Task B(); void C(System.Action x); }", "LUA001 at C: 'Action' has no Lua conversion here: only events and parameters passed by value can be delegates. Use a LuaFunction, or convert it with [LuaMarshal] or [assembly: LuaDefaultMarshaler].", "LUA001 at B: 'Task' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaDefaultMarshaler].")]
+    [InlineData("[LuaContract] public interface I { System.Threading.Tasks.Task B { get; } System.Threading.Tasks.Task<Thing> D(); void C(System.Action x); }", "LUA001 at C: 'Action' has no Lua conversion here: only events and parameters passed by value can be delegates. Use a LuaFunction, or convert it with [LuaMarshal] or [assembly: LuaDefaultMarshaler].", "LUA001 at B: 'Task' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaDefaultMarshaler].", "LUA001 at D: 'Thing' has no Lua conversion. Mark the type [LuaObject] or [LuaTable], write a [LuaBinding] for it, or convert it with [LuaMarshal] or [assembly: LuaDefaultMarshaler].")]
     [InlineData("[LuaContract] public interface I { int B { get; } [LuaMember(\"b\")] int C(); [LuaMember(\"b\")] void D(); }", "LUA003 at C: 'I.B' and 'I.C()' are both 'b' in the table. Give one another name.", "LUA003 at D: 'I.B' and 'I.D()' are both 'b' in the table. Give one another name.")]
     [InlineData("[LuaTable] public class T { } [LuaContract] public interface I { T B(); int C { get; set; } }", "LUA008 at T: 'T' must be partial, so that the conversion of 'T' can be added to it.")]
     [InlineData("public interface P<T> { void M(T x); void M(int x); } [LuaContract] public interface I : P<int> { }", "LUA013 at I: 'I' can't be a contract: 'P<int>.M(int)' is more than one member, which generated code can't tell apart.")]

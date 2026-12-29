@@ -150,7 +150,7 @@ public class LuaJob
 }
 
 /// <summary>A job whose result .NET awaits.</summary>
-internal sealed class LuaJob<T>(LuaScheduler scheduler, LuaFunction function) : LuaJob(scheduler)
+internal class LuaJob<T>(LuaScheduler scheduler, LuaFunction function) : LuaJob(scheduler)
 {
     // What awaits it must not run inside the scheduler.
     private readonly TaskCompletionSource<T> _source = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -175,7 +175,7 @@ internal sealed class LuaJob<T>(LuaScheduler scheduler, LuaFunction function) : 
         T converted;
         try
         {
-            converted = engine.ConvertResult<T>(ended, 0, result);
+            converted = Convert(engine, ended, result);
         }
         catch (Exception e)
         {
@@ -206,6 +206,10 @@ internal sealed class LuaJob<T>(LuaScheduler scheduler, LuaFunction function) : 
         _source.SetCanceled(_cancel.IsCancellationRequested ? _cancel : default);
     }
 
+    /// <summary>What the function returned, for .NET.</summary>
+    /// <exception cref="LuaException">It doesn't convert.</exception>
+    protected virtual T Convert(LuaEngine engine, LuaFunction function, LuaValue result) => engine.ConvertResult<T>(function, 0, result);
+
     // Gives the function, which the job lets go of.
     private LuaFunction End()
     {
@@ -215,6 +219,14 @@ internal sealed class LuaJob<T>(LuaScheduler scheduler, LuaFunction function) : 
         _function = null;
         return ended;
     }
+}
+
+/// <summary>A job of a contract's method, whose result converts as the generator chose.</summary>
+internal sealed class LuaJob<T, TMarshaler>(LuaScheduler scheduler, LuaFunction function) : LuaJob<T>(scheduler, function)
+    where TMarshaler : ILuaMarshaler<T>
+{
+    protected override T Convert(LuaEngine engine, LuaFunction function, LuaValue result) =>
+        engine.CalledResult<T, TMarshaler>(function, result);
 }
 
 /// <summary>Jobs in the order they were added. A job is in one list at a time, and leaves it at no cost.</summary>

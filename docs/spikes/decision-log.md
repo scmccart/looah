@@ -1357,9 +1357,9 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   The method's 14 ns more are the way through the metatable. 3 of the optional one's are for counting it.
 - **Costs:**
   - The generated code grows with the optional members times all members.
-  - An interface with a `Task` result can't be a contract yet.
+  - Until D-108, an interface with a `Task` result couldn't be a contract.
   - The contract object itself counts in its conversion, as 64 bytes, but not afterwards (D-090). It takes about 40, 8 more for each optional member, and 48 for each whose body has run: 1.2 kB with 21 of them. A host that stores one at every call, of one table, reports that itself.
-  - A body's steps count, but the count hook runs only at the next Lua instruction. A host's body that walks a script's tables in a loop needs its own bound, as one that walks a view does.
+  - A body's own steps count, but the count hook runs only at the next Lua instruction, or when a contract is used or a job starts (D-108). A host's body that walks a script's tables in a loop needs its own bound, as one that walks a view does.
 - **Revisit if:** hosts call contracts so often that 14 ns matter, or want a check of all members up front.
 
 ### D-096 `LuaScheduler`: jobs that the host pumps, and methods that return tasks
@@ -1395,7 +1395,7 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - Stopping a job doesn't cancel the .NET task that it waits for.
   - A host that blocks on `RunAsync`'s task on the pumping thread waits for ever, and code after its `await` isn't on that thread unless a `SynchronizationContext` sees to it.
   - A method whose task isn't done has been called by the time a caller that is no job gets its error.
-- **Revisit if:** hosts want contracts with `Task` members, `IAsyncEnumerable`, or tasks cancelled with their job; or have so many jobs awaiting tasks that looking at them shows.
+- **Revisit if:** hosts want `IAsyncEnumerable`, or tasks cancelled with their job; or have so many jobs awaiting tasks that looking at them shows.
 
 ### D-097 Finalizers: `__gc` runs on the engine's thread, from a queue that .NET's finalizers fill
 - **Decided:** as D-031 planned, with the details that it left open (`add-userdata-finalizers` has the full design):
@@ -1607,3 +1607,15 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
 - **Decided:** an exception that no script can catch (a time limit, `os.exit`, out of memory) fails the task of `RunAsync`. The call that ran the job still throws it. Before, the task was cancelled (D-096), and the code that awaited it couldn't tell a time limit from a stop by the host. `Stop`, a token and disposal still cancel it.
 - **Consequences:** a job that awaits such a task (`c.Await`) is stopped by the same exception, as if it had called the function. No `pcall` catches it there either.
 - **Alternative:** an `OperationCanceledException` around it, which a script that awaits could catch: a script could then outlive the limit of a job that it waits for, but not of a function that it calls.
+
+### D-108 A contract's methods can return tasks, on the scheduler it is registered with
+- **Decided** (`add-contract-tasks`): a method of a `[LuaContract]` interface that returns `Task`, `Task<T>`, `ValueTask` or `ValueTask<T>` runs the table's function as a job, as `RunAsync` does.
+  - **`RegisterContract` takes the scheduler,** one for each interface and engine. An engine can have several, such as one for the game and one for menus, so it can't choose. Without one, registering an interface that has such methods is an `ArgumentException`.
+  - **A contract looks its scheduler up at each call,** by its class, as contracts are also made without the registration: as parameters, as members of others, and with `new`. For a class that was never registered, the call throws an `InvalidOperationException`.
+  - **What the script does wrong fails the task,** also what goes wrong before there is a job, such as a missing function. The call throws what the host does wrong, and what no script can catch (D-107). An `async` body in the interface has that in its own task, so the generated method looks there and throws it.
+  - **Starting a job counts as an instruction and runs a due count hook,** as does each use of a contract. Errors that fail tasks don't unwind, so a host function that starts two jobs that call it again made 2^200 calls without one Lua instruction, which no time limit or budget saw. It was so for `RunAsync` in a host function before.
+  - **An exception that no script can catch passes nested jobs in a filter.** Each job caught it and threw it again, which takes more stack at each level: 60 nested jobs ended the process on a stack of 1 MB.
+- **Alternatives:** the first scheduler made for an engine as its default, which would silently be the wrong one for menus; a scheduler for the whole process, which would mix up engines; one for each object, which a conversion has no way to give.
+- **Costs:** the host can stop such a job only by disposing the scheduler, as the caller has no `LuaJob` and no token. A property can't be a task. `[LuaMarshal]` on such a method converts what the task gives, as for a bound method. A host's own `async` method, outside a contract, still has such an exception only in its task.
+- **Evidence:** `TimeLimitTests` and `GeneratedContractTaskTests` have both cases. Not benchmarked. A contract without such methods has the same generated code as before, but each use now also tests whether a count hook is due.
+- **Revisit if:** hosts want to pass a `CancellationToken`, or need one interface on two schedulers.
