@@ -25,7 +25,7 @@
 # nuget.org is skipped until the repository variable NUGET_USER has the name
 # of the nuget.org profile that publishes. It takes no stored key: nuget.org
 # must have a trusted publishing policy for this repository, `release.yml` and
-# the environment `nuget.org`. Restrict that environment to main in the
+# the environment `release`. Restrict that environment to main in the
 # repository's settings, so that no other branch's workflow can publish.
 
 name: Release
@@ -118,7 +118,7 @@ jobs:
     # !cancelled() because release-please, further up, may have been skipped.
     if: ${{ !cancelled() && needs.github-packages.result == 'success' && needs.github-packages.outputs.tag != '' && vars.NUGET_USER != '' }}
     runs-on: ubuntu-26.04
-    environment: nuget.org
+    environment: release
     permissions:
       id-token: write
     steps:
