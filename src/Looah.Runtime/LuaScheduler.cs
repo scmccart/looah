@@ -259,6 +259,7 @@ public sealed class LuaScheduler : LuaLibrary, ILuaMemoryHolder, IDisposable
             {
                 LuaHooks.CountStep(_engine.Current);
                 ObjectDisposedException.ThrowIf(_disposed, this); // the hook is the host's, and can do that
+                _engine.Memory.Charge(JobSize);
                 thread = _engine.RentThread(function);
             }
             catch (LuaException e)

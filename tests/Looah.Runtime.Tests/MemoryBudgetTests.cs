@@ -39,6 +39,17 @@ public sealed class MemoryBudgetTests
         Assert.Equal("1", Engine(long.MaxValue).Eval("return 1"));
     }
 
+    [Fact]
+    public void A_job_is_charged_when_it_starts_also_on_a_used_thread()
+    {
+        var engine = Engine();
+        var scheduler = new LuaScheduler(engine);
+        engine.Eval("function f() end");
+        var f = engine.Global("f").AsFunction();
+        scheduler.Start(f);
+        Assert.Equal(256, Charged(engine, () => scheduler.Start(f)));
+    }
+
     // Each script makes one thing, or doubles one, per run; the charge is what .NET allocates.
     [Theory]
     [InlineData("a table", "function f() local t = {} end", MemoryBudget.TableSize)]

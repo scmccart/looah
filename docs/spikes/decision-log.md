@@ -1617,5 +1617,14 @@ Decisions made while building `add-tables`. Its measurements for layouts, shapes
   - **An exception that no script can catch passes nested jobs in a filter.** Each job caught it and threw it again, which takes more stack at each level: 60 nested jobs ended the process on a stack of 1 MB.
 - **Alternatives:** the first scheduler made for an engine as its default, which would silently be the wrong one for menus; a scheduler for the whole process, which would mix up engines; one for each object, which a conversion has no way to give.
 - **Costs:** the host can stop such a job only by disposing the scheduler, as the caller has no `LuaJob` and no token. A property can't be a task. `[LuaMarshal]` on such a method converts what the task gives, as for a bound method. A host's own `async` method, outside a contract, still has such an exception only in its task.
-- **Evidence:** `TimeLimitTests` and `GeneratedContractTaskTests` have both cases. Not benchmarked. A contract without such methods has the same generated code as before, but each use now also tests whether a count hook is due.
+- **Evidence:** `TimeLimitTests` and `GeneratedContractTaskTests` have both cases. A contract without such methods has the same generated code as before, but each use now also tests whether a count hook is due. `ContractBenchmarks` and `SchedulerBenchmarks.StartShort`, before and after, on the machine of D-095, the mean of three alternating runs of ten 250 ms iterations on two cores. No use of a contract allocates, and a job as much as before, 88 bytes:
+
+  | Use | Before | After |
+  |---|---:|---:|
+  | a contract's method | 63 ns | 66 ns |
+  | an optional method the table lacks | 24 ns | 25 ns |
+  | read, write a property | 6 ns, 13 ns | 6 ns, 12 ns |
+  | start a job that ends at once | 82 ns | 86 ns |
+
+  The last row includes a charge of 256 bytes against the memory limit, for what a job takes beside its thread. Before, only a measurement counted them, so jobs started between two of them could pass the limit by that much each.
 - **Revisit if:** hosts want to pass a `CancellationToken`, or need one interface on two schedulers.
