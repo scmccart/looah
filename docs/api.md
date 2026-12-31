@@ -1,6 +1,6 @@
 # Public API
 
-Every public type of the packages `Looah` and `Looah.IlTier`, in one place, for reviewing the API before the first release.
+Every public type of the packages `Looah` and `Looah.IlTier`, in one place.
 The declarations are generated from the built assemblies, and a test fails when they differ from the code. So a change to
 the public API shows in this file's diff. Options show their defaults. Of the attributes, only those are shown that a caller or
 the compiler goes by.

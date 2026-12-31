@@ -4,19 +4,10 @@
 
 You need the .NET 10 SDK.
 
-There is no release yet, so the packages are previews on GitHub Packages. GitHub asks for a sign-in even to read public
-packages: make a [personal access token (classic)](https://github.com/settings/tokens) with the scope `read:packages`, and add
-the source once:
+In your project:
 
 ```sh
-dotnet nuget add source https://nuget.pkg.github.com/scmccart/index.json --name looah --username YOUR_GITHUB_NAME --password "$GITHUB_PACKAGES_TOKEN"
-```
-
-Here the token is in an environment variable, which keeps it out of your shell's history. On Linux and macOS add
-`--store-password-in-clear-text`, as NuGet can't encrypt it there. Then, in your project:
-
-```sh
-dotnet add package Looah --prerelease
+dotnet add package Looah
 ```
 
 `Looah` has the engine, the standard library and the source generators. `Looah.IlTier` is an optional second package that
@@ -115,6 +106,20 @@ Console.WriteLine(engine.Invoke<double, double, double>(damage, 30, 5)); // 20
 The type arguments of `Invoke` are the parameters' types, then the result's. Look the function up once and keep it,
 rather than looking it up for each call. `GetGlobal` throws a `LuaException` if the script didn't define a function of that
 name.
+
+## Try a preview
+
+Each change also makes a preview of the next version, on [GitHub Packages](https://github.com/scmccart/looah/packages). To try one, add
+that source. GitHub asks for a sign-in even to read public packages: a [personal access token (classic)](https://github.com/settings/tokens)
+with the scope `read:packages`.
+
+```sh
+dotnet nuget add source https://nuget.pkg.github.com/scmccart/index.json --name looah --username YOUR_GITHUB_NAME --password "$GITHUB_PACKAGES_TOKEN"
+dotnet add package Looah --prerelease
+```
+
+Here the token is in an environment variable, which keeps it out of your shell's history. On Linux and macOS add
+`--store-password-in-clear-text` to the first command, as NuGet can't encrypt it there.
 
 ## Where to go next
 

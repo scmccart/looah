@@ -8,7 +8,7 @@ description: 'Invoke when embedding Lua in a .NET 10 or C# application or game w
 looah is a Lua 5.1 engine with LuaJIT's extensions, written in C#. It uses source generators and no reflection, so it works under NativeAOT and
 trimming. It needs **.NET 10**.
 
-It has no release yet. This skill describes the previews of 0.1.0, whose API may still change. If a name here doesn't compile, look it up in
+This skill describes 0.1. Until 1.0, a minor version may change the API. If a name here doesn't compile, look it up in
 the installed version's own documentation, `Looah.Runtime.xml` and `Looah.StdLib.xml` in `~/.nuget/packages/looah/<version>/lib/net10.0/`.
 
 ## Install
@@ -18,15 +18,11 @@ the installed version's own documentation, `Looah.Runtime.xml` and `Looah.StdLib
 | `Looah` | Engine, standard library and source generators |
 | `Looah.IlTier` | Optional: compiles hot functions while they run. The same version as `Looah` |
 
-The previews are on GitHub Packages, which needs a sign-in even for public packages: a personal access token (classic) with the scope
-`read:packages`. Ask the user for one in an environment variable, and don't write it into a file of the project.
-
 ```sh
-dotnet nuget add source https://nuget.pkg.github.com/scmccart/index.json --name looah --username GITHUB_NAME --password "$GITHUB_PACKAGES_TOKEN"
-dotnet add package Looah --prerelease
+dotnet add package Looah
 ```
 
-On Linux and macOS the first command also needs `--store-password-in-clear-text`. Everything public is in one namespace: `using Looah;`.
+Everything public is in one namespace: `using Looah;`.
 
 ## A script with an object
 

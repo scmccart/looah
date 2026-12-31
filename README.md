@@ -16,23 +16,25 @@ where scripts must be quick, must not make the garbage collector busy, and may c
 - **No reflection.** Source generators write the code that connects your classes to Lua, when you build.
 - **Runs where a JIT can't.** It works under NativeAOT and trimming, and can compile your Lua scripts to C# with your project.
 
-> **Status:** there is no release yet. Previews are on GitHub Packages, and the API may still change.
-
 ## Install
 
-looah needs .NET 10.
+You need .NET 10.
+
+```sh
+dotnet add package Looah
+```
 
 | Package | What it is |
 | --- | --- |
 | `Looah` | The engine, the standard library and the source generators |
-| `Looah.IlTier` | Optional: compiles hot Lua functions to .NET code while they run |
+| `Looah.IlTier` | Optional: [compiles hot Lua functions](https://github.com/scmccart/looah/blob/main/docs/guide/performance.md#compile-hot-functions) to .NET code while they run |
 
-[Getting started](https://github.com/scmccart/looah/blob/main/docs/guide/getting-started.md#install) says how to add the package source
-for the previews.
+looah brings no other packages. Until 1.0, a minor version may change the API. The
+[release notes](https://github.com/scmccart/looah/releases) say what changed.
 
-## Use it
+## Give a script your objects
 
-Mark what scripts may reach:
+Everything is in the namespace `Looah`. Mark what scripts may reach, in a class with a file of its own:
 
 ```csharp
 [LuaObject]
@@ -50,7 +52,7 @@ public partial class Tower
 }
 ```
 
-Give it to a script, and call the script's functions:
+Then hand one to a script, and call the script's functions:
 
 ```csharp
 using var engine = new LuaEngine();
@@ -71,26 +73,43 @@ Console.WriteLine(engine.Invoke<int, string>(onWave, 4)); // wave 4
 Console.WriteLine(engine.Invoke<int, string>(onWave, 5)); // range is now 7
 ```
 
-## Documentation
+## Run scripts you don't trust
 
-- [Getting started](https://github.com/scmccart/looah/blob/main/docs/guide/getting-started.md): from an empty project to a script that
-  uses your classes.
-- [Untrusted scripts](https://github.com/scmccart/looah/blob/main/docs/guide/untrusted-scripts.md): a checklist for hosts that run mods.
-- [Performance](https://github.com/scmccart/looah/blob/main/docs/guide/performance.md): the two ways to compile scripts.
-- [The dialect](https://github.com/scmccart/looah/blob/main/docs/guide/dialect.md): what differs from plain Lua 5.1.
-- [Everything else](https://github.com/scmccart/looah/blob/main/docs/README.md): all topics, the public API and how looah is built.
+Mods can come from anyone, so give each call a time limit, and scripts a limit on memory. This mod loops for ever and
+tries to catch whatever stops it, but is stopped all the same:
 
-## For coding agents
-
-The repository has a plugin that teaches Claude Code and Antigravity to embed looah, to run untrusted scripts and to write Lua for it.
-In Claude Code:
-
-```sh
-claude plugin marketplace add scmccart/looah
-claude plugin install looah@looah-plugins
+```csharp
+var engine = new LuaEngine(new LuaEngineOptions
+{
+    TimeLimit = TimeSpan.FromMilliseconds(50), // for each call from your code
+    MaxStringLength = 1 << 20,                 // these two bound a single library call, which can't be interrupted
+    MaxPatternSteps = 100_000,
+    MaxMemory = 64 << 20,                      // what the mod may keep
+    AllowCollect = false,
+});
+engine.Open(LuaLibraries.Safe);
+LuaFunction mod = engine.LoadOrThrow("while true do pcall(function() while true do end end) end", "@mod.lua");
+try
+{
+    LuaCallResult result = engine.TryCall(mod, [], []);
+    Console.WriteLine(result.Succeeded ? "fine" : result.Error);
+}
+catch (LuaTimeLimitException)
+{
+    Console.WriteLine("stopped"); // the engine can still be used
+}
 ```
 
-[The agent plugin](https://github.com/scmccart/looah/blob/main/docs/guide/agent-plugin.md) has the steps for Antigravity.
+Read [the checklist](https://github.com/scmccart/looah/blob/main/docs/guide/untrusted-scripts.md) before you run other people's scripts.
+
+## What else it does
+
+- **Scripts that wait:** [jobs](https://github.com/scmccart/looah/blob/main/docs/guide/coroutines.md) sleep for seconds of game time or until a .NET task is done.
+- **Lua tables as .NET types:** use a script's table through [a C# interface or class](https://github.com/scmccart/looah/blob/main/docs/guide/tables.md).
+- **Events, overloads, enums and constructors** of [your classes](https://github.com/scmccart/looah/blob/main/docs/guide/objects.md), and
+  [modules](https://github.com/scmccart/looah/blob/main/docs/guide/modules.md) for `require`.
+- **Scripts compiled with your program:** [Lua becomes C#](https://github.com/scmccart/looah/blob/main/docs/guide/performance.md#compile-your-scripts-with-your-program) in your
+  build, for NativeAOT, iOS and consoles.
 
 ## What it doesn't do
 
@@ -98,18 +117,16 @@ claude plugin install looah@looah-plugins
 - LuaJIT's FFI and `jit` library, native C modules, and precompiled bytecode.
 - Unity's current runtime, or any .NET before 10.
 
-## Build it
+## Documentation
 
-With the .NET 10 SDK:
+- [Getting started](https://github.com/scmccart/looah/blob/main/docs/guide/getting-started.md): from an empty project to a script that uses your classes.
+- [The dialect](https://github.com/scmccart/looah/blob/main/docs/guide/dialect.md): what differs from plain Lua 5.1.
+- [All topics](https://github.com/scmccart/looah/blob/main/docs/README.md), and [the public API](https://github.com/scmccart/looah/blob/main/docs/api.md).
+- [A plugin for coding agents](https://github.com/scmccart/looah/blob/main/docs/guide/agent-plugin.md): teaches Claude Code and Antigravity to use looah.
 
-```sh
-dotnet build Looah.slnx -c Release
-dotnet test --solution Looah.slnx -c Release
-```
+## Feedback
 
-[Contributing](https://github.com/scmccart/looah/blob/main/CONTRIBUTING.md) says how to report a bug or change something. Report a way out
-of the sandbox [privately](https://github.com/scmccart/looah/blob/main/SECURITY.md).
+Report bugs and ask for features in the [issues](https://github.com/scmccart/looah/issues). Report a way out of the sandbox
+[privately](https://github.com/scmccart/looah/blob/main/SECURITY.md). To change something, or build looah yourself, see [Contributing](https://github.com/scmccart/looah/blob/main/CONTRIBUTING.md).
 
-## License
-
-[MIT](https://github.com/scmccart/looah/blob/main/LICENSE)
+looah is under the [MIT license](https://github.com/scmccart/looah/blob/main/LICENSE).

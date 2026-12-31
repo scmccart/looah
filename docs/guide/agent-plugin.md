@@ -26,7 +26,7 @@ In Antigravity, from a clone of this repository:
 agy plugin install <clone>/plugins/dist/antigravity/looah
 ```
 
-The skills describe the previews of 0.1.0. Where a skill and this guide disagree, the guide is right.
+The skills describe version 0.1. Where a skill and this guide disagree, the guide is right.
 
 ## Change it
 

@@ -4,8 +4,8 @@ using System.Text.RegularExpressions;
 namespace Looah.Architecture.Tests;
 
 /// <summary>
-/// Links from <c>README.md</c>, the pages under <c>docs/</c> and the agent plugin's to files and headings of this repository
-/// lead somewhere. The readme's and the plugin's are absolute, since both are read outside the repository too. Links to other sites aren't checked: that needs a network.
+/// Links from the packages' readmes, the pages under <c>docs/</c> and the agent plugin's to files and headings of this repository
+/// lead somewhere. The readmes' and the plugin's are absolute, since both are read outside the repository too. Links to other sites aren't checked: that needs a network.
 /// </summary>
 public sealed partial class DocumentLinkTests
 {
@@ -44,7 +44,8 @@ public sealed partial class DocumentLinkTests
     [InlineData("Modules and `require`", "modules-and-require")]
     public void An_anchor_is_made_as_GitHub_does(string heading, string anchor) => Assert.Equal(anchor, Anchor(heading));
 
-    private static IEnumerable<string> PagesUsedElsewhere() => Pages("plugins/src").Append(Path.Combine(Root, "README.md"));
+    private static IEnumerable<string> PagesUsedElsewhere() =>
+        Pages("plugins/src").Append(Path.Combine(Root, "README.md")).Append(Path.Combine(Root, "packaging", "Looah.IlTier", "README.md"));
 
     private static string[] Pages(string folder) => Directory.GetFiles(Path.Combine(Root, folder), "*.md", SearchOption.AllDirectories);
 
