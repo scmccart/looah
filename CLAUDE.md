@@ -41,7 +41,7 @@ dotnet test --solution spikes/NAME/Spike.slnx -c Release   # a spike, while ther
 ## Documentation
 
 - **`README.md` and `docs/guide/` are for users,** one page per topic, listed in `docs/README.md`. A change that a user would notice updates its page.
-- **Each C# sample there is copied verbatim into `EmbeddingSampleTests`,** which runs it. The readme is also in the packages, so its links are absolute.
+- **Each C# sample there is copied verbatim into `EmbeddingSampleTests`,** which runs it. The readme is also the page of `Looah` on nuget.org, and `packaging/Looah.IlTier/README.md` that of `Looah.IlTier`: their links are absolute, and they use no HTML or GitHub alerts, which nuget.org may not show.
 - **`docs/api.md` shows every public declaration.** After changing the public API, update it with `LOOAH_UPDATE_API=1 dotnet test --project tests/Looah.Generators.Tests -- --filter-class '*ApiDocumentTests'`.
 - **`plugins/src/` has the agent plugin's skills** (D-104). After changing them, raise `version` in its `plugin.json`, or nobody who has it gets the change, run `python3 tools/plugins/build_plugins.py build` and commit the result. Never edit `plugins/dist/` or `.claude-plugin/` by hand. A change to a guide sample that a skill also has must be made in both. The rules are in `docs/guide/agent-plugin.md`.
 

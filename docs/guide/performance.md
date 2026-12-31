@@ -25,7 +25,7 @@ and a game's frame scripts 70 to 88%. Scripts that mostly call the standard libr
 ## Compile hot functions
 
 Engines interpret Lua unless they are given a compiler. `LuaIlCompiler`, in the package `Looah.IlTier`, turns functions
-that run often into .NET code while the script runs:
+that run often into .NET code while the script runs. `RuntimeFeature` is in the namespace `System.Runtime.CompilerServices`:
 
 ```csharp
 var options = new LuaEngineOptions();

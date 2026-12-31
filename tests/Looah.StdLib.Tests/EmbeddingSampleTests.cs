@@ -33,6 +33,7 @@ public sealed partial class EmbeddingSampleTests
     public static TheoryData<string> Pages =>
     [
         "README.md",
+        "packaging/Looah.IlTier/README.md",
         .. Directory.GetFiles(Path.Combine(RepositoryRoot(), "docs", "guide"), "*.md").Select(p => "docs/guide/" + Path.GetFileName(p)).Order(StringComparer.Ordinal),
         .. PluginExampleTests.PluginPages(),
     ];
