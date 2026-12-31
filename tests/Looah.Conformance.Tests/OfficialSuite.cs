@@ -45,6 +45,7 @@ public sealed record OfficialFile(string Name, Func<LuaEngine, LuaFunction, stri
 public static class OfficialSuite
 {
     // As all.lua's first lines, after what its README and its distribution page say to set from outside.
+    // Then what gc.lua:204-212 needs: a script can't stop .NET's collector (D-065), so userdata made meanwhile are kept.
     private const string Setup = """
         _U = true
         package.path = "?;./?.lua"
@@ -53,6 +54,22 @@ public static class OfficialSuite
         collectgarbage("setpause", 190)
         assert(os.setlocale "C")
         function Message(text) print(text) end
+        do
+          local collect, make, kept = collectgarbage, newproxy, nil
+          function collectgarbage(option, ...)
+            if option == "stop" then
+              kept = kept or {}
+            elseif option == nil or option == "collect" or option == "step" or option == "restart" then
+              kept = nil
+            end
+            return collect(option, ...)
+          end
+          function newproxy(...)
+            local made = make(...)
+            if kept then kept[#kept + 1] = made end
+            return made
+          end
+        end
         """;
 
     private const int StackSize = 16 * 1024 * 1024;
